@@ -209,8 +209,8 @@ impl Fetcher {
         Ok(document)
     }
 
-    /// Resolved once by the outbound path, which judges every answer: a name that also answers an
-    /// internal address is not trusted for the sake of its public one.
+    /// Resolved once by the outbound path, which judges every answer: a name that also answers a
+    /// private address is not trusted for the sake of its public one.
     fn checked_addresses(&self, url: &Url) -> Result<Vec<SocketAddr>, Failure> {
         let port = url.port_or_known_default().ok_or(Failure::Unavailable(
             "The client's host could not be resolved.",
@@ -219,7 +219,7 @@ impl Fetcher {
             .runtime
             .block_on(outbound::reach(&self.faults, url, false, self.asker))
         {
-            Reach::Targets(targets) => Ok(targets
+            Reach::Targets { targets, .. } => Ok(targets
                 .into_iter()
                 .take(MOST_ADDRESSES)
                 .map(|target| SocketAddr::new(target.connected, port))

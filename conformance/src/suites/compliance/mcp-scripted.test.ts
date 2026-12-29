@@ -184,7 +184,7 @@ describe("marfa_create with a file", () => {
     ).toMatchObject({ code: "file_not_fetched", reason: "not_public" });
     expect(host.hits()).toBe(0);
     // The witness: the same file is saved while no interface is in that prefix.
-    await server.setFault("interfaces=2a00:1450:4009:80c::5/64");
+    await server.setFault("interfaces=2a00:1450:4009:90b::5/64");
     toolResult(await callTool(mcp, "marfa_create", { url }));
     expect(host.hits()).toBe(1);
   });

@@ -77,7 +77,10 @@ pub struct Target {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reach {
-    Targets(Vec<Target>),
+    Targets {
+        targets: Vec<Target>,
+        own_left_out: bool,
+    },
     Unresolved,
     NoSlot,
     NotPublic,
@@ -103,6 +106,11 @@ enum Unanswered {
     Failed(io::Error),
     Empty,
     NotPublic,
+}
+
+struct Found {
+    targets: Vec<Target>,
+    own_left_out: bool,
 }
 
 struct Lookup {
@@ -131,7 +139,7 @@ impl Lookup {
     }
 
     /// Unless `private_allowed`, only the addresses that are public. It may block.
-    fn addresses(self, private_allowed: bool) -> Result<Vec<Target>, Unanswered> {
+    fn addresses(self, private_allowed: bool) -> Result<Found, Unanswered> {
         let targets = match self.known {
             Some(known) => known,
             None => {
@@ -149,13 +157,20 @@ impl Lookup {
             return Err(Unanswered::Empty);
         }
         if private_allowed {
-            return Ok(targets);
+            return Ok(Found {
+                targets,
+                own_left_out: false,
+            });
         }
+        let found = targets.len();
         let public = self.machine.public_among(targets);
         if public.is_empty() {
             return Err(Unanswered::NotPublic);
         }
-        Ok(public)
+        Ok(Found {
+            own_left_out: public.len() < found,
+            targets: public,
+        })
     }
 }
 
@@ -186,7 +201,13 @@ pub async fn reach(faults: &Faults, url: &Url, private_allowed: bool, asker: Ask
         }
     };
     match answered {
-        Ok(targets) => Reach::Targets(targets),
+        Ok(Found {
+            targets,
+            own_left_out,
+        }) => Reach::Targets {
+            targets,
+            own_left_out,
+        },
         Err(Unanswered::NotPublic) => Reach::NotPublic,
         Err(Unanswered::Failed(_) | Unanswered::Empty) => Reach::Unresolved,
     }
@@ -796,7 +817,8 @@ mod tests {
         })
         .await;
         let url = Url::parse(&format!("http://rebind.test:{}/", local.port().unwrap())).unwrap();
-        let Reach::Targets(targets) = reach(&faults, &url, false, Asker::McpFetch).await else {
+        let Reach::Targets { targets, .. } = reach(&faults, &url, false, Asker::McpFetch).await
+        else {
             panic!("the first answer is public");
         };
         let outcome = send(&url, &targets, Duration::from_secs(5)).await;
@@ -827,7 +849,7 @@ mod tests {
             Reach::NotPublic
         );
         assert!(
-            matches!(reach(&faults, &url, true, Asker::McpFetch).await, Reach::Targets(found) if found.len() == 2)
+            matches!(reach(&faults, &url, true, Asker::McpFetch).await, Reach::Targets { targets, .. } if targets.len() == 2)
         );
         let literal = Url::parse("http://[::ffff:127.0.0.1]:9/").unwrap();
         assert_eq!(
@@ -843,23 +865,32 @@ mod tests {
         let (own, public) = ("2a00:1450:4009:80b::1", "93.184.216.34");
         let both = format!("{own},{public}");
         let mixed = format!("{both},10.0.0.1");
-        let to = |addresses: &[&str]| {
-            Reach::Targets(
-                addresses
-                    .iter()
-                    .map(|address| literal(address.parse().unwrap()))
-                    .collect(),
-            )
+        let to = |addresses: &[&str], own_left_out| Reach::Targets {
+            targets: addresses
+                .iter()
+                .map(|address| literal(address.parse().unwrap()))
+                .collect(),
+            own_left_out,
         };
         for (held, answers, private_allowed, expected) in [
             (
-                "2a00:1450:4009:80c::5/64",
+                "2a00:1450:4009:90b::5/64",
                 &*both,
                 false,
-                to(&[own, public]),
+                to(&[own, public], false),
             ),
-            ("2a00:1450:4009:80b::5/64", &*both, false, to(&[public])),
-            ("2a00:1450:4009:80b::5/64", &*both, true, to(&[own, public])),
+            (
+                "2a00:1450:4009:80b::5/64",
+                &*both,
+                false,
+                to(&[public], true),
+            ),
+            (
+                "2a00:1450:4009:80b::5/64",
+                &*both,
+                true,
+                to(&[own, public], false),
+            ),
             ("2a00:1450:4009:80b::5/64", own, false, Reach::NotPublic),
             ("2a00:1450:4009:80b::5/64", &*mixed, false, Reach::NotPublic),
         ] {
@@ -909,7 +940,7 @@ mod tests {
         let scripted = Url::parse("https://scripted.test/").unwrap();
         assert!(matches!(
             reach(&faults, &scripted, false, Asker::Cloud).await,
-            Reach::Targets(_)
+            Reach::Targets { .. }
         ));
         let next = Url::parse("https://localhost/").unwrap();
         assert_eq!(

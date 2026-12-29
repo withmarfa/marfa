@@ -245,7 +245,7 @@ pub async fn check_address(app: &App, maker: &Maker, address: &request::Address)
              private network or its own IPv6 network allows them by setting \
              allow_private_addresses to true.",
         )),
-        Reach::Targets(_) | Reach::Unresolved | Reach::NoSlot => Ok(()),
+        Reach::Targets { .. } | Reach::Unresolved | Reach::NoSlot => Ok(()),
     }
 }
 

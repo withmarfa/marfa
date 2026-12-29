@@ -130,6 +130,7 @@ pub fn notice_agent(
         let addresses = Lookup::of(faults, url.host()?, port)
             .addresses(false)
             .ok()?
+            .targets
             .into_iter()
             .map(|target| SocketAddr::new(target.connected, port))
             .collect();

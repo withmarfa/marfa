@@ -1964,9 +1964,17 @@ When a receiver answers with a status that is neither `2xx` nor `3xx`, the serve
 
 ### `events/record-error-unreachable`
 
-When a receiver cannot be reached on an attempt before the last of its cycle, the server MUST record `The receiver could not be reached.` as the delivery's `error` and leave it `pending`.
+When a receiver cannot be reached on an attempt before the last of its cycle, the server MUST record `The receiver could not be reached.`, or the longer text `events/record-error-own-untried` gives, as the delivery's `error` and leave it `pending`.
 
 **Tests:** `compliance/webhook-delivery.test.ts › records an unreachable receiver and one that does not answer as pending, naming no address`.
+
+### `events/record-error-own-untried`
+
+Where the instance does not allow private addresses, if a receiver cannot be reached on an attempt that left out an address of its name as `events/address-own-left-out` states, then the server MUST record `The receiver could not be reached. Its address in this server's own IPv6 network was not tried, because allow_private_addresses is false.` as the delivery's `error`.
+
+**Reason:** a receiver on the server's own network can have a public IPv4 address that its router does not send back inside, so the person reading the delivery log learns that another address was there and which setting has the server try it.
+
+**Tests:** `compliance/webhook-addresses.test.ts › records that an address in the machine's own IPv6 network was not tried when the receiver cannot be reached at the others`.
 
 ### `events/record-error-timeout`
 
@@ -2312,7 +2320,7 @@ If a redelivery names a `failed` delivery older than the effective audit retenti
 
 These rules hold where the instance does not allow private addresses, which is the default. An operator whose receivers run on a private network allows them by setting `allow_private_addresses` to `true` through `/config`, which asks for a recent sign-in (`instance/private-addresses-allowed`, `keys-and-oauth/step-up-recent`), and the run's own server sets it because every other fixture's receiver is on loopback. The address fixtures boot a server of their own that does not.
 
-Wherever the contract calls an address not public, it means one that `events/address-private`, `events/address-ipv6-global`, `events/address-mapped` or `events/address-own-network` counts as not public. A request that `allow_private_addresses` does not lift, such as an MCP file fetch, is held to the same rules whatever the setting says. The check of a new sign-in address asks the instance's own address on purpose, so `events/address-own-network` does not count for it.
+Wherever the contract calls an address not public, it means one that `events/address-private`, `events/address-ipv6-global`, `events/address-mapped` or `events/address-own-network` counts as not public.
 
 ### `events/address-private`
 
@@ -2360,15 +2368,15 @@ Where the instance does not allow private addresses, the server MUST judge an IP
 
 ### `events/address-own-network`
 
-Where the instance does not allow private addresses, the server MUST treat as not public every IPv6 address inside the prefix of an IPv6 address that an active network interface of its machine holds at the time the address is judged, counting a prefix shorter than 48 bits as 48 bits.
+Where the instance does not allow private addresses, the server MUST treat as not public every IPv6 address inside the prefix of an IPv6 address that it reads an active network interface of its machine as holding at the time the address is judged, counting a prefix shorter than 48 bits as 48 bits and one longer than 56 bits as 56 bits.
 
-**Reason:** the devices on an IPv6 network usually have addresses in a public range, so only the prefix tells the server's own network from the rest of the internet. The 48 bits keep a tunnel with a short prefix from covering much of the internet. An IPv4 address in a public range is on the internet itself, the machine's own included. In a container, the machine is the container.
+**Reason:** the devices on an IPv6 network usually have addresses in a public range, so only the prefix tells the server's own network from the rest of the internet. The 48 bits keep a tunnel with a short prefix from covering much of the internet, and the 56 bits cover the other networks behind a router whose provider gave it a prefix of that length. An IPv4 address is judged by its range alone, the machine's own included. In a container, the machine is the container.
 
 **Tests:** `compliance/webhook-addresses.test.ts › refuses a subscription naming an address in the machine's own IPv6 network, and takes an IPv4 address the machine holds`, `compliance/destination-addresses.test.ts › refuses a destination written as an address in the machine's own IPv6 network while the switch is off`.
 
 ### `events/address-own-left-out`
 
-Where the instance does not allow private addresses, if a name resolves to addresses that `events/address-own-network` counts as not public and to others, then the server MUST treat the name as resolving to the others alone.
+Where the instance does not allow private addresses, if a name resolves to addresses that `events/address-own-network` counts as not public and to others, then the server MUST treat the name, wherever a rule speaks of what it resolves to or what a lookup of it finds, as though it led to the others alone.
 
 **Reason:** a site on the server's own machine or network often has an IPv4 address and an IPv6 address under one name, and the IPv4 address still reaches it. An address among the others that is not public refuses the name as it refuses any name.
 
@@ -2379,6 +2387,14 @@ Where the instance does not allow private addresses, if a name resolves to addre
 Where the instance does not allow private addresses, if every address a name resolves to is one that `events/address-own-network` counts as not public, then the server MUST treat the name as resolving to an address that is not public.
 
 **Tests:** `compliance/webhook-addresses.test.ts › delivers to a name only at its addresses outside the machine's own IPv6 network, and sends nothing where none is left`, `compliance/mcp-scripted.test.ts › refuses a file at a name with only an address in the machine's own IPv6 network, with reason not_public and without connecting`.
+
+### `events/address-always-judged`
+
+When the server fetches a file that `marfa_create` names or a client ID metadata document, the server MUST judge the address as it does where the instance does not allow private addresses, whatever `allow_private_addresses` says.
+
+**Reason:** the setting lets an owner have the server send to receivers on their own network, and gives no reason to fetch what a caller or a page names from there.
+
+**Tests:** `compliance/mcp-scripted.test.ts › refuses a file at a name with only an address in the machine's own IPv6 network, with reason not_public and without connecting`, `compliance/client-document-limits.test.ts › is refused with 400 invalid_client while allow_private_addresses is true, and accepted while no interface is in that prefix`.
 
 ### `events/address-update`
 

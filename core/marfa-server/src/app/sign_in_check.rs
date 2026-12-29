@@ -12,7 +12,7 @@ use url::Url;
 
 use super::App;
 use super::addresses::Address;
-use super::outbound::address::in_public_range;
+use super::outbound::address::Machine;
 use super::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 use super::refusal::{Code, Refusal};
 use crate::settings::registry::ALLOW_PRIVATE_ADDRESSES;
@@ -78,33 +78,36 @@ struct Asking {
 }
 
 pub async fn check(app: &App, address: &Address) -> Result<(), Failed> {
-    sent(app, prepared(app, address).await?).await
+    sent(app, prepared(app, address, true).await?).await
 }
 
-/// Asks a non-public address, without `allow_private_addresses`, only if the caller `may_move`.
+/// Without `allow_private_addresses`, asks only public addresses unless the caller `may_move`.
 pub async fn check_for(app: &App, address: &Address, may_move: bool) -> Checked {
-    match prepared(app, address).await {
+    match prepared(app, address, may_move).await {
         Err(failed) => Checked::Asked(Err(failed)),
-        Ok(asking) if !asking.told && !may_move => Checked::NotAsked,
+        Ok(asking) if asking.pinned.is_empty() => Checked::NotAsked,
         Ok(asking) => Checked::Asked(sent(app, asking).await),
     }
 }
 
-async fn prepared(app: &App, address: &Address) -> Result<Asking, Failed> {
+async fn prepared(app: &App, address: &Address, may_move: bool) -> Result<Asking, Failed> {
     let url = Url::parse(address.origin())
         .and_then(|origin| origin.join("/"))
         .map_err(|_| Failed::Unreachable)?;
     let port = url.port_or_known_default().ok_or(Failed::Unreachable)?;
     let held = IN_FLIGHT.acquire().await.map_err(|_| Failed::Unreachable)?;
     let targets = match outbound::reach(&app.faults, &url, true, Asker::SignInAddress).await {
-        Reach::Targets(targets) => targets,
+        Reach::Targets { targets, .. } => targets,
         Reach::Unresolved | Reach::NoSlot | Reach::NotPublic => return Err(Failed::Unreachable),
     };
-    let private = targets
-        .iter()
-        .any(|target| !in_public_range(target.checked));
-    let told = !private || app.settings.live().get(ALLOW_PRIVATE_ADDRESSES);
-    let pinned = targets
+    let allowed = if app.settings.live().get(ALLOW_PRIVATE_ADDRESSES) {
+        targets.clone()
+    } else {
+        Machine::of(&app.faults).public_among(targets.clone())
+    };
+    let told = !allowed.is_empty();
+    let asked = if may_move { targets } else { allowed };
+    let pinned = asked
         .into_iter()
         .take(MOST_ADDRESSES)
         .map(|target| SocketAddr::new(target.connected, port))

@@ -75,6 +75,7 @@ fn public_v6(ip: Ipv6Addr) -> bool {
 }
 
 const WIDEST_OWN_PREFIX: u8 = 48;
+const NARROWEST_OWN_PREFIX: u8 = 56;
 
 // Outside 2000::/3 the ranges alone decide, so an IPv4 address in an IPv6 form is never own.
 fn is_own(ip: IpAddr, held: &[Ipv6Net]) -> bool {
@@ -82,9 +83,12 @@ fn is_own(ip: IpAddr, held: &[Ipv6Net]) -> bool {
         return false;
     };
     within_v6(ip, Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0), 3)
-        && held
-            .iter()
-            .any(|own| within_v6(ip, own.addr(), own.prefix_len().max(WIDEST_OWN_PREFIX)))
+        && held.iter().any(|own| {
+            let counted = own
+                .prefix_len()
+                .clamp(WIDEST_OWN_PREFIX, NARROWEST_OWN_PREFIX);
+            within_v6(ip, own.addr(), counted)
+        })
 }
 
 fn held_by(entry: &InterfaceAddress) -> Option<Ipv6Net> {
@@ -358,11 +362,22 @@ mod tests {
         let held = ["2a00:1450:4009:80b::5/64"];
         assert!(own("2a00:1450:4009:80b::5", &held));
         assert!(own("2a00:1450:4009:80b:ffff:ffff:ffff:ffff", &held));
-        assert!(!own("2a00:1450:4009:80c::1", &held));
+        assert!(!own("2a00:1450:4009:90b::1", &held));
         assert!(!own("2a00:1450:4009:80b::5", &[]));
-        let alone = ["2a00:1450:4009:80b::5/128"];
-        assert!(own("2a00:1450:4009:80b::5", &alone));
-        assert!(!own("2a00:1450:4009:80b::6", &alone));
+    }
+
+    #[test]
+    fn a_prefix_longer_than_56_bits_counts_as_56() {
+        for held in [
+            "2a00:1450:4009:80b::5/57",
+            "2a00:1450:4009:80b::5/64",
+            "2a00:1450:4009:80b::5/128",
+        ] {
+            assert!(own("2a00:1450:4009:800::1", &[held]), "{held}");
+            assert!(own("2a00:1450:4009:8ff::1", &[held]), "{held}");
+            assert!(!own("2a00:1450:4009:7ff::1", &[held]), "{held}");
+            assert!(!own("2a00:1450:4009:900::1", &[held]), "{held}");
+        }
     }
 
     #[test]
@@ -397,7 +412,7 @@ mod tests {
             let interface = global(interface);
             let asked = global((interface & kept) | (asked & !kept));
             let held = Ipv6Net::new(interface.into(), prefix).unwrap();
-            let same = (interface ^ asked).leading_zeros() >= u32::from(prefix.max(48));
+            let same = (interface ^ asked).leading_zeros() >= u32::from(prefix.clamp(48, 56));
             proptest::prop_assert_eq!(is_own(IpAddr::V6(asked.into()), &[held]), same);
         }
     }

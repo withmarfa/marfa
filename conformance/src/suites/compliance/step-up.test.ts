@@ -39,6 +39,7 @@ const MINUTE = 60 * 1000;
 const PAST_RECENT = 16 * MINUTE;
 const SCOPE = "backups.manage config.manage offline_access";
 const SWITCH = "allow_private_addresses";
+const OWN = "2a00:1450:4009:80b::1";
 let addresses = 0;
 let archive: Uint8Array;
 let backup: { instance_id: string; name: string };
@@ -323,10 +324,11 @@ function expectSignInAgain(answer: Response, userCode: string): void {
 
 async function stand(
   listener: RequestListener,
+  at: { host: string; port: number } = { host: "127.0.0.1", port: 0 },
 ): Promise<{ origin: string; server: Server }> {
   const standing = createServer(listener);
   await new Promise<void>((resolve) => {
-    standing.listen(0, "127.0.0.1", resolve);
+    standing.listen(at.port, at.host, resolve);
   });
   const { port } = standing.address() as AddressInfo;
   return { origin: `http://127.0.0.1:${String(port)}`, server: standing };
@@ -1065,6 +1067,117 @@ describe("the check that the new sign-in address answers as this instance", () =
       expect(asked).toBe(1);
     } finally {
       await fold(counter.server);
+    }
+  });
+
+  it("asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left", async () => {
+    const asked = { own: 0, outside: 0 };
+    const counting =
+      (which: keyof typeof asked): RequestListener =>
+      (_, response) => {
+        asked[which] += 1;
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ instance_id: randomUUID() }));
+      };
+    const own = await stand(counting("own"));
+    const { port } = new URL(own.origin);
+    const outside = await stand(counting("outside"), {
+      host: "::1",
+      port: Number(port),
+    });
+    const key = await mint(["config.manage"]);
+    const check = async () => {
+      const checked = await call(key, "POST", "/config/address-check", {
+        sign_in_address: `http://localhost:${port}`,
+      });
+      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+      await expectMatchesSchema(
+        "POST",
+        "/config/address-check",
+        200,
+        checked.body,
+      );
+      return checked.body.sign_in_address_check;
+    };
+    const answered = { passed: false, reason: "not_this_instance" };
+    try {
+      await server.setFault(`resolve:localhost=${OWN}>127.0.0.1`);
+      // The witness: the address is asked while no interface is in its prefix.
+      await server.setFault("interfaces=2a00:1450:4009:90b::5/64");
+      expect(await check()).toEqual(answered);
+      expect(asked).toEqual({ own: 1, outside: 0 });
+
+      await server.setFault("interfaces=2a00:1450:4009:80b::5/64");
+      expect(await check()).toEqual({
+        passed: null,
+        reason: "needs_recent_sign_in",
+      });
+      expect(asked).toEqual({ own: 1, outside: 0 });
+
+      await server.setFault(
+        `resolve:localhost=${OWN}>127.0.0.1,93.184.216.34>::1`,
+      );
+      expect(await check()).toEqual(answered);
+      expect(asked).toEqual({ own: 1, outside: 1 });
+    } finally {
+      await server.clearFault();
+      await Promise.all([fold(own.server), fold(outside.server)]);
+    }
+  });
+
+  it("asks a name at every address, those in the machine's own IPv6 network included, for a caller that could make the move, and moves there", async () => {
+    const away = await strangers();
+    const { port } = new URL(server.apiUrl);
+    const from = `http://127.0.0.1:${port}`;
+    const to = `http://localhost:${port}`;
+    const moveUnchecked = async (at: string) => {
+      const moved = await local("PATCH", "/config", {
+        sign_in_address: at,
+        confirm_sign_in_address_change: true,
+        skip_sign_in_address_check: true,
+      });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    };
+    const check = async (credential: string, at: string) => {
+      const checked = await call(credential, "POST", "/config/address-check", {
+        sign_in_address: at,
+      });
+      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+      return checked.body.sign_in_address_check;
+    };
+    await moveUnchecked(from);
+    try {
+      const app = await registerApp(server, SCOPE);
+      const { access } = await connect(app, await signIn(from), from);
+      const key = await mint(["config.manage"]);
+      await server.setFault("interfaces=2a00:1450:4009:80b::5/64");
+      await server.setFault(`resolve:localhost=${OWN}>127.0.0.1`);
+      const closed = new URL(away.closed);
+      closed.hostname = "localhost";
+      expect(await check(access, closed.origin)).toEqual({
+        passed: false,
+        reason: "not_this_instance",
+      });
+
+      // Nothing listens at the address outside the network.
+      await server.setFault(
+        `resolve:localhost=93.184.216.34>::1,${OWN}>127.0.0.1`,
+      );
+      expect(await check(key, to)).toEqual({
+        passed: false,
+        reason: "unreachable",
+      });
+      expect(await check(access, to)).toEqual({ passed: true });
+      const moved = await call(access, "PATCH", "/config", {
+        sign_in_address: to,
+        confirm_sign_in_address_change: true,
+      });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      expect(await issuerOrigin(server)).toBe(to);
+    } finally {
+      await server.clearFault();
+      await moveUnchecked(origin);
+      await away.fold();
     }
   });
 

@@ -134,7 +134,7 @@ fn checked(raw: &str) -> Result<Url, Reason> {
 fn resolved(app: &App, handle: &Handle, url: &Url) -> Result<Vec<SocketAddr>, Reason> {
     let port = url.port_or_known_default().ok_or(Reason::BadUrl)?;
     match handle.block_on(outbound::reach(&app.faults, url, false, Asker::McpFetch)) {
-        Reach::Targets(targets) => Ok(targets
+        Reach::Targets { targets, .. } => Ok(targets
             .into_iter()
             .take(MOST_ADDRESSES)
             .map(|target| SocketAddr::new(target.connected, port))

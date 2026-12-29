@@ -4121,7 +4121,15 @@ Where `allow_private_addresses` is `false`, if a new sign-in address leads to an
 
 **Reason:** the instance's own address is often on the loopback or a private network, so the check of a move reaches such an address whatever `allow_private_addresses` says, and tells no more about it than whether this instance answers there.
 
-**Tests:** `compliance/step-up.test.ts › refuses a move to an address that answers as another instance, redirects, answers nothing or never answers, with 409 sign_in_address_check_failed, and changes nothing`.
+**Tests:** `compliance/step-up.test.ts › refuses a move to an address that answers as another instance, redirects, answers nothing or never answers, with 409 sign_in_address_check_failed, and changes nothing`, `compliance/step-up.test.ts › asks a name at every address, those in the machine's own IPv6 network included, for a caller that could make the move, and moves there`.
+
+### `instance/sign-in-address-check-own`
+
+When the server checks a new sign-in address for a caller that `keys-and-oauth/step-up-recent` or `keys-and-oauth/step-up-socket` admits, the server MUST ask it at the addresses `events/address-own-left-out` leaves out as at the others.
+
+**Reason:** an instance is often reached at an address in its own machine's network, where the router may not send its public address back inside, and its owner can still move the sign-in address there.
+
+**Tests:** `compliance/step-up.test.ts › asks a name at every address, those in the machine's own IPv6 network included, for a caller that could make the move, and moves there`.
 
 ### `instance/sign-in-address-check-passed`
 
@@ -4215,7 +4223,7 @@ When a key holding `config.manage` sends `POST /config/address-check` with `sign
 
 ### `instance/address-check-instance`
 
-When the server asks the new sign-in address in an address check, the server MUST answer `sign_in_address_check` with `passed` set to `true` when the address passes the check `instance/sign-in-address-check-passed` states, and otherwise `passed` set to `false` with the `reason` that a write of the same change would be refused for.
+When the server asks the new sign-in address in an address check, the server MUST answer `sign_in_address_check` with `passed` set to `true` when the address passes the check `instance/sign-in-address-check-passed` states, and otherwise `passed` set to `false` with the `reason` that `instance/sign-in-address-check-reason` and `instance/sign-in-address-check-private` give.
 
 **Reason:** an app shows the person whether the address reaches this instance before it asks them to confirm a move that ends every sign-in.
 
@@ -4227,7 +4235,13 @@ Where `allow_private_addresses` is `false`, if a caller that neither `keys-and-o
 
 **Reason:** the server asks an address on the loopback or a private network only for a caller who could move the sign-in address there.
 
-**Tests:** `compliance/step-up.test.ts › sends no request to an address that is not public for a caller that could not make the move, and answers needs_recent_sign_in, while an app whose owner signed in just now has it asked`.
+**Tests:** `compliance/step-up.test.ts › sends no request to an address that is not public for a caller that could not make the move, and answers needs_recent_sign_in, while an app whose owner signed in just now has it asked`, `compliance/step-up.test.ts › asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left`.
+
+### `instance/address-check-own-unasked`
+
+Where `allow_private_addresses` is `false`, if a caller that neither `keys-and-oauth/step-up-recent` nor `keys-and-oauth/step-up-socket` admits sends `POST /config/address-check` with a new sign-in address whose name resolves to addresses that `events/address-own-network` counts as not public and to others that are public, then the server MUST send its request to the others alone.
+
+**Tests:** `compliance/step-up.test.ts › asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left`.
 
 ### `instance/address-check-private-reason`
 
@@ -4235,7 +4249,7 @@ When the server does not ask a new sign-in address in an address check, as `inst
 
 **Reason:** the app tells the person to sign in again before the address can be checked, since the move itself would ask the same.
 
-**Tests:** `compliance/step-up.test.ts › sends no request to an address that is not public for a caller that could not make the move, and answers needs_recent_sign_in, while an app whose owner signed in just now has it asked`.
+**Tests:** `compliance/step-up.test.ts › sends no request to an address that is not public for a caller that could not make the move, and answers needs_recent_sign_in, while an app whose owner signed in just now has it asked`, `compliance/step-up.test.ts › asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left`.
 
 ### `instance/address-check-writes-nothing`
 
@@ -4701,9 +4715,17 @@ While the address rules refuse the server's requests to an attached object store
 
 **Tests:** `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`, `› names the credentials fetch, not the store's address, when the address rules refuse it for an object store with no access key, and keeps that store attached`.
 
+### `instance/object-store-own-untried`
+
+Where `allow_private_addresses` is `false`, if the server cannot use an object store because it cannot reach it after leaving out an address of its name as `events/address-own-left-out` states, then the server MUST answer `GET /health` with a `backups.store_error` that says its address in the server's own IPv6 network was not tried and names `allow_private_addresses`.
+
+**Reason:** a store on the server's own network can have a public IPv4 address that its router does not send back inside, so the owner learns that another address was there and which setting has the server try it.
+
+**Tests:** `compliance/destination-addresses.test.ts › says in health that an object store's address in the machine's own IPv6 network was not tried when the store cannot be reached at the others`.
+
 ### `instance/object-store-refused-ends`
 
-When the address rules let through a request to an attached object store after refusing one, the server MUST NOT answer `GET /health` with a `backups.store_error` that names `allow_private_addresses` until they refuse a request to that store again, whether or not a run of `blob-replicate` has ended since.
+When the address rules let through a request to an attached object store after refusing one, the server MUST NOT answer `GET /health` with a `backups.store_error` that names `allow_private_addresses` until they refuse a request to that store again or `instance/object-store-own-untried` has the server name it, whether or not a run of `blob-replicate` has ended since.
 
 **Reason:** the last copy run's refusal says what the store did then, so health that kept repeating it would name an address rule that no longer refuses. A later run of `blob-replicate` that fails for another reason still gives its own error in `backups.store_error`.
 

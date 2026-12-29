@@ -228,6 +228,10 @@ describe("webhook addresses", () => {
     const own = [
       "[2a00:1450:4009:80b::5]",
       "[2a00:1450:4009:80b:ffff::1]",
+      // Its interface has a 64-bit prefix, which counts as 56 bits.
+      "[2a00:1450:4009:8ff::1]",
+      // Its interface has a 128-bit prefix, which counts as 56 bits.
+      "[2a01:4f8:10a:1::7]",
       // Its interface has a 20-bit prefix, which counts as 48 bits.
       "[2606:4700:4700:9::1]",
     ];
@@ -235,7 +239,8 @@ describe("webhook addresses", () => {
       "93.184.216.34",
       "[::ffff:93.184.216.34]",
       "[64:ff9b::5db8:d822]",
-      "[2a00:1450:4009:80c::1]",
+      "[2a00:1450:4009:90b::1]",
+      "[2a01:4f8:10a:101::1]",
       "[2606:4700:4701::1]",
     ];
     const register = (host: string) =>
@@ -249,7 +254,7 @@ describe("webhook addresses", () => {
       await working.deleteWebhook(accepted.data.id);
     };
     await server!.setFault(
-      "interfaces=93.184.216.34/24,2a00:1450:4009:80b::5/64,2606:4700:4700::5/20",
+      "interfaces=93.184.216.34/24,2a00:1450:4009:80b::5/64,2a01:4f8:10a:1::5/128,2606:4700:4700::5/20",
     );
     try {
       for (const host of own) {
@@ -294,7 +299,7 @@ describe("webhook addresses", () => {
         events: ["item.created"],
       });
     await resolvesTo(`${inPrefix},${outside}`);
-    await server!.setFault("interfaces=2a00:1450:4009:80c::5/64");
+    await server!.setFault("interfaces=2a00:1450:4009:90b::5/64");
     const created = await register();
     expect(created.status, JSON.stringify(created.error)).toBe(201);
     let sent = 0;
@@ -324,6 +329,9 @@ describe("webhook addresses", () => {
       );
       expect((await delivery()).status).toBe("succeeded");
       expect(connections).toEqual({ ipv4: 1, ipv6: 1 });
+      const mixed = await register();
+      expect(mixed.status, JSON.stringify(mixed.error)).toBe(201);
+      await working.deleteWebhook(mixed.data.id);
 
       for (const answers of [
         inPrefix,
@@ -344,6 +352,53 @@ describe("webhook addresses", () => {
       await server!.clearFault();
       ipv4.close();
       ipv6.close();
+    }
+  });
+
+  it("records that an address in the machine's own IPv6 network was not tried when the receiver cannot be reached at the others", async ({
+    signal,
+  }) => {
+    const gone = createServer();
+    await once(gone.listen(0, "127.0.0.1"), "listening");
+    const { port } = gone.address() as AddressInfo;
+    gone.close();
+    await once(gone, "close");
+    await server!.setFault(
+      "resolve:near.test=2a00:1450:4009:80b::1>127.0.0.1,93.184.216.34>127.0.0.1",
+    );
+    const firstAttempt = async () => {
+      const created = await working.createWebhook({
+        url: `http://near.test:${String(port)}/hook`,
+        events: ["item.created"],
+      });
+      expect(created.status, JSON.stringify(created.error)).toBe(201);
+      expect((await working.createItem(createNote())).status).toBe(201);
+      const row = await pollUntil(
+        "an attempt to be recorded",
+        async () => {
+          const log = await working.listWebhookDeliveries(created.data.id);
+          const [delivery] = log.data.data;
+          return delivery?.error ? delivery : undefined;
+        },
+        signal,
+      );
+      await working.deleteWebhook(created.data.id);
+      return { status: row.status, error: row.error };
+    };
+    try {
+      // The witness: no address is left out while no interface is in its prefix.
+      await server!.setFault("interfaces=2a00:1450:4009:90b::5/64");
+      expect(await firstAttempt()).toEqual({
+        status: "pending",
+        error: "The receiver could not be reached.",
+      });
+      await server!.setFault("interfaces=2a00:1450:4009:80b::5/64");
+      expect(await firstAttempt()).toEqual({
+        status: "pending",
+        error: `The receiver could not be reached. Its address in this server's own IPv6 network was not tried, because ${SETTING} is false.`,
+      });
+    } finally {
+      await server!.clearFault();
     }
   });
 
