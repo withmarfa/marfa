@@ -5,12 +5,15 @@ use crate::error::{Result, RuleError};
 use crate::number;
 
 mod model;
+mod relative;
 pub mod sql;
 
 pub use model::{
     EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin, FilterNode,
     FilterOperator, FilterValue, SystemField,
 };
+use relative::FORM;
+pub use relative::{MAX_AWAY, RelativeDate, Settled, Today};
 
 const MAX_INPUT_LENGTH: usize = 2048;
 const MAX_CONDITIONS: usize = 10;
@@ -70,6 +73,7 @@ pub enum Literal {
     Text(String),
     Number(f64),
     Bool(bool),
+    Relative(RelativeDate),
     /// No value: the operator takes none. A `null` in the expression is refused, never read as this.
     Null,
 }
@@ -80,6 +84,7 @@ impl Literal {
             Literal::Text(text) => text.clone(),
             Literal::Number(number) => number::text(*number),
             Literal::Bool(flag) => flag.to_string(),
+            Literal::Relative(relative) => relative.to_string(),
             Literal::Null => "null".into(),
         }
     }
@@ -209,6 +214,18 @@ impl Expression {
         }
     }
 
+    /// Whether what the expression selects changes with the date alone.
+    pub fn is_relative(&self) -> bool {
+        self.nodes.iter().any(|node| match node {
+            Node::Condition(condition) => matches!(condition.value, Literal::Relative(_)),
+            Node::Membership(membership) => membership
+                .values
+                .iter()
+                .any(|value| matches!(value, Literal::Relative(_))),
+            Node::Group(group) => group.is_relative(),
+        })
+    }
+
     pub fn reads_status(&self) -> bool {
         self.terms()
             .into_iter()
@@ -216,17 +233,20 @@ impl Expression {
     }
 }
 
-/// A time column compared as an instant takes a timestamp, which is normalized; anything else is refused.
+fn is_time(column: &str) -> bool {
+    matches!(column, "created_at" | "updated_at" | "occurred_at")
+}
+
+/// A time column compared as an instant takes a timestamp, which is normalized, or a relative date; anything else is refused.
 pub fn system_literal(column: &str, compare: Compare, value: &Literal) -> Result<Literal> {
-    if !matches!(column, "created_at" | "updated_at" | "occurred_at")
-        || matches!(compare, Compare::Contains | Compare::StartsWith)
-    {
+    if !is_time(column) || matches!(compare, Compare::Contains | Compare::StartsWith) {
         return Ok(value.clone());
     }
-    let Literal::Text(text) = value else {
-        return Err(crate::time::invalid(column, "expected a timestamp"));
-    };
-    Ok(Literal::Text(crate::time::normalize_bound(text, column)?))
+    match value {
+        Literal::Text(text) => Ok(Literal::Text(crate::time::normalize_bound(text, column)?)),
+        Literal::Relative(_) => Ok(value.clone()),
+        _ => Err(crate::time::invalid(column, "expected a timestamp")),
+    }
 }
 
 pub(crate) fn refused(message: impl Into<String>) -> RuleError {
@@ -239,6 +259,7 @@ enum TokenKind {
     Text(String),
     Number(f64),
     Bool(bool),
+    Relative(RelativeDate),
     Null,
     /// One of `(`, `)`, `[`, `]` and `,`. A bracket or comma is a token only inside an `in` list.
     Punct(char),
@@ -249,6 +270,12 @@ struct Token {
     kind: TokenKind,
     raw: String,
     pos: usize,
+}
+
+impl Token {
+    fn is_relative(&self) -> bool {
+        matches!(self.kind, TokenKind::Relative(_))
+    }
 }
 
 /// An edge type a filter term can name: anything but a closing bracket or whitespace, and not nothing.
@@ -384,6 +411,25 @@ fn tokenize(input: &str) -> Result<Vec<Token>> {
                 i += 1;
             }
             let word = raw(start, i);
+            if RelativeDate::is_word(&word) {
+                while chars.get(i).is_some_and(|c| {
+                    !c.is_whitespace() && !matches!(c, '(' | ')' | '[' | ']' | ',')
+                }) {
+                    i += 1;
+                }
+                let whole = raw(start, i);
+                let relative = RelativeDate::read(&whole).ok_or_else(|| {
+                    refused(format!(
+                        "\"{whole}\" at position {start} is not a date relative to today. {FORM}"
+                    ))
+                })?;
+                tokens.push(Token {
+                    kind: TokenKind::Relative(relative),
+                    raw: whole,
+                    pos: start,
+                });
+                continue;
+            }
             let kind = match word.as_str() {
                 "true" => TokenKind::Bool(true),
                 "false" => TokenKind::Bool(false),
@@ -402,8 +448,12 @@ fn tokenize(input: &str) -> Result<Vec<Token>> {
                 "Use \"{word}\", not \"{symbol}\", at position {i}. {GRAMMAR}"
             )));
         }
+        let help = match tokens.last() {
+            Some(last) if last.is_relative() => FORM,
+            _ => GRAMMAR,
+        };
         return Err(refused(format!(
-            "Unexpected character '{ch}' at position {i}. {GRAMMAR}"
+            "Unexpected character '{ch}' at position {i}. {help}"
         )));
     }
     Ok(tokens)
@@ -638,14 +688,47 @@ fn value(token: &Token, term: &Term, op: Op) -> Result<Literal> {
         TokenKind::Text(text) => Literal::Text(text.clone()),
         TokenKind::Number(number) => Literal::Number(*number),
         TokenKind::Bool(flag) => Literal::Bool(*flag),
+        TokenKind::Relative(relative) => Literal::Relative(*relative),
         TokenKind::Null => return Err(refuse_null(token, term, op)),
         TokenKind::Identifier(_) | TokenKind::Punct(_) => {
+            let quote = match token.kind {
+                TokenKind::Identifier(_) => ". Text goes in double quotes.",
+                _ => "",
+            };
+            let form = if quote.is_empty() || refuse_relative(token, term).is_err() {
+                String::new()
+            } else {
+                format!(" {FORM}")
+            };
             return Err(refused(format!(
-                "Expected value at position {}, got \"{}\"",
+                "Expected value at position {}, got \"{}\"{quote}{form}",
                 token.pos, token.raw
             )));
         }
     })
+}
+
+/// A relative date compares with a time of the item or with a property.
+fn refuse_relative(token: &Token, term: &Term) -> Result<()> {
+    let op = match term {
+        Term::System { column, compare } if is_time(column) => Op::Compare(*compare),
+        Term::Property { op, .. } => *op,
+        _ => {
+            return Err(refused(format!(
+                "{} at position {} is a date relative to today, which compares with created_at, updated_at, occurred_at and properties.<field>, and with no other field",
+                token.raw, token.pos
+            )));
+        }
+    };
+    if matches!(op, Op::Compare(Compare::Contains | Compare::StartsWith)) {
+        return Err(refused(format!(
+            "Operator \"{}\" does not compare with a date relative to today, such as {} at position {}. Use: eq, neq, gt, gte, lt, lte, in",
+            op.name(),
+            token.raw,
+            token.pos
+        )));
+    }
+    Ok(())
 }
 
 fn expect<'a>(tokens: &'a [Token], pos: usize, context: &str) -> Result<&'a Token> {
@@ -668,9 +751,15 @@ pub fn parse(input: &str) -> Result<Expression> {
 /// The fields of a table's rows: `values.<column>`, `id` and `updated_at`.
 pub const ROW_FIELDS: [&str; 2] = ["id", "updated_at"];
 
-/// An expression over a table's rows, where `values.<column>` reads as a property term.
+/// An expression over a table's rows, where `values.<column>` reads as a property term. It holds no relative date.
 pub fn parse_rows(input: &str) -> Result<Expression> {
-    parse_with(input, row_field)
+    let expression = parse_with(input, row_field)?;
+    if expression.is_relative() {
+        return Err(refused(
+            "A filter on a table's rows takes no date relative to today, such as today-7: the rows are not read in a time zone. Compare with a date in double quotes.",
+        ));
+    }
+    Ok(expression)
 }
 
 fn row_field(token: &Token) -> Result<Field> {
@@ -741,6 +830,23 @@ impl Parser<'_> {
         matches!(self.tokens.get(self.pos), Some(Token { kind: TokenKind::Punct(found), .. }) if *found == mark)
     }
 
+    /// `today -7`, and `today+7` where a URL turned the `+` into a space.
+    fn form_of_the_date_before(&self) -> String {
+        let before = self.pos.checked_sub(1).and_then(|at| self.tokens.get(at));
+        match (before, self.tokens.get(self.pos)) {
+            (
+                Some(before),
+                Some(Token {
+                    kind: TokenKind::Number(_),
+                    ..
+                }),
+            ) if before.is_relative() => {
+                format!(". {FORM}")
+            }
+            _ => String::new(),
+        }
+    }
+
     /// The expression at one level: the top one, or the group opened at `open`.
     fn expression(&mut self, open: Option<usize>) -> Result<Expression> {
         let mut nodes = Vec::new();
@@ -770,8 +876,10 @@ impl Parser<'_> {
                 TokenKind::Identifier(word) if word == "OR" => true,
                 _ => {
                     return Err(refused(format!(
-                        "Expected AND or OR at position {}, got \"{}\"",
-                        token.pos, token.raw
+                        "Expected AND or OR at position {}, got \"{}\"{}",
+                        token.pos,
+                        token.raw,
+                        self.form_of_the_date_before()
                     )));
                 }
             };
@@ -882,7 +990,7 @@ impl Parser<'_> {
             let literal = match token.kind {
                 TokenKind::Null => {
                     return Err(refused(format!(
-                        "A list after \"in\" holds text, numbers and booleans, never null, at position {}",
+                        "A list after \"in\" holds text, numbers, booleans and dates relative to today, never null, at position {}",
                         token.pos
                     )));
                 }
@@ -898,14 +1006,18 @@ impl Parser<'_> {
                 )));
             }
             let next = expect(self.tokens, self.pos, "\",\" or \"]\"")?;
-            self.pos += 1;
             match next.kind {
-                TokenKind::Punct(',') => {}
-                TokenKind::Punct(']') => return Ok(values),
+                TokenKind::Punct(',') => self.pos += 1,
+                TokenKind::Punct(']') => {
+                    self.pos += 1;
+                    return Ok(values);
+                }
                 _ => {
                     return Err(refused(format!(
-                        "Expected \",\" or \"]\" at position {}, got \"{}\"",
-                        next.pos, next.raw
+                        "Expected \",\" or \"]\" at position {}, got \"{}\"{}",
+                        next.pos,
+                        next.raw,
+                        self.form_of_the_date_before()
                     )));
                 }
             }
@@ -913,8 +1025,11 @@ impl Parser<'_> {
     }
 }
 
-/// A status group names one the catalog knows, and a part compares with true or false.
+/// A status group names one the catalog knows, a part compares with true or false, and a relative date with a date.
 fn checked_literal(token: &Token, term: &Term, literal: &Literal) -> Result<()> {
+    if token.is_relative() {
+        return refuse_relative(token, term);
+    }
     if matches!(term, Term::StatusGroup(_))
         && !matches!(literal, Literal::Text(group) if STATUS_GROUPS.contains(&group.as_str()))
     {
@@ -1331,6 +1446,14 @@ mod tests {
             "values.a.b eq 1",
         ] {
             assert!(parse_rows(refused).is_err(), "{refused}");
+        }
+        for relative in [
+            "values.on eq today",
+            "(updated_at gt this_week-1 OR values.on exists)",
+            "values.on in [\"2026-01-01\", today]",
+        ] {
+            let refused = parse_rows(relative).unwrap_err();
+            assert!(refused.message.contains("relative to today"), "{relative}");
         }
     }
 }

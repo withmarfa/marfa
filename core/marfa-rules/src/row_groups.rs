@@ -48,18 +48,6 @@ pub struct Asked {
     pub zone: Zone,
 }
 
-pub fn zone_named(name: Option<&str>) -> Result<Zone, Refused> {
-    match name {
-        None => Ok(Zone::UTC),
-        Some(name) => Zone::named(name).ok_or_else(|| {
-            refused(
-                "/time_zone",
-                format!("time_zone {name:?} is not an IANA time zone name, such as Europe/Paris."),
-            )
-        }),
-    }
-}
-
 pub fn asked(body: &Map<String, Value>, columns: &Map<String, Value>) -> Result<Asked, Refused> {
     if let Some(key) = body.keys().find(|key| !BODY_KEYS.contains(&key.as_str())) {
         return Err(refused(
@@ -73,8 +61,10 @@ pub fn asked(body: &Map<String, Value>, columns: &Map<String, Value>) -> Result<
         Some(_) => return Err(refused("/filter", "filter is a text.")),
     };
     let zone = match body.get("time_zone") {
-        None => zone_named(None)?,
-        Some(Value::String(name)) => zone_named(Some(name))?,
+        None => Zone::UTC,
+        Some(Value::String(name)) => {
+            Zone::asked(Some(name)).map_err(|message| refused("/time_zone", message))?
+        }
         Some(_) => {
             return Err(refused(
                 "/time_zone",

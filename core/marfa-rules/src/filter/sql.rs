@@ -2,8 +2,10 @@
 
 use serde_json::{Map, Value};
 
+use super::relative::{Days, Edge, instant_bound};
 use super::{
-    Compare, Condition, Expression, Literal, Membership, Node, Op, Term, parse_rows, system_literal,
+    Compare, Condition, Expression, Literal, Membership, Node, Op, Settled, Term, parse_rows,
+    system_literal,
 };
 use crate::catalog::{Catalog, StatusField, api_name};
 use crate::error::{Result, RuleError};
@@ -73,7 +75,7 @@ pub fn bound(literal: &Literal) -> Bind {
         Literal::Text(text) => Bind::Text(text.clone()),
         Literal::Number(number) => Bind::Real(*number),
         Literal::Bool(flag) => Bind::Real(if *flag { 1.0 } else { 0.0 }),
-        Literal::Null => Bind::Null,
+        Literal::Relative(_) | Literal::Null => Bind::Null,
     }
 }
 
@@ -204,12 +206,131 @@ pub fn held_property<S: Sink>(
     }
 }
 
+/// The values before a day, or on it and after. Each later pair of turns is a stretch a clock change put back on the other side.
+fn beside<S: Sink>(
+    out: &mut S,
+    held: &impl Fn(&mut S),
+    before: bool,
+    turns: &[i64],
+    bind: fn(i64) -> Bind,
+) {
+    let compared = |out: &mut S, operator: &str, turn: i64| {
+        held(out);
+        out.push(operator);
+        out.bind(bind(turn));
+    };
+    let outer = if before { turns.last() } else { turns.first() };
+    if let Some(turn) = outer {
+        compared(out, if before { " < " } else { " >= " }, *turn);
+    }
+    let pairs = if before {
+        turns
+    } else {
+        turns.get(1..).unwrap_or_default()
+    };
+    for pair in pairs.chunks_exact(2) {
+        out.push(" AND (");
+        compared(out, " < ", pair[0]);
+        out.push(" OR ");
+        compared(out, " >= ", pair[1]);
+        out.push(")");
+    }
+}
+
+fn beside_days<S: Sink>(
+    out: &mut S,
+    compare: Compare,
+    days: &Days,
+    mut side: impl FnMut(&mut S, bool, &Edge),
+) {
+    match compare {
+        Compare::Lt => side(out, true, &days.start),
+        Compare::Gte => side(out, false, &days.start),
+        Compare::Lte => side(out, true, &days.end),
+        Compare::Gt => side(out, false, &days.end),
+        _ => {
+            side(out, false, &days.start);
+            out.push(" AND ");
+            side(out, true, &days.end);
+        }
+    }
+}
+
+/// A condition that a time column, which holds UTC text, is on, before or after the days.
+fn column_on_days<S: Sink>(out: &mut S, column: &str, compare: Compare, days: &Days) {
+    out.push(if compare == Compare::Neq {
+        "NOT ("
+    } else {
+        "("
+    });
+    beside_days(out, compare, days, |out, before, edge| {
+        beside(
+            out,
+            &|out: &mut S| out.push(column),
+            before,
+            &edge.turns,
+            |ms| Bind::Text(instant_bound(ms)),
+        );
+    });
+    out.push(")");
+}
+
+/// The day of a value as `group::day_of_text` reads it, which no text that names no date has.
+fn held_on_days<S: Sink>(
+    out: &mut S,
+    held: impl Fn(&mut S),
+    kind: impl Fn(&mut S),
+    compare: Compare,
+    days: &Days,
+) {
+    if compare == Compare::Neq {
+        out.push("(");
+        held(out);
+        out.push(" IS NOT NULL AND NOT IFNULL(");
+    }
+    out.push("CASE WHEN ");
+    kind(out);
+    out.push(" = 'text' THEN (SELECT CASE WHEN ");
+    out.push(crate::schema::IS_DATE);
+    out.push(" THEN ");
+    beside_days(out, compare, days, |out, before, edge| {
+        out.push(if before { "v < " } else { "v >= " });
+        out.bind(Bind::Text(edge.date.clone()));
+    });
+    out.push(" ELSE (SELECT ");
+    beside_days(out, compare, days, |out, before, edge| {
+        beside(
+            out,
+            &|out: &mut S| out.push("s"),
+            before,
+            &edge.turns,
+            |ms| Bind::Real(ms.div_euclid(1000) as f64),
+        );
+    });
+    out.push(&format!(
+        " FROM (SELECT {} AS s LIMIT -1 OFFSET 0)) END FROM (SELECT ",
+        crate::schema::utc_seconds_sql()
+    ));
+    held(out);
+    out.push(" AS v LIMIT -1 OFFSET 0)) END");
+    if compare == Compare::Neq {
+        out.push(", 0))");
+    }
+}
+
 fn json_path<S: Sink>(out: &mut S, name: &str) {
     out.bind(Bind::Text(format!("$.{name}")));
 }
 
-/// A condition on member `name` of the item's `properties`. A list is judged by its scalar members for text, and for a number or a boolean under `eq`, `neq` or `contains`; `neq` holds when no member is equal, and any other comparison reads the whole value. `contains` with a number or a boolean uses equality, because a text search would match the digits of another number.
-fn property<S: Sink>(out: &mut S, items: &Items, name: &str, op: Op, value: &Literal) {
+/// A condition on member `name` of the item's `properties`. A list is judged by its scalar members for text, and for a number, a boolean or a relative date under `eq`, `neq` or `contains`; `neq` holds when no member is equal, and any other comparison reads the whole value. `contains` with a number or a boolean uses equality, because a text search would match the digits of another number.
+fn property<S: Sink>(
+    out: &mut S,
+    items: &Items,
+    name: &str,
+    op: Op,
+    value: &Literal,
+    days: Option<&Days>,
+) {
     let source = items.properties();
     items.guarded(out, |out| {
         let held = |out: &mut S| {
@@ -222,6 +343,11 @@ fn property<S: Sink>(out: &mut S, items: &Items, name: &str, op: Op, value: &Lit
             json_path(out, name);
             out.push(")");
         };
+        let judged =
+            |out: &mut S, held: &dyn Fn(&mut S), kind: &dyn Fn(&mut S), op: Op| match (days, op) {
+                (Some(days), Op::Compare(compare)) => held_on_days(out, held, kind, compare, days),
+                _ => held_property(out, held, kind, op, value, Texts::Instants),
+            };
         let compare = match (op, value) {
             (
                 Op::Compare(
@@ -232,9 +358,9 @@ fn property<S: Sink>(out: &mut S, items: &Items, name: &str, op: Op, value: &Lit
             ) => compare,
             (
                 Op::Compare(compare @ (Compare::Eq | Compare::Neq | Compare::Contains)),
-                Literal::Number(_) | Literal::Bool(_),
+                Literal::Number(_) | Literal::Bool(_) | Literal::Relative(_),
             ) => compare,
-            _ => return held_property(out, held, kind, op, value, Texts::Instants),
+            _ => return judged(out, &held, &kind, op),
         };
         out.push("CASE WHEN ");
         kind(out);
@@ -250,16 +376,14 @@ fn property<S: Sink>(out: &mut S, items: &Items, name: &str, op: Op, value: &Lit
         out.push(&format!("EXISTS (SELECT 1 FROM json_each({source}, "));
         json_path(out, name);
         out.push(") AS member WHERE member.type NOT IN ('array', 'object') AND (");
-        held_property(
+        judged(
             out,
-            |out| out.push("member.value"),
-            |out| out.push("member.type"),
+            &|out| out.push("member.value"),
+            &|out| out.push("member.type"),
             Op::Compare(compare),
-            value,
-            Texts::Instants,
         );
         out.push(")) ELSE ");
-        held_property(out, held, kind, op, value, Texts::Instants);
+        judged(out, &held, &kind, op);
         out.push(" END");
     });
 }
@@ -359,24 +483,34 @@ fn status_group<S: Sink>(
 /// The caller supplies relation SQL because its tables differ between server and device.
 pub fn item_filter<S: Sink>(
     out: &mut S,
-    expression: &Expression,
+    filter: &Settled,
     items: &Items,
     catalog: &Catalog,
     mut relation: impl FnMut(&mut S, Relation) -> Result<()>,
 ) -> Result<()> {
+    let expression = filter.expression();
     let statuses = if expression.reads_status() {
         catalog.status_fields()
     } else {
         Vec::new()
     };
     join(out, expression, &mut |out, term, value| {
+        let days = match value {
+            Literal::Relative(relative) => Some(filter.days(relative)),
+            _ => None,
+        };
         match term {
             Term::System { column, compare } => {
-                let literal = system_literal(column, *compare, value)?;
                 let held = format!("{}.{column}", items.alias);
-                compared(out, |out| out.push(&held), *compare, &literal);
+                match &days {
+                    Some(days) => column_on_days(out, &held, *compare, days),
+                    None => {
+                        let literal = system_literal(column, *compare, value)?;
+                        compared(out, |out| out.push(&held), *compare, &literal);
+                    }
+                }
             }
-            Term::Property { name, op } => property(out, items, name, *op, value),
+            Term::Property { name, op } => property(out, items, name, *op, value, days.as_ref()),
             Term::Entry { field, member } => entry(out, items, field, member, value),
             Term::StatusGroup(op) => status_group(out, items, *op, value, &statuses),
             Term::TagHeld => relation(out, Relation::Tag(value))?,

@@ -1099,6 +1099,183 @@
           }
         ]
       }
+    },
+    {
+      "description": "today, a whole day",
+      "text": "properties.due_at eq today",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "due_at"
+            },
+            "operator": "eq",
+            "value": {
+              "unit": "day",
+              "offset": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "description": "a number of days before today",
+      "text": "updated_at gt today-7",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "system",
+              "name": "updated_at"
+            },
+            "operator": "gt",
+            "value": {
+              "unit": "day",
+              "offset": -7
+            }
+          }
+        ]
+      }
+    },
+    {
+      "description": "the week after this one",
+      "text": "occurred_at lte this_week+1",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "system",
+              "name": "occurred_at"
+            },
+            "operator": "lte",
+            "value": {
+              "unit": "week",
+              "offset": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "description": "the month before this one",
+      "text": "created_at neq this_month-1",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "system",
+              "name": "created_at"
+            },
+            "operator": "neq",
+            "value": {
+              "unit": "month",
+              "offset": -1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "description": "the furthest year",
+      "text": "properties.year_end lt this_year+9999",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "year_end"
+            },
+            "operator": "lt",
+            "value": {
+              "unit": "year",
+              "offset": 9999
+            }
+          }
+        ]
+      }
+    },
+    {
+      "description": "relative dates beside a quoted date in a list",
+      "text": "properties.due_at in [today, this_week-1, \"2026-12-24\"]",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "due_at"
+            },
+            "operator": "in",
+            "value": [
+              {
+                "unit": "day",
+                "offset": 0
+              },
+              {
+                "unit": "week",
+                "offset": -1
+              },
+              "2026-12-24"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "description": "a relative date before a closing parenthesis",
+      "text": "(properties.due_at lt today OR properties.due_at not_exists) AND state eq \"active\"",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "group",
+            "join": "any",
+            "conditions": [
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "property",
+                  "name": "due_at"
+                },
+                "operator": "lt",
+                "value": {
+                  "unit": "day",
+                  "offset": 0
+                }
+              },
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "property",
+                  "name": "due_at"
+                },
+                "operator": "not_exists"
+              }
+            ]
+          },
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "system",
+              "name": "state"
+            },
+            "operator": "eq",
+            "value": "active"
+          }
+        ]
+      }
     }
   ],
   "variants": [
@@ -1161,6 +1338,11 @@
       "description": "no space inside a list",
       "text": "id in[\"x\",\"y\"]",
       "canonical": "id in [\"x\", \"y\"]"
+    },
+    {
+      "description": "no days from today, either way",
+      "text": "properties.due_at in [today+0,today-0]",
+      "canonical": "properties.due_at in [today, today]"
     }
   ],
   "refused": [
@@ -1293,7 +1475,7 @@
     {
       "description": "an unquoted word as a value",
       "text": "state eq active",
-      "message": "Expected value at position 9, got \"active\"",
+      "message": "Expected value at position 9, got \"active\". Text goes in double quotes.",
       "code": "validation_error"
     },
     {
@@ -1493,7 +1675,7 @@
     {
       "description": "in with a null value",
       "text": "state in [\"a\", null]",
-      "message": "A list after \"in\" holds text, numbers and booleans, never null, at position 15",
+      "message": "A list after \"in\" holds text, numbers, booleans and dates relative to today, never null, at position 15",
       "code": "validation_error"
     },
     {
@@ -1556,6 +1738,144 @@
       "description": "eleven conditions across groups",
       "text": "(properties.p0 eq 0 AND properties.p1 eq 1 AND properties.p2 eq 2 AND properties.p3 eq 3 AND properties.p4 eq 4 AND properties.p5 eq 5) OR (properties.p6 eq 6 AND properties.p7 eq 7 AND properties.p8 eq 8 AND properties.p9 eq 9 AND properties.p10 eq 10)",
       "message": "Too many conditions (11). Maximum is 10",
+      "code": "validation_error"
+    },
+    {
+      "description": "spaces around the sign",
+      "text": "updated_at gt today - 7",
+      "message": "Unexpected character '-' at position 20. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a plus sign with spaces around it",
+      "text": "updated_at lt today + 7",
+      "message": "Unexpected character '+' at position 20. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a space before the sign",
+      "text": "updated_at gt today -7",
+      "message": "Expected AND or OR at position 20, got \"-7\". A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a plus sign a URL turned into a space",
+      "text": "updated_at lt today 7",
+      "message": "Expected AND or OR at position 20, got \"7\". A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a space before the sign in a list",
+      "text": "properties.due_at in [today -7]",
+      "message": "Expected \",\" or \"]\" at position 28, got \"-7\". A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a sign with no number",
+      "text": "updated_at gt today-",
+      "message": "\"today-\" at position 14 is not a date relative to today. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a number that starts with zero",
+      "text": "updated_at gt today-07",
+      "message": "\"today-07\" at position 14 is not a date relative to today. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a number of five digits",
+      "text": "updated_at gt today-10000",
+      "message": "\"today-10000\" at position 14 is not a date relative to today. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a number with letters after it",
+      "text": "updated_at gt today-7d",
+      "message": "\"today-7d\" at position 14 is not a date relative to today. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "two signs",
+      "text": "updated_at gt today+-7",
+      "message": "\"today+-7\" at position 14 is not a date relative to today. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a fraction of a day",
+      "text": "updated_at gt today-1.5",
+      "message": "\"today-1.5\" at position 14 is not a date relative to today. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "another spelling of today",
+      "text": "updated_at gt Today",
+      "message": "Expected value at position 14, got \"Today\". Text goes in double quotes. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "another name for today",
+      "text": "properties.due_at eq this_day",
+      "message": "Expected value at position 21, got \"this_day\". Text goes in double quotes. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a name for another day",
+      "text": "properties.due_at eq tomorrow",
+      "message": "Expected value at position 21, got \"tomorrow\". Text goes in double quotes. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a field that holds no date",
+      "text": "type eq today",
+      "message": "today at position 8 is a date relative to today, which compares with created_at, updated_at, occurred_at and properties.<field>, and with no other field",
+      "code": "validation_error"
+    },
+    {
+      "description": "a tag",
+      "text": "tags contains today",
+      "message": "today at position 14 is a date relative to today, which compares with created_at, updated_at, occurred_at and properties.<field>, and with no other field",
+      "code": "validation_error"
+    },
+    {
+      "description": "a status group",
+      "text": "status_group eq today",
+      "message": "today at position 16 is a date relative to today, which compares with created_at, updated_at, occurred_at and properties.<field>, and with no other field",
+      "code": "validation_error"
+    },
+    {
+      "description": "a part",
+      "text": "part eq today",
+      "message": "today at position 8 is a date relative to today, which compares with created_at, updated_at, occurred_at and properties.<field>, and with no other field",
+      "code": "validation_error"
+    },
+    {
+      "description": "an edge",
+      "text": "edge[about] eq today",
+      "message": "today at position 15 is a date relative to today, which compares with created_at, updated_at, occurred_at and properties.<field>, and with no other field",
+      "code": "validation_error"
+    },
+    {
+      "description": "a member of a list's entries",
+      "text": "properties.dates.value eq today",
+      "message": "today at position 26 is a date relative to today, which compares with created_at, updated_at, occurred_at and properties.<field>, and with no other field",
+      "code": "validation_error"
+    },
+    {
+      "description": "a list of types",
+      "text": "type in [\"core.note\", this_week]",
+      "message": "this_week at position 22 is a date relative to today, which compares with created_at, updated_at, occurred_at and properties.<field>, and with no other field",
+      "code": "validation_error"
+    },
+    {
+      "description": "contains with a time",
+      "text": "updated_at contains today",
+      "message": "Operator \"contains\" does not compare with a date relative to today, such as today at position 20. Use: eq, neq, gt, gte, lt, lte, in",
+      "code": "validation_error"
+    },
+    {
+      "description": "starts_with with a property",
+      "text": "properties.due_at starts_with this_year-1",
+      "message": "Operator \"starts_with\" does not compare with a date relative to today, such as this_year-1 at position 30. Use: eq, neq, gt, gte, lt, lte, in",
       "code": "validation_error"
     }
   ]

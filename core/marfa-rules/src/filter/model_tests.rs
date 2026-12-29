@@ -4,6 +4,7 @@ use serde_json::json;
 use super::*;
 use crate::error::Code;
 use crate::filter::GRAMMAR;
+use crate::group::DateBucket;
 
 const SHARED: &str = include_str!("../../../../conformance/fixtures/filter-expressions.json");
 
@@ -170,6 +171,30 @@ fn reads_back_every_model_it_writes() {
                     .unwrap(),
                 written
             );
+        }
+    }
+}
+
+#[test]
+fn reads_back_every_relative_date_it_writes_and_refuses_one_too_far() {
+    let due = |unit, offset| {
+        let value = FilterValue::Relative(RelativeDate { unit, offset });
+        condition(property("due_at"), FilterOperator::Eq, Some(value))
+    };
+    for unit in [
+        DateBucket::Day,
+        DateBucket::Week,
+        DateBucket::Month,
+        DateBucket::Year,
+    ] {
+        for offset in [-9999, -10, -1, 0, 1, 10, 9999] {
+            let written = due(unit, offset).encode().unwrap();
+            let read = FilterExpression::decode(&written).unwrap();
+            assert_eq!(read, due(unit, offset), "{written}");
+        }
+        for offset in [i32::MIN, -10_000, 10_000, i32::MAX] {
+            let (_, message) = refusal(due(unit, offset).encode());
+            assert!(message.contains("at most 9999"), "{message}");
         }
     }
 }

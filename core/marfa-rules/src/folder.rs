@@ -7,8 +7,8 @@ use serde_json::{Map, Value};
 
 use crate::catalog::Catalog;
 use crate::edges::depth_inside_folder;
-use crate::error::Code;
-use crate::filter::{EdgeDirection, FilterExpression, FilterField, FilterNode};
+use crate::error::{Code, RuleError};
+use crate::filter::{self, EdgeDirection, FilterExpression, FilterField, FilterNode};
 use crate::query::{EVERY_TYPE, StateFault, check_states};
 use crate::{integers, pattern, validation};
 
@@ -235,8 +235,15 @@ fn holds_backref(expression: &FilterExpression) -> bool {
 }
 
 fn check_filter(text: &str) -> Result<(), Violation> {
-    let expression = FilterExpression::decode(text)
-        .map_err(|error| Violation::new("/query/filter", Code::ValidationError, error.message))?;
+    let refused =
+        |error: RuleError| Violation::new("/query/filter", Code::ValidationError, error.message);
+    if filter::parse(text).map_err(refused)?.is_relative() {
+        return Err(Violation::invalid(
+            "/query/filter",
+            "A folder's query cannot hold a date relative to today, such as today-7: files would come and go on disk by time passing alone.",
+        ));
+    }
+    let expression = FilterExpression::decode(text).map_err(refused)?;
     let backref = holds_backref(&expression);
     if backref {
         return Err(Violation::invalid(
@@ -691,6 +698,20 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(backref.path, "/query/filter");
+        let relative = check(
+            None,
+            &Settings {
+                filter: Some("type eq \"a.b\" AND (updated_at gt today-7 OR tags exists)"),
+                ..Settings::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(relative.path, "/query/filter");
+        assert!(
+            relative.message.contains("relative to today"),
+            "{}",
+            relative.message
+        );
         assert!(backref.message.contains("backref"), "{backref:?}");
         let grouped = check(
             None,
