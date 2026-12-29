@@ -132,7 +132,7 @@ No write and no change event says that the day has turned. An app that keeps a l
 
 - `filter_changes_at(filter, time_zone)` answers it for a list or a search with that filter, and `view_changes_at(id, time_zone)` for a held view (`filterChangesAt` and `viewChangesAt` in Node and Swift).
 - The answer is the next start of a day in the zone, in RFC 3339 and UTC, or none where the filter holds no relative date (`device/changes-at`, `device/changes-at-none`).
-- Read the list again at that time, and ask again. Do both also when the system reports that the device's time zone or clock has changed.
+- Ask first, and then read the list. An app that reads just before midnight and asks just after it is told the following midnight, and shows the day before until then. Do both again at that time, and when the system reports that the device's time zone or clock has changed.
 
 ## Read a link's parts and what it could name
 

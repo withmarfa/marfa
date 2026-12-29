@@ -1488,34 +1488,42 @@ describe("what a folder's query holds", () => {
   });
 
   it("refuses a query condition it does not implement", async () => {
-    let changed: Record<string, unknown> = {};
-    harness = await folderHarness("folder-query-refused-later", {
-      events: [
-        (): Answer =>
-          copyReplay("2", [copyItemEvent("2", "item.updated", changed)]),
-        copyLiveReplay("2", []),
-      ],
-    });
-    scriptFolderWrites(harness);
-    harness.settings.settings = {
-      query: { types: ["core.note"], filter: "backref[parent-of] exists" },
-    };
-    harness.settings.version = 2;
-    changed = folderItem(harness.settings);
-    const later = await harness.folder.push();
-    expect(
-      later.ok,
-      "a pass answered a query whose condition it cannot answer, as though the condition were not there",
-    ).toBe(false);
-    if (!later.ok) expect(later.refusal.raw).toContain("backref");
-    await harness.stop();
-    harness = undefined;
+    for (const [filter, named] of [
+      ["backref[parent-of] exists", "backref"],
+      ["properties.due_at lte today", "relative to today"],
+    ] as const) {
+      let changed: Record<string, unknown> = {};
+      harness = await folderHarness("folder-query-refused-later", {
+        events: [
+          (): Answer =>
+            copyReplay("2", [copyItemEvent("2", "item.updated", changed)]),
+          copyLiveReplay("2", []),
+        ],
+      });
+      scriptFolderWrites(harness);
+      harness.settings.settings = { query: { types: ["core.note"], filter } };
+      harness.settings.version = 2;
+      changed = folderItem(harness.settings);
+      const later = await harness.folder.push();
+      expect(
+        later.ok,
+        "a pass answered a query whose condition it cannot answer, as though the condition were not there",
+      ).toBe(false);
+      if (!later.ok) expect(later.refusal.raw).toContain(named);
+      await harness.stop();
+      harness = undefined;
+    }
 
     for (const { condition, settings, named } of [
       {
         condition: "a backref, which a copy cannot answer whole",
         settings: { query: { filter: "backref[parent-of] exists" } },
         named: "backref",
+      },
+      {
+        condition: "a relative date, which time alone would change",
+        settings: { query: { filter: "properties.due_at lte today" } },
+        named: "relative to today",
       },
       {
         condition: "a placement directory that climbs and comes back",

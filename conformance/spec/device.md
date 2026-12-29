@@ -32,6 +32,14 @@ Where a slice has a query, and an item of a type and a tier it takes is not pinn
 
 **Tests:** `device/folders-copy-shrink.test.ts › hydrates only the items its query shows, with those in the bin and its conflicted copies`, `› lets an item go when an event takes it out of the query, and holds one an event brings into it`, `› keeps an item a waiting write names when an event takes it out of the query`, `› keeps the to item of a waiting edge write when an event takes it out of the query`, `› keeps the to item of an answered edge write that another waiting write still names`, `› lets go of the to item of an edge write withdrawn after an event took it out of the query`, `› keeps the item an edge of a waiting create points to when an event takes it out of the query`, `› lets go of the item an edge of a create points to once the create is withdrawn`, `› hydrates only the item and everything beneath it, with its parent-of edges whole`.
 
+### `device/slice-query-relative`
+
+If a slice's query would hold a filter with a relative date (`search-and-filters/relative-form`), then a device MUST refuse to hydrate with it.
+
+**Reason:** items would enter and leave the copy by time passing alone, with no event to bring them. A caller outside the device gives a slice its query only through a folder's settings (`folder-setup/copy-holds-query`), which a device refuses first (`folder-setup/search-refuse-unsupported`).
+
+**Tests:** `device/folders.test.ts › refuses a query condition it does not implement`.
+
 ### `device/slice-query-bin`
 
 Where a slice has a query, a device MUST hold an item of a type and a tier the slice takes that is in the bin and that the query's filter matches.
@@ -3416,7 +3424,7 @@ When a local search names a type or tags, a device MUST narrow it as a local lis
 
 ### `device/filter-as-server`
 
-When a local list or a local search names a filter the server's listing grammar takes (`search-and-filters/filter-one-grammar`), a device MUST answer the items the server answers from the same items, except that it refuses a `backref` condition on an edge type the copy does not hold whole (`device/filter-backref`).
+When a local list or a local search names a filter the server's listing grammar takes (`search-and-filters/filter-one-grammar`), a device MUST answer the items the server answers from the same items, except that it refuses a `backref` condition on an edge type the copy does not hold whole (`device/filter-backref`) and counts a relative date from its own today (`device/relative-date-zone`).
 
 **Reason:** a copy that answered one expression otherwise than the server would show one set of items offline and another online for the same question.
 
@@ -7894,9 +7902,9 @@ If a folder write through a working copy cannot reach the server, then a device 
 
 ### `device/folder-write-backref`
 
-If folder settings sent through a working copy carry a `backref` condition, then a device MUST refuse them `invalid` before anything is sent.
+If folder settings sent through a working copy carry a `backref` condition or a relative date (`search-and-filters/relative-form`), then a device MUST refuse them `invalid` before anything is sent.
 
-**Reason:** the server refuses a `backref` condition in a folder's query (`items/folder-setting-followable`), and a device says so before sending, with no server to reach.
+**Reason:** the server refuses both in a folder's query (`items/folder-setting-followable`), and a device says so before sending, with no server to reach.
 
 **Tests:** `device/folder-settings-live.test.ts › refuses settings no folder follows before anything is sent, and fails offline with nothing kept`.
 

@@ -118,7 +118,7 @@ guarded! {
         }
 
         /// When a list or a search with this filter next answers differently by the date alone, as RFC 3339 in UTC: the next start of a day in `time_zone`, or in the device's zone where none is named.
-        /// `nil` where the filter holds no date relative to today.
+        /// `nil` where the filter holds no date relative to today. Ask before you read the list, so that a midnight between the two is not missed.
         pub fn filter_changes_at(
             &self,
             filter: String,
