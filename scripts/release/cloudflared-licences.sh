@@ -44,7 +44,7 @@ sha256_of() {
 : > "$work/goversions"
 while read -r target asset download_sha program_sha; do
   echo "licences: read the modules of $target"
-  curl --fail --silent --show-error --location --retry 2 --output "$work/$asset" "$downloads/$asset" \
+  curl --fail --silent --show-error --location --retry 2 --retry-all-errors --output "$work/$asset" "$downloads/$asset" \
     || fail "could not download $asset."
   [ "$(sha256_of "$work/$asset")" = "$download_sha" ] || fail "$asset is not the download $(basename "$pins_file") names."
   program="$work/$asset"
@@ -74,7 +74,7 @@ licence_files() {
   printf '%s\n' "Made by scripts/release/cloudflared-licences.sh."
   printf '\n'
   printf '=== go %s ===\n' "$go_release"
-  curl --fail --silent --show-error --location --retry 2 "https://raw.githubusercontent.com/golang/go/$go_release/LICENSE" \
+  curl --fail --silent --show-error --location --retry 2 --retry-all-errors "https://raw.githubusercontent.com/golang/go/$go_release/LICENSE" \
     || fail "could not download the Go licence for $go_release."
   printf '\n'
   while read -r path module_version; do

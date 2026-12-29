@@ -24,7 +24,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 hash() { shasum -a 256 "$1" | cut -d' ' -f1; }
-get() { curl --fail --silent --show-error --location --retry 2 --output "$2" "$1"; }
+get() { curl --fail --silent --show-error --location --retry 2 --retry-all-errors --output "$2" "$1"; }
 
 get "https://raw.githubusercontent.com/cloudflare/cloudflared/$version/LICENSE" "$work/LICENSE"
 awk '/^#/ || /^$/' "$pins_file" > "$work/pin"
