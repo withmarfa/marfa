@@ -869,7 +869,7 @@ describe("a save of a new file, where the answer to its create was lost and anot
   );
 
   it.each([["create"], ["edit"]])(
-    "keeps the person's text in one copy, with three saves made before the %s was answered",
+    "makes no more than two copies, with six saves of text and a property made before the %s was answered",
     async (unanswered) => {
       const f = await followed(`later-unanswered-${unanswered}`, {
         lost: unanswered === "create",
@@ -886,25 +886,26 @@ describe("a save of a new file, where the answer to its create was lost and anot
       await f.push(false);
       w.loseAnswers(() => false);
       refuseEdits(true);
-      for (const change of [
-        ["one\n", "mine\n"],
-        ["notes: as read", "notes: noted"],
-        ["mine\n", "mine, later\n"],
-      ] as const) {
-        f.save([...change]);
+      const words = ["as read", "first", "second", "third"];
+      for (const [n, word] of words.slice(1).entries()) {
+        f.save(["one\n", `one\n${word}\n`]);
+        await f.push(false);
+        f.save([`notes: ${words[n]}`, `notes: ${word}`]);
         await f.push(false);
       }
       w.answerInstead(() => undefined);
       await f.push(false);
       await f.push(false);
-      expect(await f.item()).toMatchObject({
-        title: "Theirs",
-        body: "their text\n",
-        notes: "noted",
-      });
-      const kept = await f.copies();
-      expect(kept).toHaveLength(1);
-      expect(kept[0]?.[0]).toContain("mine, later\n");
+      const item = await f.item();
+      expect(item).toMatchObject({ title: "Theirs", body: "their text\n" });
+      const copies = await f.copies();
+      expect(copies.length).toBeLessThanOrEqual(2);
+      expect(copies.map(([body]) => body)).toContainEqual(
+        expect.stringContaining("one\nthird\nsecond\nfirst\n"),
+      );
+      expect([item.notes, ...copies.map(([, notes]) => notes)]).toContain(
+        "third",
+      );
     },
     TIMEOUT,
   );

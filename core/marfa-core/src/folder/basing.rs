@@ -99,10 +99,7 @@ impl Waiting {
         Ok(Waiting {
             stuck: match row.verdict {
                 None => false,
-                _ => {
-                    row.blocked_reason() != Some(BlockedReason::CredentialRefused)
-                        && row.reason.as_deref() != Some(crate::model::AWAITING_DEPENDENCY)
-                }
+                _ => row.blocked_reason() != Some(BlockedReason::CredentialRefused),
             },
             version: row.base_version.filter(|base| *base != 0).unwrap_or(MADE),
             print: crate::store::base_fingerprint(conn, &row.id)?,
@@ -478,8 +475,7 @@ pub(super) fn changed(
     let mut left = ground.apart.clone();
     let mut apart = !left.is_empty();
     let waits = bound.bases.waiting();
-    let passed = |edit: &Waiting| edit.stuck || edit.version < ground.item.version;
-    apart |= waits && (ground.unheard.is_some() || ground.waiting.iter().any(passed));
+    apart |= waits && (ground.unheard.is_some() || ground.waiting.iter().any(|edit| edit.stuck));
     let mut untouched = Vec::new();
     for field in names {
         let (was, is) = (shown.get(field), now.get(field));
