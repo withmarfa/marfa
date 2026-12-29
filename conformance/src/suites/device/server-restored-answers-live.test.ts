@@ -842,15 +842,20 @@ describe("an answered write the copy never read back", () => {
       );
       expect(offers.map((write) => [write.kind, write.item_id])).toEqual([
         ["add_tag", tagged],
-        ["transition_item", id],
       ]);
+      // `device/restored-trash-kept-out`: their tag reached the copy after the move was sent.
+      expect(value(await w.device.get(id)).state).toBe("active");
     },
     TIMEOUT,
   );
 
-  it.each(["heard at once", "heard late"])(
-    "leaves out of the bin a note another client took out of it, where the person edited it on the restored server, their own move there %s",
-    async (when) => {
+  it.each([
+    ["edited", "heard at once"],
+    ["edited", "heard late"],
+    ["tagged", "heard late"],
+  ])(
+    "leaves out of the bin a note another client took out of it, where the person %s it on the restored server, their own move there %s",
+    async (did, when) => {
       const w = await world("answer-unbinned-edited-there");
       const { id } = await note(w.client(), "first");
       const image = await w.original.image();
@@ -864,7 +869,8 @@ describe("an answered write the copy never read back", () => {
       value(await w.device.drain());
       if (when === "heard at once") value(await w.device.catchUp());
       await w.restore(image);
-      await edit(w, id, { body: "typed" });
+      if (did === "edited") await edit(w, id, { body: "typed" });
+      else value(await w.device.addTag(id, "mine"));
       value(await w.device.drain());
       await filled(w);
       const offers = (await queue(w.device)).filter(

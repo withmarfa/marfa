@@ -2189,8 +2189,8 @@ fn hold_states(conn: &Connection) -> Result<(), CoreError> {
         return Ok(());
     }
     conn.execute(
-        "INSERT OR IGNORE INTO held_states (id, state, updated_at, restored_at)
-           SELECT id, state, updated_at, restored_at FROM items",
+        "INSERT OR IGNORE INTO held_states (id, state, updated_at)
+           SELECT id, state, updated_at FROM items",
         [],
     )?;
     // The removal itself is laid over what the server held after it.
@@ -2228,31 +2228,30 @@ pub(crate) fn release_held_states(conn: &Connection) -> Result<(), CoreError> {
     if !in_folder(conn)? {
         conn.execute(
             "DELETE FROM answer_receipts
-              WHERE subject = 'item' AND removal = 1 AND EXISTS (
-                SELECT 1 FROM held_states AS held
-                 WHERE held.id = answer_receipts.id AND held.state <> 'trashed'
-                   AND (held.updated_at > answer_receipts.updated_at
-                        OR held.restored_at > coalesce(answer_receipts.updated_at, known_at_send)))",
-            [],
+              WHERE subject = 'item' AND removal = 1
+                AND answered_at <= (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1)
+                AND EXISTS (
+                  SELECT 1 FROM held_states AS held
+                   WHERE held.id = answer_receipts.id AND held.state <> 'trashed'
+                     AND held.updated_at > coalesce(answer_receipts.updated_at, known_at_send))",
+            [META_HELD_AT],
         )?;
     }
     conn.execute_batch("DELETE FROM held_states; DELETE FROM held_reaches;")?;
     super::meta_delete(conn, META_HELD_AT)
 }
 
-/// Whether the record of `device/restored-held-states` has an item there again that left the bin after `since`, or after the copy held it there at `trashed_at`; `None` where it did not leave.
-fn binned_since_leaving(
+/// Whether the record of `device/restored-held-states` has an item in the bin that changed after `since`; `None` where nothing changed it.
+fn binned_after(
     conn: &Connection,
     id: &str,
-    trashed_at: Option<&str>,
     since: Option<&str>,
 ) -> Result<Option<bool>, CoreError> {
-    // A restored server's row, which the copy takes as it reads a write back, can lack the `restored_at` the copy held.
+    // A restored server's row, which the copy takes as it reads a write back, can lack the `restored_at` the copy held, so this errs toward an item that left the bin.
     Ok(conn
         .query_row_cached(
-            "SELECT state = 'trashed' FROM held_states
-              WHERE id = ?1 AND (updated_at > ?2 OR restored_at > ?3)",
-            params![id, trashed_at, since],
+            "SELECT state = 'trashed' FROM held_states WHERE id = ?1 AND updated_at > ?2",
+            params![id, since],
             |row| row.get(0),
         )
         .optional()?)
@@ -2296,14 +2295,15 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
     let Some(receipt) = receipt.filter(|receipt| receipt.answered_at <= taken_at) else {
         return Ok(whole);
     };
-    let trashed_at = receipt.updated_at.as_deref();
-    let left = binned_since_leaving(conn, id, trashed_at, receipt.changed_at())?;
-    if left == Some(false) || leaving_bin(conn, id)? {
+    let binned = binned_after(conn, id, receipt.changed_at())?;
+    if binned == Some(false) || leaving_bin(conn, id)? {
         return Ok(TrashBack::Nothing);
     }
-    if left == Some(true) || alone {
+    if binned == Some(true) || alone {
         return Ok(TrashBack::Alone);
     }
+    // What the trash took can have left the bin before it, and after the time known at the send.
+    let trashed_at = receipt.updated_at.as_deref();
     let mut children = conn.prepare(&format!(
         "SELECT to_id FROM held_reaches WHERE from_id = ?1 AND part = 0
          UNION SELECT edges.to_id FROM edges {CASCADES} AND edges.from_id = ?1"
@@ -2335,7 +2335,7 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
                 if !judged.insert(child.clone()) {
                     continue;
                 }
-                if binned_since_leaving(conn, &child, trashed_at, None)? == Some(false)
+                if binned_after(conn, &child, trashed_at)? == Some(false)
                     || leaving_bin(conn, &child)?
                 {
                     kept = true;
@@ -2371,9 +2371,7 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
         waiting.retain(|part| !ready.contains(part));
         for part in ready {
             judged.insert(part.clone());
-            if binned_since_leaving(conn, &part, trashed_at, None)? == Some(false)
-                || leaving_bin(conn, &part)?
-            {
+            if binned_after(conn, &part, trashed_at)? == Some(false) || leaving_bin(conn, &part)? {
                 kept = true;
                 continue;
             }

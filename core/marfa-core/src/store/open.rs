@@ -46,7 +46,6 @@ pub(super) const UPGRADES: &[&str] = &[
 const KNOWN_AT_SEND: &str = "
 ALTER TABLE queue ADD COLUMN known_at_send TEXT;
 ALTER TABLE answer_receipts ADD COLUMN known_at_send TEXT;
-ALTER TABLE held_states ADD COLUMN restored_at TEXT;
 ";
 
 // A table that waited for a comparison with no restore found kept what it was to compare in `held_outcomes` alone.

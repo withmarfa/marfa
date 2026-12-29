@@ -74,7 +74,6 @@ export function asStoreBeforeFieldBases(store: string): void {
       [
         "ALTER TABLE queue DROP COLUMN known_at_send",
         "ALTER TABLE answer_receipts DROP COLUMN known_at_send",
-        "ALTER TABLE held_states DROP COLUMN restored_at",
         "ALTER TABLE row_receipts DROP COLUMN whole",
         "ALTER TABLE row_receipts DROP COLUMN passed",
         `CREATE TABLE row_receipts_past (
