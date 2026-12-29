@@ -246,7 +246,7 @@ When the server reads the name in the `filename` parameter of a `Content-Disposi
 
 ### `blobs/fetch-filename-extended`
 
-When a `Content-Disposition` names a file in a `filename*` parameter that RFC 8187 reads as UTF-8, the server MUST take the name from that parameter, whatever `filename` holds.
+When a `Content-Disposition` names a file in a `filename*` parameter that RFC 8187 reads as UTF-8, and `blobs/fetch-filename` leaves a name of it that is not empty, `.` or `..`, the server MUST take the name from that parameter, whatever `filename` holds.
 
 **Reason:** a host sends the exact name in `filename*` and, for old clients, a plainer one in `filename`.
 
@@ -266,7 +266,7 @@ When the server fetches from an address that names a port, an internationalized 
 
 ### `blobs/fetch-compressed`
 
-When the host sends the file with `gzip` as its one `Content-Encoding`, the server MUST store the decompressed bytes.
+When the host sends the file with `gzip`, written in lower case, as its one `Content-Encoding`, the server MUST store the decompressed bytes.
 
 **Reason:** `Content-Encoding` says how the bytes travel, not what the file is.
 
@@ -388,9 +388,11 @@ If the host answers `301`, `302`, `303`, `307` or `308` for the sixth time in a 
 
 ### `blobs/fetch-status`
 
-If the host answers a status that is neither a success nor `301`, `302`, `303`, `307` or `308`, then the server MUST refuse the fetch with reason `status` and give the status, in `details.status` from `POST /blobs/fetch`.
+If the host answers `206`, or a status that is neither a success nor `301`, `302`, `303`, `307` or `308`, then the server MUST refuse the fetch with reason `status` and give the status, in `details.status` from `POST /blobs/fetch`.
 
-**Tests:** `compliance/blob-fetch.test.ts › answers the status of a host that answers neither a success nor a redirect it follows`.
+**Reason:** a `206` carries a part of the file, and the server asks for the whole of it.
+
+**Tests:** `compliance/blob-fetch.test.ts › answers the status of a host that answers neither a success nor a redirect it follows`, `› refuses a part of a file, which it did not ask for, with reason status, and stores nothing`.
 
 ### `blobs/fetch-timeout`
 
@@ -400,11 +402,17 @@ If the whole file has not arrived `file_fetch_timeout_seconds` after the fetch b
 
 ### `blobs/fetch-unreachable`
 
-If a host's name resolves to no address in the time a lookup may take, the host takes no connection, its answer ends before the length or the last chunk it declares, or the connection breaks before the answer ends, then the server MUST refuse the fetch with reason `unreachable`.
+If a host's name resolves to no address in the time a lookup may take, the host takes no connection, its certificate does not verify, its answer ends before the length or the last chunk it declares, or the connection breaks before the answer ends, then the server MUST refuse the fetch with reason `unreachable`.
 
 **Reason:** a host that declares no length ends the file by closing the connection, so a file it cuts short and then closes properly can't be told from a whole one.
 
-**Tests:** `compliance/blob-fetch.test.ts › answers unreachable for a name with no address, a closed port and a file that ends early`, `› refuses a file whose connection breaks with reason unreachable, where the host declared no length`.
+**Tests:** `compliance/blob-fetch.test.ts › answers unreachable for a name with no address, a closed port and a file that ends early`, `› answers unreachable for a host whose certificate does not verify, without asking it for the file`, `› refuses a file whose connection breaks with reason unreachable, where the host declared no length`.
+
+### `blobs/fetch-unreadable`
+
+If the host's answer is not HTTP, has more than 128 headers or more than 16,384 bytes of them, or holds a `gzip` body that does not decompress, then the server MUST refuse the fetch with reason `unreachable`.
+
+**Tests:** `compliance/blob-fetch.test.ts › answers unreachable for an answer that is not HTTP, has too many headers or too long ones, or does not decompress`.
 
 ### `blobs/fetch-too-large`
 
@@ -416,7 +424,7 @@ If the file is larger than `file_fetch_max_bytes`, by the length the host declar
 
 ### `blobs/fetch-encoded`
 
-If the host sends the file in a `Content-Encoding` other than one `gzip` or `identity`, then the server MUST refuse the fetch with reason `encoded`.
+If the host sends the file in a `Content-Encoding` other than `identity` or one `gzip` written in lower case, then the server MUST refuse the fetch with reason `encoded`.
 
 **Reason:** the bytes that arrive are not the file, and nothing would say so once they were stored.
 
@@ -424,7 +432,7 @@ If the host sends the file in a `Content-Encoding` other than one `gzip` or `ide
 
 ### `blobs/fetch-empty`
 
-If the host answers a success with no bytes, then the server MUST refuse the fetch with reason `empty`.
+If the host answers a success other than `206` with no bytes, then the server MUST refuse the fetch with reason `empty`.
 
 **Reason:** an upload of no bytes is refused too (`blobs/upload-empty`).
 
