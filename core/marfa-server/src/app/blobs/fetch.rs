@@ -1,64 +1,76 @@
-//! Fetches untrusted URLs through public, pinned addresses without redirects.
+//! Fetches untrusted URLs through public, pinned addresses, judging each redirect as the first.
+
+mod file_name;
 
 use std::io::Read;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
+use ureq::http::{HeaderMap, Response, Uri, header};
 use url::Url;
 
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::limiter::{FILE_FETCHES, Lane, retry_seconds};
-use crate::app::outbound::{self, Asker, Policy, Reach, To, UserAgent};
+use crate::app::outbound::{self, Asker, Policy, Reach, To, Unsaid, UserAgent};
 use crate::app::provenance;
 use crate::app::refusal::Refusal;
 use crate::settings::registry::{
     FILE_FETCH_ENABLED, FILE_FETCH_MAX_BYTES, FILE_FETCH_TIMEOUT_SECONDS, RATE_LIMIT_ENABLED,
 };
 
-use super::{Blob, DEFAULT_TYPE};
+use super::{Blob, Blobs, DEFAULT_TYPE};
 
 pub(super) const AT_ONCE: usize = 4;
+pub(super) const AT_ONCE_EACH: usize = 2;
 const PER_WINDOW: u64 = 30;
+const MOST_REDIRECTS: usize = 5;
 
 const CHUNK: usize = 64 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MOST_ADDRESSES: usize = 16;
-const MAX_FILE_NAME: usize = 200;
 // The longest name DNS holds, RFC 1035 section 2.3.4.
 const MAX_HOST: usize = 253;
+// `http` 1 takes a URI of at most 65,534 bytes.
+const MAX_ADDRESS: usize = 65_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
     BadUrl,
+    LongUrl,
     NotPublic,
     Redirect,
     Timeout,
     Unreachable,
     TooLarge,
+    Encoded,
     Empty,
     Status(u16),
     Busy,
     Disabled,
+    Stopped,
     RateLimited(i64),
 }
 
 impl Reason {
     pub fn word(&self) -> &'static str {
         match self {
-            Reason::BadUrl => "bad_url",
+            Reason::BadUrl | Reason::LongUrl => "bad_url",
             Reason::NotPublic => "not_public",
             Reason::Redirect => "redirect",
             Reason::Timeout => "timeout",
             Reason::Unreachable => "unreachable",
             Reason::TooLarge => "too_large",
+            Reason::Encoded => "encoded",
             Reason::Empty => "empty",
             Reason::Status(_) => "status",
             Reason::Busy => "busy",
             Reason::Disabled => "disabled",
+            Reason::Stopped => "stopped",
             Reason::RateLimited(_) => "rate_limited",
         }
     }
@@ -66,26 +78,33 @@ impl Reason {
     pub fn message(&self) -> String {
         match self {
             Reason::BadUrl => "The address must be http or https, with a host and no user name or password.".to_string(),
+            Reason::LongUrl => "The address is longer than 65,000 characters.".to_string(),
             Reason::NotPublic => {
-                "The address names a host that is not on the public internet, so it was not fetched."
+                "The address names or redirects to a host that is not on the public internet, so the file was not fetched."
                     .to_string()
             }
             Reason::Redirect => {
-                "The address redirects elsewhere. Redirects are not followed; send the address the file is at."
+                "The address redirects more than five times, or to something that is not a web address. Send the address the file is at."
                     .to_string()
             }
             Reason::Timeout => "The host took too long to send the file.".to_string(),
             Reason::Unreachable => "The host could not be reached, or stopped before the whole file arrived."
                 .to_string(),
             Reason::TooLarge => "The file is larger than this instance fetches.".to_string(),
+            Reason::Encoded => {
+                "The host sent the file in an encoding this instance does not undo.".to_string()
+            }
             Reason::Empty => "The host sent an empty file.".to_string(),
             Reason::Status(status) => format!("The host answered {status} instead of the file."),
             Reason::Busy => {
-                "The instance is already fetching as many files as it may at once. Try again shortly."
+                "As many files are being fetched as may be at once, for this credential or for the instance. Try again shortly."
                     .to_string()
             }
             Reason::Disabled => "This instance does not fetch files from web addresses. The owner can turn fetching on."
                 .to_string(),
+            Reason::Stopped => {
+                "The server stopped before the whole file arrived. Try again shortly.".to_string()
+            }
             Reason::RateLimited(_) => {
                 "This credential has fetched as many files as it may for now.".to_string()
             }
@@ -110,16 +129,13 @@ pub struct Fetched {
 }
 
 /// Paths and queries can contain secrets; log only lengths and a path hash.
-fn audited(raw: &str, parsed: Option<&Url>) -> serde_json::Value {
-    let Some(url) = parsed else {
-        return serde_json::json!({ "address_length": raw.chars().count() });
-    };
+fn audited(url: &Url) -> Value {
     let host = match (url.host_str(), url.port()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         (Some(host), None) => host.to_string(),
         (None, _) => String::new(),
     };
-    serde_json::json!({
+    json!({
         "scheme": url.scheme(),
         "host": host,
         "path_length": url.path().len(),
@@ -128,145 +144,224 @@ fn audited(raw: &str, parsed: Option<&Url>) -> serde_json::Value {
     })
 }
 
-fn checked(raw: &str) -> Result<Url, Reason> {
-    let url = Url::parse(raw).map_err(|_| Reason::BadUrl)?;
+fn checked(url: Option<Url>) -> Result<Url, Reason> {
+    let url = url.ok_or(Reason::BadUrl)?;
     let plain = matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some_and(|host| host.len() <= MAX_HOST)
         && url.username().is_empty()
         && url.password().is_none();
-    if plain { Ok(url) } else { Err(Reason::BadUrl) }
+    if !plain {
+        return Err(Reason::BadUrl);
+    }
+    if url.as_str().len() > MAX_ADDRESS {
+        return Err(Reason::LongUrl);
+    }
+    // The client's own reading of an address refuses a little that `url` takes.
+    url.as_str()
+        .parse::<Uri>()
+        .map_err(|_| Reason::BadUrl)
+        .map(|_| url)
 }
 
-/// Every DNS answer must be public; only checked addresses may be reached.
-fn resolved(app: &App, handle: &Handle, url: &Url) -> Result<Vec<SocketAddr>, Reason> {
-    let port = url.port_or_known_default().ok_or(Reason::BadUrl)?;
-    match handle.block_on(outbound::reach(&app.faults, url, false, Asker::FileFetch)) {
-        Reach::Targets(targets) => Ok(targets
-            .into_iter()
-            .take(MOST_ADDRESSES)
-            .map(|target| SocketAddr::new(target.connected, port))
-            .collect()),
-        Reach::Unresolved | Reach::NoSlot => Err(Reason::Unreachable),
-        Reach::NotPublic => Err(Reason::NotPublic),
+// Shared by the thread that makes a fetch and the task that records it.
+#[derive(Default)]
+struct Course(Mutex<Standing>);
+
+#[derive(Default)]
+struct Standing {
+    redirects: Vec<Url>,
+    settled: bool,
+}
+
+impl Course {
+    fn standing(&self) -> MutexGuard<'_, Standing> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // Refused once the fetch is settled, so its record names every host it was led to.
+    fn redirected(&self, from: &Url, headers: &HeaderMap) -> Result<Url, Reason> {
+        let to = headers
+            .get(header::LOCATION)
+            .and_then(|location| std::str::from_utf8(location.as_bytes()).ok())
+            .and_then(|location| from.join(location).ok());
+        let mut standing = self.standing();
+        if standing.settled {
+            return Err(Reason::Stopped);
+        }
+        if standing.redirects.len() == MOST_REDIRECTS {
+            return Err(Reason::Redirect);
+        }
+        let to = checked(to).map_err(|_| Reason::Redirect)?;
+        standing.redirects.push(to.clone());
+        Ok(to)
+    }
+
+    // Whoever settles the fetch decides its outcome: the thread before it stores the file, or the
+    // server's stop.
+    fn settle(&self) -> bool {
+        !std::mem::replace(&mut self.standing().settled, true)
     }
 }
 
-fn file_name_in(disposition: &str) -> Option<String> {
-    let at = disposition.to_ascii_lowercase().find("filename=")?;
-    let rest = disposition.get(at + "filename=".len()..)?.trim_start();
-    let name = match rest.strip_prefix('"') {
-        Some(quoted) => quoted.split('"').next().unwrap_or_default(),
-        None => rest.split(';').next().unwrap_or_default(),
-    };
-    let name: String = name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .filter(|at| !at.is_control())
-        .take(MAX_FILE_NAME)
-        .collect();
-    let name = name.trim();
-    (!matches!(name, "" | "." | "..")).then(|| name.to_string())
+struct Limits {
+    max_bytes: u64,
+    deadline: Instant,
 }
 
-fn media_type_of(headers: &ureq::http::HeaderMap) -> Option<String> {
+impl Limits {
+    fn time_left(&self) -> Result<Duration, Reason> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            Err(Reason::Timeout)
+        } else {
+            Ok(left)
+        }
+    }
+}
+
+fn media_type_of(headers: &HeaderMap) -> Option<String> {
     headers
-        .get(ureq::http::header::CONTENT_TYPE)
+        .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .map(|essence| essence.trim().to_ascii_lowercase())
         .filter(|essence| !essence.is_empty())
 }
 
-struct Limits {
-    max_bytes: u64,
-    time: Duration,
+fn still_encoded(headers: &HeaderMap) -> bool {
+    let left = headers.get_all(header::CONTENT_ENCODING).iter();
+    left.flat_map(|value| value.as_bytes().split(|&byte| byte == b','))
+        .map(<[u8]>::trim_ascii)
+        .any(|coding| !coding.is_empty() && !coding.eq_ignore_ascii_case(b"identity"))
 }
 
-fn stream(
-    app: &Arc<App>,
-    handle: &Handle,
-    caller: &Caller,
-    url: &Url,
-    mime_hint: Option<String>,
-    limits: &Limits,
-) -> Result<Fetched, Failed> {
-    let addresses = resolved(app, handle, url).map_err(Failed::Not)?;
-    let started = Instant::now();
-    let agent = outbound::agent(Policy {
-        to: To::Pinned(addresses),
-        https_only: false,
-        time: limits.time,
-        connect_time: None,
-        most_header_bytes: MAX_HEADER_BYTES,
-        user_agent: UserAgent::Plain,
-    });
-    let mut response = agent
-        .get(url.as_str())
-        .header(ureq::http::header::ACCEPT_ENCODING, "identity")
-        .call()
-        .map_err(|error| {
-            Failed::Not(match error {
+struct Fetch<'a> {
+    app: &'a Arc<App>,
+    handle: &'a Handle,
+    caller: &'a Caller,
+    limits: Limits,
+    course: &'a Course,
+}
+
+impl Fetch<'_> {
+    /// Every DNS answer must be public; only checked addresses may be reached.
+    fn resolved(&self, url: &Url) -> Result<Vec<SocketAddr>, Reason> {
+        let port = url.port_or_known_default().ok_or(Reason::BadUrl)?;
+        let maker = self.caller.credential_handle();
+        let time = self.limits.time_left()?;
+        let reached = self.handle.block_on(async {
+            let asker = Asker::FileFetch(&maker);
+            let reaching = outbound::reach(&self.app.faults, url, false, asker);
+            tokio::time::timeout(time, reaching).await
+        });
+        match reached.map_err(|_| Reason::Timeout)? {
+            Reach::Targets(targets) => Ok(targets
+                .into_iter()
+                .take(MOST_ADDRESSES)
+                .map(|target| SocketAddr::new(target.connected, port))
+                .collect()),
+            Reach::Unresolved => Err(Reason::Unreachable),
+            Reach::NoSlot => Err(Reason::Busy),
+            Reach::NotPublic => Err(Reason::NotPublic),
+        }
+    }
+
+    fn asked(&self, url: &Url, unsaid: &Arc<Unsaid>) -> Result<Response<ureq::Body>, Reason> {
+        let policy = Policy {
+            to: To::Pinned(self.resolved(url)?),
+            https_only: false,
+            time: self.limits.time_left()?,
+            connect_time: None,
+            most_header_bytes: MAX_HEADER_BYTES,
+            user_agent: UserAgent::Plain,
+        };
+        outbound::agent_noting(policy, unsaid.clone())
+            .get(url.as_str())
+            .header(header::ACCEPT_ENCODING, "identity")
+            .call()
+            .map_err(|error| match error {
                 ureq::Error::Timeout(_) => Reason::Timeout,
-                ureq::Error::BadUri(_) | ureq::Error::Http(_) => Reason::BadUrl,
                 _ => Reason::Unreachable,
             })
-        })?;
-    let status = response.status().as_u16();
-    match status {
-        200..=299 => {}
-        300..=399 => return Err(Failed::Not(Reason::Redirect)),
-        _ => return Err(Failed::Not(Reason::Status(status))),
     }
-    let declared = response
-        .headers()
-        .get(ureq::http::header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > limits.max_bytes) {
-        return Err(Failed::Not(Reason::TooLarge));
-    }
-    let media_type = media_type_of(response.headers())
-        .or(mime_hint)
-        .unwrap_or_else(|| DEFAULT_TYPE.to_string());
-    let file_name = response
-        .headers()
-        .get(ureq::http::header::CONTENT_DISPOSITION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(file_name_in);
-    let mut intake = handle.block_on(app.begin_upload(declared, media_type))?;
-    let mut reader = response.body_mut().as_reader();
-    let mut buffer = vec![0u8; CHUNK];
-    let mut total: u64 = 0;
-    let ended = loop {
-        match reader.read(&mut buffer) {
-            Ok(0) => break None,
-            Ok(count) => {
-                total += count as u64;
-                if total > limits.max_bytes {
-                    break Some(Failed::Not(Reason::TooLarge));
+
+    // A client of its own asks each address, so nothing one host sets reaches the next.
+    fn answered(&self, url: &Url) -> Result<(Response<ureq::Body>, Arc<Unsaid>), Reason> {
+        let mut url = url.clone();
+        loop {
+            let unsaid = Arc::new(Unsaid::default());
+            let response = self.asked(&url, &unsaid)?;
+            match response.status().as_u16() {
+                200..=299 => return Ok((response, unsaid)),
+                301 | 302 | 303 | 307 | 308 => {
+                    url = self.course.redirected(&url, response.headers())?;
                 }
-                if let Err(refusal) = handle.block_on(intake.push(buffer[..count].to_vec())) {
-                    break Some(Failed::Refused(refusal));
-                }
-            }
-            Err(_) => {
-                break Some(Failed::Not(if started.elapsed() >= limits.time {
-                    Reason::Timeout
-                } else {
-                    Reason::Unreachable
-                }));
+                status => return Err(Reason::Status(status)),
             }
         }
-    };
-    let ended = ended.or((total == 0).then_some(Failed::Not(Reason::Empty)));
-    if let Some(failed) = ended {
-        handle.block_on(intake.discard());
-        return Err(failed);
     }
-    let blob = handle.block_on(app.finish_upload(caller, intake))?;
-    Ok(Fetched { blob, file_name })
+
+    fn stored(&self, url: &Url, mime_hint: Option<String>) -> Result<Fetched, Failed> {
+        let (mut response, unsaid) = self.answered(url).map_err(Failed::Not)?;
+        let headers = response.headers();
+        if unsaid.encodings() > 1 || still_encoded(headers) {
+            return Err(Failed::Not(Reason::Encoded));
+        }
+        let max_bytes = self.limits.max_bytes;
+        let declared = headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok());
+        if declared.is_some_and(|length| length > max_bytes) {
+            return Err(Failed::Not(Reason::TooLarge));
+        }
+        let media_type = media_type_of(headers)
+            .or(mime_hint)
+            .unwrap_or_else(|| DEFAULT_TYPE.to_string());
+        let file_name = headers
+            .get(header::CONTENT_DISPOSITION)
+            .and_then(|value| file_name::named_in(value.as_bytes()));
+        let mut intake = self
+            .handle
+            .block_on(self.app.begin_upload(declared, media_type))?;
+        let mut reader = response.body_mut().as_reader();
+        let mut buffer = vec![0u8; CHUNK];
+        let mut total: u64 = 0;
+        let ended = loop {
+            match reader.read(&mut buffer) {
+                Ok(0) if unsaid.broken() => break Err(Failed::Not(Reason::Unreachable)),
+                Ok(0) if total == 0 => break Err(Failed::Not(Reason::Empty)),
+                Ok(0) if self.course.settle() => break Ok(()),
+                Ok(0) => break Err(Failed::Not(Reason::Stopped)),
+                Ok(count) => {
+                    total += count as u64;
+                    if total > max_bytes {
+                        break Err(Failed::Not(Reason::TooLarge));
+                    }
+                    let arrived = buffer[..count].to_vec();
+                    if let Err(refusal) = self.handle.block_on(intake.push(arrived)) {
+                        break Err(Failed::Refused(refusal));
+                    }
+                }
+                Err(_) => {
+                    let late = self.limits.time_left().is_err();
+                    break Err(Failed::Not(if late {
+                        Reason::Timeout
+                    } else {
+                        Reason::Unreachable
+                    }));
+                }
+            }
+        };
+        if let Err(failed) = ended {
+            self.handle.block_on(intake.discard());
+            return Err(failed);
+        }
+        let blob = self
+            .handle
+            .block_on(self.app.finish_upload(self.caller, intake))?;
+        Ok(Fetched { blob, file_name })
+    }
 }
 
 /// The attempt and its record are one task, so a caller who goes away still leaves the record.
@@ -276,19 +371,47 @@ pub async fn file(
     raw: &str,
     mime_hint: Option<String>,
 ) -> Result<Fetched, Failed> {
+    let running = app.blobs.fetching.clone().read_owned().await;
     let (app, caller, raw) = (app.clone(), caller.clone(), raw.to_string());
     tokio::spawn(provenance::carried(async move {
-        let parsed = checked(&raw);
+        let _running = running;
+        let parsed = checked(Url::parse(&raw).ok());
+        let course = Arc::new(Course::default());
         let outcome = match (app.check_upload(&caller).await, &parsed) {
             (Err(refusal), _) => Err(refusal.into()),
-            (Ok(()), Ok(url)) => attempt(&app, &caller, url, mime_hint).await,
+            (Ok(()), Ok(url)) => until_stopped(&app, &caller, url, mime_hint, &course).await,
             (Ok(()), Err(reason)) => Err(Failed::Not(reason.clone())),
         };
-        record(&app, &caller, &raw, parsed.ok().as_ref(), &outcome).await;
+        let details = match &parsed {
+            Ok(url) => audited(url),
+            Err(_) => json!({ "address_length": raw.chars().count() }),
+        };
+        record(&app, &caller, details, &course, &outcome).await;
         outcome
     }))
     .await
     .unwrap_or_else(|_| Err(Refusal::internal("a file fetch did not finish").into()))
+}
+
+async fn until_stopped(
+    app: &Arc<App>,
+    caller: &Caller,
+    url: &Url,
+    mime_hint: Option<String>,
+    course: &Arc<Course>,
+) -> Result<Fetched, Failed> {
+    let mut stopping = app.stopping();
+    let mut attempt = std::pin::pin!(attempt(app, caller, url, mime_hint, course));
+    tokio::select! {
+        biased;
+        outcome = &mut attempt => return outcome,
+        _ = stopping.wait_for(|stopping| *stopping) => {}
+    }
+    if course.settle() {
+        Err(Failed::Not(Reason::Stopped))
+    } else {
+        attempt.await
+    }
 }
 
 async fn attempt(
@@ -296,6 +419,7 @@ async fn attempt(
     caller: &Caller,
     url: &Url,
     mime_hint: Option<String>,
+    course: &Arc<Course>,
 ) -> Result<Fetched, Failed> {
     let live = app.settings.live();
     if !live.get(FILE_FETCH_ENABLED) {
@@ -312,19 +436,25 @@ async fn attempt(
             return Err(Failed::Not(Reason::RateLimited(retry_seconds(wait))));
         }
     }
-    let permit = (app.blobs.fetches.clone())
-        .try_acquire_owned()
-        .map_err(|_| Failed::Not(Reason::Busy))?;
+    let place = (app.blobs.fetches)
+        .take(&caller.credential_handle())
+        .ok_or(Failed::Not(Reason::Busy))?;
     let limits = Limits {
         max_bytes: live.get(FILE_FETCH_MAX_BYTES),
-        time: Duration::from_secs(live.get(FILE_FETCH_TIMEOUT_SECONDS)),
+        deadline: Instant::now() + Duration::from_secs(live.get(FILE_FETCH_TIMEOUT_SECONDS)),
     };
-    let (app, caller, url) = (app.clone(), caller.clone(), url.clone());
+    let (app, caller, url, course) = (app.clone(), caller.clone(), url.clone(), course.clone());
     let handle = Handle::current();
     let joined = tokio::task::spawn_blocking(provenance::carried_blocking(move || {
-        let outcome = stream(&app, &handle, &caller, &url, mime_hint, &limits);
-        drop(permit);
-        outcome
+        let _place = place;
+        Fetch {
+            app: &app,
+            handle: &handle,
+            caller: &caller,
+            limits,
+            course: &course,
+        }
+        .stored(&url, mime_hint)
     }))
     .await;
     joined.unwrap_or_else(|_| Err(Refusal::internal("a file fetch did not finish").into()))
@@ -333,12 +463,15 @@ async fn attempt(
 async fn record(
     app: &App,
     caller: &Caller,
-    raw: &str,
-    url: Option<&Url>,
+    mut details: Value,
+    course: &Course,
     outcome: &Result<Fetched, Failed>,
 ) {
-    let mut details = audited(raw, url);
     if let Some(entries) = details.as_object_mut() {
+        let redirects: Vec<Value> = course.standing().redirects.iter().map(audited).collect();
+        if !redirects.is_empty() {
+            entries.insert("redirects".to_string(), redirects.into());
+        }
         let (word, extra) = match outcome {
             Ok(fetched) => (
                 "fetched",
@@ -366,12 +499,24 @@ async fn record(
     }
 }
 
+impl Blobs {
+    pub async fn settle_fetches(&self, budget: Duration) {
+        if tokio::time::timeout(budget, self.fetching.write())
+            .await
+            .is_err()
+        {
+            tracing::warn!("A file fetch was not recorded before the stop's wait ended");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn takes_only_a_plain_public_style_address() {
+        let checked = |raw: &str| checked(Url::parse(raw).ok());
         assert!(checked("http://files.example/a.pdf").is_ok());
         assert!(checked("https://files.example:8443/a?x=1").is_ok());
         for bad in [
@@ -380,34 +525,25 @@ mod tests {
             "http://user:secret@files.example/a",
             "http://",
             "not an address",
+            "http://a{b}.example/a",
             &format!("http://{}/a", "a".repeat(MAX_HOST + 1)),
         ] {
             assert_eq!(checked(bad).unwrap_err(), Reason::BadUrl, "{bad}");
         }
         assert!(checked(&format!("http://{}/a", "a".repeat(MAX_HOST))).is_ok());
-    }
-
-    #[test]
-    fn names_a_file_after_what_the_host_says_without_a_directory() {
+        let longest = "http://files.example/".to_string();
+        let longest = format!("{longest}{}", "p".repeat(MAX_ADDRESS - longest.len()));
+        assert!(checked(&longest).is_ok());
         assert_eq!(
-            file_name_in("attachment; filename=\"minutes.pdf\"").as_deref(),
-            Some("minutes.pdf")
+            checked(&format!("{longest}p")).unwrap_err(),
+            Reason::LongUrl
         );
-        assert_eq!(
-            file_name_in("inline; filename=../../etc/passwd").as_deref(),
-            Some("passwd")
-        );
-        for none in ["", "docs/", ".", "..", "docs/.."] {
-            let named = format!("attachment; filename=\"{none}\"");
-            assert_eq!(file_name_in(&named), None, "{none}");
-        }
-        assert_eq!(file_name_in("attachment"), None);
     }
 
     #[test]
     fn writes_an_address_to_the_log_as_lengths_and_a_hash() {
         let url = Url::parse("http://audit.test:8080/agenda.txt?signature=secret").unwrap();
-        let logged = audited(url.as_str(), Some(&url));
+        let logged = audited(&url);
         assert_eq!(logged["host"], "audit.test:8080");
         assert_eq!(logged["path_length"], "/agenda.txt".len());
         assert_eq!(logged["query_length"], "signature=secret".len());

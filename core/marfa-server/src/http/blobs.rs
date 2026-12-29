@@ -96,7 +96,9 @@ fn not_fetched(reason: &Reason) -> Refusal {
     let refused = |code| Refusal::new(code, reason.message());
     let unfetched = || refused(Code::FileNotFetched).with_detail("reason", reason.word());
     match reason {
-        Reason::BadUrl => refused(Code::ValidationError).with_detail("field", "url"),
+        Reason::BadUrl | Reason::LongUrl => {
+            refused(Code::ValidationError).with_detail("field", "url")
+        }
         Reason::RateLimited(seconds) => {
             refused(Code::RateLimited).with_detail("retry_after_seconds", *seconds)
         }

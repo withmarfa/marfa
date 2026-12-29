@@ -1663,7 +1663,7 @@ export interface paths {
         put?: never;
         /**
          * Fetch a blob from an address
-         * @description Fetches a file from a public web address and stores its bytes as a blob, as an upload does. Marfa follows no redirect, and the `file_fetch_` settings bound the size and the time. Each credential can ask for 30 fetches in a rate-limit window.
+         * @description Fetches a file from a public web address and stores it as a blob. Marfa follows up to five redirects. The `file_fetch_` settings bound the size and the time. Each credential can run two fetches at once and ask for 30 in a rate-limit window.
          */
         post: operations["fetchBlob"];
         delete?: never;
@@ -7951,7 +7951,7 @@ export interface components {
              */
             file_fetch_max_bytes?: number;
             /**
-             * @description How long Marfa's fetch of a file from a web address may take, from connecting to the last byte, in seconds.
+             * @description How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds.
              * @default 60
              */
             file_fetch_timeout_seconds?: number;
@@ -34050,7 +34050,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description The address of the file: an absolute `http` or `https` URL on the public internet, with no user name or password.
+                     * @description The address of the file: an absolute `http` or `https` URL on the public internet, with no user name or password, and at most 65,000 characters.
                      * @example https://www.example.com/files/minutes.pdf
                      */
                     url: string;
@@ -34088,7 +34088,7 @@ export interface operations {
             };
             /**
              * @description - `missing_required_field`: `url` is missing.
-             *     - `validation_error`: `url` is not an absolute `http` or `https` URL or has a user name or password (`details.field` is `url`), or the body has a field this endpoint doesn't take.
+             *     - `validation_error`: `url` is not an absolute `http` or `https` URL, has a user name or password, or is longer than 65,000 characters (`details.field` is `url`), or the body has a field this endpoint doesn't take.
              */
             400: {
                 headers: {
@@ -34138,7 +34138,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `file_not_fetched`: Marfa didn't get the file and stores nothing. `details.reason` says why: `not_public`, `redirect`, `timeout`, `unreachable`, `too_large`, `empty`, `status` (with `details.status`), `busy` or `disabled`.
+             * @description - `file_not_fetched`: Marfa didn't get the file and stores nothing. `details.reason` says why: `not_public`, `redirect`, `timeout`, `unreachable`, `too_large`, `encoded`, `empty`, `status` (with `details.status`), `busy`, `disabled` or `stopped`.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
              */
             409: {
@@ -50245,7 +50245,7 @@ export interface operations {
                      */
                     file_fetch_max_bytes?: number;
                     /**
-                     * @description How long Marfa's fetch of a file from a web address may take, from connecting to the last byte, in seconds. Absent: the server's default applies.
+                     * @description How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. Absent: the server's default applies.
                      * @default 60
                      */
                     file_fetch_timeout_seconds?: number;
@@ -50801,7 +50801,7 @@ export interface operations {
                      */
                     file_fetch_max_bytes?: number | null;
                     /**
-                     * @description How long Marfa's fetch of a file from a web address may take, from connecting to the last byte, in seconds. `null` removes it, so the server's default applies.
+                     * @description How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. `null` removes it, so the server's default applies.
                      * @default 60
                      */
                     file_fetch_timeout_seconds?: number | null;

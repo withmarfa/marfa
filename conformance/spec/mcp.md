@@ -2688,6 +2688,18 @@ When `marfa_create` names the address of a file at a public address, the server 
 
 **Tests:** `compliance/mcp-scripted.test.ts › saves a file from a public address as a file item with its bytes and address`.
 
+### `mcp/file-not-fetched`
+
+If the server refuses a fetch that `marfa_create` asked for with a reason a `blobs/fetch-` statement names, then the server MUST answer a tool error with code `file_not_fetched` and that reason.
+
+**Tests:** `compliance/mcp-scripted.test.ts › answers each reason a host's answer is refused for with file_not_fetched and that reason`.
+
+### `mcp/file-address-form`
+
+If `marfa_create` names an address that `blobs/fetch-address-form` refuses, then the server MUST answer a tool error with code `file_not_fetched` and reason `bad_url`, without connecting to it.
+
+**Tests:** `compliance/mcp-scripted.test.ts › refuses an address that is not a plain http or https one with reason bad_url, without connecting`.
+
 ### `mcp/file-not-public`
 
 If the address `marfa_create` names resolves to an address that is not public, then the server MUST answer a tool error with code `file_not_fetched` and reason `not_public` without connecting to it.
@@ -2696,11 +2708,13 @@ If the address `marfa_create` names resolves to an address that is not public, t
 
 **Tests:** `compliance/mcp-scripted.test.ts › refuses a file at a loopback address with file_not_fetched and reason not_public, without connecting`.
 
-### `mcp/file-redirect`
+### `mcp/file-redirect-source`
 
-If the address `marfa_create` names answers with a redirect, then the server MUST answer a tool error with code `file_not_fetched` and reason `redirect` without following it.
+When the server follows a redirect from the address `marfa_create` names (`blobs/fetch-redirect-followed`), the server MUST save the address the call named, not the one it led to, as the `source_url` of the item.
 
-**Tests:** `compliance/mcp-scripted.test.ts › does not follow a redirect, and answers file_not_fetched with reason redirect`.
+**Reason:** the address a redirect leads to often works for a short time only.
+
+**Tests:** `compliance/mcp-scripted.test.ts › follows a redirect to the file, and saves the address it was given as source_url`.
 
 ### `mcp/file-too-large`
 
@@ -2710,7 +2724,7 @@ If the file `marfa_create` names is larger than the stored `file_fetch_max_bytes
 
 ### `mcp/file-status`
 
-If the address `marfa_create` names answers with a status other than a success, then the server MUST answer a tool error with code `file_not_fetched`, reason `status` and the status it answered with.
+If the host of a file `marfa_create` names answers a status `blobs/fetch-status` refuses, then the server MUST answer a tool error with code `file_not_fetched`, reason `status` and that status.
 
 **Reason:** a chat's link to an attached file works for a short time, and the agent asks the person to attach the file again.
 

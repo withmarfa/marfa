@@ -17,7 +17,8 @@ use crate::remote::request::Request;
 #[derive(Debug, Subcommand)]
 pub enum BlobsCommand {
     /// Store a file's bytes by content hash. For a web address, the server
-    /// fetches the file itself: from a public host, following no redirect.
+    /// fetches the file itself, from a public host, and follows up to five
+    /// redirects.
     Upload {
         /// The file, or its `http://` or `https://` address. Put `./` before
         /// the name of a file that starts that way.

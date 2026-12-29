@@ -1297,15 +1297,21 @@ async fn a_host_that_answers_a_private_address_on_a_second_lookup_is_looked_up_o
 }
 
 #[tokio::test]
-async fn a_redirect_is_not_followed() {
+async fn a_redirect_is_followed_to_the_file_and_judged_as_the_address_was() {
     let instance = Instance::start(&[]).await;
     let token = instance.writer().await;
     let server = files().await;
     instance.resolves(PUBLIC_TO_LOCAL);
+    let saved = instance.fetch(&token, &server.url("/moved")).await;
+    assert_eq!(saved.payload()["file"]["size_bytes"], 5);
+    assert_eq!(server.contacted(), 2);
+
+    instance.app.faults.clear(None);
+    instance.resolves(&format!("{PUBLIC_TO_LOCAL};10.0.0.5>127.0.0.1"));
     let refused = instance.fetch(&token, &server.url("/moved")).await;
     assert_eq!(refused.code(), "file_not_fetched");
-    assert_eq!(refused.value["error"]["reason"], "redirect");
-    assert_eq!(server.contacted(), 1);
+    assert_eq!(refused.value["error"]["reason"], "not_public");
+    assert_eq!(server.contacted(), 3);
 }
 
 #[tokio::test]
@@ -1349,12 +1355,14 @@ async fn a_body_that_stops_arriving_ends_at_the_time_limit() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_fifth_fetch_at_once_is_refused_busy_and_the_four_finish() {
     let instance = Arc::new(Instance::start(&[]).await);
+    let writers = [instance.writer().await, instance.writer().await];
     let token = instance.writer().await;
     let server = files().await;
     instance.resolves(PUBLIC_TO_LOCAL);
     let mut held = Vec::new();
-    for _ in 0..4 {
-        let (instance, token, url) = (instance.clone(), token.clone(), server.url("/hold"));
+    for at in 0..4 {
+        let (instance, token) = (instance.clone(), writers[at % writers.len()].clone());
+        let url = server.url("/hold");
         held.push(tokio::spawn(
             async move { instance.fetch(&token, &url).await },
         ));

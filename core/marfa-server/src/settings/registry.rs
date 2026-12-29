@@ -759,7 +759,7 @@ registry! {
     EVENT_STREAM_MAX_VIEWERS: u64 = "event_stream_max_viewers", COUNT_OR_NONE, "0", "The most event-stream viewers one server serves at once. 0 sets no limit.";
     FILE_FETCH_ENABLED: bool = "file_fetch_enabled", Rule::Boolean, "true", "Whether the server fetches a file from a web address to save it, for `POST /blobs/fetch` and for the MCP tool that saves an item, a file a chat attached included. When off, a request to fetch one is refused.";
     FILE_FETCH_MAX_BYTES: u64 = "file_fetch_max_bytes", BYTES, "52428800", "The largest file the server fetches from a web address, in bytes. A larger file is refused and nothing is stored. A file you upload has no such limit.";
-    FILE_FETCH_TIMEOUT_SECONDS: u64 = "file_fetch_timeout_seconds", UP_TO_AN_HOUR, "60", "How long the server's fetch of a file from a web address may take, from connecting to the last byte, in seconds.";
+    FILE_FETCH_TIMEOUT_SECONDS: u64 = "file_fetch_timeout_seconds", UP_TO_AN_HOUR, "60", "How long the server's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds.";
     INBOUND_MAX_BYTES: u64 = "inbound_max_bytes", BYTES, "26214400", "The largest inbound webhook delivery the server stores, in bytes.";
     RATE_LIMIT_INBOUND_REQUESTS: u64 = "rate_limit_inbound_requests", COUNT, "600", "How many requests one inbound endpoint's address takes in each rate-limit window, whatever each is answered.";
     INBOUND_IN_FLIGHT_BYTES: u64 = "inbound_in_flight_bytes", BYTES, "104857600", "The most bytes of inbound webhook deliveries the server holds in memory at once. One source holds at most half.";

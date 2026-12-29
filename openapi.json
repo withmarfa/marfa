@@ -10190,7 +10190,7 @@
             "minimum": 1,
             "maximum": 3600,
             "default": 60,
-            "description": "How long Marfa's fetch of a file from a web address may take, from connecting to the last byte, in seconds."
+            "description": "How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds."
           },
           "inbound_max_bytes": {
             "type": "integer",
@@ -57217,7 +57217,7 @@
           "Blobs"
         ],
         "summary": "Fetch a blob from an address",
-        "description": "Fetches a file from a public web address and stores its bytes as a blob, as an upload does. Marfa follows no redirect, and the `file_fetch_` settings bound the size and the time. Each credential can ask for 30 fetches in a rate-limit window.",
+        "description": "Fetches a file from a public web address and stores it as a blob. Marfa follows up to five redirects. The `file_fetch_` settings bound the size and the time. Each credential can run two fetches at once and ask for 30 in a rate-limit window.",
         "security": [
           {
             "bearerAuth": []
@@ -57232,7 +57232,7 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "description": "The address of the file: an absolute `http` or `https` URL on the public internet, with no user name or password.",
+                    "description": "The address of the file: an absolute `http` or `https` URL on the public internet, with no user name or password, and at most 65,000 characters.",
                     "example": "https://www.example.com/files/minutes.pdf"
                   }
                 },
@@ -57293,7 +57293,7 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `url` is missing.\n- `validation_error`: `url` is not an absolute `http` or `https` URL or has a user name or password (`details.field` is `url`), or the body has a field this endpoint doesn't take.",
+            "description": "- `missing_required_field`: `url` is missing.\n- `validation_error`: `url` is not an absolute `http` or `https` URL, has a user name or password, or is longer than 65,000 characters (`details.field` is `url`), or the body has a field this endpoint doesn't take.",
             "content": {
               "application/json": {
                 "schema": {
@@ -57377,7 +57377,7 @@
             }
           },
           "409": {
-            "description": "- `file_not_fetched`: Marfa didn't get the file and stores nothing. `details.reason` says why: `not_public`, `redirect`, `timeout`, `unreachable`, `too_large`, `empty`, `status` (with `details.status`), `busy` or `disabled`.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.",
+            "description": "- `file_not_fetched`: Marfa didn't get the file and stores nothing. `details.reason` says why: `not_public`, `redirect`, `timeout`, `unreachable`, `too_large`, `encoded`, `empty`, `status` (with `details.status`), `busy`, `disabled` or `stopped`.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.",
             "content": {
               "application/json": {
                 "schema": {
@@ -85383,7 +85383,7 @@
                     "minimum": 1,
                     "maximum": 3600,
                     "default": 60,
-                    "description": "How long Marfa's fetch of a file from a web address may take, from connecting to the last byte, in seconds. Absent: the server's default applies."
+                    "description": "How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. Absent: the server's default applies."
                   },
                   "inbound_max_bytes": {
                     "type": "integer",
@@ -86427,7 +86427,7 @@
                     "minimum": 1,
                     "maximum": 3600,
                     "default": 60,
-                    "description": "How long Marfa's fetch of a file from a web address may take, from connecting to the last byte, in seconds. `null` removes it, so the server's default applies."
+                    "description": "How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. `null` removes it, so the server's default applies."
                   },
                   "inbound_max_bytes": {
                     "type": [

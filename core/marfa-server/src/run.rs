@@ -257,7 +257,7 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     #[cfg(feature = "test-hooks")]
     app.faults.clear(None);
     app.begin_stop();
-    let (answered, (), (), (), (), (), ()) = tokio::join!(
+    let (answered, (), (), (), (), (), (), ()) = tokio::join!(
         tokio::time::timeout(STOP_WAIT, servers.join_all()),
         app.housekeeping.settle(STOP_WAIT),
         app.webhooks.settle(STOP_WAIT),
@@ -265,6 +265,7 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
         app.transfers.settle(STOP_WAIT),
         app.cloud.settle(STOP_WAIT),
         app.updates.settle(STOP_WAIT),
+        app.blobs.settle_fetches(STOP_WAIT),
     );
     if answered.is_err() {
         tracing::error!("A request was still open when the stop's wait ended");

@@ -32,7 +32,7 @@ use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt};
 use marfa_rules::folder_access::{self, Access};
 use serde_json::json;
-use tokio::sync::Semaphore;
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use super::App;
@@ -43,6 +43,7 @@ use super::faults::{
     Faults, HOLD_BLOB_DELETE, HOLD_BLOB_HAS, HOLD_BLOB_READ, HOLD_BLOB_WRITE, HOLD_FOLDER_SETTLE,
     HOLD_STORES_RECORD, HOLD_STORES_SWAP, Lie,
 };
+use super::outbound::Places;
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
 use super::{backups, housekeeping, provenance, stored};
@@ -282,7 +283,9 @@ pub struct Blobs {
     altered: upkeep::Altered,
     faults: Arc<Faults>,
     signer: link::Signer,
-    fetches: Arc<Semaphore>,
+    fetches: Places,
+    // Each fetch holds a read until it is recorded, and the server's stop waits for the write.
+    fetching: Arc<RwLock<()>>,
 }
 
 fn started(error: impl std::fmt::Display) -> Failure {
@@ -632,7 +635,8 @@ impl Blobs {
             altered: upkeep::Altered::default(),
             faults,
             signer,
-            fetches: Arc::new(Semaphore::new(fetch::AT_ONCE)),
+            fetches: Places::new(fetch::AT_ONCE, fetch::AT_ONCE_EACH),
+            fetching: Arc::default(),
         })
     }
 

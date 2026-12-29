@@ -2630,7 +2630,7 @@ marfa blobs [OPTIONS] <COMMAND>
 
 ### marfa blobs upload
 
-Store a file's bytes by content hash. For a web address, the server fetches the file itself: from a public host, following no redirect.
+Store a file's bytes by content hash. For a web address, the server fetches the file itself, from a public host, and follows up to five redirects.
 
 ```text
 marfa blobs upload [OPTIONS] <FILE|URL>

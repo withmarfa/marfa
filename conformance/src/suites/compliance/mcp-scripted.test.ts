@@ -171,24 +171,75 @@ describe("marfa_create with a file", () => {
     expect(host.hits()).toBe(0);
   });
 
-  it("does not follow a redirect, and answers file_not_fetched with reason redirect", async () => {
-    const inner = await fileHost((_req, res) => {
-      res.end("private");
+  it("refuses an address that is not a plain http or https one with reason bad_url, without connecting", async () => {
+    const host = await fileHost((_req, res) => {
+      res.end("plain");
     });
-    const outer = await fileHost((_req, res) => {
-      res.writeHead(302, {
-        Location: `http://127.0.0.1:${String(inner.port)}/private`,
+    const url = await host.at("plain.test", "/file");
+    for (const bad of [
+      "not an address",
+      "ftp://plain.test/file",
+      url.replace("http://", "http://user:secret@"),
+      url.padEnd(65_001, "e"),
+    ]) {
+      const error = toolError(
+        await callTool(mcp, "marfa_create", { url: bad }),
+      );
+      expect(error, bad.slice(0, 80)).toMatchObject({
+        code: "file_not_fetched",
+        reason: "bad_url",
       });
+    }
+    expect(host.hits()).toBe(0);
+    // The witness: the same address with nothing added is fetched.
+    toolResult(await callTool(mcp, "marfa_create", { url }));
+    expect(host.hits()).toBe(1);
+  });
+
+  it("follows a redirect to the file, and saves the address it was given as source_url", async () => {
+    const inner = await fileHost((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/pdf" });
+      res.end("%PDF-1.7 moved");
+    });
+    const to = await inner.at("arrived.test", "/signed?token=short-lived");
+    const outer = await fileHost((_req, res) => {
+      res.writeHead(302, { Location: to });
       res.end();
     });
-    const url = await outer.at("moved.test", "/file");
-    const error = toolError(await callTool(mcp, "marfa_create", { url }));
-    expect(error).toMatchObject({
-      code: "file_not_fetched",
-      reason: "redirect",
+    const url = await outer.at("moved.test", "/file.pdf");
+    const created = toolResult(await callTool(mcp, "marfa_create", { url }));
+    expect(created).toMatchObject({
+      title: "file.pdf",
+      file: { mime_type: "application/pdf", size_bytes: 14 },
     });
-    expect(outer.hits()).toBe(1);
-    expect(inner.hits()).toBe(0);
+    expect([outer.hits(), inner.hits()]).toEqual([1, 1]);
+    const item = await owner().getItem(created.id as string);
+    expect(item.data.item.properties.source_url).toBe(url);
+  });
+
+  it("answers each reason a host's answer is refused for with file_not_fetched and that reason", async () => {
+    const host = await fileHost((req, res) => {
+      if (req.url === "/inside")
+        res.writeHead(302, { Location: "http://10.0.0.5/file" });
+      else if (req.url === "/round") res.writeHead(302, { Location: "/round" });
+      else if (req.url === "/encoded")
+        res.writeHead(200, { "Content-Encoding": "br" });
+      else if (req.url === "/short")
+        res.writeHead(200, { "Content-Length": "10" });
+      if (req.url === "/short") res.write("part", () => res.destroy());
+      else res.end(req.url === "/empty" ? "" : "bytes");
+    });
+    for (const [path, reason] of [
+      ["/inside", "not_public"],
+      ["/round", "redirect"],
+      ["/encoded", "encoded"],
+      ["/short", "unreachable"],
+      ["/empty", "empty"],
+    ] as const) {
+      const url = await host.at("refused.test", path);
+      const error = toolError(await callTool(mcp, "marfa_create", { url }));
+      expect(error, path).toMatchObject({ code: "file_not_fetched", reason });
+    }
   });
 
   it("refuses a file larger than file_fetch_max_bytes with reason too_large and saves nothing", async () => {
@@ -556,12 +607,18 @@ describe("marfa_create's fetches", () => {
       res.write("a");
       finish.push(() => res.end("b"));
     });
+    // Each of two credentials holds the two fetches that one may.
+    const holders = [
+      await connectWithNewKey("busy-first"),
+      await connectWithNewKey("busy-second"),
+    ];
     const connection = await connectWithNewKey("busy");
     try {
       const held = [];
       for (let i = 0; i < FETCHES_AT_ONCE; i++) {
         const url = await host.at("busy.test", `/held-${String(i)}`);
-        held.push(callTool(connection, "marfa_create", { url }));
+        const holder = holders[i % holders.length]!;
+        held.push(callTool(holder, "marfa_create", { url }));
       }
       await expect.poll(() => finish.length).toBe(FETCHES_AT_ONCE);
       const url = await host.at("busy.test", "/one-more");
@@ -577,7 +634,7 @@ describe("marfa_create's fetches", () => {
       }
     } finally {
       for (const end of finish.splice(0)) end();
-      await connection.close();
+      for (const opened of [connection, ...holders]) await opened.close();
     }
   });
 
