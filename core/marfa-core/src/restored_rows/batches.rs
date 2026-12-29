@@ -36,6 +36,16 @@ impl Log {
         }
     }
 
+    /// For a table the server does not have, so it has no log of it. A write no hydration has passed waits for the stream that shows it or finds the restore (`device/rows-answered-since-hydration`).
+    pub(super) fn of_absent(receipts: &[Receipt]) -> Self {
+        let judged = receipts.iter().filter(|one| one.seen || one.passed);
+        Self(Some(
+            judged
+                .map(|one| (one.batch.clone(), Logged::Unsaid))
+                .collect(),
+        ))
+    }
+
     #[cfg(test)]
     pub(crate) fn of(judged: &[(&str, Logged)]) -> Self {
         let judged = judged

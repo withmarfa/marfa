@@ -399,7 +399,7 @@ fn row_of(entry: &Value) -> Option<(&str, i64, Option<String>)> {
     Some((id, version, fingerprint))
 }
 
-/// `device/restored-rows-changed`, `-changed-base` and `-patch-gone`. `None` for an answer the ordinary settle takes.
+/// `device/restored-rows-changed`, `-changed-base`, `-patch-gone` and `device/restored-undeclared-kept`. `None` for an answer the ordinary settle takes.
 pub(crate) fn answered(
     core: &Core,
     write: &QueuedWrite,
@@ -408,12 +408,15 @@ pub(crate) fn answered(
     let Ok(answer) = answer else {
         return Ok(None);
     };
-    if write.kind != WriteKind::WriteRows {
+    if write.kind != WriteKind::WriteRows || answer.is_success() {
         return Ok(None);
     }
     let gone = (answer.status, answer.code.as_str()) == (404, "row_not_found");
     let changed = (answer.status, answer.code.as_str()) == (409, "row_changed");
-    if !gone && !changed {
+    let body: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
+    let binned = (answer.status, answer.code.as_str()) == (404, "item_not_found")
+        && body.pointer("/error/details/trashed") == Some(&Value::Bool(true));
+    if !gone && !changed && !binned && !crate::recovery::undeclared(answer) {
         return Ok(None);
     }
     let mut conn = core.conn()?;
@@ -422,7 +425,6 @@ pub(crate) fn answered(
     if bases.is_empty() {
         return Ok(None);
     }
-    let body: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
     let details = body
         .pointer("/error/details")
         .cloned()
@@ -457,7 +459,8 @@ pub(crate) fn answered(
             expect.extend(values.clone());
             base.expect = Some(expect);
         }
-    } else if let Some(id) = details.get("id").and_then(Value::as_str)
+    } else if gone
+        && let Some(id) = details.get("id").and_then(Value::as_str)
         && ops
             .iter()
             .any(|op| op.id() == id && matches!(op, Op::Patch { .. }))

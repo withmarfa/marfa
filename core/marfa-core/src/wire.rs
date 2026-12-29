@@ -195,6 +195,16 @@ pub struct RowsEvent {
     pub event_fingerprint: Option<String>,
 }
 
+impl RowsEvent {
+    pub(crate) fn without_values(&self) -> Self {
+        let mut event = self.clone();
+        for row in &mut event.rows {
+            row.values = None;
+        }
+        event
+    }
+}
+
 fn included() -> bool {
     true
 }
