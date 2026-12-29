@@ -397,19 +397,22 @@ const ONE = "excerpt-of";
 interface Held {
   id: string;
   key: string;
-  /** Its one link, to `a`, with another writer's note on it. */
+  /** Its one link, to `a`. */
   link: string;
 }
 
 const NOTE = { theirs: "note" };
 
-async function holdsOne(type = ONE): Promise<Held> {
+async function holdsOne(
+  type = ONE,
+  properties: Record<string, unknown> = NOTE,
+): Promise<Held> {
   const { id, key } = await linked("library");
   const made = await client.createEdge({
     from_id: id,
     to_id: type === ONE ? a : await note(),
     edge_type: type,
-    properties: NOTE,
+    properties,
   });
   expect(made.ok, JSON.stringify(made.error)).toBe(true);
   return { id, key, link: made.data.edge.id };
@@ -470,6 +473,7 @@ async function servedLinks(id: string, type = ONE) {
 }
 
 it("leaves an item that holds one link with the one the person last put, behind a create by natural key that gives it another, in a page or not", async () => {
+  const overruled: QueuedWrite[] = [];
   const cases: [
     string,
     (device: CliDevice, item: Held) => Promise<unknown>,
@@ -511,14 +515,22 @@ it("leaves an item that holds one link with the one the person last put, behind 
       [[b, { ...NOTE, held: "mine", drawn: "mine" }]],
     ],
     [
-      "wrote on the save's link and moved the held one, then saved the item again",
+      "moved the held link, then wrote on the save's",
       async (device, item) => {
         const drawn = await saveOver(device, item, b);
-        await change(device, drawn, { note: "drawn" });
         await change(device, item.link, { to_id: c });
-        await saveOver(device, item, b);
+        await change(device, drawn, { note: "drawn" });
       },
-      [[b, {}]],
+      [[c, { ...NOTE, drawn: "mine" }]],
+    ],
+    [
+      "wrote on the held link, then removed the save's",
+      async (device, item) => {
+        const drawn = await saveOver(device, item, b);
+        await change(device, item.link, { note: "held" });
+        value(await device.deleteEdge(drawn));
+      },
+      [[a, { ...NOTE, held: "mine" }]],
     ],
     [
       "removed the save's link and moved the held one, where both led to one item",
@@ -547,14 +559,35 @@ it("leaves an item that holds one link with the one the person last put, behind 
       [[c, {}]],
     ],
     [
-      "removed the link of one save and wrote on that of the next, which names the item's ID",
+      "removed the link of one save and moved that of the next, which led to one item, before a third save's",
       async (device, item) => {
         const first = await saveOver(device, item, b);
-        const second = await saveOver(device, item, b, ONE, item.id);
+        const second = await saveOver(device, item, b);
+        await saveOver(device, item, a);
         value(await device.deleteEdge(first));
-        await change(device, second, { note: "drawn" });
+        await change(device, second, { to_id: c });
       },
-      [[b, { drawn: "mine" }]],
+      [[c, {}]],
+    ],
+    [
+      "wrote on the held link between two saves, then moved it",
+      async (device, item) => {
+        await saveOver(device, item, b);
+        overruled.push(await change(device, item.link, { note: "held" }));
+        await saveOver(device, item, a);
+        await change(device, item.link, { to_id: c });
+      },
+      [[c, { ...NOTE, held: "mine" }]],
+    ],
+    [
+      "wrote on the link of one save that names the item's ID and removed it, then saved the same again",
+      async (device, item) => {
+        const first = await saveOver(device, item, b, ONE, item.id);
+        await change(device, first, { note: "removed" });
+        value(await device.deleteEdge(first));
+        await saveOver(device, item, b, ONE, item.id);
+      },
+      [[b, {}]],
     ],
     [
       "moved and removed the link of one save, then saved the item again and moved the held one",
@@ -568,14 +601,10 @@ it("leaves an item that holds one link with the one the person last put, behind 
       [[c, NOTE]],
     ],
     [
-      "wrote on the held link, then removed that of a save that names the item's ID and the item it led to",
-      async (device, item) => {
-        await saveOver(device, item, b);
-        await change(device, item.link, { note: "held" });
-        const drawn = await saveOver(device, item, a, ONE, item.id);
-        value(await device.deleteEdge(drawn));
-      },
-      [],
+      "removed the save's link beside the held one, which led to the same item",
+      async (device, item) =>
+        value(await device.deleteEdge(await saveOver(device, item, a))),
+      [[a, NOTE]],
     ],
     [
       "removed the save's link alone",
@@ -585,6 +614,7 @@ it("leaves an item that holds one link with the one the person last put, behind 
     ],
   ];
   for (const count of [0, 50]) {
+    overruled.length = 0;
     const others = await unlinked();
     const items = await Promise.all(cases.map(() => holdsOne()));
     const device = await deviceOf();
@@ -600,25 +630,20 @@ it("leaves an item that holds one link with the one the person last put, behind 
         links,
       );
     }
+    // Only an edit that a later save overruled is refused, though what it wrote went with the later move.
     expect(
-      new Set(value(await device.queue()).map((write) => write.verdict)),
-    ).toEqual(new Set(["accepted"]));
+      value(await device.queue())
+        .filter((write) => write.verdict !== "accepted")
+        .map(({ id }) => id),
+    ).toEqual(overruled.map(({ id }) => id));
   }
 }, 120_000);
 
-it("moves or removes a link that had moved before, or that holds a note the copy showed, behind a create by natural key that names the item it leads to", async () => {
+it("moves a link that had moved before, or that holds a note the copy showed, behind a create by natural key that names the item it leads to, and leaves it where only the create's own is removed", async () => {
   for (const noted of [false, true])
     for (const removed of [false, true]) {
       const at = `noted ${String(noted)}, removed ${String(removed)}`;
-      const { id, key } = await linked("library");
-      const made = await client.createEdge({
-        from_id: id,
-        to_id: a,
-        edge_type: ONE,
-        properties: noted ? NOTE : {},
-      });
-      expect(made.ok, JSON.stringify(made.error)).toBe(true);
-      const item = { id, key, link: made.data.edge.id };
+      const item = await holdsOne(ONE, noted ? NOTE : {});
       const device = await deviceOf();
       await change(device, item.link, { to_id: b });
       value(await device.drain());
@@ -628,11 +653,27 @@ it("moves or removes a link that had moved before, or that holds a note the copy
         : await change(device, drawn, { to_id: c });
       value(await device.drain());
       expect(await verdictOf(device, write.id), at).toEqual(ACCEPTED);
-      expect(await servedLinks(id), at).toEqual(
-        removed ? [] : [[c, noted ? NOTE : {}]],
-      );
+      expect(await servedLinks(item.id), at).toEqual([
+        [removed ? b : c, noted ? NOTE : {}],
+      ]);
     }
 }, 60_000);
+
+it("takes the last of two creates by natural key that name the item's link, though the person moved the first one's between them, and keeps what another writer wrote on it", async () => {
+  const item = await holdsOne();
+  const device = await deviceOf();
+  const moved = await change(device, await saveOver(device, item, a), {
+    to_id: c,
+  });
+  await saveOver(device, item, a);
+  value(await device.drain());
+  expect(
+    value(await device.queue())
+      .filter((write) => write.verdict !== "accepted")
+      .map(({ id }) => id),
+  ).toEqual([moved.id]);
+  expect(await servedLinks(item.id)).toEqual([[a, NOTE]]);
+});
 
 it("moves the link a create by natural key made where its answer was lost and the person then moved the one it replaced", async () => {
   let lose = true;
@@ -670,45 +711,28 @@ it("moves the link a create by natural key made, which the copy took from the ev
   expect(await servedLinks(item.id)).toEqual([[c, {}]]);
 });
 
-it("leaves an item's one link where the person last put it, though the queue is cleared after a drain that stopped behind a create by natural key", async () => {
-  let saves = Infinity;
-  let unread: string | undefined;
-  const { url } = await proxied(
-    apiUrl,
-    () => ((saves -= 1) < 0 ? "drop" : "pass"),
-    undefined,
-    (path) => (unread !== undefined && path.includes(unread) ? "drop" : "pass"),
-  );
-  const [once, twice] = [await holdsOne(), await holdsOne()];
-  const device = await deviceOf(url);
-  await saveOver(device, once, b);
-  await change(device, once.link, { to_id: c });
-  // The read of the item fails, then that of its edges alone.
-  for (unread of [once.id, `${once.id}/edges`]) {
+it("keeps in the queue what the person wrote on the link an item held before the last of two creates by natural key, which leave it out", async () => {
+  for (const type of [ONE, TYPE]) {
+    const item = await holdsOne(type);
+    const device = await deviceOf();
+    await saveOver(device, item, b, type);
+    const written = await change(device, item.link, { note: "held" });
+    await saveOver(device, item, c, type);
     value(await device.drain());
-    expect(await servedLinks(once.id)).toEqual([[b, {}]]);
-    value(await device.forget());
+    expect(await servedLinks(item.id, type), type).toEqual([[c, {}]]);
+    const kept = value(await device.queue()).find(
+      ({ id }) => id === written.id,
+    );
+    expect(kept, type).toMatchObject({
+      verdict: "refused",
+      reason: "edge_not_found",
+      body: { properties: { held: "mine" } },
+    });
   }
-  unread = undefined;
-  value(await device.drain());
-  expect(await servedLinks(once.id)).toEqual([[c, NOTE]]);
-
-  await saveOver(device, twice, b);
-  await change(device, twice.link, { to_id: c });
-  await saveOver(device, twice, b);
-  saves = 1;
-  value(await device.drain());
-  expect(await servedLinks(twice.id)).toEqual([[c, NOTE]]);
-  value(await device.forget());
-  saves = Infinity;
-  value(await device.drain());
-  expect(await servedLinks(twice.id)).toEqual([[b, {}]]);
-  value(await device.forget());
-  expect(value(await device.queue())).toEqual([]);
 });
 
-it("holds a move of the one link an item holds while a create by natural key ahead of it that gives the item another waits, and sends it after", async () => {
-  // A key that does not claim the items' source yet, so a create by natural key waits while other writes go.
+it("leaves the one link an item holds where the person put it while a create by natural key that gives the item another waited, and what they then did to the create's link", async () => {
+  // A key that does not claim the items' source yet, so the creates by natural key wait while the held links' edits go.
   const source = `${ctx.source}-one-link`;
   const minted = await client.createKey({
     label: source,
@@ -718,22 +742,33 @@ it("holds a move of the one link an item holds while a create by natural key ahe
   });
   expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
   trackKey(ctx, minted.data.id);
-  const [saved, unsaved] = [await holdsOne(), await holdsOne()];
+  const items = await Promise.all(Array.from({ length: 4 }, () => holdsOne()));
+  const [moved, removed, written, away] = items as [Held, Held, Held, Held];
+  // An item holds one link of this type at either end.
+  const type = "supersedes";
+  const [given, to, onto] = [await holdsOne(type), await note(), await note()];
   const device = await deviceOf(apiUrl, minted.data.key);
-  value(await device.deleteEdge(await saveOver(device, saved, b)));
-  const held = [
-    await change(device, saved.link, { to_id: b }),
-    await change(device, saved.link, { to_id: a }),
-  ];
-  const free = await change(device, unsaved.link, { to_id: c });
+  await saveOver(device, given, to, type);
+  await change(device, given.link, { from_id: onto });
+  await saveOver(device, moved, b);
+  await change(device, moved.link, { to_id: c });
+  value(await device.deleteEdge(await saveOver(device, removed, b)));
+  await change(device, removed.link, { to_id: c });
+  const drawn = await saveOver(device, written, b);
+  await change(device, written.link, { note: "held" });
+  await change(device, drawn, { note: "drawn" });
+  const far = await saveOver(device, away, b);
+  await change(device, away.link, { note: "held" });
+  await change(device, far, { to_id: c });
   value(await device.drain());
-  for (const { id } of held)
-    expect(await verdictOf(device, id)).toEqual([
-      "blocked",
-      "awaiting_dependency",
-    ]);
-  // The witness: a move with no such create ahead of it goes.
-  expect(await verdictOf(device, free.id)).toEqual(ACCEPTED);
+  const held = { ...NOTE, held: "mine" };
+  // The witness: the edits went ahead of the creates.
+  expect(await Promise.all(items.map(({ id }) => servedLinks(id)))).toEqual([
+    [[c, NOTE]],
+    [[c, NOTE]],
+    [[a, held]],
+    [[a, held]],
+  ]);
 
   const granted = await client.updateKey(minted.data.id, {
     sources: [ctx.source],
@@ -743,7 +778,85 @@ it("holds a move of the one link an item holds while a create by natural key ahe
   expect(
     new Set(value(await device.queue()).map((write) => write.verdict)),
   ).toEqual(new Set(["accepted"]));
-  expect(await servedLinks(saved.id)).toEqual([[a, NOTE]]);
+  const left = [
+    [[c, NOTE]],
+    [[c, NOTE]],
+    [[a, { ...held, drawn: "mine" }]],
+    [[c, held]],
+  ];
+  expect(await Promise.all(items.map(({ id }) => servedLinks(id)))).toEqual(
+    left,
+  );
+  for (const [at, { id }] of items.entries())
+    expect(linksOf(value(await device.edgesFrom(id)), id)).toEqual(left[at]);
+  expect(await servedLinks(given.id, type)).toEqual([[to, {}]]);
+  expect(value(await device.edgesFrom(onto)).map((edge) => edge.id)).toEqual([
+    given.link,
+  ]);
+});
+
+it("replaces no link another writer moved or wrote on since this device's own change of it, with a create by natural key that leaves it out", async () => {
+  // Another writer moves the link to the item that the removed one led to.
+  const item = await holdsOne(ONE, {});
+  const device = await deviceOf();
+  value(await device.deleteEdge(await saveOver(device, item, b)));
+  await change(device, item.link, { to_id: c });
+  value(await device.drain());
+  const [settled] = (await client.listItemEdges(item.id, { edge_type: ONE }))
+    .data.data;
+  const theirs = await client.updateEdge(settled?.id ?? "", {
+    version: settled?.version ?? 0,
+    to_id: b,
+  });
+  expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+  await saveOver(device, item, a);
+  value(await device.drain());
+  expect(await servedLinks(item.id)).toEqual([[b, {}]]);
+  const last = value(await device.queue()).at(-1);
+  expect([last?.verdict, last?.reason]).toEqual(REFUSED);
+
+  // Another key sends the edit whose answer was lost, so its answer is read from the link as another writer left it.
+  let lose = true;
+  const { url } = await proxied(apiUrl, undefined, () =>
+    lose ? "lose" : "pass",
+  );
+  const written = await holdsOne();
+  const keys = await Promise.all(
+    ["first", "second"].map(async (name) => {
+      const label = `${ctx.source}-${name}`;
+      const minted = await client.createKey({
+        label,
+        source: label,
+        sources: [ctx.source],
+        type_permissions: { "*": "write" },
+        edge_permissions: { "*": "write" },
+      });
+      expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+      trackKey(ctx, minted.data.id);
+      return minted.data.key;
+    }),
+  );
+  const first = await deviceOf(url, keys[0]);
+  await change(first, written.link, { note: "mine" });
+  value(await first.drain());
+  lose = false;
+  const said = await client.updateEdge(written.link, {
+    version: 2,
+    properties: { more: "theirs" },
+  });
+  expect(said.ok, JSON.stringify(said.error)).toBe(true);
+  await saveOver(first, written, b);
+  const second = new CliDevice({
+    binary: requireBinary(),
+    store: stores.at(-1) ?? "",
+    url,
+    key: keys[1],
+  });
+  value(await second.hydrate(["core.note"], "library"));
+  value(await second.drain());
+  expect(await servedLinks(written.id)).toEqual([
+    [a, { ...NOTE, mine: "mine", more: "theirs" }],
+  ]);
 });
 
 it("keeps a link this device moved or wrote on after a create by natural key that leaves it out, on a type that lets the item hold several", async () => {
@@ -775,10 +888,13 @@ it("keeps a link this device moved or wrote on after a create by natural key tha
 it("leaves alone a link that runs from another item since a create by natural key gave its item another", async () => {
   // An item holds one link of this type at either end.
   const type = "supersedes";
-  const [theirs, mine] = [await holdsOne(type), await holdsOne(type)];
-  const [first, second, elsewhere, onto] = await Promise.all(
-    Array.from({ length: 4 }, () => note()),
-  );
+  const [theirs, mine, given] = [
+    await holdsOne(type),
+    await holdsOne(type),
+    await holdsOne(type),
+  ];
+  const [first, second, third, elsewhere, onto, taker, next] =
+    await Promise.all(Array.from({ length: 7 }, () => note()));
   const device = await deviceOf();
   await saveOver(device, theirs, first!, type);
   await saveOver(device, mine, second!, type);
@@ -789,7 +905,17 @@ it("leaves alone a link that runs from another item since a create by natural ke
   expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
   value(await device.catchUp());
   const own = await change(device, mine.link, { from_id: onto });
+  // The link the create draws goes to another item, and takes nothing of the one it replaced.
+  await change(device, await saveOver(device, given, third!, type), {
+    from_id: taker,
+  });
+  const left = await change(device, given.link, { to_id: next });
   value(await device.drain());
+  expect(await servedLinks(taker!, type)).toEqual([[third, {}]]);
+  expect(await verdictOf(device, left.id)).toEqual([
+    "refused",
+    "edge_not_found",
+  ]);
   expect(await servedLinks(theirs.id, type)).toEqual([[first, {}]]);
   expect(await servedLinks(mine.id, type)).toEqual([[second, {}]]);
   expect(await verdictOf(device, own.id)).toEqual([

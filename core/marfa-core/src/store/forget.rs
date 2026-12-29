@@ -7,7 +7,7 @@ use super::queue::{queued_write, read_writes};
 use super::reach::{kept_by_write, let_go_of_kept};
 use super::rows::remove_item;
 use super::stamps::{Owed, owe_read_back, settle_read_back};
-use super::under_key::writes_judged_by;
+use super::under_key::edge_writes_judged_by;
 use super::verdicts::{RECEIPT_PENDING, held_for, take_out};
 use super::write_state::{WRITE_STATE, forget_write_state};
 use crate::error::CoreError;
@@ -230,7 +230,7 @@ fn forget_answered_once(
     let mut needed: Vec<String> = answered_uploads_needed(conn)?.into_keys().collect();
     // A count of what is unsent lists no answered write, and is also made of a store whose queue names the ends of an edge otherwise.
     if clearing {
-        needed.extend(writes_judged_by(conn)?);
+        needed.extend(edge_writes_judged_by(conn)?);
     }
     let needed = serde_json::to_string(&needed)?;
     Ok(unreleasable

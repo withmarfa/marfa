@@ -192,7 +192,7 @@ pub(super) fn payload_to_send(
         }
     }
     if let Some(edges) = edges {
-        edges.record(&tx, &row.id)?;
+        edges.record(&tx, row)?;
         object.insert("edges".into(), edges.edges);
         object.insert("read_edges".into(), edges.read_edges);
     }

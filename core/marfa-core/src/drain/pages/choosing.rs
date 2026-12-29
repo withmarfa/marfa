@@ -68,7 +68,7 @@ pub(super) fn candidates<'a>(
             &*standing.answers,
             &none,
             standing.landing,
-            held_back(&conn, row, standing.all)?,
+            held_back(&conn, row)?,
         );
         let held = match ready {
             Readiness::Ready => false,

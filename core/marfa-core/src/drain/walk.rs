@@ -247,7 +247,7 @@ impl Walk<'_> {
     }
 
     fn admit(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite, turn: &Turn) -> Step<()> {
-        let waits = held_back(&*pass.core.conn()?, row, self.all)?;
+        let waits = held_back(&*pass.core.conn()?, row)?;
         let ready = match readiness(
             row,
             self.rows,
