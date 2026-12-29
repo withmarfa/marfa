@@ -19,7 +19,11 @@ import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { macOSAnswers } from "../../utils/macos-answers.js";
-import { keychainEnv, ownKeychain } from "../../utils/keychain.js";
+import {
+  keepInKeychain,
+  keychainEnv,
+  ownKeychain,
+} from "../../utils/keychain.js";
 import { folderHarness, requireBinary } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
 import type { HeldCommand } from "../../device/cli-adapter.js";
@@ -2060,15 +2064,5 @@ function stopAgent(root: string): void {
 }
 
 function keepKey(keychain: string, origin: string, key: string): void {
-  execFileSync("security", [
-    "add-generic-password",
-    "-A",
-    "-s",
-    "marfa",
-    "-a",
-    origin,
-    "-w",
-    JSON.stringify({ kind: "key", key }),
-    keychain,
-  ]);
+  keepInKeychain(keychain, origin, { kind: "key", key });
 }

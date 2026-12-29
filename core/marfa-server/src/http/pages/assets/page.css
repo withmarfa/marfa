@@ -141,9 +141,10 @@ code {
   font: 0.875em ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-/* Head: a title, and at most one line under it. */
+/* Head: a title, and at most one line under it. What it draws stops short of the box under it, with room for tall scripts and the title's focus ring. `overflow: clip` cuts both in Safari 27.2, which has no `overflow-clip-margin`. */
 .head {
   margin-bottom: 1.5rem;
+  clip-path: inset(-0.75rem);
 }
 
 .head h1 {
@@ -664,6 +665,7 @@ code {
 
 /* Box of rows: one line each (or two lines for every row in the box); the words, then one control at the end. */
 .box {
+  position: relative;
   border: 1px solid var(--line);
   border-radius: 0.75rem;
   background: var(--bg);
@@ -1068,6 +1070,7 @@ details > :not(summary) {
   margin-top: 0.75rem;
 }
 
+.sec + form,
 .note + form {
   margin-top: 1.25rem;
 }

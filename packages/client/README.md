@@ -28,7 +28,7 @@ for await (const item of everyItem) {
 }
 ```
 
-An operation that takes raw bytes, such as `POST /blobs`, takes them as a `Blob`, an `ArrayBuffer`, a typed array or a `ReadableStream`, sent as they are, with the `Content-Type` the caller names, else a `Blob`'s own type, else the one the operation declares: `await marfa.POST("/blobs", { body: bytes, headers: { "Content-Type": "image/png" } })`.
+An operation that takes raw bytes, such as `POST /blobs`, takes them as a `Blob`, an `ArrayBuffer`, a typed array or a `ReadableStream`, sent as they are, with the `Content-Type` the caller names, else a `Blob`'s own type, else the one the operation declares: `await marfa.POST("/blobs", { body: bytes, headers: { "Content-Type": "image/png" } })`. To have Marfa fetch the bytes from a public web address instead, send the address: `await marfa.POST("/blobs/fetch", { body: { url } })`.
 
 ## The contract
 

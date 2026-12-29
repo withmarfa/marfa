@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 33] = [
+const SHAPES: [&str; 34] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -889,6 +889,7 @@ const SHAPES: [&str; 33] = [
     "90449fe19dcedb37",
     "b8e6443e48309c2a",
     "7f4357098d44aceb",
+    "69bea486147b21e9",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2153,6 +2154,46 @@ fn a_merged_or_conflicted_answer_of_schema_31_proves_nothing_once_upgraded() {
                 .collect();
             assert_eq!(prints, [print, Some("f4")], "{path}: {read}");
         }
+    }
+}
+
+#[test]
+fn a_delete_sent_from_a_store_of_schema_33_is_given_no_time_known_at_its_first_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let conn = open(&path).unwrap();
+    let made = shape_of(&conn);
+    drop(conn);
+    crate::store::testing::as_schema_33(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            crate::folder::state::hash(shape_of(&conn).as_bytes()),
+            SHAPES[32]
+        );
+        conn.execute_batch(
+            "INSERT INTO queue (id, kind, item_id, idempotency_key, payload, sent, queued_at)
+               VALUES ('sent', 'delete_item', 'a', 'k1', '{}', 1, ''),
+                      ('unsent', 'delete_item', 'a', 'k2', '{}', 0, '');",
+        )
+        .unwrap();
+    }
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    let at = "2026-11-19T10:00:00.000Z";
+    let item = crate::store::testing::note("a", "a", "", at);
+    upsert_item(&conn, &item, None, &Default::default()).unwrap();
+    for (id, known) in [("sent", None), ("unsent", Some(at))] {
+        mark_sent(&conn, id).unwrap();
+        let held: Option<String> = conn
+            .query_row(
+                "SELECT known_at_send FROM queue WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(held.as_deref(), known, "{id}");
     }
 }
 

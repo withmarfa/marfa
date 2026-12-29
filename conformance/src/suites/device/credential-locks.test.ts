@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -15,7 +15,11 @@ import {
   ScriptedServer,
   type Answer,
 } from "../../device/scripted-server.js";
-import { keychainEnv, ownKeychain } from "../../utils/keychain.js";
+import {
+  keepInKeychain,
+  keychainEnv,
+  ownKeychain,
+} from "../../utils/keychain.js";
 import {
   folderItem,
   hydratedHarness,
@@ -212,26 +216,6 @@ it("refuses a sign-in under an unsafe credential lock before asking for a code",
     await server.stop();
   }
 });
-
-/** What the keychain holds is read back only through the binary, which never asks a person: `security` reading the secret of an item the binary wrote would. */
-function keepInKeychain(
-  keychain: string,
-  origin: string,
-  kept: Record<string, unknown>,
-): void {
-  execFileSync("security", [
-    "add-generic-password",
-    "-U",
-    "-A",
-    "-s",
-    "marfa",
-    "-a",
-    origin,
-    "-w",
-    JSON.stringify(kept),
-    keychain,
-  ]);
-}
 
 interface Running {
   exited: () => boolean;
@@ -718,6 +702,7 @@ describe("a kept credential", ON_MACOS, () => {
       .map((request) => request.pathname.slice(prefix.length));
   const keychainFile = () =>
     createHash("sha256").update(readFileSync(keychain.path)).digest("hex");
+  /** What the keychain holds is read back only through the binary, which never asks a person: `security` reading the secret of an item the binary wrote would. */
   async function keptFor(
     origin: string,
   ): Promise<{ kind: string; from: string } | null> {

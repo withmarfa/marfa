@@ -1,6 +1,13 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import type { TestContext } from "../../client/types.js";
 import { keychainEnv } from "../../utils/keychain.js";
 import { createTestContext } from "../../utils/setup.js";
@@ -67,6 +74,24 @@ while True:
 _, status = os.waitpid(pid, 0)
 sys.exit(os.waitstatus_to_exitcode(status))
 `;
+
+/** Makes `folder` a `PATH` whose opener writes what it is handed to `seen` and exits with `status`. */
+export function systemOpener(
+  folder: string,
+  status: number,
+): { path: string; seen: string } {
+  mkdirSync(folder);
+  const seen = join(folder, "seen");
+  for (const program of ["open", "xdg-open"]) {
+    const file = join(folder, program);
+    writeFileSync(
+      file,
+      `#!/bin/sh\nprintf '%s' "$1" > '${seen}'\nexit ${String(status)}\n`,
+    );
+    chmodSync(file, 0o700);
+  }
+  return { path: folder, seen };
+}
 
 const held: ChildProcess[] = [];
 

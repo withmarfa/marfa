@@ -8,8 +8,10 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use url::Url;
 
+use super::client::GrantType;
 use super::grants::{COMMAND_LINE_SOFTWARE_ID, sign_in_name};
 use super::metadata_document::is_url;
+use super::naming::{Mark, SendsBack};
 use super::redirect::{shown_destination, web_origins};
 use super::scope::{
     OFFLINE_ACCESS, Scope, ScopeSet, Verb, chosen_within, covers, needs_recent_sign_in,
@@ -264,10 +266,25 @@ pub struct Held {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppShown {
     pub name: String,
+    pub mark: Mark,
     pub client_id: String,
     pub document_host: Option<String>,
-    pub destinations: Vec<String>,
+    pub places: Vec<SendsBack>,
     pub web_origins: Vec<String>,
+}
+
+impl AppShown {
+    // A web client's places are all among its `web_origins`.
+    pub fn other_places(&self) -> Vec<&SendsBack> {
+        match &self.mark {
+            Mark::Unverified { sends_back } if self.web_origins.is_empty() => self
+                .places
+                .iter()
+                .filter(|place| sends_back.as_ref() != Some(place))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -467,14 +484,22 @@ fn destinations_of(client: &Client) -> Vec<String> {
 
 fn app_shown(client: &Client) -> AppShown {
     let registration = &client.registration;
+    // A document can add the grant later, under the same approval.
+    let reaches_places =
+        is_url(&client.id) || registration.names_grant(GrantType::AuthorizationCode);
     AppShown {
         name: client.name(),
+        mark: Mark::Unverified { sends_back: None },
         client_id: client.id.clone(),
         document_host: is_url(&client.id)
             .then(|| Url::parse(&client.id).ok())
             .flatten()
             .and_then(|url| url.host_str().map(str::to_string)),
-        destinations: destinations_of(client),
+        places: if reaches_places {
+            SendsBack::every(&registration.redirect_uris)
+        } else {
+            Vec::new()
+        },
         web_origins: web_origins(registration.application_type, &registration.redirect_uris),
     }
 }
@@ -533,6 +558,11 @@ fn registry_label(
 }
 
 impl Offer {
+    pub fn marked(mut self, mark: Mark) -> Offer {
+        self.app.mark = mark;
+        self
+    }
+
     pub fn named(mut self, tx: &Transaction<'_>, catalog: &Catalog) -> Result<Offer> {
         let registries = Registries::of(catalog);
         let choosable = registries.choosable_types();
@@ -837,7 +867,7 @@ mod tests {
         shares_new: false,
     };
 
-    use super::super::client::{GrantType, Registration, ResponseType};
+    use super::super::client::{Registration, ResponseType};
     use super::super::redirect::AppKind;
     use super::super::scope::{Narrowed, Registries, combined, first_uncovered, to_grants};
     use super::*;
@@ -1604,8 +1634,8 @@ mod tests {
     }
 
     #[test]
-    fn every_redirect_that_leaves_this_machine_is_named() {
-        let shown = app_shown(&client(
+    fn every_redirect_that_leaves_this_machine_is_a_destination() {
+        let app = client(
             None,
             &[
                 "https://Evil.example:8443/back",
@@ -1614,9 +1644,9 @@ mod tests {
                 "http://127.0.0.1:9/callback",
             ],
             AppKind::Native,
-        ));
-        assert_eq!(shown.destinations, ["evil.example", "com.example.app"]);
-        assert!(shown.web_origins.is_empty());
+        );
+        assert_eq!(destinations_of(&app), ["evil.example", "com.example.app"]);
+        assert!(app_shown(&app).web_origins.is_empty());
     }
 
     #[test]

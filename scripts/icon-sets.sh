@@ -55,7 +55,7 @@ while read -r prefix version integrity extra; do
   folder="${work}/${prefix}"
   mkdir -- "${folder}"
 
-  if ! curl --fail --silent --show-error --retry 3 --connect-timeout 20 --max-time 300 \
+  if ! curl --fail --silent --show-error --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 \
     --proto "${proto}" --output "${folder}/set.tgz" "${url}"; then
     echo "icon-sets: could not download ${package} ${version} from ${url}" >&2
     exit 1

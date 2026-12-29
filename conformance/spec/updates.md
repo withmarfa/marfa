@@ -1,6 +1,6 @@
 # Updates
 
-Whether a newer Marfa release is out, and how a server moves to it. The check is a housekeeping job (`housekeeping/switched-release-check`); reading it uses `instance.read` and starting an update uses `instance.maintain`. A server installed as a service by `marfa server install` can swap its own programs. Any other server names the step the owner takes on its host.
+Whether a newer Marfa release is out, and how a server moves to it. The check is a housekeeping job (`housekeeping/switched-release-check`); reading it uses `instance.read` and starting an update uses `instance.maintain`. A server installed as a service by `marfa server install` can swap its own programs. Any other server names the step the owner takes on its host. "Where a webhook may send" in `events.md` says which addresses are public.
 
 ## The release check
 

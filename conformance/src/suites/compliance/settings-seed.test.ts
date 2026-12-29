@@ -175,7 +175,7 @@ describe("a duration an owner sets, in seconds", () => {
     const own = await bootFreshServer("settings-seconds-bounds");
     const bounds: [string, number, number][] = [
       ["rate_limit_window_seconds", 1, 86_400],
-      ["mcp_fetch_timeout_seconds", 1, 3_600],
+      ["file_fetch_timeout_seconds", 1, 3_600],
       ["backup_interval_seconds", 0, 31_536_000],
       ["blob_cleanup_grace_seconds", 0, 31_536_000],
     ];

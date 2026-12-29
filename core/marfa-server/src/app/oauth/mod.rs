@@ -7,6 +7,7 @@ pub mod discovery;
 pub mod grant;
 pub mod grants;
 pub mod metadata_document;
+pub mod naming;
 pub mod offer;
 pub mod pkce;
 pub mod redirect;

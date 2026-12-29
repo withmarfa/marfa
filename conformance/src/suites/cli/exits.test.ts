@@ -1,11 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { cleanup, trackFolder } from "../../utils/setup.js";
 import { cliContext } from "./harness.js";
 import type { CliContext, Refusal } from "./harness.js";
-import { keychainEnv } from "../../utils/keychain.js";
+import { keepInKeychain, keychainEnv } from "../../utils/keychain.js";
 import { ScriptedServer } from "../../device/scripted-server.js";
 import { answers } from "../../device/marfa-answers.js";
 import { ON_MACOS } from "../../utils/platform.js";
@@ -101,26 +100,16 @@ describe("the exit codes", () => {
           "/token",
           answers.validation("invalid_grant", "fixture sign-in ended"),
         );
-        execFileSync("security", [
-          "add-generic-password",
-          "-A",
-          "-s",
-          "marfa",
-          "-a",
-          c.cli.url,
-          "-w",
-          JSON.stringify({
-            kind: "token",
-            access_token: "marfa_at_fixture",
-            refresh_token: "marfa_rt_fixture",
-            expires_at: null,
-            client_id: "fixture",
-            scope: "*:read",
-            token_endpoint: `${tokenDoor.url}/token`,
-            revocation_endpoint: null,
-          }),
-          keychainEnv().MARFA_KEYCHAIN!,
-        ]);
+        keepInKeychain(keychainEnv().MARFA_KEYCHAIN!, c.cli.url, {
+          kind: "token",
+          access_token: "marfa_at_fixture",
+          refresh_token: "marfa_rt_fixture",
+          expires_at: null,
+          client_id: "fixture",
+          scope: "*:read",
+          token_endpoint: `${tokenDoor.url}/token`,
+          revocation_endpoint: null,
+        });
         const result = await c.cli
           .as(undefined)
           .refused(["folders", "hydrate", directory]);

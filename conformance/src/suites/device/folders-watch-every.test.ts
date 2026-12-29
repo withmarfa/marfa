@@ -7,7 +7,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -41,7 +40,7 @@ import {
   sentTitles,
   sentUpdates,
 } from "./folders.shared.js";
-import { ownKeychain } from "../../utils/keychain.js";
+import { keepInKeychain, ownKeychain } from "../../utils/keychain.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
@@ -1059,39 +1058,18 @@ describe("a watch of every folder", () => {
 });
 
 function keepSignIn(keychain: string, origin: string): void {
-  execFileSync("security", [
-    "add-generic-password",
-    "-A",
-    "-s",
-    "marfa",
-    "-a",
-    origin,
-    "-w",
-    JSON.stringify({
-      kind: "token",
-      access_token: "marfa_at_fixture",
-      refresh_token: "marfa_rt_fixture",
-      expires_at: null,
-      client_id: "fixture",
-      scope: "*:read",
-      token_endpoint: `${origin}/token`,
-      revocation_endpoint: null,
-    }),
-    keychain,
-  ]);
+  keepInKeychain(keychain, origin, {
+    kind: "token",
+    access_token: "marfa_at_fixture",
+    refresh_token: "marfa_rt_fixture",
+    expires_at: null,
+    client_id: "fixture",
+    scope: "*:read",
+    token_endpoint: `${origin}/token`,
+    revocation_endpoint: null,
+  });
 }
 
 function keepKey(keychain: string, origin: string, key: string): void {
-  execFileSync("security", [
-    "add-generic-password",
-    "-U",
-    "-A",
-    "-s",
-    "marfa",
-    "-a",
-    origin,
-    "-w",
-    JSON.stringify({ kind: "key", key }),
-    keychain,
-  ]);
+  keepInKeychain(keychain, origin, { kind: "key", key });
 }

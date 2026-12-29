@@ -9,6 +9,7 @@ use axum::http::StatusCode;
 use super::*;
 use crate::app::access::{Level, Permission};
 use crate::app::connector_sign_in::Failure;
+use crate::app::oauth::naming::{AppNamed, Mark, SendsBack};
 use crate::app::oauth::offer::{
     Admin, AppShown, Choice, Held, LevelRow, Offer, Post, Reach, VendorReach, admin_levels,
 };
@@ -175,14 +176,39 @@ impl State {
 
 const LONG_NAME: &str = "Cardigan Notes Sync and Backup Helper for the Whole Family, including the Shed Inventory, the Seed Catalogue and the Garden Planner Version Two";
 const RIGHT_TO_LEFT: &str = "تطبيق الملاحظات";
+const LONG_WEBSITE: &str = "sync.notes-and-garden-planner.cardigan-for-the-whole-family.xn--strickjacke-wolle-0vb.example:8443";
+
+fn from_website(website: &str) -> Mark {
+    Mark::Unverified {
+        sends_back: Some(SendsBack::Website(website.into())),
+    }
+}
+
+fn from_this_device() -> Mark {
+    Mark::Unverified {
+        sends_back: Some(SendsBack::ThisDevice),
+    }
+}
+
+fn verified(website: &str) -> Mark {
+    Mark::Verified {
+        website: website.into(),
+    }
+}
+
+fn named(name: &str, mark: Mark) -> Option<AppNamed> {
+    Some(AppNamed {
+        name: name.into(),
+        mark,
+    })
+}
 
 fn sign_in_view() -> SignIn {
     SignIn {
         username: String::new(),
         return_to: "/".into(),
-        authorization: None,
+        asks_login: false,
         app: None,
-        app_address: None,
         problem: None,
         recovered: false,
         passkeys: 0,
@@ -380,17 +406,38 @@ fn admin_all() -> Admin {
 fn app(name: &str) -> AppShown {
     AppShown {
         name: name.into(),
+        mark: from_this_device(),
         client_id: "marfa-mac".into(),
         document_host: None,
-        destinations: Vec::new(),
+        places: vec![SendsBack::ThisDevice],
         web_origins: Vec::new(),
     }
 }
 
 fn web_app(name: &str) -> AppShown {
     AppShown {
-        client_id: "https://cardigan.app/client.json".into(),
-        destinations: vec!["cardigan.app".into()],
+        mark: from_website("cardigan.app"),
+        places: vec![SendsBack::Website("cardigan.app".into())],
+        ..app(name)
+    }
+}
+
+fn going_to(places: &[&str]) -> AppShown {
+    AppShown {
+        places: places
+            .iter()
+            .map(|place| SendsBack::Website((*place).into()))
+            .chain([SendsBack::ThisDevice])
+            .collect(),
+        ..app("Cardigan")
+    }
+}
+
+fn verified_app(name: &str, website: &str) -> AppShown {
+    AppShown {
+        mark: verified(website),
+        client_id: format!("https://{website}/client.json"),
+        document_host: Some(website.into()),
         ..app(name)
     }
 }
@@ -504,9 +551,12 @@ fn only_some_things() -> Offer {
 fn several_addresses() -> Offer {
     Offer {
         app: AppShown {
+            client_id: "https://cardigan.dev/client.json".into(),
             document_host: Some("cardigan.dev".into()),
-            destinations: vec!["cardigan.app".into(), "login.cardigan.app".into()],
-            web_origins: vec!["https://cardigan.app".into()],
+            web_origins: vec![
+                "https://cardigan.app".into(),
+                "https://login.cardigan.app".into(),
+            ],
             ..web_app("Cardigan")
         },
         ..offer()
@@ -666,10 +716,7 @@ fn claim_view() -> SetupCode {
 fn claim_for_an_app() -> SetupCode {
     SetupCode {
         return_to: "/oauth/authorize?client_id=cardigan".into(),
-        app: Some(AskingApp {
-            name: "Cardigan".into(),
-            host: "cardigan.example".into(),
-        }),
+        app: named("Cardigan", from_website("cardigan.example")),
         ..claim_view()
     }
 }
@@ -704,19 +751,25 @@ fn states() -> Vec<State> {
             "sign-in-for-an-app",
             "Sign in, on the way to an app",
             sign_in(&SignIn {
-                app: Some("Marfa for Mac".into()),
-                authorization: Some("client_id=marfa-for-mac&state=1".into()),
+                app: named("Marfa for Mac", from_this_device()),
                 return_to: "/oauth/authorize?client_id=marfa-for-mac".into(),
                 ..sign_in_view()
             }),
         ),
         State::new(
             "sign-in-for-a-web-app",
-            "Sign in, on the way to a web app, which names where it is",
+            "Sign in, on the way to a web app, which says where it sends you back",
             sign_in(&SignIn {
-                app: Some("Cardigan".into()),
-                app_address: Some("cardigan.example".into()),
-                authorization: Some("client_id=cardigan&state=1".into()),
+                app: named("Cardigan", from_website("cardigan.example")),
+                return_to: "/oauth/authorize?client_id=cardigan".into(),
+                ..sign_in_view()
+            }),
+        ),
+        State::new(
+            "sign-in-for-a-verified-app",
+            "Sign in, on the way to an app verified for its website",
+            sign_in(&SignIn {
+                app: named("Cardigan", verified("cardigan.example")),
                 return_to: "/oauth/authorize?client_id=cardigan".into(),
                 ..sign_in_view()
             }),
@@ -829,10 +882,10 @@ fn states() -> Vec<State> {
         ),
         State::new(
             "sign-in-long-names",
-            "Sign in, an app with a 100-character name and a right-to-left username",
+            "Sign in, an app with a long name and website, and a right-to-left username",
             sign_in(&SignIn {
                 username: RIGHT_TO_LEFT.into(),
-                app: Some(LONG_NAME.into()),
+                app: named(LONG_NAME, from_website(LONG_WEBSITE)),
                 ..sign_in_view()
             }),
         ),
@@ -1017,10 +1070,26 @@ fn states() -> Vec<State> {
             "claim-for-an-app-long-names",
             "Claim, on the way to an app with a long, right-to-left name",
             setup_code(&SetupCode {
-                app: Some(AskingApp {
-                    name: format!("{LONG_NAME} {RIGHT_TO_LEFT}"),
-                    host: "cardigan.example".into(),
-                }),
+                app: named(
+                    &format!("{LONG_NAME} {RIGHT_TO_LEFT}"),
+                    from_website("cardigan.example"),
+                ),
+                ..claim_for_an_app()
+            }),
+        ),
+        State::new(
+            "claim-for-an-app-on-this-device",
+            "Claim, on the way to an app that goes back to this device",
+            setup_code(&SetupCode {
+                app: named("Marfa for Mac", from_this_device()),
+                ..claim_for_an_app()
+            }),
+        ),
+        State::new(
+            "claim-for-a-verified-app",
+            "Claim, on the way to an app verified for its website",
+            setup_code(&SetupCode {
+                app: named("Cardigan", verified("cardigan.example")),
                 ..claim_for_an_app()
             }),
         ),
@@ -1215,12 +1284,116 @@ fn states() -> Vec<State> {
             device_consent_page(Offer {
                 app: AppShown {
                     name: "marfa on mira-mbp".into(),
+                    mark: Mark::Unverified { sends_back: None },
                     ..app("")
                 },
                 ..offer()
             }),
         ),
+        State::new(
+            "device-allow-other-places",
+            "A device, allowing an app that also registered places to send you",
+            device_consent_page(Offer {
+                app: AppShown {
+                    mark: Mark::Unverified { sends_back: None },
+                    ..going_to(&["cardigan.app", "login.cardigan.app"])
+                },
+                ..offer()
+            }),
+        ),
         State::new("allow", "Allow an app", consent_page(offer())),
+        State::new(
+            "allow-other-places",
+            "Allow an app on this device that also registered two websites",
+            consent_page(Offer {
+                app: going_to(&["cardigan.app", "login.cardigan.app"]),
+                ..offer()
+            }),
+        ),
+        State::new(
+            "allow-most-addresses",
+            "Allow a web app that registered the most addresses it can",
+            consent_page(Offer {
+                app: AppShown {
+                    web_origins: (0..10)
+                        .map(|n| format!("https://team-{n}.cardigan.app"))
+                        .collect(),
+                    ..web_app("Cardigan")
+                },
+                ..offer()
+            }),
+        ),
+        State::new(
+            "allow-most-places",
+            "Allow an app that registered the most places it can",
+            consent_page(Offer {
+                app: AppShown {
+                    document_host: Some("cardigan.dev".into()),
+                    ..going_to(&[
+                        "cardigan.app",
+                        "login.cardigan.app",
+                        "accounts.cardigan.app",
+                        "staging.cardigan.app:8443",
+                        "cardigan.dev",
+                        "cardigan-notes.example",
+                        "sign-in.cardigan-notes.example",
+                        LONG_WEBSITE,
+                        "evil.example",
+                    ])
+                },
+                ..offer()
+            }),
+        ),
+        State::new(
+            "allow-verified",
+            "Allow an app verified for its website",
+            consent_page(Offer {
+                app: verified_app("Cardigan", "cardigan.app"),
+                ..offer()
+            }),
+        ),
+        State::new(
+            "allow-verified-web-app",
+            "A web app verified for its website, asking for only some things",
+            consent_page(Offer {
+                app: AppShown {
+                    web_origins: vec!["https://cardigan.app".into()],
+                    ..verified_app("Cardigan", "cardigan.app")
+                },
+                ..only_some_things()
+            }),
+        ),
+        State::new(
+            "allow-verified-long-names",
+            "Allow an app verified for a long website, with a long name",
+            consent_page(Offer {
+                app: verified_app(LONG_NAME, LONG_WEBSITE),
+                ..one_thing()
+            }),
+        ),
+        State::new(
+            "allow-posing",
+            "Allow an unverified app whose name copies the words of the mark",
+            consent_page(Offer {
+                app: AppShown {
+                    mark: from_website("cardigan-login.example"),
+                    ..app("Cardigan (Verified website: cardigan.app)")
+                },
+                ..one_thing()
+            }),
+        ),
+        State::new(
+            "allow-stacked-marks",
+            "Allow an app whose name stacks vowel signs under and over its letters",
+            consent_page(Offer {
+                app: app(&format!(
+                    "ก{}ก{}",
+                    "\u{e38}".repeat(48),
+                    "\u{e35}".repeat(48)
+                )),
+                ..one_thing()
+            }),
+        ),
         State::new(
             "allow-choosing",
             "Allow an app, choosing",

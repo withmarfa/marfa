@@ -478,6 +478,14 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: None,
         vacuum: false,
     },
+    // Renaming a key twice changes nothing, so no `done` check.
+    Migration {
+        version: 53,
+        sql: include_str!("migrations/0053_file_fetch_settings.sql"),
+        done: None,
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

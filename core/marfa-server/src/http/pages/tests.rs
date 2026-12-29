@@ -4,6 +4,7 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 
 use super::*;
+use crate::app::oauth::naming::{AppNamed, Mark, SendsBack};
 
 const HOSTILE: &str = "\"><img src=x onerror=alert(1)> & 'q'";
 
@@ -11,14 +12,36 @@ fn sign_in_view() -> SignIn {
     SignIn {
         username: String::new(),
         return_to: "/".into(),
-        authorization: None,
+        asks_login: false,
         app: None,
-        app_address: None,
         problem: None,
         recovered: false,
         passkeys: 0,
         passkey: false,
     }
+}
+
+fn sent_to(name: &str, website: &str) -> AppNamed {
+    AppNamed {
+        name: name.into(),
+        mark: Mark::Unverified {
+            sends_back: Some(SendsBack::Website(website.into())),
+        },
+    }
+}
+
+fn verified_for(name: &str, website: &str) -> AppNamed {
+    AppNamed {
+        name: name.into(),
+        mark: Mark::Verified {
+            website: website.into(),
+        },
+    }
+}
+
+fn mark_row(html: &str) -> &str {
+    let (_, rest) = html.split_once("<ul class=\"box sym\">").unwrap();
+    rest.split_once("</ul>").unwrap().0
 }
 
 fn without_code(page: &Page) -> String {
@@ -128,9 +151,8 @@ fn a_hostile_value_is_text_in_text_and_in_an_attribute() {
     let page = sign_in(&SignIn {
         username: HOSTILE.into(),
         return_to: HOSTILE.into(),
-        authorization: None,
-        app: Some(HOSTILE.into()),
-        app_address: Some(HOSTILE.into()),
+        asks_login: false,
+        app: Some(sent_to(HOSTILE, HOSTILE)),
         problem: None,
         recovered: false,
         passkeys: 0,
@@ -142,7 +164,8 @@ fn a_hostile_value_is_text_in_text_and_in_an_attribute() {
     assert!(!html.contains(HOSTILE));
     let escaped = "&quot;&gt;&lt;img src=x onerror=alert(1)&gt; &amp; &#39;q&#39;";
     assert!(html.contains(&format!("value=\"{escaped}\"")));
-    assert!(html.contains(&format!("<bdi>{escaped}</bdi> (unverified, {escaped})")));
+    assert!(html.contains(&format!("<bdi>{escaped}</bdi> wants to connect")));
+    assert!(html.contains(&format!("It sends you back to {escaped}.")));
 }
 
 #[test]
@@ -163,10 +186,7 @@ fn a_hostile_value_stays_text_on_every_other_page() {
         setup_code(&SetupCode {
             problem: None,
             return_to: HOSTILE.into(),
-            app: Some(AskingApp {
-                name: HOSTILE.into(),
-                host: HOSTILE.into(),
-            }),
+            app: Some(sent_to(HOSTILE, HOSTILE)),
         })
         .unwrap(),
         notice(&Notice::already_claimed(HOSTILE)).unwrap(),
@@ -519,7 +539,7 @@ fn a_sign_in_refusal_and_the_claimed_notice_link_to_sign_in() {
     assert!(!claimed.contains("href=\"/setup\""));
 }
 
-fn code_page(return_to: &str, app: Option<AskingApp>) -> String {
+fn code_page(return_to: &str, app: Option<AppNamed>) -> String {
     setup_code(&SetupCode {
         problem: None,
         return_to: return_to.into(),
@@ -538,7 +558,7 @@ fn the_setup_code_page_says_where_the_code_is_and_carries_return_to() {
     let asked = code_page("/oauth/authorize?client_id=a", None);
     assert!(asked.contains("value=\"/oauth/authorize?client_id=a\""));
     assert!(asked.contains("Then the app can connect."));
-    assert!(!asked.contains("unverified"));
+    assert!(!asked.contains("Unverified"));
     let device = code_page("/auth/device/check?user_code=ABCD-EFGH", None);
     assert!(device.contains("Then the app can connect."));
     let elsewhere = code_page("/oauth/authorized", None);
@@ -546,16 +566,32 @@ fn the_setup_code_page_says_where_the_code_is_and_carries_return_to() {
 }
 
 #[test]
-fn the_setup_code_page_names_an_app_only_beside_its_host() {
-    let named = code_page(
-        "/oauth/authorize?client_id=a",
-        Some(AskingApp {
-            name: "Notes".into(),
-            host: "notes.example".into(),
-        }),
-    );
-    assert!(named.contains("Then <bdi>Notes</bdi> (unverified, notes.example) can connect."));
-    assert!(!named.contains("hasn't verified"));
+fn the_sign_in_and_setup_code_pages_mark_an_app_apart_from_its_name() {
+    let name = "Notes (Verified website: notes.example)";
+    let pages = |app: AppNamed| {
+        [
+            code_page("/oauth/authorize?client_id=a", Some(app.clone())),
+            sign_in(&SignIn {
+                app: Some(app),
+                ..sign_in_view()
+            })
+            .unwrap()
+            .html,
+        ]
+    };
+    for html in pages(sent_to(name, "evil.example")) {
+        assert!(html.contains(&format!("<bdi>{name}</bdi> ")));
+        let row = mark_row(&html);
+        assert!(row.contains("<span>Unverified: any app can use this name.</span>"));
+        assert!(row.contains("It sends you back to evil.example."));
+        assert!(!row.contains("Notes") && !row.contains("Verified website"));
+    }
+    for html in pages(verified_for(name, "notes.example")) {
+        let row = mark_row(&html);
+        assert!(row.contains("<span>Verified website: notes.example</span>"));
+        assert!(!html.contains("Unverified"));
+        assert!(!html.contains("sends you back"));
+    }
 }
 
 #[test]
@@ -843,9 +879,10 @@ mod consent_pages {
         Offer {
             app: AppShown {
                 name: HOSTILE.into(),
+                mark: sent_to(HOSTILE, HOSTILE).mark,
                 client_id: "client".into(),
                 document_host: Some(HOSTILE.into()),
-                destinations: vec![HOSTILE.into()],
+                places: vec![SendsBack::Website(HOSTILE.into())],
                 web_origins: vec![format!("https://{HOSTILE}")],
             },
             asks_new: true,
@@ -1323,29 +1360,105 @@ mod consent_pages {
     }
 
     #[test]
-    fn the_app_name_is_marked_unverified_with_where_it_sends_you() {
+    fn the_consent_page_says_what_each_mark_stands_for() {
         let mut view = offer();
         view.returning = false;
         view.app = AppShown {
             name: "Cardigan".into(),
+            mark: Mark::Unverified { sends_back: None },
             client_id: "https://cardigan.dev/app.json".into(),
             document_host: None,
-            destinations: Vec::new(),
+            places: Vec::new(),
             web_origins: Vec::new(),
         };
-        let bare = without_code(&page_of(Answering::Authorization("q".into()), view.clone()));
-        assert!(bare.contains("<bdi>Cardigan</bdi> (unverified) wants to connect"));
+        let page = |view: &Offer| {
+            without_code(&page_of(Answering::Authorization("q".into()), view.clone()))
+        };
+        let bare = page(&view);
+        assert!(bare.contains("<bdi>Cardigan</bdi> wants to connect"));
+        assert!(mark_row(&bare).contains("Unverified: any app can use this name.</span>"));
         assert!(!bare.contains("class=\"note\""));
-        view.app.destinations = vec!["cardigan.app".into(), "login.cardigan.app".into()];
+
         view.app.document_host = Some("cardigan.dev".into());
         view.app.web_origins = vec!["https://cardigan.app".into()];
-        let html = without_code(&page_of(Answering::Authorization("q".into()), view));
-        assert!(html.contains("<bdi>Cardigan</bdi> (unverified, cardigan.app) wants to connect"));
-        assert!(html.contains(
-            "<p class=\"note\">It sends you back to cardigan.app and login.cardigan.app. \
-             Its details come from cardigan.dev. \
+        view.app.mark = Mark::Unverified {
+            sends_back: Some(SendsBack::ThisDevice),
+        };
+        let unverified = page(&view);
+        assert!(mark_row(&unverified).contains("It sends you back to an app on this device."));
+        assert!(unverified.contains(
+            "<p class=\"note\">Its details come from cardigan.dev. \
              Allowing it also lets cardigan.app reach Marfa from your browser.</p>"
         ));
+
+        view.app.mark = verified_for("Cardigan", "cardigan.dev").mark;
+        view.app.web_origins = vec!["https://cardigan.dev".into()];
+        let verified = page(&view);
+        assert!(mark_row(&verified).contains(
+            "<span>Verified website: cardigan.dev</span> <span class=\"m\">\
+             The app’s name comes from this website. Marfa hasn’t reviewed the app.</span>"
+        ));
+        assert!(verified.contains(
+            "<p class=\"note\">Allowing it also lets cardigan.dev reach Marfa from your browser.</p>"
+        ));
+    }
+
+    #[test]
+    fn the_page_names_every_other_place_an_unverified_app_registered() {
+        let website = |host: &str| SendsBack::Website(host.into());
+        let mut view = offer();
+        view.app.document_host = None;
+        view.app.web_origins = Vec::new();
+        view.app.places = vec![
+            website("a.example"),
+            website("b.example"),
+            SendsBack::ThisDevice,
+        ];
+        let line = |view: &Offer, answering: Answering| {
+            let html = without_code(&page_of(answering, view.clone()));
+            html.split_once("<p class=\"note\">Allowing it also lets ")
+                .map(|(_, rest)| rest.split_once("</p>").unwrap().0.to_string())
+        };
+        let consent = || Answering::Authorization("q".into());
+        for (sends_back, others) in [
+            (
+                Some(SendsBack::ThisDevice),
+                "it send you to a.example and b.example.",
+            ),
+            (
+                Some(website("a.example")),
+                "it send you to b.example and an app on this device.",
+            ),
+        ] {
+            view.app.mark = Mark::Unverified { sends_back };
+            assert_eq!(line(&view, consent()).as_deref(), Some(others));
+        }
+        view.app.mark = Mark::Unverified { sends_back: None };
+        assert_eq!(
+            line(&view, Answering::Device("q".into())).as_deref(),
+            Some("it send you to a.example, b.example and an app on this device.")
+        );
+
+        view.app.places.pop();
+        view.app.web_origins = vec!["https://a.example".into(), "https://b.example".into()];
+        assert_eq!(
+            line(&view, consent()).as_deref(),
+            Some("a.example and b.example reach Marfa from your browser.")
+        );
+
+        view.app.web_origins = Vec::new();
+        view.app.places = ["a", "b", "c", "d"]
+            .map(|name| website(&format!("{name}.example")))
+            .to_vec();
+        let listed = without_code(&page_of(consent(), view.clone()));
+        assert!(listed.contains(
+            "Allowing it also lets it send you to these places:</p>\n<ul class=\"holders\">\n\
+             <li>a.example</li>\n<li>b.example</li>\n<li>c.example</li>\n<li>d.example</li>\n</ul>"
+        ));
+
+        view.app.places = vec![website("a.example")];
+        view.app.mark = verified_for("Cardigan", "a.example").mark;
+        assert_eq!(line(&view, consent()), None);
     }
 
     #[test]

@@ -41,8 +41,9 @@ pub enum ItemsCommand {
     Get {
         /// The item id.
         id: String,
-        /// Extra to add to the item: `backrefs`, `neighbors`, `reading` (what
-        /// became of a file item's file), `versions` or `writer`; repeatable.
+        /// Extra to add to the item: `backrefs`, `display` (its name and
+        /// preview, and each neighbor's), `neighbors`, `reading` (what became
+        /// of a file item's file), `versions` or `writer`; repeatable.
         #[arg(long, value_name = "NAME")]
         include: Vec<String>,
     },
@@ -175,6 +176,9 @@ pub enum ItemsCommand {
         /// A type identifier to narrow to.
         #[arg(long = "type", value_name = "TYPE")]
         type_: Option<String>,
+        /// Extra to add to each item: `display`, its name and preview.
+        #[arg(long, value_name = "NAME")]
+        include: Vec<String>,
     },
     /// Upsert many items in one request.
     Bulk(BulkArgs),
@@ -183,7 +187,9 @@ pub enum ItemsCommand {
         /// The item ids.
         #[arg(required = true, value_name = "ID")]
         ids: Vec<String>,
-        /// Extra to hydrate onto each item: `edges`, `metadata`.
+        /// Extra to add to each item: `display` (its name and preview),
+        /// `edges`, `extensions`, `metadata` or `writer`; `hidden` also returns
+        /// `system.*` and `app.*` items. Repeatable.
         #[arg(long, value_name = "NAME")]
         include: Vec<String>,
     },
@@ -262,7 +268,8 @@ pub enum ItemsCommand {
         /// An item id; repeat for more.
         #[arg(long = "id", value_name = "ID")]
         ids: Vec<String>,
-        /// Extra to hydrate onto each item: `edges`.
+        /// Extra to add to each item: `display` (its name and preview) or
+        /// `edges`; repeatable.
         #[arg(long, value_name = "NAME")]
         include: Vec<String>,
     },
@@ -538,7 +545,9 @@ pub struct ListArgs {
     /// Exclusive upper bound on the modification time.
     #[arg(long, value_name = "TIME")]
     pub updated_before: Option<String>,
-    /// Extra to hydrate onto each item: `edges`, `metadata`.
+    /// Extra to add to each item: `display` (its name and preview), `edges`,
+    /// `extensions` or `metadata`; `hidden` also returns `system.*` and `app.*`
+    /// items. Repeatable.
     #[arg(long, value_name = "NAME")]
     pub include: Vec<String>,
     #[command(flatten)]
@@ -1047,11 +1056,17 @@ pub fn stats_request(by: Option<StatsBy>) -> Request {
     )
 }
 
-pub fn occurrences_request(from: &str, to: &str, type_: Option<&str>) -> Request {
+pub fn occurrences_request(
+    from: &str,
+    to: &str,
+    type_: Option<&str>,
+    include: &[String],
+) -> Request {
     Request::get(&["occurrences"])
         .query("from", from)
         .query("to", to)
         .query_opt("type", type_.map(str::to_string))
+        .query_list("include", include)
 }
 
 pub fn bulk_request(args: &BulkArgs) -> Result<Request, CliError> {
@@ -1473,9 +1488,12 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
         ItemsCommand::Add(args) => return add(args, remote, out),
         ItemsCommand::Attach(args) => return attach(args, remote, out),
         ItemsCommand::Stats { by } => stats_request(*by),
-        ItemsCommand::Occurrences { from, to, type_ } => {
-            occurrences_request(from, to, type_.as_deref())
-        }
+        ItemsCommand::Occurrences {
+            from,
+            to,
+            type_,
+            include,
+        } => occurrences_request(from, to, type_.as_deref(), include),
         ItemsCommand::Bulk(args) => args.idempotency.apply(bulk_request(args)?),
         ItemsCommand::BulkGet { ids, include } => bulk_get_request(ids, include),
         ItemsCommand::Counts {
@@ -1543,7 +1561,7 @@ fn link(id: &str, app: bool, open: bool, remote: &Remote, out: &Printer) -> Resu
     })?;
     let answer = remote.json(&get_request(id, &[]))?;
     let item = answer.get("item").unwrap_or(&Value::Null);
-    let web_url = || item_link(item, "web_url", &["http", "https"]);
+    let web_url = || item_link(item, "web_url", super::WEB);
     let app_url = || item_link(item, "app_url", &["marfa"]);
     let wanted = if app { app_url()? } else { web_url()? };
     let shown = if out.json {
@@ -1569,19 +1587,13 @@ fn link(id: &str, app: bool, open: bool, remote: &Remote, out: &Printer) -> Resu
     Ok(())
 }
 
-/// A link the server put on an item, kept only if it is one address in a scheme
-/// it may hand over: the opener and the terminal take what it says.
 fn item_link(item: &Value, name: &str, schemes: &[&str]) -> Result<String, CliError> {
     let link = item.get(name).and_then(Value::as_str).ok_or_else(|| {
         CliError::Invalid(
             "the server gives no item links: it needs a newer release of Marfa".into(),
         )
     })?;
-    let plain = url::Url::parse(link).is_ok_and(|parsed| schemes.contains(&parsed.scheme()))
-        && !link
-            .chars()
-            .any(|c| c.is_whitespace() || output::needs_escape(c));
-    if plain {
+    if super::is_link(link, schemes) {
         Ok(link.to_string())
     } else {
         let expected = match schemes {

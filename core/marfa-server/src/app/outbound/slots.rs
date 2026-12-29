@@ -15,7 +15,8 @@ const REGISTRATION_TOTAL: usize = 8;
 const REGISTRATION_PER_MAKER: usize = 2;
 const CLIENT_DOCUMENT_TOTAL: usize = 4;
 const OWNER_CLIENT_DOCUMENT_TOTAL: usize = 1;
-const MCP_FETCH_TOTAL: usize = 4;
+const FILE_FETCH_TOTAL: usize = 4;
+const FILE_FETCH_PER_MAKER: usize = 2;
 const RELEASE_TOTAL: usize = 1;
 const SIGN_IN_ADDRESS_TOTAL: usize = 2;
 const CLOUD_TOTAL: usize = 1;
@@ -27,7 +28,7 @@ pub enum Asker<'a> {
     Registration(&'a str),
     ClientDocument,
     OwnerClientDocument,
-    McpFetch,
+    FileFetch(&'a str),
     Release,
     SignInAddress,
     Cloud,
@@ -75,6 +76,22 @@ impl Lane {
     }
 }
 
+// Taken at once or not at all.
+pub struct Places(Arc<Pool>);
+
+impl Places {
+    pub fn new(total: usize, per_maker: usize) -> Places {
+        Places(Pool::new(total, Some(per_maker)))
+    }
+
+    pub fn take(&self, maker: &str) -> Option<Held> {
+        match self.0.join(maker) {
+            Joined::Held(held) => Some(held),
+            Joined::Queued(_) => None,
+        }
+    }
+}
+
 pub fn deliveries_released() -> watch::Receiver<u64> {
     DELIVERY.pool.released()
 }
@@ -91,7 +108,8 @@ static CLIENT_DOCUMENT: LazyLock<Lane> =
     LazyLock::new(|| Lane::new(CLIENT_DOCUMENT_TOTAL, None, false));
 static OWNER_CLIENT_DOCUMENT: LazyLock<Lane> =
     LazyLock::new(|| Lane::new(OWNER_CLIENT_DOCUMENT_TOTAL, None, false));
-static MCP_FETCH: LazyLock<Lane> = LazyLock::new(|| Lane::new(MCP_FETCH_TOTAL, None, false));
+static FILE_FETCH: LazyLock<Lane> =
+    LazyLock::new(|| Lane::new(FILE_FETCH_TOTAL, Some(FILE_FETCH_PER_MAKER), false));
 static RELEASE: LazyLock<Lane> = LazyLock::new(|| Lane::new(RELEASE_TOTAL, None, false));
 static SIGN_IN_ADDRESS: LazyLock<Lane> =
     LazyLock::new(|| Lane::new(SIGN_IN_ADDRESS_TOTAL, None, false));
@@ -106,7 +124,7 @@ impl<'a> Asker<'a> {
             Asker::Registration(_) => &REGISTRATION,
             Asker::ClientDocument => &CLIENT_DOCUMENT,
             Asker::OwnerClientDocument => &OWNER_CLIENT_DOCUMENT,
-            Asker::McpFetch => &MCP_FETCH,
+            Asker::FileFetch(_) => &FILE_FETCH,
             Asker::Release => &RELEASE,
             Asker::SignInAddress => &SIGN_IN_ADDRESS,
             Asker::Cloud => &CLOUD,
@@ -116,10 +134,11 @@ impl<'a> Asker<'a> {
 
     pub(super) fn maker(self) -> Option<&'a str> {
         match self {
-            Asker::Delivery(maker) | Asker::Registration(maker) => Some(maker),
+            Asker::Delivery(maker) | Asker::Registration(maker) | Asker::FileFetch(maker) => {
+                Some(maker)
+            }
             Asker::ClientDocument
             | Asker::OwnerClientDocument
-            | Asker::McpFetch
             | Asker::Release
             | Asker::SignInAddress
             | Asker::Cloud

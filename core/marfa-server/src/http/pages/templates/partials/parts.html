@@ -42,6 +42,9 @@
    has no heading, and `summary` marks the summary that the allow page hides while its choices are open. #}
 {% macro section(id="", title="", summary=false) %}<section class="sec{% if summary %} glance{% endif %}"{% if !title.is_empty() %} aria-labelledby="{{ id }}"{% endif %}>{% if !title.is_empty() %}<h2 id="{{ id }}">{{ title }}</h2>{% endif %}{{ caller() }}</section>{% endmacro %}
 
+{# Whether a website stands behind an app's name, in a row of its own under the head, so no name an app picks can read as the mark. #}
+{% macro app_mark(mark) %}{% call section() %}{% call box_of_rows(true) %}<li{% if mark.line.is_some() %} class="noted"{% endif %}>{% call icon(mark.icon) %}{% endcall %}<span class="t"><span>{{ mark.words }}</span>{% if let Some(line) = mark.line %} <span class="m">{{ line }}</span>{% endif %}</span></li>{% endcall %}{% endcall %}{% endmacro %}
+
 {# A row with a command on its second line, to copy as one command. #}
 {% macro command_row(words, command) %}<li class="two"><span class="t"><span>{{ words }}</span><span class="m"><code>{{ command }}</code></span></span></li>{% endmacro %}
 

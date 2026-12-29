@@ -83,6 +83,7 @@ fn rows() -> Vec<(CoreError, Decided)> {
         CoreError::Decoding(_) => CoreError::Decoding(text()) => REFUSED,
         CoreError::RenewalFailed(_) => renewal(CoreError::Network(text())) => RENEWAL_FOR_NOW,
         CoreError::RenewalRefused { .. } => CoreError::RenewalRefused { reason: RenewalFailure::Refused, message: text() } => REFUSED,
+        CoreError::RenewalUnsure { .. } => CoreError::RenewalUnsure { cause: Box::new(CoreError::Network(text())), message: text() } => UNANSWERED,
         CoreError::SignedOut { .. } => CoreError::SignedOut { origin: text() } => ENDS,
         CoreError::NoKeychain(_) => CoreError::NoKeychain(text()) => ENDS,
         CoreError::StorageFull(_) => CoreError::StorageFull(text()) => ENDS,

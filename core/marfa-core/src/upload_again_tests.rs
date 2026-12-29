@@ -156,57 +156,129 @@ fn clearing_answers_keeps_the_upload_of_a_file_refused_for_its_bytes_until_it_is
     assert!(!core.blob_held(&hash).unwrap());
 }
 
-#[test]
-fn keeps_the_bytes_an_item_names_without_waiting_on_their_upload_until_it_is_discarded() {
-    let server = Scripted::start();
-    let dir = tempfile::tempdir().unwrap();
-    let core = copy_in_keyed(&server, dir.path(), "k");
-    holding_a_catalog(&core);
-    let file = dir.path().join("photo.txt");
-    std::fs::write(&file, b"the bytes of a photo").unwrap();
+fn sent_and_cleared(core: &crate::Core, server: &Scripted, dir: &Path, bytes: &[u8]) -> String {
+    let file = dir.join("photo.txt");
+    std::fs::write(&file, bytes).unwrap();
     let hash = core.put_blob(&file, None).unwrap().blob.unwrap();
+    server.on("/blobs", vec![taken(&hash)]);
+    core.drain().unwrap();
+    assert_eq!(core.forget_answered().unwrap(), 1);
+    hash
+}
+
+fn naming(hash: &str) -> serde_json::Map<String, serde_json::Value> {
     let properties =
         serde_json::json!({ "title": "photo", "blob_ref": hash, "mime_type": "text/plain" });
-    let create = core
-        .create_item(&crate::Draft {
-            r#type: "core.file".into(),
-            properties: properties.as_object().unwrap().clone(),
-            ..Default::default()
-        })
+    properties.as_object().unwrap().clone()
+}
+
+fn held_after_a_trim(core: &crate::Core, hash: &str) -> bool {
+    core.forget_answered().unwrap();
+    core.set_file_budget(crate::FileBudget::Bytes(0)).unwrap();
+    core.remove_fetched_files().unwrap();
+    core.blob_held(hash).unwrap()
+}
+
+#[test]
+fn keeps_the_bytes_an_item_names_without_waiting_on_their_upload_until_it_is_discarded() {
+    for cleared_first in [false, true] {
+        let server = Scripted::start();
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy_in_keyed(&server, dir.path(), "k");
+        holding_a_catalog(&core);
+        let hash = if cleared_first {
+            sent_and_cleared(&core, &server, dir.path(), b"the bytes of a photo")
+        } else {
+            let file = dir.path().join("photo.txt");
+            std::fs::write(&file, b"the bytes of a photo").unwrap();
+            let hash = core.put_blob(&file, None).unwrap().blob.unwrap();
+            server.on("/blobs", vec![taken(&hash)]);
+            hash
+        };
+        let create = core
+            .create_item(&crate::Draft {
+                r#type: "core.file".into(),
+                properties: naming(&hash),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(create.depends_on.is_empty(), "{create:?}");
+        server.on(
+            "/items",
+            vec![
+                scripted::refusal(429, "rate_limited"),
+                scripted::refusal(400, "invalid_properties"),
+                empty_bin(),
+            ],
+        );
+        server.on(
+            &format!("/items/{}", create.item_id.clone().unwrap()),
+            vec![scripted::certified(scripted::refusal(
+                404,
+                "item_not_found",
+            ))],
+        );
+        let answer = || verdicts(&core).last().unwrap().1;
+
+        core.drain().unwrap();
+        assert_eq!(answer(), None);
+        assert!(held_after_a_trim(&core, &hash), "{:?}", verdicts(&core));
+        let cache = core.file_cache().unwrap();
+        assert_eq!((cache.held, cache.removable), (Some(20), Some(0)));
+        assert_eq!(core.trim_files().unwrap(), 0);
+
+        core.drain().unwrap();
+        assert_eq!(answer(), Some(Verdict::Refused));
+        assert!(held_after_a_trim(&core, &hash), "{:?}", verdicts(&core));
+
+        assert!(core.discard(&create.id).unwrap());
+        assert!(!held_after_a_trim(&core, &hash));
+    }
+}
+
+#[test]
+fn keeps_the_bytes_an_edit_names_after_their_upload_was_cleared_until_it_is_accepted() {
+    let server = Scripted::start();
+    let dir = tempfile::tempdir().unwrap();
+    let Waiting {
+        core,
+        file_id,
+        r#type,
+        ..
+    } = file_waiting_on_taken_bytes(&server, dir.path());
+    let (receipt, read) = created(&file_id, &r#type);
+    server.on("/items", vec![scripted::json(201, &receipt)]);
+    server.on(&format!("/items/{file_id}"), vec![read]);
+    core.drain().unwrap();
+    core.forget_answered().unwrap();
+
+    let hash = sent_and_cleared(&core, &server, dir.path(), b"the photo, cropped");
+    let edit = core
+        .update_item(
+            &file_id,
+            &crate::Edit {
+                properties: naming(&hash),
+                base_version: Some(1),
+                ..Default::default()
+            },
+        )
         .unwrap();
-    assert!(create.depends_on.is_empty(), "{create:?}");
-    server.on("/blobs", vec![taken(&hash)]);
-    server.on(
-        "/items",
-        vec![
-            scripted::refusal(429, "rate_limited"),
-            scripted::refusal(400, "invalid_properties"),
-            empty_bin(),
-        ],
-    );
-    server.on(
-        &format!("/items/{}", create.item_id.clone().unwrap()),
-        vec![scripted::certified(scripted::refusal(
-            404,
-            "item_not_found",
-        ))],
-    );
-    let held_after_a_trim = || {
-        core.forget_answered().unwrap();
-        core.set_file_budget(crate::FileBudget::Bytes(0)).unwrap();
-        core.blob_held(&hash).unwrap()
+    assert!(held_after_a_trim(&core, &hash), "{edit:?}");
+
+    let answered = |verdict: Verdict| {
+        let conn = core.conn().unwrap();
+        conn.execute(
+            "UPDATE queue SET verdict = ?1 WHERE id = ?2",
+            [verdict.as_str(), &edit.id],
+        )
+        .unwrap();
     };
-
-    core.drain().unwrap();
-    assert_eq!(verdicts(&core)[1].1, None);
-    assert!(held_after_a_trim(), "{:?}", verdicts(&core));
-
-    core.drain().unwrap();
-    assert_eq!(verdicts(&core)[1].1, Some(Verdict::Refused));
-    assert!(held_after_a_trim(), "{:?}", verdicts(&core));
-
-    assert!(core.discard(&create.id).unwrap());
-    assert!(!held_after_a_trim());
+    for verdict in [Verdict::Blocked, Verdict::Dead, Verdict::Refused] {
+        answered(verdict);
+        assert!(held_after_a_trim(&core, &hash), "{verdict:?}");
+    }
+    answered(Verdict::Accepted);
+    assert!(!held_after_a_trim(&core, &hash));
 }
 
 #[test]

@@ -19,6 +19,7 @@ pub struct ViewPage {
     pub id: String,
     pub limit: i64,
     pub cursor: Option<String>,
+    pub include: Many,
 }
 
 pub(super) fn unlistable(id: &str) -> Refusal {
@@ -188,7 +189,7 @@ fn page(read: &Reader<'_, '_>, secret: &super::Secret, view: &ViewPage) -> Resul
         &rows,
         view.limit,
         |last| secret.issue(&scope, &last.payload()),
-        |seq| items::listed(read, seq, &Many::default()),
+        |seq| items::listed(read, seq, &view.include),
     )
 }
 
