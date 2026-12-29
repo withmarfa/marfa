@@ -788,8 +788,6 @@ impl Document {
 }
 
 const MISSED: &[&str] = &[
-    // `blobs upload` with a web address: the walk gives it a file. Driven below.
-    "fetchBlob",
     // `transfers file` reads the transfer first, for the size it checks the file against.
     // Driven by the export walk below.
     "getTransferFile",
@@ -798,6 +796,8 @@ const MISSED: &[&str] = &[
     // `plugins mapping preview --wait` reads the preview the answer names, and the walk's
     // answers name none. Driven by cli/plugins.test.ts.
     "getMappingPreview",
+    // `blobs upload` with a web address: the walk gives it a file. Driven below.
+    "fetchBlob",
     // `keys create` reads the key it bears before it mints.
     "createKey",
     // `folders push`: needs a bound working copy, exercised by the

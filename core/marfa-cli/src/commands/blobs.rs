@@ -16,16 +16,15 @@ use crate::remote::request::Request;
 
 #[derive(Debug, Subcommand)]
 pub enum BlobsCommand {
-    /// Store a file's bytes by content hash. Given an `http://` or
-    /// `https://` address, the server fetches the file itself, from a public
-    /// host and with no redirect followed.
+    /// Store a file's bytes by content hash. For a web address, the server
+    /// fetches the file itself: from a public host, following no redirect.
     Upload {
-        /// The file, or the web address of one. Write `./http:` and the rest
-        /// for a file whose name starts like an address.
+        /// The file, or its `http://` or `https://` address. Put `./` before
+        /// the name of a file that starts that way.
         #[arg(value_name = "FILE|URL")]
         file: PathBuf,
         /// The file's MIME type. Guessed from the extension when omitted.
-        /// Not taken with an address, whose host says what the file is.
+        /// Refused with a web address, whose host says what the file is.
         #[arg(long, value_name = "TYPE")]
         mime_type: Option<String>,
     },
@@ -75,7 +74,6 @@ pub enum BlobsCommand {
 const FETCH_AGAIN: &str =
     "It is safe to run this again: the same bytes are stored once, whoever sent them.";
 
-/// The web address `file` is, where it is one rather than a path.
 fn address_in(file: &Path) -> Option<&str> {
     let text = file.to_str()?;
     let (scheme, _) = text.split_once("://")?;
