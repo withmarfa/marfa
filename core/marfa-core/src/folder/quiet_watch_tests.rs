@@ -844,6 +844,20 @@ fn a_pass_that_wrote_a_file_leaves_the_folder_at_rest() {
 }
 
 #[test]
+fn a_file_moved_back_after_a_pass_missed_it_is_not_one_as_read() {
+    let (dir, folder, _server, _passes) = watched_notes(&["a.md"]);
+    let note = dir.path().join("a.md");
+    assert!(folder.stands_as_read(&note), "the witness");
+    let away = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    std::fs::rename(&note, away.path().join("a.md")).unwrap();
+    folder.scan().unwrap();
+    std::fs::rename(away.path().join("a.md"), &note).unwrap();
+    assert!(!folder.stands_as_read(&note));
+    folder.scan().unwrap();
+    assert!(folder.stands_as_read(&note));
+}
+
+#[test]
 fn a_file_replaced_by_one_with_the_same_bytes_and_time_is_not_one_as_read() {
     let (dir, folder, _server, _passes) = watched_notes(&["a.md"]);
     let note = dir.path().join("a.md");

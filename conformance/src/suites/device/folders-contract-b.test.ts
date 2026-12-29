@@ -454,6 +454,86 @@ it("pauses nothing where two passes each remove files under the default threshol
   expect(deletesSent(made), "a removal past both thresholds was sent").toBe(20);
 });
 
+it("keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them", async () => {
+  const made = await bindingFolderHarness("contract-b-pause-stands", {
+    items: { "core.note": Array.from({ length: 40 }, (_, n) => row(n)) },
+  });
+  harness = made;
+  scriptFolderWrites(made, { edges: new EdgeDoor() });
+  expect((await made.bound.testOpen()).ok).toBe(true);
+  expect((await made.bound.testPull()).ok).toBe(true);
+  const away = tempFolder("contract-b-away");
+  const move = (from: string, to: string, first: number, end: number) => {
+    for (let n = first; n < end; n += 1) {
+      const name = `Note ${String(n)}.md`;
+      renameSync(join(from, name), join(to, name));
+    }
+  };
+  const looked = async () => {
+    expect((await made.bound.testScan()).ok).toBe(true);
+    return lookPastTheGrace(made);
+  };
+  move(made.dir, away, 0, 20);
+  expect((await looked()).paused).toBe(20);
+
+  move(away, made.dir, 0, 14);
+  expect((await looked()).paused, "what was left was let go").toBe(6);
+  move(made.dir, away, 30, 32);
+  expect((await looked()).paused, "a later deletion did not join").toBe(8);
+  expect(deletesSent(made)).toBe(0);
+
+  move(away, made.dir, 14, 20);
+  move(away, made.dir, 30, 32);
+  const back = await looked();
+  expect([back.paused, back.created]).toEqual([0, 0]);
+  // The witness: once the pause has ended, as few files go.
+  move(made.dir, away, 0, 6);
+  expect((await looked()).paused).toBe(0);
+  expect(deletesSent(made)).toBe(6);
+});
+
+it("keeps what is left of a paused pull removal paused while its items come back", async () => {
+  const rows = Array.from({ length: 6 }, (_, n) => row(n));
+  const changed = (n: number, at: number, state: "active" | "archived") =>
+    copyItemEvent(
+      String(at),
+      "item.state_changed",
+      wireItem({ ...rows[n]!.item, version: at, state }),
+    );
+  harness = await folderHarness("contract-b-pull-pause-stands", {
+    items: { "core.note": rows },
+    settings: { ...tight, query: { types: ["core.note"], state: ["active"] } },
+    events: [
+      copyReplay(
+        "4",
+        [0, 1, 2].map((n) => changed(n, n + 2, "archived")),
+      ),
+      copyReplay("7", [
+        changed(0, 5, "active"),
+        changed(1, 6, "active"),
+        changed(3, 7, "archived"),
+      ]),
+    ],
+  });
+  scriptFolderWrites(harness);
+  const caughtUp = async () => {
+    expect((await harness!.folder.device().catchUp()).ok).toBe(true);
+    return harness!.folder.pull();
+  };
+  expect((await harness.folder.pull()).ok).toBe(true);
+  const paused = await caughtUp();
+  expect(paused.ok && paused.value.paused).toBe(3);
+
+  // Item 2 is still away, and item 3 left meanwhile.
+  const later = await caughtUp();
+  expect(later.ok && [later.value.removed, later.value.paused]).toEqual([0, 2]);
+  expect(
+    readdirSync(harness.dir).filter((name) => name.endsWith(".md")),
+  ).toHaveLength(6);
+  const confirmed = await harness.folder.confirm();
+  expect(confirmed.ok && confirmed.value.removed).toBe(2);
+});
+
 it("reads status from disk and the held copy without contacting the server", async () => {
   harness = await folderHarness("contract-b-status-local", {
     items: { "core.note": [row(0)] },

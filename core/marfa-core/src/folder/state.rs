@@ -1942,6 +1942,17 @@ pub fn journal_keep(
     Ok(())
 }
 
+pub fn items_binned_or_gone_while_missing(
+    conn: &Connection,
+) -> Result<std::collections::HashSet<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT item_id FROM folder_journal WHERE NOT EXISTS
+           (SELECT 1 FROM items WHERE items.id = item_id AND items.state != 'trashed')",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 pub fn journaled_at(
     conn: &Connection,
     path: &str,

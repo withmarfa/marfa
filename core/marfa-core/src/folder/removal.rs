@@ -204,14 +204,14 @@ impl Folder {
                     waiting.push(path.clone());
                     confirmed.unsure.push(Unsure::why(
                         path,
-                        "it went missing less than the rename grace ago, so its removal stays paused for a later confirm or scan to decide",
+                        "it went missing less than the rename grace ago, so its removal stays paused for a later confirm to decide",
                     ));
                     continue;
                 }
                 Ok(false) if let Some(mut away) = away => {
                     waiting.push(path.clone());
                     away.reason.push_str(
-                        ", so its removal waits for a later confirm or scan that can read its place",
+                        ", so its removal waits for a later confirm that can read its place",
                     );
                     confirmed.unsure.push(Unsure::held(path, &away));
                     continue;
@@ -221,7 +221,7 @@ impl Folder {
                     confirmed.unsure.push(Unsure::why(
                         path,
                         format!(
-                            "its path cannot be checked ({error}), and no scan that read it has found it missing for the rename grace, so its removal stays paused for a later confirm or scan to decide"
+                            "its path cannot be checked ({error}), and no scan that read it has found it missing for the rename grace, so its removal stays paused for a later confirm to decide"
                         ),
                     ));
                     continue;
@@ -320,6 +320,11 @@ impl Folder {
             let conn = self.core.conn()?;
             state::journal_clear(&conn, path, &bound.item_id)?;
             marked.push((path, bound.item_id.clone()));
+            #[cfg(debug_assertions)]
+            if crate::fault::named("put-back-mark-crash") == Some(marked.len().to_string()) {
+                eprintln!("crashing between two marks as MARFA_TEST_FAULT asks");
+                std::process::abort();
+            }
             state::bind(
                 &conn,
                 &state::Bound {
@@ -436,7 +441,7 @@ impl Folder {
         self.pull()
     }
 
-    // Whether a pull wrote the marked file; if not, its row is unbound, and a later pull writes it as any unbound item.
+    // Whether a pull wrote the marked file; if not, its row is unbound where its place can be read, and a later pull writes it as any unbound item.
     pub(super) fn settle_put_back(&self, path: &str, item_id: &str) -> Result<bool> {
         let conn = self.core.conn()?;
         // A file at the path proves nothing, since it can be somebody else's: written only where the binding holds the bytes the pull wrote.
@@ -447,7 +452,8 @@ impl Folder {
             return Ok(true);
         }
         if state::bound_at(&conn, path)?
-            .is_some_and(|bound| bound.item_id == item_id && bound.content_hash == PUT_BACK)
+            .filter(|bound| bound.item_id == item_id && bound.content_hash == PUT_BACK)
+            .is_some_and(|bound| self.away_now(path, &bound.volume).is_none())
         {
             state::unbind(&conn, path)?;
         }

@@ -1211,12 +1211,16 @@ describe("folders on one Mac", () => {
     }
 
     const whole = await a.folder.push();
-    expect(whole.ok && whole.value.scan.paused).toBe(0);
-    await pastTheGrace();
+    expect(whole.ok && whole.value.scan.paused).toBe(2);
+    const again = await a.folder.confirm();
+    expect(again.ok && again.value.deleted, JSON.stringify(again)).toBe(0);
     const swept = await a.folder.push();
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
-    expect(swept.value.scan.trashed).toEqual([]);
+    expect([swept.value.scan.paused, swept.value.scan.trashed]).toEqual([
+      0,
+      [],
+    ]);
     const held = ["Note 0.md", "Note 1.md", "sub/Note 4.md"];
     expect(await heldIn(a)).toEqual(held);
     // The witness: the person's trash sends the deletes the holds kept.

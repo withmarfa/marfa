@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::bases::{self, Bases, Generation, Since};
 use super::basing;
 use super::selective::{Pick, Selection};
@@ -135,6 +137,8 @@ pub(super) enum Departing {
     Kept,
     Unread(String),
     Yes,
+    // Its item has left, and no file the folder may take away is at its path.
+    Absent,
     /// Marked to be put back, never written, and its item has left.
     Unwritten,
 }
@@ -874,6 +878,19 @@ impl Folder {
                     None if places.away(&bound.path, &bound.volume).is_some() => continue,
                     None => {}
                 }
+            }
+            // Written now, it would lie under the volume once that is back.
+            if let Some(bound) = &bound
+                && bound.content_hash == super::removal::PUT_BACK
+                && let Some(away) = places.away(&bound.path, &bound.volume)
+            {
+                report.not_written(
+                    NotWritten::Unwritten,
+                    &item.id,
+                    &bound.path,
+                    format!("{}, so the file waits to be written back", away.reason),
+                );
+                continue;
             }
             if bound.is_none() && held.contains(&item.id) {
                 continue;
@@ -2175,10 +2192,18 @@ impl Folder {
         report: &mut PullReport,
     ) -> Result<()> {
         let mut context = crate::reach::Context::capture(&*self.core.conn()?)?;
-        let (bound, of) = {
+        let (bound, of, mut waiting) = {
             let conn = self.core.conn()?;
-            (state::every_bound(&conn)?, state::bound_count(&conn)?)
+            let paused = state::paused(&conn, state::Removal::Pull)?;
+            (
+                state::every_bound(&conn)?,
+                state::bound_count(&conn)?,
+                paused.into_iter().collect::<BTreeSet<String>>(),
+            )
         };
+        // folder-guards/removal-pause-stands, folder-guards/removal-pause-joins
+        let paths: HashSet<&str> = bound.iter().map(|row| row.path.as_str()).collect();
+        waiting.retain(|path| paths.contains(path.as_str()));
         let mut going: Vec<state::Bound> = Vec::new();
         for row in bound {
             if refused.contains(&marfa_rules::names::folded(&row.path))
@@ -2188,7 +2213,10 @@ impl Folder {
                 continue;
             }
             match self.departing(&row, members, settings, lists)? {
-                Departing::No => {}
+                Departing::No => {
+                    waiting.remove(&row.path);
+                }
+                Departing::Absent => {}
                 Departing::Kept => match self.found_departed(&row, rendering)? {
                     Some(found) => going.push(found),
                     None => report.kept += 1,
@@ -2207,16 +2235,19 @@ impl Folder {
                     context.check(&conn)?;
                     state::journal_clear(&conn, &row.path, &row.item_id)?;
                     context.change_pins(&conn, || state::unbind(&conn, &row.path))?;
+                    waiting.remove(&row.path);
                 }
             }
         }
-        let paths: Vec<String> = going.iter().map(|row| row.path.clone()).collect();
-        if settings.removal_threshold.exceeded(going.len(), of) {
-            state::set_paused(&*self.core.conn()?, state::Removal::Pull, &paths)?;
-            report.paused = going.len();
+        if !waiting.is_empty() || settings.removal_threshold.exceeded(going.len(), of) {
+            waiting.extend(going.iter().map(|row| row.path.clone()));
+        }
+        let paused: Vec<String> = waiting.into_iter().collect();
+        state::set_paused(&*self.core.conn()?, state::Removal::Pull, &paused)?;
+        report.paused = paused.len();
+        if !paused.is_empty() {
             return Ok(());
         }
-        state::set_paused(&*self.core.conn()?, state::Removal::Pull, &[])?;
         let carried = state::every_carried(&*self.core.conn()?)?;
         for record in carried {
             if rendering
@@ -2274,7 +2305,7 @@ impl Folder {
                 .any(|write| write.to_id.as_deref() != Some(self.folder.as_str())))
         };
         match departing()? {
-            Departing::No | Departing::Unwritten => return Ok(()),
+            Departing::No | Departing::Absent | Departing::Unwritten => return Ok(()),
             Departing::Kept => {
                 report.kept += 1;
                 return Ok(());
@@ -2359,7 +2390,10 @@ impl Folder {
         lists: &Lists,
     ) -> Result<Departing> {
         if !self.writes_at(lists, &row.path) {
-            return Ok(Departing::No);
+            return Ok(match members.contains(&row.item_id) {
+                true => Departing::No,
+                false => Departing::Absent,
+            });
         }
         let departing = self.departing_from(row, &row.path, members, settings)?;
         Ok(match departing {
@@ -2435,7 +2469,7 @@ impl Folder {
                 if row.content_hash == super::removal::PUT_BACK {
                     Departing::Unwritten
                 } else {
-                    Departing::No
+                    Departing::Absent
                 }
             }
             Err(error) => Departing::Unread(error.to_string()),

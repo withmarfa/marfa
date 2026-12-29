@@ -220,7 +220,7 @@ If an unmatched file is missing from the directory or has changed when its remov
 
 ### `folder-guards/removal-threshold`
 
-When a folder assesses a large removal, a device MUST pause it only when its file count exceeds both `removal_threshold.files` and `removal_threshold.fraction` of bound files, defaulting to 10 and 0.25, or exceeds `removal_threshold.ceiling`, defaulting to 100.
+When a folder assesses a removal while none is paused, a device MUST pause it only when its file count exceeds both `removal_threshold.files` and `removal_threshold.fraction` of bound files, defaulting to 10 and 0.25, or exceeds `removal_threshold.ceiling`, defaulting to 100.
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders.test.ts › follows the settings' removal threshold`, `device/folders-contract-b.test.ts › pauses only past both default removal thresholds ($missing of $total)`, `› pauses a pass that removes more than 100 files whatever their share, judging each pass alone`.
 
@@ -242,7 +242,7 @@ When a folder assesses a large removal, a device MUST judge only the files that 
 
 ### `folder-guards/disk-removal-paused`
 
-When files missing from a directory exceed the large-removal threshold, including files still inside the grace period, a device MUST count the missing files as `paused`.
+When files missing from a directory exceed the large-removal threshold, including files still inside the grace period, a device MUST count as `paused` each missing file whose item is not in the bin or purged.
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders.test.ts › says a paused removal once while watching`.
 
@@ -263,6 +263,22 @@ When owned files in a directory eligible for removal after their items depart ex
 When owned files in a directory eligible for removal after their items depart exceed the large-removal threshold, a device MUST count those files as `paused`.
 
 **Tests:** `device/folders.test.ts › pauses a large removal from another device`, `device/folders-contract-b.test.ts › confirms a paused pull removal of %s items`, `device/folders-frontmatter.test.ts › counts toward a large removal when it leaves with its document`.
+
+### `folder-guards/removal-pause-stands`
+
+While a removal is paused, a device MUST keep each of its files paused, however few are left, until a person confirms or restores the removal, `folder-files/missing-file-link-held` holds the file, or nothing is left to decide for it: a file gone from the directory is back, at its path or under another name, or its item is in the bin or purged; or a file whose item left elsewhere is gone, or that item is back in the folder.
+
+**Reason:** the person has been asked, so what is left of the question waits for the answer. Files copied back from a backup arrive one after another, and a restore that stops part way has marked only some of them: a count made anew at each pass would let the rest go once few enough were left. Raising `removal_threshold` is no answer either.
+
+**Tests:** `device/folders-contract-b.test.ts › keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them`, `› keeps what is left of a paused pull removal paused while its items come back`, `device/folders.test.ts › keeps a restore's missing files out of the bin when it stops between two of them, and writes them when run again`.
+
+### `folder-guards/removal-pause-joins`
+
+While a removal is paused, a device MUST pause with it each file that a pass would otherwise delete or take away for the same reason, however few.
+
+**Reason:** nothing leaves while a removal waits, and one answer settles all of it.
+
+**Tests:** `device/folders-contract-b.test.ts › keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them`, `› keeps what is left of a paused pull removal paused while its items come back`.
 
 ### `folder-guards/confirm-moves-first`
 
@@ -352,7 +368,7 @@ If a paused disk removal is confirmed while part of the directory cannot be read
 
 If a paused disk removal is confirmed before the device has found a missing file missing for the rename grace, then a device MUST keep that file's removal paused and report the file in `unsure`, whether or not the file's path can be read.
 
-**Reason:** a confirm decides each file as the sweep past the grace would (`folder-files/delete-grace`), and inside the grace a move into another folder may not have been read there yet. A path that cannot be read gives no more reason to decide the file early. A pass that cannot read the path does not count toward the grace, because the file may have come back and gone again unseen (`folder-files/missing-file-held-unread-pass`), so a second confirm while the path still cannot be read keeps the removal paused too. A later confirm or scan decides it once the grace is over.
+**Reason:** a confirm decides each file as the sweep past the grace would (`folder-files/delete-grace`), and inside the grace a move into another folder may not have been read there yet. A path that cannot be read gives no more reason to decide the file early. A pass that cannot read the path does not count toward the grace, because the file may have come back and gone again unseen (`folder-files/missing-file-held-unread-pass`), so a second confirm while the path still cannot be read keeps the removal paused too. A later confirm decides it once the grace is over.
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps a removal confirmed inside the rename grace paused, and lets it go once the grace is over`, `device/folders-one-mac-gone-folders.test.ts › keeps a confirmed removal paused inside the rename grace while the file's own directory cannot be read`.
 
@@ -459,6 +475,14 @@ If a restore of a paused disk removal fails or stops before its pull writes a mi
 **Reason:** the person asked for the files back, so a file still missing is one the device has not yet written, not one the person deleted.
 
 **Tests:** `device/folders.test.ts › keeps a restore's missing files out of the bin when its pull %s, and writes them when run again`.
+
+### `folder-guards/restore-volume-away`
+
+If a paused disk removal is restored while the volume a missing file was last read on is not mounted at its place, then a device MUST NOT write the file back before the volume is.
+
+**Reason:** a file written meanwhile would lie beneath the volume once that is mounted again.
+
+**Tests:** `device/folders-detached.test.ts › writes the notes of a restored removal back only once their volume is mounted again`.
 
 ### `folder-guards/restore-interrupted-retried`
 

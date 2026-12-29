@@ -52,10 +52,13 @@ const NOTES: WireItemOptions[] = ["Kept", "Archived", "Older"].map(
 );
 const ARCHIVED = ["Archive/Archived.md", "Archive/Older.md"];
 
-async function synced(label: string): Promise<FolderHarness> {
+async function synced(
+  label: string,
+  settings: Record<string, unknown> = {},
+): Promise<FolderHarness> {
   edges = new EdgeDoor();
   harness = await folderHarness(label, {
-    settings: { query: { types: ["core.note"] } },
+    settings: { query: { types: ["core.note"] }, ...settings },
     items: { "core.note": NOTES.map((item) => ({ item })) },
     events: [edges.stream()],
   });
@@ -247,6 +250,40 @@ describe("files missing from their paths", () => {
       expect(await heldIn(h)).toEqual([]);
       await pastTheGrace();
       expect((await pushed(h)).trashed).toEqual([ARCHIVED[1]]);
+      detach();
+    },
+  );
+
+  it(
+    "writes the notes of a restored removal back only once their volume is mounted again",
+    ON_MACOS,
+    async () => {
+      const h = await synced("detached-restored", {
+        removal_threshold: { files: 1, fraction: 0.1 },
+      });
+      const { attach, detach, mount } = diskAtArchive(h);
+      await pushed(h);
+      for (const path of ARCHIVED) rmSync(join(h.dir, path));
+      expect((await pushed(h)).paused).toBe(2);
+      detach();
+      mkdirSync(mount, { recursive: true });
+
+      const away = await h.folder.restore();
+      expect(
+        away.ok && away.value.not_written_back.map((file) => file.path),
+        JSON.stringify(away),
+      ).toEqual(ARCHIVED);
+      await sweptTwice(h);
+      expect(readdirSync(mount), "a note was written below the volume").toEqual(
+        [],
+      );
+
+      attach();
+      await pushed(h);
+      expect(readdirSync(mount)).toEqual(
+        expect.arrayContaining(ARCHIVED.map((path) => path.split("/")[1])),
+      );
+      expect(deletesOf(h.server, idIn(h, ARCHIVED[0]!)!)).toBe(0);
       detach();
     },
   );
