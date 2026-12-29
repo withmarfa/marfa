@@ -8931,7 +8931,7 @@ export interface components {
              * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
              */
             cursor_fingerprint?: string | null;
-            /** @description Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if you sent `none` or the log no longer holds that event, so Marfa compared nothing. */
+            /** @description Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if Marfa compared nothing, because you sent `none` or it no longer has that event's fingerprint. */
             resume_checked?: boolean;
             /**
              * @description Only on a copy stream: the instance's ID, as `GET /` returns it.

@@ -352,11 +352,19 @@ When a client resumes with `Last-Event-ID` and an event fingerprint in `X-Marfa-
 
 ### `events/resume-fingerprint-retired`
 
-When a client resumes with `Last-Event-ID` and an event fingerprint in `X-Marfa-Cursor-Fingerprint` and the log no longer holds the event at that cursor, the server MUST carry `resume_checked` as `false` in `stream_cursor`.
+When a client resumes with `Last-Event-ID` and an event fingerprint in `X-Marfa-Cursor-Fingerprint` and neither the log holds the event at that cursor nor the server its fingerprint (`events/resume-fingerprint-kept`), the server MUST carry `resume_checked` as `false` in `stream_cursor`.
 
-**Reason:** retention took the event, so nothing is left to compare, and the cursor is answered as `Last-Event-ID` alone is, by `events/catchup-too-old` or `events/catchup-boundary`.
+**Reason:** retention took the event, so nothing is left to compare, and the cursor is answered as `Last-Event-ID` alone is, by `events/catchup-too-old` or `events/catchup-boundary`. The answer is the same for the newest event that retention took where the server could not read it, or where an earlier release that keeps no fingerprint took it.
 
-**Tests:** `compliance/server-restored-events.test.ts › says it compared nothing when the log no longer holds the event at the cursor`.
+**Tests:** `compliance/server-restored-events.test.ts › compares a resume with the newest event retention took, and nothing with the one before it`.
+
+### `events/resume-fingerprint-kept`
+
+While an event that the server could read is the newest it has retired from the log, the server MUST answer a resume at that event with an event fingerprint in `X-Marfa-Cursor-Fingerprint` as it does while the log holds the event (`events/resume-checked`, `events/resume-fingerprint-match`, `events/resume-fingerprint-other`).
+
+**Reason:** the log still holds every event after that one, so a client that took it last has missed nothing (`events/catchup-boundary`) and needs only the proof that the server was not put back to an earlier copy of its data. Without it, the client reads its state again after every long absence.
+
+**Tests:** `compliance/server-restored-events.test.ts › compares a resume with the newest event retention took, and nothing with the one before it`, `› answers 409 log_went_back to a stream resumed after an event the restored server lost, where retention took the event it wrote at that cursor last`.
 
 ### `events/resume-fingerprint-none`
 

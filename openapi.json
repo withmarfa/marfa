@@ -12234,7 +12234,7 @@
           },
           "resume_checked": {
             "type": "boolean",
-            "description": "Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if you sent `none` or the log no longer holds that event, so Marfa compared nothing."
+            "description": "Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if Marfa compared nothing, because you sent `none` or it no longer has that event's fingerprint."
           },
           "instance_id": {
             "type": "string",
