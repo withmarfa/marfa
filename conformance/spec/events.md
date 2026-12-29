@@ -360,7 +360,7 @@ When a client resumes with `Last-Event-ID` and an event fingerprint in `X-Marfa-
 
 ### `events/resume-fingerprint-kept`
 
-While an event that the server could read is the newest it has retired from the log, the server MUST answer a resume at that event with an event fingerprint in `X-Marfa-Cursor-Fingerprint` as it does while the log holds the event (`events/resume-checked`, `events/resume-fingerprint-match`, `events/resume-fingerprint-other`).
+While the newest event retired from the log is one that the server could read, and a release that keeps fingerprints retired it, the server MUST answer a resume at that event with an event fingerprint in `X-Marfa-Cursor-Fingerprint` as it does while the log holds the event (`events/resume-checked`, `events/resume-fingerprint-match`, `events/resume-fingerprint-other`).
 
 **Reason:** the log still holds every event after that one, so a client that took it last has missed nothing (`events/catchup-boundary`) and needs only the proof that the server was not put back to an earlier copy of its data. Without it, the client reads its state again after every long absence.
 
