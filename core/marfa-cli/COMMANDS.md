@@ -5565,7 +5565,7 @@ marfa folders confirm [OPTIONS] <DIR>
 
 ### marfa folders restore
 
-Cancel a paused large removal: files gone from the disk are written back, and items that left elsewhere are restored.
+Cancel a paused large removal: files gone from the disk are written back, and items that left elsewhere are restored. Reads the directory first, so a file that is already back stays as it is. A file that moved to another directory on this machine stays there.
 
 ```text
 marfa folders restore [OPTIONS] <DIR>

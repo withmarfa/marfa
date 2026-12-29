@@ -6329,7 +6329,50 @@ describe("large removals, status and size", () => {
     expect(readFileSync(join(harness.dir, name(0)))).toEqual(lost);
   });
 
-  it("does not count as put back a file somebody else's file stands in for", async () => {
+  it("reads the directory first, so a file that is back keeps its item, and writes back only the rest", async () => {
+    harness = await folderHarness("folder-removal-restore-reads", {
+      items: { "core.note": [0, 1, 2, 3, 4, 5].map(noteRow) },
+      settings: tight,
+    });
+    scriptFolderWrites(harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const shown = [0, 1, 2].map((n) => read(harness!, `Note ${String(n)}.md`));
+    for (let n = 0; n < 4; n += 1) {
+      rmSync(join(harness.dir, `Note ${String(n)}.md`));
+    }
+    const paused = await harness.folder.scan();
+    expect(paused.ok && paused.value.paused).toBe(4);
+    put(harness, "Note 0.md", `${shown[0]!}edited\n`);
+    put(harness, "Renamed.md", shown[1]!);
+    put(harness, "Note 2.md", "---\ntitle: Something else\n---\nmine\n");
+    const restored = await harness.folder.restore();
+    expect(
+      restored.ok && restored.value,
+      JSON.stringify(restored),
+    ).toMatchObject({ put_back: 1, not_written_back: [] });
+    expect(readdirSync(harness.dir).filter((n) => n.endsWith(".md"))).toEqual([
+      "Note 0.md",
+      "Note 2.md",
+      "Note 3.md",
+      "Note 4.md",
+      "Note 5.md",
+      "Renamed.md",
+    ]);
+    expect(read(harness, "Note 2.md")).toContain("mine");
+    expect((await harness.folder.push()).ok).toBe(true);
+    const status = await harness.folder.status();
+    const items = new Map(
+      status.ok ? status.value.files.map((f) => [f.path, f.item_id]) : [],
+    );
+    expect(
+      ["Note 0.md", "Renamed.md", "Note 2.md"].map((path) => items.get(path)),
+      "a file that is back lost its item",
+    ).toEqual([0, 1, 2].map((n) => noteRow(n).item.id));
+    expect(sentCreates(harness)).toEqual([]);
+    expect(deletes(harness)).toEqual([]);
+  });
+
+  it("does not count as put back a file something else stands in for", async () => {
     harness = await folderHarness("folder-removal-restore-foreign", {
       items: { "core.note": [0, 1, 2, 3, 4, 5].map(noteRow) },
       settings: tight,
@@ -6341,8 +6384,7 @@ describe("large removals, status and size", () => {
     }
     const paused = await harness.folder.scan();
     expect(paused.ok && paused.value.paused).toBe(3);
-    const foreign = "---\ntitle: Something else\n---\nnot the note\n";
-    put(harness, "Note 0.md", foreign);
+    mkdirSync(join(harness.dir, "Note 0.md"));
     const restored = await harness.folder.restore();
     expect(restored.ok, JSON.stringify(restored)).toBe(true);
     if (!restored.ok) return;
@@ -6350,7 +6392,6 @@ describe("large removals, status and size", () => {
     for (const n of [1, 2]) {
       expect(existsSync(join(harness.dir, `Note ${String(n)}.md`))).toBe(true);
     }
-    expect(read(harness, "Note 0.md")).toBe(foreign);
     expect(
       restored.value.put_back,
       "a file the restore did not write was counted as put back",

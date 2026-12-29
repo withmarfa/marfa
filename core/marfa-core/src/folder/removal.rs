@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use super::elsewhere::{Among, Look, Lost};
 use super::to_confirm::{ConfirmKind, refuse_unless_shown};
 use super::{
     Departing, Flagged, Folder, Missing, PullReport, Sweep, Unsure, state, state_conflict,
@@ -302,45 +303,76 @@ impl Folder {
         self.refuse_while_waiting()?;
         self.read_own_writes()?;
         let settings = self.settings()?;
-        let (missing, pull) = {
+        let mut missing = {
             let conn = self.core.conn()?;
             let mut missing = state::paused(&conn, state::Removal::Disk)?;
-            let pull = state::paused(&conn, state::Removal::Pull)?;
             // Asked for back, so what a confirm left waits again should this stop half way.
             state::set_paused(&conn, state::Removal::Disk, &missing)?;
-            state::set_paused(&conn, state::Removal::Pull, &pull)?;
+            state::set_paused(
+                &conn,
+                state::Removal::Pull,
+                &state::paused(&conn, state::Removal::Pull)?,
+            )?;
             // A restore or keep that failed or stopped before its pull wrote them left these marked.
             for bound in state::every_bound(&conn)? {
                 if bound.content_hash == PUT_BACK && !missing.contains(&bound.path) {
                     missing.push(bound.path);
                 }
             }
-            (missing, pull)
+            missing
         };
+        // folder-guards/restore-reads-first
+        if !missing.is_empty() {
+            self.scan_holding_missing()?;
+            missing = self.still_missing(missing)?;
+        }
+        let pull = state::paused(&*self.core.conn()?, state::Removal::Pull)?;
+        let peers = self.peers();
+        let catalog = crate::catalog::load(&*self.core.conn()?)?;
         let members = self.members(&settings)?;
         let attachments = self.written_with_documents(&settings, &members, &missing)?;
         let mut marked = Vec::new();
         for path in &missing {
-            let (bound, held) = {
+            let (bound, item) = {
                 let conn = self.core.conn()?;
                 let Some(bound) = state::bound_at(&conn, path)? else {
                     continue;
                 };
-                let held = crate::store::items_by_ids(&conn, std::slice::from_ref(&bound.item_id))?
+                let item = crate::store::items_by_ids(&conn, std::slice::from_ref(&bound.item_id))?
                     .pop()
-                    .is_some_and(|item| settings.holds_state(item.state));
-                (bound, held)
+                    .filter(|item| settings.holds_state(item.state));
+                (bound, item)
             };
-            if !held {
+            let Some(item) = item else {
                 // Before the binding goes, so a failure leaves it for the next pass.
                 self.end_placement(&bound.item_id, path)?;
                 let conn = self.core.conn()?;
                 state::journal_clear(&conn, path, &bound.item_id)?;
                 state::unbind(&conn, path)?;
                 continue;
-            }
-            if !members.contains(&bound.item_id) && !attachments.contains(&bound.item_id) {
+            };
+            let member = members.contains(&bound.item_id);
+            if !member && !attachments.contains(&bound.item_id) {
                 continue;
+            }
+            // folder-guards/restore-moved-elsewhere
+            if bound.content_hash != PUT_BACK {
+                let file_item = super::bytes_of(&item, &catalog).is_some();
+                match peers.moved_to(&Lost::from(&bound), member, file_item, Among::Every) {
+                    Look::Arriving => {
+                        let conn = self.core.conn()?;
+                        state::journal_missing(&conn, path, &bound.item_id)?;
+                        let kept = Some(&state::Kept::Arriving);
+                        state::journal_keep(&conn, path, &bound.item_id, kept)?;
+                        continue;
+                    }
+                    // Let go as a scan does, since a file the journal keeps counts toward the next large removal. The pull leaves it out by its ID.
+                    Look::Moved if matches!(peers.arriving(&bound.item_id), Ok(true)) => {
+                        Self::unbind_item_at(&*self.core.conn()?, path, &bound.item_id)?;
+                        continue;
+                    }
+                    Look::Moved | Look::Nowhere | Look::Unsure(_) => {}
+                }
             }
             let conn = self.core.conn()?;
             state::journal_clear(&conn, path, &bound.item_id)?;
@@ -424,6 +456,21 @@ impl Folder {
             restored,
             pull,
         })
+    }
+
+    // Of the `paths`, those no file is back for, at the path or under the name a scan bound it to.
+    fn still_missing(&self, paths: Vec<String>) -> Result<Vec<String>> {
+        let mut missing = Vec::new();
+        for path in paths {
+            let Some(bound) = state::bound_at(&*self.core.conn()?, &path)? else {
+                continue;
+            };
+            let back = matches!(self.file_at(&self.root.join(&path)), Ok(true));
+            if !back || bound.content_hash == PUT_BACK {
+                missing.push(path);
+            }
+        }
+        Ok(missing)
     }
 
     /// Pulls again for the files a restore or a keep left in `not_written_back`, and says which it wrote.

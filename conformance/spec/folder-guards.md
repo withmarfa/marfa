@@ -466,9 +466,25 @@ When a paused pull removal is confirmed and the volume refuses a departed file's
 
 ### `folder-guards/restore-disk-files`
 
-When a paused disk removal is restored and the missing files’ items still match the folder’s query, a device MUST write the missing files back from the held copy.
+When a paused disk removal is restored and the missing files’ items still match the folder’s query, a device MUST write the missing files back from the held copy, unless `folder-guards/restore-moved-elsewhere` leaves one out.
 
 **Tests:** `device/folders.test.ts › lets a paused removal go once confirmed, or puts it back`.
+
+### `folder-guards/restore-reads-first`
+
+When a paused disk removal is restored, a device MUST take each of its files that is back in the directory, at its path or under another name, as a scan does, before it writes any file back.
+
+**Reason:** a person can copy some files back, or save one anew, and then ask for the rest. Written back without a look, a file that is back under another name would become a second item, and an edited one would lose its item. A different file at a missing file's path counts as that item's edit, as it does in any pass.
+
+**Tests:** `device/folders.test.ts › reads the directory first, so a file that is back keeps its item, and writes back only the rest`.
+
+### `folder-guards/restore-moved-elsewhere`
+
+If a paused disk removal is restored while a missing file is found in another registered directory that has not bound it, then a device MUST NOT write that file back until that directory has bound it.
+
+**Reason:** written back sooner, the file would make the moved file read as a copy, which the other directory takes as a second item. Once that directory has it, a pull writes the file here too while this folder's query holds the item (`folder-files/moved-out-of-query-written-again`).
+
+**Tests:** `device/folders-restore-moved-live.test.ts › writes back only what is in no folder, asks nothing again and makes no second item`.
 
 ### `folder-guards/restore-disk-attachments`
 
@@ -488,7 +504,7 @@ When a paused disk removal is restored and the missing files’ items still matc
 
 If a paused disk removal is restored and a missing file whose item still matches the folder’s query cannot be written back, such as one whose bytes cannot be fetched, then a device MUST list that file in `not_written_back` with the reason, rather than count it as `put_back`.
 
-**Tests:** `device/folders.test.ts › counts as put back only the files a restore wrote, and keeps the item of one it could not`, `› does not count as put back a file somebody else's file stands in for`.
+**Tests:** `device/folders.test.ts › counts as put back only the files a restore wrote, and keeps the item of one it could not`, `› does not count as put back a file something else stands in for`.
 
 ### `folder-guards/restore-written-by-binding`
 
@@ -496,13 +512,13 @@ When a device decides whether a restore wrote a missing file back, a device MUST
 
 **Reason:** a file at the old path can be somebody else's, and a file the pull wrote where another device moved it is still the file put back.
 
-**Tests:** `device/folders.test.ts › does not count as put back a file somebody else's file stands in for`, `device/folders-placement.test.ts › counts as put back a file a restore wrote where another Mac moved it while the removal waited`.
+**Tests:** `device/folders.test.ts › does not count as put back a file something else stands in for`, `device/folders-placement.test.ts › counts as put back a file a restore wrote where another Mac moved it while the removal waited`.
 
 ### `folder-guards/restore-not-written-flag`
 
 When a device lists a file in `not_written_back`, a device MUST give it the flag and reason the pull flagged its item with, else those the pull flagged its path with while naming no item, or `unwritten` where the pull flagged neither.
 
-**Tests:** `device/folders.test.ts › does not count as put back a file somebody else's file stands in for`.
+**Tests:** `device/folders.test.ts › does not count as put back a file something else stands in for`.
 
 ### `folder-guards/restore-not-written-kept`
 

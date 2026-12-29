@@ -177,7 +177,9 @@ pub enum FoldersCommand {
         yes: bool,
     },
     /// Cancel a paused large removal: files gone from the disk are written
-    /// back, and items that left elsewhere are restored.
+    /// back, and items that left elsewhere are restored. Reads the directory
+    /// first, so a file that is already back stays as it is. A file that moved
+    /// to another directory on this machine stays there.
     Restore {
         /// The directory.
         dir: PathBuf,
@@ -895,6 +897,9 @@ fn run_command(
                     "{} file(s) written back; {} item(s) restored, sent at the next push{unwritten}",
                     restored.put_back, restored.restored
                 )];
+                if restored.pull.elsewhere > 0 {
+                    lines.push(format!("{} {MOVED_ELSEWHERE}", restored.pull.elsewhere));
+                }
                 lines.extend(flagged_lines(&restored.pull.told_once()));
                 lines.join("\n")
             })
@@ -2657,6 +2662,8 @@ pub fn settings_line(report: &marfa_core::SettingsFileReport) -> Option<String> 
     }
 }
 
+const MOVED_ELSEWHERE: &str = "item(s) whose file was moved to another directory on this machine, written here once that directory takes it";
+
 fn describe_pull(report: &marfa_core::PullReport) -> String {
     if let Some(gone) = &report.root_gone {
         return format!("nothing written: {}", printable(gone));
@@ -2721,7 +2728,7 @@ fn describe_pull(report: &marfa_core::PullReport) -> String {
         ),
         (
             report.elsewhere,
-            "item(s) whose file was moved to another directory on this machine, written here once that directory takes it",
+            MOVED_ELSEWHERE,
         ),
         (
             report.ended,
