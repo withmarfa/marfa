@@ -221,6 +221,100 @@ describe("webhook addresses", () => {
     }
   });
 
+  it("refuses a subscription naming an address the machine holds, or one inside its IPv6 prefix, and takes it once no interface does", async () => {
+    const own = [
+      "93.184.216.34",
+      "[::ffff:93.184.216.34]",
+      "[64:ff9b::5db8:d822]",
+      "[2a00:1450:4009:80b::5]",
+      "[2a00:1450:4009:80b::1]",
+      "[2a00:1450:4009:80b:ffff::1]",
+      // Its interface has a 20-bit prefix, which counts as 48 bits.
+      "[2606:4700:4700:9::1]",
+    ];
+    const beside = [
+      "93.184.216.35",
+      "[2a00:1450:4009:80c::1]",
+      "[2606:4700:4701::1]",
+    ];
+    const register = (host: string) =>
+      working.createWebhook({
+        url: `http://${host}/hook`,
+        events: ["item.created"],
+      });
+    const taken = async (host: string) => {
+      const accepted = await register(host);
+      expect(accepted.status, host).toBe(201);
+      await working.deleteWebhook(accepted.data.id);
+    };
+    await server!.setFault(
+      "interfaces=93.184.216.34/24,2a00:1450:4009:80b::5/64,2606:4700:4700::5/20",
+    );
+    try {
+      for (const host of own) {
+        const refused = await register(host);
+        expect(refused.status, host).toBe(400);
+        expect(refused.error?.error.code, host).toBe("validation_error");
+        expect(refused.error?.error.message, host).toContain(SETTING);
+      }
+      for (const host of beside) await taken(host);
+      // The witness: the same addresses while no interface holds them.
+      await server!.setFault("interfaces=127.0.0.1/8,::1/128");
+      for (const host of own) await taken(host);
+    } finally {
+      await server!.clearFault();
+    }
+  });
+
+  it("delivers to a name until an interface of the machine holds its IPv6 prefix, and not from then on", async ({
+    signal,
+  }) => {
+    const near = await startReceiver();
+    const port = new URL(near.url).port;
+    await server!.setFault("resolve:near.test=2a00:1450:4009:80b::1>127.0.0.1");
+    await server!.setFault("interfaces=2a00:1450:4009:80c::5/64");
+    const created = await working.createWebhook({
+      url: `http://near.test:${port}/hook/near`,
+      events: ["item.created"],
+    });
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    let sent = 0;
+    const deliveryOf = async (body: string) => {
+      sent += 1;
+      const note = await working.createItem(
+        createNote({ properties: { body } }),
+      );
+      expect(note.ok).toBe(true);
+      return pollUntil(
+        `the delivery of ${body} to be settled`,
+        async () => {
+          const log = await working.listWebhookDeliveries(created.data.id);
+          expect(log.ok).toBe(true);
+          const row = log.data.data[0];
+          return log.data.data.length === sent && row?.status !== "pending"
+            ? row
+            : undefined;
+        },
+        signal,
+      );
+    };
+    try {
+      expect((await deliveryOf("while elsewhere")).status).toBe("succeeded");
+      expect(near.received).toHaveLength(1);
+      await server!.setFault("interfaces=2a00:1450:4009:80b::5/64");
+      expect(await deliveryOf("while near")).toMatchObject({
+        status: "failed",
+        error: "The receiver's address is not public.",
+        attempt: 1,
+      });
+      expect(near.received).toHaveLength(1);
+    } finally {
+      await working.deleteWebhook(created.data.id);
+      await server!.clearFault();
+      await near.close();
+    }
+  });
+
   it("refuses to point a subscription at an address that is not public, leaving the stored url", async () => {
     const stored = "http://receiver.invalid/hook/stored";
     const created = await working.createWebhook({

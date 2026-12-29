@@ -2680,7 +2680,7 @@ When `marfa_create` lands on an item by its `source_id` and names a reverse name
 
 ## Saving a file
 
-`marfa_create` saves a file from a web address in `url`, or from the `download_url` of a file a chat attached in `file`.
+`marfa_create` saves a file from a web address in `url`, or from the `download_url` of a file a chat attached in `file`. "Where a webhook may send" in `events.md` says which addresses are public.
 
 ### `mcp/file-saved`
 
@@ -2694,7 +2694,7 @@ If the address `marfa_create` names resolves to an address that is not public, t
 
 **Reason:** a tool call must not reach the instance's own network on the caller's behalf.
 
-**Tests:** `compliance/mcp-scripted.test.ts › refuses a file at a loopback address with file_not_fetched and reason not_public, without connecting`.
+**Tests:** `compliance/mcp-scripted.test.ts › refuses a file at a loopback address with file_not_fetched and reason not_public, without connecting`, `› refuses a file at an address the machine holds or its IPv6 prefix covers, with reason not_public and without connecting`.
 
 ### `mcp/file-redirect`
 

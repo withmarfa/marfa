@@ -171,6 +171,33 @@ describe("marfa_create with a file", () => {
     expect(host.hits()).toBe(0);
   });
 
+  it("refuses a file at an address the machine holds or its IPv6 prefix covers, with reason not_public and without connecting", async () => {
+    const host = await fileHost((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("near");
+    });
+    const port = String(host.port);
+    await server.setFault("resolve:near.test=2a00:1450:4009:80b::1>127.0.0.1");
+    const held = await host.at("held.test", "/held.txt");
+    const near = `http://near.test:${port}/near.txt`;
+    await server.setFault(
+      `interfaces=${PUBLIC_ADDRESS}/24,2a00:1450:4009:80b::5/64`,
+    );
+    for (const url of [held, near]) {
+      expect(
+        toolError(await callTool(mcp, "marfa_create", { url })),
+        url,
+      ).toMatchObject({ code: "file_not_fetched", reason: "not_public" });
+    }
+    expect(host.hits()).toBe(0);
+    // The witness: the same two are fetched while no interface holds them.
+    await server.setFault("interfaces=2a00:1450:4009:80c::5/64");
+    for (const url of [held, near]) {
+      toolResult(await callTool(mcp, "marfa_create", { url }));
+    }
+    expect(host.hits()).toBe(2);
+  });
+
   it("does not follow a redirect, and answers file_not_fetched with reason redirect", async () => {
     const inner = await fileHost((_req, res) => {
       res.end("private");

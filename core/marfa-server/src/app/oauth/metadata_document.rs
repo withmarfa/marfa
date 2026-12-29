@@ -1,7 +1,7 @@
 //! Client ID metadata documents; the URL is untrusted input.
 
 use crate::app::faults::Faults;
-use crate::app::outbound::address::is_public;
+use crate::app::outbound::address::in_public_range;
 use crate::app::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr};
@@ -79,8 +79,8 @@ pub fn check_url(client_id: &str) -> Result<Url, Failure> {
 /// An early look at the name; the address check on what it resolves to is the guard.
 fn host_may_be_public(url: &Url) -> bool {
     match url.host() {
-        Some(Host::Ipv4(v4)) => is_public(IpAddr::V4(v4)),
-        Some(Host::Ipv6(v6)) => is_public(IpAddr::V6(v6)),
+        Some(Host::Ipv4(v4)) => in_public_range(IpAddr::V4(v4)),
+        Some(Host::Ipv6(v6)) => in_public_range(IpAddr::V6(v6)),
         Some(Host::Domain(name)) => {
             let reserved = [".localhost", ".local", ".internal"]
                 .iter()
@@ -104,7 +104,7 @@ fn metadata_uses_the_shared_public_address_policy() {
         };
         assert_eq!(
             check_url(&format!("https://{authority}/client.json")).is_ok(),
-            crate::app::outbound::address::is_public(address),
+            crate::app::outbound::address::in_public_range(address),
             "{address}"
         );
     }

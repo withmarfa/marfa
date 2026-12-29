@@ -268,6 +268,33 @@ describe("where the server may send", () => {
   );
 
   it(
+    "refuses a destination written as an address the machine holds while the switch is off",
+    async () => {
+      const server = await bootFreshServer("switch-own", PUBLIC_ONLY);
+      try {
+        const socket = socketOf(server);
+        const url = `http://${PUBLIC_ADDRESS}:9/`;
+        await server.setFault(`interfaces=${PUBLIC_ADDRESS}/24`);
+        for (const key of ["heartbeat_url", "object_store_endpoint"]) {
+          const refused = await socket.patchConfig({ [key]: url });
+          expect(refused.status, key).toBe(400);
+          expect(JSON.stringify(refused.error)).toContain(SWITCH);
+          await setFrom(socket, { [SWITCH]: true, [key]: url });
+          const off = await socket.patchConfig({ [SWITCH]: false });
+          expect(off.status, key).toBe(400);
+          await setFrom(socket, { [SWITCH]: false, [key]: null });
+        }
+        // The witness: the same address is taken while no interface holds it.
+        await server.setFault("interfaces=127.0.0.1/8");
+        await setFrom(socket, { heartbeat_url: url });
+      } finally {
+        await server.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "sends no heartbeat to a name that leads to a private address until the switch is on",
     async ({ signal }) => {
       const beats = await beatReceiver();

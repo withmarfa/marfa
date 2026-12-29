@@ -12,6 +12,7 @@ use url::Url;
 
 use super::App;
 use super::addresses::Address;
+use super::outbound::address::Machine;
 use super::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 use super::refusal::{Code, Refusal};
 use crate::settings::registry::ALLOW_PRIVATE_ADDRESSES;
@@ -99,10 +100,8 @@ async fn prepared(app: &App, address: &Address) -> Result<Asking, Failed> {
         Reach::Targets(targets) => targets,
         Reach::Unresolved | Reach::NoSlot | Reach::NotPublic => return Err(Failed::Unreachable),
     };
-    let private = targets
-        .iter()
-        .any(|target| !outbound::address::is_public(target.checked));
-    let told = !private || app.settings.live().get(ALLOW_PRIVATE_ADDRESSES);
+    let public = outbound::all_public(&Machine::of(&app.faults), &targets);
+    let told = public || app.settings.live().get(ALLOW_PRIVATE_ADDRESSES);
     let pinned = targets
         .into_iter()
         .take(MOST_ADDRESSES)

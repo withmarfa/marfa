@@ -8,6 +8,7 @@ pub mod store;
 #[cfg(feature = "test-hooks")]
 mod trust;
 
+use address::Machine;
 pub use agent::{Policy, To, UserAgent, agent, notice_agent};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use agent::{Trust, agent_trusting};
@@ -109,6 +110,7 @@ struct Lookup {
     port: u16,
     known: Option<Vec<Target>>,
     stall: Option<Duration>,
+    machine: Machine,
 }
 
 impl Lookup {
@@ -124,6 +126,7 @@ impl Lookup {
             port,
             known,
             stall,
+            machine: Machine::of(faults),
         }
     }
 
@@ -145,15 +148,16 @@ impl Lookup {
         if targets.is_empty() {
             return Err(Unanswered::Empty);
         }
-        if !private_allowed
-            && targets
-                .iter()
-                .any(|target| !address::is_public(target.checked))
-        {
+        if !private_allowed && !all_public(&self.machine, &targets) {
             return Err(Unanswered::NotPublic);
         }
         Ok(targets)
     }
+}
+
+pub fn all_public(machine: &Machine, targets: &[Target]) -> bool {
+    let checked: Vec<IpAddr> = targets.iter().map(|target| target.checked).collect();
+    machine.all_public(&checked)
 }
 
 fn scripted(answer: Resolved) -> Vec<Target> {
@@ -841,6 +845,7 @@ mod tests {
                 port: 443,
                 known: Some(Vec::new()),
                 stall: None,
+                machine: Machine::of(&Faults::default()),
             };
             assert!(matches!(
                 nothing.addresses(private_allowed),

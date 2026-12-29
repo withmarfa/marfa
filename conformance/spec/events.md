@@ -2312,6 +2312,8 @@ If a redelivery names a `failed` delivery older than the effective audit retenti
 
 These rules hold where the instance does not allow private addresses, which is the default. An operator whose receivers run on a private network allows them by setting `allow_private_addresses` to `true` through `/config`, which asks for a recent sign-in (`instance/private-addresses-allowed`, `keys-and-oauth/step-up-recent`), and the run's own server sets it because every other fixture's receiver is on loopback. The address fixtures boot a server of their own that does not.
 
+Wherever the contract calls an address not public, it means one that `events/address-private`, `events/address-ipv6-global`, `events/address-mapped`, `events/address-own` or `events/address-own-prefix` counts as not public. A request that `allow_private_addresses` does not lift, such as an MCP file fetch, is held to the same rules whatever the setting says.
+
 ### `events/address-private`
 
 Where the instance does not allow private addresses, if `POST /webhooks` names a `url` whose host is an address that is not public, including loopback, private, link-local, unique-local, carrier-grade NAT, unspecified, multicast, documentation, benchmarking, discard-only, dummy, segment-routing, local-use translation, 6to4 or Teredo addresses, then the server MUST answer `400 validation_error`.
@@ -2355,6 +2357,22 @@ Where the instance does not allow private addresses, the server MUST treat a nat
 Where the instance does not allow private addresses, the server MUST judge an IPv4 address written in IPv4-compatible, IPv4-mapped or well-known NAT64 (`64:ff9b::/96`) form as the IPv4 address it carries.
 
 **Tests:** `compliance/webhook-addresses.test.ts › refuses a subscription naming a loopback, private or link-local address`.
+
+### `events/address-own`
+
+Where the instance does not allow private addresses, the server MUST treat as not public every address that an active network interface of its machine holds at the time the address is judged.
+
+**Reason:** a machine can hold an address in a public range, so the range alone does not say that a request leaves the machine. In a container, the machine is the container, and the server sees no interface of its host.
+
+**Tests:** `compliance/webhook-addresses.test.ts › refuses a subscription naming an address the machine holds, or one inside its IPv6 prefix, and takes it once no interface does`, `compliance/destination-addresses.test.ts › refuses a destination written as an address the machine holds while the switch is off`, `compliance/mcp-scripted.test.ts › refuses a file at an address the machine holds or its IPv6 prefix covers, with reason not_public and without connecting`.
+
+### `events/address-own-prefix`
+
+Where the instance does not allow private addresses, the server MUST treat as not public every IPv6 address inside the prefix of an IPv6 address that an active network interface of its machine holds at the time the address is judged, counting a prefix shorter than 48 bits as 48 bits.
+
+**Reason:** the devices on an IPv6 network usually have addresses in a public range, so only the prefix tells the server's own network from the rest of the internet. The 48 bits keep a tunnel with a short prefix from covering much of the internet. IPv4 needs no such rule: a neighbor with a public IPv4 address is another host on the internet.
+
+**Tests:** `compliance/webhook-addresses.test.ts › refuses a subscription naming an address the machine holds, or one inside its IPv6 prefix, and takes it once no interface does`, `› delivers to a name until an interface of the machine holds its IPv6 prefix, and not from then on`, `compliance/mcp-scripted.test.ts › refuses a file at an address the machine holds or its IPv6 prefix covers, with reason not_public and without connecting`.
 
 ### `events/address-update`
 

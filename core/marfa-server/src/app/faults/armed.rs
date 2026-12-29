@@ -117,6 +117,7 @@ const HIDE_EVENTS: &str = "hide:event";
 const RESOLVE: &str = "resolve:";
 const TRUST: &str = "trust:";
 const STALL: &str = "stall:";
+const INTERFACES: &str = "interfaces";
 const ALWAYS: &str = "always";
 
 const FAIL_JOB: &Point = &Point {
@@ -429,6 +430,13 @@ fn judge(name: &str, arg: Option<&str>) -> Result<(Option<Aim>, Option<u64>), St
                 None => answers(arg).map(|_| (None, None)),
             }
         }
+        INTERFACES if rest.is_empty() => match arg.and_then(held) {
+            Some(_) => Ok((None, None)),
+            None => Err(format!(
+                "{INTERFACES} takes the addresses this machine holds, each as <address>/<prefix>, \
+                 separated by ','"
+            )),
+        },
         "trust" => {
             if rest.is_empty()
                 || !rest
@@ -517,13 +525,17 @@ fn judge(name: &str, arg: Option<&str>) -> Result<(Option<Aim>, Option<u64>), St
         }
         _ => Err(
             "a fault is named hold:<point>, fail:<point>, refuse:<point>, release:<point>, \
-             deadline:<job>, unfold-deadline, free:<volume>, size:<volume>, resolve:<host>, trust:<host>, limit:<lane>, \
+             deadline:<job>, unfold-deadline, free:<volume>, size:<volume>, resolve:<host>, interfaces, trust:<host>, limit:<lane>, \
              unreadable:<stored>, lose:blob, damage:blob, damage:blob-unreadable, \
              store-check-deadline, hide:event, hide:webhook-position, release-feed, release-proof, sign-in-provider \
              or sign-in-deadline"
                 .to_string(),
         ),
     }
+}
+
+fn held(arg: &str) -> Option<Vec<ipnet::IpNet>> {
+    arg.split(',').map(|net| net.trim().parse().ok()).collect()
 }
 
 fn answers(arg: &str) -> Result<Vec<Resolved>, String> {
@@ -801,6 +813,12 @@ impl Faults {
         fault.seen = fault.seen.saturating_add(1);
         fault.fired += 1;
         lookups.into_iter().nth(at)
+    }
+
+    pub fn interfaces(&self) -> Option<Vec<ipnet::IpNet>> {
+        let armed = self.armed();
+        let fault = armed.iter().find(|fault| fault.name == INTERFACES)?;
+        held(fault.arg.as_deref()?)
     }
 
     pub fn trusted_certificate(&self, host: &str) -> Option<CertificateDer<'static>> {

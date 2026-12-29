@@ -57,6 +57,7 @@ marfa-proof.workspace = true
 marfa-telemetry.workspace = true
 marfa-tls.workspace = true
 matchit = "0.8"
+nix = { version = "0.31", default-features = false, features = ["net"] }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
 # The version object_store reads listings with.
 quick-xml = { version = "0.41", features = ["overlapped-lists", "serialize"] }

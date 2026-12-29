@@ -13,7 +13,8 @@ use super::start::Fixed;
 use crate::app::addresses::Address;
 use crate::app::auth::session::RECENT_SECONDS;
 use crate::app::blobs::s3::virtual_host;
-use crate::app::outbound::address::names_private_literal;
+use crate::app::faults::Faults;
+use crate::app::outbound::address::Machine;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Breach {
@@ -28,6 +29,7 @@ pub struct Judged<'a> {
     pub start: &'a Fixed,
     /// None until the system chooses the port for an unstored sign-in address.
     pub sign_in: Option<Address>,
+    pub machine: Machine,
 }
 
 impl Judged<'_> {
@@ -148,6 +150,7 @@ pub fn judge(
     touched: &[&str],
     start: &Fixed,
     sign_in: Option<Address>,
+    faults: &Faults,
 ) -> Vec<(&'static Together, Breach)> {
     let judged = Judged {
         before,
@@ -155,6 +158,7 @@ pub fn judge(
         touched,
         start,
         sign_in,
+        machine: Machine::of(faults),
     };
     TOGETHER
         .iter()
@@ -181,7 +185,8 @@ pub fn seed_lines(seeds: &super::registry::Seeds, start: &Fixed) -> Vec<String> 
     let touched: Vec<&str> = seeds.keys().copied().collect();
     let known = start.port != 0 || after.get(registry::SIGN_IN_ADDRESS).is_some();
     let sign_in = known.then(|| Addresses::of(start, after.clone(), None).sign_in());
-    judge(&before, &after, &touched, start, sign_in)
+    let faults = Faults::default();
+    judge(&before, &after, &touched, start, sign_in, &faults)
         .into_iter()
         .filter_map(|(_, breach)| {
             let entry = registry::entry(breach.key)?;
@@ -309,7 +314,10 @@ fn destinations_are_public(judged: &Judged) -> Vec<Breach> {
     ]
     .into_iter()
     .filter(|(key, url)| {
-        (switch_named || judged.names(key)) && url.as_deref().is_some_and(names_private_literal)
+        (switch_named || judged.names(key))
+            && url
+                .as_deref()
+                .is_some_and(|url| judged.machine.names_private_literal(url))
     })
     .map(|(path, _)| Breach {
         key: path,

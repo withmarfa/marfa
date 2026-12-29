@@ -2959,6 +2959,7 @@ dependencies = [
  "marfa-tls",
  "marfa-transfer",
  "matchit",
+ "nix",
  "object_store",
  "opentelemetry",
  "opentelemetry-http",
@@ -3218,6 +3219,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]

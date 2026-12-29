@@ -16,7 +16,7 @@ use object_store::client::{
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use url::Host;
 
-use super::address::is_public;
+use super::address::Machine;
 use super::{Lookup, Unanswered};
 use crate::app::faults::Faults;
 
@@ -160,6 +160,7 @@ impl HttpConnector for Connector {
                 HttpClient::new(RequestsJudged {
                     client,
                     guarded: guarded.clone(),
+                    faults: faults.clone(),
                 })
             }),
             Addresses::Any { proxy } => {
@@ -217,9 +218,10 @@ fn client(
 struct RequestsJudged {
     client: reqwest::Client,
     guarded: Arc<Guarded>,
+    faults: Arc<Faults>,
 }
 
-fn fit(uri: &http::Uri) -> bool {
+fn fit(uri: &http::Uri, machine: &Machine) -> bool {
     let Ok(url) = url::Url::parse(&uri.to_string()) else {
         return false;
     };
@@ -227,8 +229,8 @@ fn fit(uri: &http::Uri) -> bool {
         return false;
     }
     match url.host() {
-        Some(url::Host::Ipv4(ip)) => is_public(IpAddr::V4(ip)),
-        Some(url::Host::Ipv6(ip)) => is_public(IpAddr::V6(ip)),
+        Some(url::Host::Ipv4(ip)) => machine.is_public(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => machine.is_public(IpAddr::V6(ip)),
         Some(url::Host::Domain(_)) => true,
         None => false,
     }
@@ -238,7 +240,7 @@ fn fit(uri: &http::Uri) -> bool {
 impl HttpService for RequestsJudged {
     async fn call(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         let asked = Refused::of(request.uri());
-        if !fit(request.uri()) {
+        if !fit(request.uri(), &Machine::of(&self.faults)) {
             self.guarded.note(asked, true);
             return Err(HttpError::new(HttpErrorKind::Unknown, asked));
         }
@@ -499,15 +501,16 @@ mod tests {
 
     #[test]
     fn a_host_is_judged_by_its_address() {
+        let machine = Machine::of(&Faults::default());
         let (mut fits, mut refused) = (0, 0);
         for (url, read) in hosts("0127fx.", 6, 9000) {
             let public = match read {
-                Some(url::Host::Ipv4(ip)) => is_public(IpAddr::V4(ip)),
-                Some(url::Host::Ipv6(ip)) => is_public(IpAddr::V6(ip)),
+                Some(url::Host::Ipv4(ip)) => machine.is_public(IpAddr::V4(ip)),
+                Some(url::Host::Ipv6(ip)) => machine.is_public(IpAddr::V6(ip)),
                 Some(url::Host::Domain(_)) => true,
                 None => false,
             };
-            let judged = fit(&url.parse().unwrap());
+            let judged = fit(&url.parse().unwrap(), &machine);
             assert_eq!(judged, public, "{url}");
             if judged {
                 fits += 1;
@@ -520,6 +523,7 @@ mod tests {
 
     #[test]
     fn a_public_name_and_a_public_address_are_judged_fit() {
+        let machine = Machine::of(&Faults::default());
         for url in [
             "https://s3.us-east-1.amazonaws.com/bucket/key",
             "https://bucket.s3.eu-west-2.amazonaws.com/key",
@@ -528,7 +532,7 @@ mod tests {
             "https://[2606:4700:4700::1111]/bucket",
             "http://store.example.com:9000/bucket",
         ] {
-            assert!(fit(&url.parse().unwrap()), "{url}");
+            assert!(fit(&url.parse().unwrap(), &machine), "{url}");
         }
         for url in [
             "http://10.0.0.1/b",
@@ -536,7 +540,7 @@ mod tests {
             "http://192.168.1.1/b",
             "http://[fe80::1]/b",
         ] {
-            assert!(!fit(&url.parse().unwrap()), "{url}");
+            assert!(!fit(&url.parse().unwrap(), &machine), "{url}");
         }
     }
 
@@ -544,6 +548,7 @@ mod tests {
         RequestsJudged {
             client: client(Duration::from_secs(2), Names::Ours(names)).unwrap(),
             guarded: Arc::default(),
+            faults: Arc::default(),
         }
     }
 
@@ -595,6 +600,7 @@ mod tests {
             )
             .unwrap(),
             guarded: service.guarded.clone(),
+            faults: Arc::default(),
         };
         service.guarded.note(Refused::Credentials, false);
         assert_eq!(service.guarded.refused(), Some(Refused::Bucket));
@@ -618,7 +624,7 @@ mod tests {
         .unwrap();
         // The client resolves names only; it judges a literal address before it asks.
         let stored = if host.starts_with('[') {
-            fit(&url.parse().unwrap())
+            fit(&url.parse().unwrap(), &Machine::of(faults))
         } else {
             PublicNames(faults.clone())
                 .resolve(host.parse().unwrap())
@@ -651,6 +657,31 @@ mod tests {
         let faults = Arc::default();
         assert_eq!(taken(&faults, "[::ffff:93.184.216.34]").await, [true; 3]);
         assert_eq!(taken(&faults, "[::ffff:127.0.0.1]").await, [false; 3]);
+    }
+
+    #[tokio::test]
+    async fn every_way_out_refuses_the_machines_own_addresses_and_ipv6_network() {
+        let faults = Arc::new(Faults::default());
+        let hosts = [
+            ("93.184.216.34", "[::ffff:93.184.216.34]"),
+            ("2a00:1450:4009:80b::1", "[2a00:1450:4009:80b::1]"),
+        ];
+        for (held, public) in [
+            ("93.184.216.35/24,2a00:1450:4009:80c::5/64", true),
+            ("93.184.216.34/24,2a00:1450:4009:80b::5/64", false),
+        ] {
+            faults.set("interfaces", Some(held)).unwrap();
+            for (answer, literal) in hosts {
+                faults.set("resolve:own.test", Some(answer)).unwrap();
+                for host in ["own.test", literal] {
+                    assert_eq!(
+                        taken(&faults, host).await,
+                        [public; 3],
+                        "{host} at {answer} beside {held}"
+                    );
+                }
+            }
+        }
     }
 
     #[tokio::test]
