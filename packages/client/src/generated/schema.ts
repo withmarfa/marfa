@@ -1663,7 +1663,7 @@ export interface paths {
         put?: never;
         /**
          * Fetch a blob from an address
-         * @description Fetches a file from a public web address and stores its bytes as a blob, as an upload does. Marfa follows no redirect, and the `file_fetch_` settings bound the size and the time. Each credential can fetch 30 files in a rate-limit window.
+         * @description Fetches a file from a public web address and stores its bytes as a blob, as an upload does. Marfa follows no redirect, and the `file_fetch_` settings bound the size and the time. Each credential can ask for 30 fetches in a rate-limit window.
          */
         post: operations["fetchBlob"];
         delete?: never;
