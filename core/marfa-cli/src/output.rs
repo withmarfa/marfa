@@ -1067,7 +1067,11 @@ fn record_title(record: &Value) -> &str {
             .and_then(|properties| properties.get(name))
             .and_then(Value::as_str)
     };
-    property("title")
+    record
+        .get("display")
+        .and_then(|display| display.get("name"))
+        .and_then(Value::as_str)
+        .or_else(|| property("title"))
         .or_else(|| property("name"))
         .or_else(|| property("body"))
         .or_else(|| record.get("label").and_then(Value::as_str))
@@ -1783,6 +1787,19 @@ pub(crate) mod tests {
             unclaimed_sources: Vec::new(),
             retry_after_seconds: None,
         }
+    }
+
+    #[test]
+    fn an_item_is_titled_by_its_display_name_where_it_carries_one() {
+        let titled = |display: Value| {
+            super::record_title(&json!({
+                "properties": { "title": "A title" },
+                "display": display,
+            }))
+            .to_string()
+        };
+        assert_eq!(titled(json!({ "name": "Ada Lovelace" })), "Ada Lovelace");
+        assert_eq!(titled(json!({ "name": null })), "A title");
     }
 
     #[test]
