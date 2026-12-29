@@ -499,6 +499,59 @@ fn an_item_held_out_of_the_bin_from_no_later_than_this_device_s_delete_is_binned
 }
 
 #[test]
+fn a_note_out_of_the_bin_since_before_its_folder_s_unread_delete_goes_back_there_with_it() {
+    let conn = copy();
+    put(
+        &conn,
+        &[row("p", "active", BACKUP), row("c", "active", RESTORED)],
+    );
+    link(&conn, &[("p", "c", "parent-of")]);
+    deleted(&conn, "p", None);
+    conn.execute("UPDATE answer_receipts SET known_at_send = ?1", [BACKUP])
+        .unwrap();
+    store::restored::hold_copy(&conn).unwrap();
+    filled(&conn, &["p", "c"], &[("p", "c", "parent-of")], true);
+    assert_eq!(put_back(&conn, "p"), kinds(&[("transition_item", "p")]));
+}
+
+#[test]
+fn an_item_taken_out_of_the_bin_and_then_written_on_the_restored_server_is_not_binned_again() {
+    let conn = copy();
+    put(&conn, &[row("p", "active", RESTORED)]);
+    deleted(&conn, "p", None);
+    conn.execute("UPDATE answer_receipts SET known_at_send = ?1", [BACKUP])
+        .unwrap();
+    store::restored::hold_copy(&conn).unwrap();
+    filled(&conn, &["p"], &[], true);
+    assert_eq!(put_back(&conn, "p"), kinds(&[]));
+}
+
+#[test]
+fn a_removal_answered_once_the_copy_was_set_aside_is_kept_through_the_comparison() {
+    let conn = copy();
+    put(&conn, &[row("p", "active", RESTORED)]);
+    deleted(&conn, "p", Some(DELETED));
+    store::restored::hold_copy(&conn).unwrap();
+    filled(&conn, &["p"], &[], true);
+    conn.execute(
+        "INSERT INTO answer_receipts (write_id, subject, id, version, removal, answered_at, seen, kind,
+                                      body, base, known_at_send)
+         VALUES ('again', 'item', 'p', 1, 1, ?1, 0, 'delete_item', '{}', 'unproven', ?2)",
+        params![store::now_millis() + 5, DELETED],
+    )
+    .unwrap();
+    store::restored::release_held_states(&conn).unwrap();
+    let kept: Vec<String> = conn
+        .prepare("SELECT write_id FROM answer_receipts")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(kept, ["again"]);
+}
+
+#[test]
 fn an_item_a_waiting_restore_takes_out_of_the_bin_is_not_binned_again() {
     let conn = copy();
     put(
