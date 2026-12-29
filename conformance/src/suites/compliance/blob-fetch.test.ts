@@ -6,6 +6,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import {
   createServer as createTcpServer,
   type AddressInfo,
@@ -15,11 +16,13 @@ import {
 import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { MarfaClient } from "../../client/api.js";
 import type { ApiResponse } from "../../client/types.js";
+import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   STOP_WITHIN_MS,
   stopFreshServers,
+  type ArmedFault,
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
@@ -30,6 +33,7 @@ import {
   type McpConnection,
 } from "../../utils/mcp.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import { selfSigned } from "../../utils/self-signed.js";
 import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, since the run's server has the rate limiter off and allows private addresses.
@@ -385,6 +389,7 @@ describe("a file fetched from an address", () => {
       ["br", brotliCompressSync(body)],
       ["deflate", deflateSync(body)],
       ["gzip, br", brotliCompressSync(gzipSync(body))],
+      ["GZIP", gzipSync(body)],
       ["gzip, gzip", twice],
       [["gzip", "gzip"], twice],
       ["identity", body],
@@ -863,6 +868,25 @@ describe("a fetch the host does not complete", () => {
     }
   });
 
+  it("refuses a part of a file, which it did not ask for, with reason status, and stores nothing", async () => {
+    const door = await newDoor();
+    const body = unique("part");
+    const host = await fileHost((req, res) => {
+      if (req.url === "/part")
+        res.writeHead(206, {
+          "Content-Range": `bytes 0-${String(body.length - 1)}/9000`,
+        });
+      res.end(body);
+    });
+    const part = await fetchFrom(door, await host.at("part.test", "/part"));
+    expect(host.seen[0]?.headers.range).toBeUndefined();
+    expect(refusal(part)).toEqual(notFetched("status", { status: 206 }));
+    expect(await held(hashOf(body))).toBe(false);
+    // The witness: the same bytes sent as the whole file are stored.
+    const whole = await fetchFrom(door, await host.at("part.test"));
+    expect(whole.data.hash).toBe(hashOf(body));
+  });
+
   it("gives up on a host that sends headers and then nothing, once the time is spent", async () => {
     const door = await newDoor();
     const host = await fileHost((_req, res) => {
@@ -906,6 +930,61 @@ describe("a fetch the host does not complete", () => {
     const short = await fetchFrom(door, await host.at("short.test"));
     expect(refusal(short)).toEqual(notFetched("unreachable"));
     expect(await held(hashOf(part))).toBe(false);
+  });
+
+  it("answers unreachable for a host whose certificate does not verify, without asking it for the file", async () => {
+    const door = await newDoor();
+    let connections = 0;
+    let asked = 0;
+    const host = createHttpsServer(selfSigned("signed.test"), (_req, res) => {
+      asked += 1;
+      res.end("signed");
+    });
+    host.on("connection", () => {
+      connections += 1;
+    });
+    const port = await listening(host, "127.0.0.1");
+    await server.setFault(`resolve:signed.test=${TO_LOOPBACK}`);
+    const url = `https://signed.test:${String(port)}/file`;
+    expect(refusal(await fetchFrom(door, url))).toEqual(
+      notFetched("unreachable"),
+    );
+    expect(connections).toBeGreaterThan(0);
+    expect(asked).toBe(0);
+  });
+
+  it("answers unreachable for an answer that is not HTTP, has too many headers or too long ones, or does not decompress", async () => {
+    const door = await newDoor();
+    const body = unique("unreadable");
+    const answers: Record<string, string> = {
+      "/not-http": `220 files.test ready\r\n\r\n${body}`,
+      "/many": `HTTP/1.1 200 OK\r\n${"A: 1\r\n".repeat(129)}\r\n${body}`,
+      "/most": `HTTP/1.1 200 OK\r\n${"A: 1\r\n".repeat(128)}\r\n${body}`,
+      "/long": `HTTP/1.1 200 OK\r\nA: ${"a".repeat(16_384)}\r\n\r\n${body}`,
+      "/longest": `HTTP/1.1 200 OK\r\nA: ${"a".repeat(16_300)}\r\n\r\n${body}`,
+      "/gzip": `HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n${body}`,
+    };
+    const port = await listening(
+      createTcpServer((socket) => {
+        socket.on("error", () => undefined);
+        socket.once("data", (request) => {
+          const path = request.toString("latin1").split(" ")[1]!;
+          socket.end(answers[path]);
+        });
+      }),
+      "127.0.0.1",
+    );
+    await server.setFault(`resolve:unreadable.test=${TO_LOOPBACK}`);
+    const from = (path: string) =>
+      fetchFrom(door, `http://unreadable.test:${String(port)}${path}`);
+    for (const path of ["/not-http", "/many", "/long", "/gzip"])
+      expect(refusal(await from(path)), path).toEqual(
+        notFetched("unreachable"),
+      );
+    expect(await held(hashOf(body))).toBe(false);
+    // The witness: as many headers and as long ones as it takes, from the same host.
+    for (const path of ["/most", "/longest"])
+      expect((await from(path)).data?.hash, path).toBe(hashOf(body));
   });
 
   it("refuses a file whose connection breaks with reason unreachable, where the host declared no length", async (context) => {
@@ -1402,12 +1481,21 @@ describe("what a fetch leaves behind", () => {
     async (context) => {
       const [door, gone] = [await newDoor(), await newDoor()];
       const bodies = new Map<string, string>();
+      const looking = "http://looking.test/file";
       const host = await fileHost((req, res) => {
+        if (req.url === "/moved") {
+          res.writeHead(302, { Location: looking });
+          res.end();
+          return;
+        }
         const body = unique("stopped");
         bodies.set(req.url!, body);
         res.write(body);
       });
       const url = await host.at("stopped.test", "/waits");
+      const moved = await host.at("moved.test", "/moved");
+      // Longer than the server's whole stop, so both lookups outlast it.
+      await server.setFault("resolve:looking.test=stall:9000");
       const waits = fetchFrom(door, url);
       const leaving = new AbortController();
       const left = fetch(`${server.apiUrl}/blobs/fetch`, {
@@ -1426,19 +1514,45 @@ describe("what a fetch leaves behind", () => {
       );
       leaving.abort();
       await expect(left).rejects.toThrow();
+      const lookups = [fetchFrom(door, looking), fetchFrom(gone, moved)];
+      await pollUntil(
+        "both lookups to begin",
+        async () => {
+          const { body } = await controlRequest(
+            server.controlSocket,
+            "/_control/test/faults",
+          );
+          const stall = (body.faults as ArmedFault[]).find(
+            ({ name }) => name === "resolve:looking.test",
+          );
+          return stall?.fired === 2 ? true : undefined;
+        },
+        context.signal,
+      );
 
-      const ended = await server.restart();
+      // Stopped from here, since a lookup is waited for only three seconds.
+      const ended = await server.restart(() => undefined);
       expect(ended).toMatchObject({ code: 0 });
       expect(ended.ms).toBeLessThan(STOP_WITHIN_MS);
-      expect(refusal(await waits)).toEqual(notFetched("stopped"));
+      for (const fetched of await Promise.all([waits, ...lookups]))
+        expect(refusal(fetched)).toEqual(notFetched("stopped"));
+      const log = await server.output();
+      // The witness: the log holds the stop.
+      expect(log).toContain("Stopping");
+      expect(log).not.toContain("panicked");
       owner = new MarfaClient({
         baseUrl: server.apiUrl,
         apiKey: server.managementKey,
       });
-      for (const asked of [door, gone]) {
-        const entries = await recorded(asked, "stopped.test");
-        expect(entries).toHaveLength(1);
-        expect(entries[0]).toMatchObject({ outcome: "stopped" });
+      for (const [asked, name] of [
+        [door, "stopped.test"],
+        [gone, "stopped.test"],
+        [door, "looking.test"],
+        [gone, "moved.test"],
+      ] as const) {
+        const entries = await recorded(asked, name);
+        expect(entries, name).toHaveLength(1);
+        expect(entries[0], name).toMatchObject({ outcome: "stopped" });
       }
       expect(bodies.size).toBe(2);
       for (const body of bodies.values())

@@ -2,6 +2,7 @@
 
 mod file_name;
 
+use std::future::Future;
 use std::io::Read;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 use ureq::http::{HeaderMap, Response, Uri, header};
 use url::Url;
 
@@ -235,6 +237,22 @@ fn still_encoded(headers: &HeaderMap) -> bool {
         .any(|coding| !coding.is_empty() && !coding.eq_ignore_ascii_case(b"identity"))
 }
 
+// A stop does not wait for a fetch's thread, and a `tokio` 1 timer polled after the runtime shuts
+// down panics, so the stop is polled first.
+fn waited<T>(
+    handle: &Handle,
+    mut stopping: watch::Receiver<bool>,
+    work: impl Future<Output = T>,
+) -> Result<T, Reason> {
+    handle.block_on(async {
+        tokio::select! {
+            biased;
+            _ = stopping.wait_for(|stopping| *stopping) => Err(Reason::Stopped),
+            done = work => Ok(done),
+        }
+    })
+}
+
 struct Fetch<'a> {
     app: &'a Arc<App>,
     handle: &'a Handle,
@@ -244,16 +262,20 @@ struct Fetch<'a> {
 }
 
 impl Fetch<'_> {
+    fn waited<T>(&self, work: impl Future<Output = T>) -> Result<T, Reason> {
+        waited(self.handle, self.app.stopping(), work)
+    }
+
     /// Every DNS answer must be public; only checked addresses may be reached.
     fn resolved(&self, url: &Url) -> Result<Vec<SocketAddr>, Reason> {
         let port = url.port_or_known_default().ok_or(Reason::BadUrl)?;
         let maker = self.caller.credential_handle();
         let time = self.limits.time_left()?;
-        let reached = self.handle.block_on(async {
+        let reached = self.waited(async {
             let asker = Asker::FileFetch(&maker);
             let reaching = outbound::reach(&self.app.faults, url, false, asker);
             tokio::time::timeout(time, reaching).await
-        });
+        })?;
         match reached.map_err(|_| Reason::Timeout)? {
             Reach::Targets(targets) => Ok(targets
                 .into_iter()
@@ -292,7 +314,7 @@ impl Fetch<'_> {
             let unsaid = Arc::new(Unsaid::default());
             let response = self.asked(&url, &unsaid)?;
             match response.status().as_u16() {
-                200..=299 => return Ok((response, unsaid)),
+                200..=205 | 207..=299 => return Ok((response, unsaid)),
                 301 | 302 | 303 | 307 | 308 => {
                     url = self.course.redirected(&url, response.headers())?;
                 }
@@ -322,8 +344,8 @@ impl Fetch<'_> {
             .get(header::CONTENT_DISPOSITION)
             .and_then(|value| file_name::named_in(value.as_bytes()));
         let mut intake = self
-            .handle
-            .block_on(self.app.begin_upload(declared, media_type))?;
+            .waited(self.app.begin_upload(declared, media_type))
+            .map_err(Failed::Not)??;
         let mut reader = response.body_mut().as_reader();
         let mut buffer = vec![0u8; CHUNK];
         let mut total: u64 = 0;
@@ -339,8 +361,10 @@ impl Fetch<'_> {
                         break Err(Failed::Not(Reason::TooLarge));
                     }
                     let arrived = buffer[..count].to_vec();
-                    if let Err(refusal) = self.handle.block_on(intake.push(arrived)) {
-                        break Err(Failed::Refused(refusal));
+                    match self.waited(intake.push(arrived)) {
+                        Ok(Ok(())) => {}
+                        Ok(Err(refusal)) => break Err(Failed::Refused(refusal)),
+                        Err(reason) => break Err(Failed::Not(reason)),
                     }
                 }
                 Err(_) => {
@@ -354,7 +378,8 @@ impl Fetch<'_> {
             }
         };
         if let Err(failed) = ended {
-            self.handle.block_on(intake.discard());
+            // At a stop the upload is dropped, which removes its file too.
+            let _ = self.waited(intake.discard());
             return Err(failed);
         }
         let blob = self
@@ -538,6 +563,28 @@ mod tests {
             checked(&format!("{longest}p")).unwrap_err(),
             Reason::LongUrl
         );
+    }
+
+    #[test]
+    fn a_wait_ends_at_a_stop_with_no_timer_left_for_the_runtime_to_shut_down_under() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (stop, stopping) = watch::channel(false);
+        let handle = runtime.handle().clone();
+        assert_eq!(waited(&handle, stopping.clone(), async { 7 }), Ok(7));
+        let (begin, begun) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            waited(&handle, stopping, async {
+                begin.send(()).unwrap();
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            })
+        });
+        begun.recv().unwrap();
+        stop.send_replace(true);
+        runtime.shutdown_timeout(Duration::ZERO);
+        assert_eq!(waiting.join().unwrap(), Err(Reason::Stopped));
     }
 
     #[test]
