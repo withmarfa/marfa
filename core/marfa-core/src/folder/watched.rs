@@ -152,7 +152,7 @@ pub(super) fn settings_file(root: &Path, path: &Path) -> bool {
     path == root.join(STATE_DIR).join(SETTINGS_FILE)
 }
 
-/// A directory is reached unless a line excludes it by itself, since `include` may match the files inside it by name.
+// `include` may match only files inside a directory, so a directory is asked with `enters`, never `takes`.
 fn unreached(lists: &Lists, root: &Path, path: &Path) -> bool {
     let Some(relative) = path
         .strip_prefix(root)
