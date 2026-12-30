@@ -257,6 +257,10 @@ it("lands its own move of the text to the event's field where another device mov
   expect(queued.map((write) => write.conflicted_copy_id ?? null)).toEqual([
     null,
   ]);
+  expect(value(await note.device.get(note.id))).toMatchObject({
+    type: "core.event",
+    properties: now.properties,
+  });
 }, 60_000);
 
 /** Another device moves the note to an event, or, as the control, changes its text. */

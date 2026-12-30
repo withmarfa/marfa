@@ -3114,7 +3114,7 @@ While an update moving an item to another type or tier waits, a device MUST show
 
 When a move is answered, or refused and read back, a device MUST hold the item as the server's answer or read gives it.
 
-**Tests:** `device/queue.test.ts › holds an item moved within the slice to its answer`, `› holds a refused move to the item the server reads back`.
+**Tests:** `device/queue.test.ts › holds an item moved within the slice to its answer`, `› holds a refused move to the item the server reads back`, `device/late-edit-after-type-move-live.test.ts › lands its own move of the text to the event's field where another device moved the type alone`.
 
 ### `queue-and-verdicts/move-out-lets-go`
 
