@@ -28,7 +28,7 @@ use crate::app::oauth::resource::MCP_PATHS;
 use crate::app::refusal::{Code, Refusal};
 use crate::app::room::{ROOM_BYTES, carrying};
 use crate::listener::Transport;
-use crate::settings::registry::MAX_REQUEST_BYTES;
+use crate::settings::registry::{MAX_BULK_REQUEST_BYTES, MAX_REQUEST_BYTES};
 
 const LINGER: Duration = Duration::from_secs(5);
 const LINGER_BYTES: usize = 64 * 1024 * 1024;
@@ -202,10 +202,32 @@ fn arrived_late(error: &axum::Error) -> bool {
     .any(|error| error.is::<Late>())
 }
 
+#[derive(Clone, Copy)]
+struct Cap {
+    bytes: usize,
+    setting: Option<&'static str>,
+}
+
+impl Cap {
+    fn fixed(bytes: usize) -> Cap {
+        Cap {
+            bytes,
+            setting: None,
+        }
+    }
+
+    fn bulk(app: &App) -> Cap {
+        Cap {
+            bytes: app.bulk_cap(),
+            setting: Some(MAX_BULK_REQUEST_BYTES.entry.key),
+        }
+    }
+}
+
 pub struct JsonBody {
     headers: HeaderMap,
     body: Body,
-    limit: usize,
+    limit: Cap,
 }
 
 impl FromRequest<Arc<App>> for JsonBody {
@@ -229,12 +251,12 @@ fn open_cap(path: &str) -> usize {
     }
 }
 
-fn cap_on(app: &App, path: &str, extensions: &Extensions) -> usize {
+fn cap_on(app: &App, path: &str, extensions: &Extensions) -> Cap {
     if extensions.get::<Open>().is_some() {
-        return open_cap(path);
+        return Cap::fixed(open_cap(path));
     }
     if BULK_PATHS.contains(&path) {
-        return app.bulk_cap();
+        return Cap::bulk(app);
     }
     if let Some(cap) = connector_cap(app, path) {
         return cap;
@@ -250,7 +272,10 @@ fn cap_on(app: &App, path: &str, extensions: &Extensions) -> usize {
     } else {
         live
     };
-    usize::try_from(cap).unwrap_or(usize::MAX)
+    Cap {
+        bytes: usize::try_from(cap).unwrap_or(usize::MAX),
+        setting: Some(MAX_REQUEST_BYTES.entry.key),
+    }
 }
 
 fn under_connectors(path: &str) -> bool {
@@ -258,11 +283,11 @@ fn under_connectors(path: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-fn connector_cap(app: &App, path: &str) -> Option<usize> {
+fn connector_cap(app: &App, path: &str) -> Option<Cap> {
     let mut parts = path.strip_prefix("/connectors/")?.split('/').skip(1);
     match (parts.next(), parts.next()) {
-        (Some("state"), None) => Some(STATE_REQUEST_BYTES),
-        (Some("agreements"), None) => Some(app.bulk_cap()),
+        (Some("state"), None) => Some(Cap::fixed(STATE_REQUEST_BYTES)),
+        (Some("agreements"), None) => Some(Cap::bulk(app)),
         _ => None,
     }
 }
@@ -291,11 +316,18 @@ pub(super) fn declared_length(headers: &HeaderMap) -> Option<usize> {
         .and_then(|value| value.parse().ok())
 }
 
-fn too_large(limit: usize) -> Refusal {
-    Refusal::new(
+fn too_large(limit: Cap) -> Refusal {
+    let Cap { bytes, setting } = limit;
+    let sets = setting.map_or(String::new(), |setting| format!(", which `{setting}` sets"));
+    let refusal = Refusal::new(
         Code::RequestTooLarge,
-        format!("The body is larger than {limit} bytes."),
+        format!("The body is larger than {bytes} bytes{sets}."),
     )
+    .with_detail("limit_bytes", bytes);
+    match setting {
+        Some(setting) => refusal.with_detail("setting", setting),
+        None => refusal,
+    }
 }
 
 fn unread(error: &axum::Error) -> Stopped {
@@ -315,14 +347,16 @@ pub(super) fn is_over(error: &axum::Error) -> bool {
         .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
 }
 
-async fn buffered(body: Body, limit: usize) -> Result<Bytes, Stopped> {
-    axum::body::to_bytes(body, limit).await.map_err(|error| {
-        if is_over(&error) {
-            too_large(limit).into()
-        } else {
-            unread(&error)
-        }
-    })
+async fn buffered(body: Body, limit: Cap) -> Result<Bytes, Stopped> {
+    axum::body::to_bytes(body, limit.bytes)
+        .await
+        .map_err(|error| {
+            if is_over(&error) {
+                too_large(limit).into()
+            } else {
+                unread(&error)
+            }
+        })
 }
 
 pub enum Arrival {
@@ -372,15 +406,15 @@ impl JsonBody {
 
     /// The most `read_or_prefix` holds: `prefix` of a body declared past the limit.
     pub fn keeps(&self, prefix: usize) -> usize {
-        if declared_length(&self.headers) > Some(self.limit) {
-            prefix.min(self.limit)
+        if declared_length(&self.headers) > Some(self.limit.bytes) {
+            prefix.min(self.limit.bytes)
         } else {
-            self.limit
+            self.limit.bytes
         }
     }
 
     async fn bytes(self) -> Result<Bytes, Stopped> {
-        if declared_length(&self.headers) > Some(self.limit) {
+        if declared_length(&self.headers) > Some(self.limit.bytes) {
             return Err(too_large(self.limit).into());
         }
         buffered(self.body, self.limit).await
@@ -443,7 +477,7 @@ impl JsonBody {
         room: &mut BodyRoom<'_>,
     ) -> Result<Arrival, Stopped> {
         let declared = self.declares_json();
-        let limit = self.limit;
+        let limit = self.limit.bytes;
         let length = declared_length(&self.headers);
         let mut body = self.body;
         Ok(
@@ -662,7 +696,7 @@ pub async fn checked(State(checking): State<Checking>, request: Request, next: N
         parts.extensions.insert(Open);
     }
     let limit = cap_on(app, parts.uri.path(), &parts.extensions);
-    let over = declared_length(&parts.headers) > Some(limit);
+    let over = declared_length(&parts.headers) > Some(limit.bytes);
     if over && (asks == Asks::Nothing || under_connectors(parts.uri.path())) {
         return refusal_answer(&too_large(limit));
     }
@@ -691,11 +725,11 @@ async fn read_whole(
     app: &App,
     parts: &mut Parts,
     body: &mut Body,
-    limit: usize,
+    limit: Cap,
 ) -> Result<(Bytes, HeldBody), Stopped> {
     let (declared, holder) = (declared_length(&parts.headers), holder(parts));
-    let mut room = BodyRoom::of(app, parts, holder, limit).await?;
-    match whole_or_prefix(body, limit, 0, declared, &mut room).await? {
+    let mut room = BodyRoom::of(app, parts, holder, limit.bytes).await?;
+    match whole_or_prefix(body, limit.bytes, 0, declared, &mut room).await? {
         Ok(bytes) => {
             let held = room.of_json(&bytes).await?;
             Ok((bytes, held))
@@ -745,7 +779,7 @@ mod due_tests {
             late.clone(),
         );
         let started = std::time::Instant::now();
-        match buffered(body, 1024).await {
+        match buffered(body, Cap::fixed(1024)).await {
             Err(Stopped::Refused(refusal)) => assert_eq!(refusal.code, Code::RequestTimeout),
             other => panic!("{other:?}"),
         }
@@ -759,7 +793,7 @@ mod due_tests {
         let body = due(Body::from("{}"), Duration::from_millis(50), late.clone());
         tokio::time::sleep(Duration::from_millis(80)).await;
         assert_eq!(
-            buffered(body, 1024).await.unwrap(),
+            buffered(body, Cap::fixed(1024)).await.unwrap(),
             Bytes::from_static(b"{}")
         );
         assert!(!late.load(Ordering::Acquire));

@@ -3,6 +3,7 @@ mod import;
 mod link;
 mod reading;
 mod run;
+mod sizes;
 mod workbook;
 
 use serde_json::{Map, Value, json};

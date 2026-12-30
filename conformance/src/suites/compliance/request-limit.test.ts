@@ -116,6 +116,37 @@ describe("the request cap at the root", () => {
     expect((await sendPast(REQUEST_CAP_BYTES)).status).toBe(413);
   });
 
+  it("names the cap and the setting that sets it where a body is past it, declared or not", async () => {
+    const chunk = new TextEncoder().encode("x".repeat(REQUEST_CAP_BYTES));
+    const undeclared = await fetch(`${server!.apiUrl}/items`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${server!.workingKey}`,
+        "content-type": "application/json",
+      },
+      body: new ReadableStream({
+        start(sending) {
+          sending.enqueue(chunk);
+          sending.enqueue(chunk);
+          sending.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    for (const refused of [await sendPast(REQUEST_CAP_BYTES), undeclared]) {
+      expect(refused.status).toBe(413);
+      expect(await refused.json()).toMatchObject({
+        error: {
+          code: "request_too_large",
+          details: {
+            limit_bytes: REQUEST_CAP_BYTES,
+            setting: "max_request_bytes",
+          },
+        },
+      });
+    }
+  });
+
   it(
     "names at the root a raised request cap and reads a body past the default",
     async () => {

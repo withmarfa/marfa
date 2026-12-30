@@ -2656,6 +2656,20 @@ While a request of a credential waits under `instance/request-bytes-wait`, the s
 
 **Tests:** `compliance/request-bytes.test.ts › leave a blob upload of the same credential to be taken at once`.
 
+### `instance/request-limit-named`
+
+If a JSON body is larger than the cap its operation takes, then the server MUST give the cap in `details.limit_bytes`.
+
+**Reason:** the caps are settings, so a client that cuts its request to fit has to be told the size.
+
+**Tests:** `compliance/request-limit.test.ts › names the cap and the setting that sets it where a body is past it, declared or not`, `compliance/bulk-limits.test.ts › refuses a bulk body over 16 MiB with request_too_large, on both bulk item operations`.
+
+### `instance/request-limit-setting`
+
+If a JSON body is larger than a cap that a setting sets, then the server MUST name the setting in `details.setting`.
+
+**Tests:** `compliance/request-limit.test.ts › names the cap and the setting that sets it where a body is past it, declared or not`, `compliance/bulk-limits.test.ts › refuses a bulk body over 16 MiB with request_too_large, on both bulk item operations`.
+
 ### `instance/request-values-cap`
 
 If a JSON body holds more than 4194304 values, counting each object and list as one and no name, then the server MUST answer `413 request_too_large`.

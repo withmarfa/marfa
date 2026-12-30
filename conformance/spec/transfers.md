@@ -568,6 +568,40 @@ When the caller confirms a previewed transfer, the server MUST write the records
 
 **Tests:** `compliance/transfers.test.ts › writes what the preview listed once confirmed, and reports it with what undoes it`.
 
+### `transfers/request-limit-fitted`
+
+When a confirmed import takes more bytes than `max_request_bytes` or `max_bulk_request_bytes` lets one request hold, the server MUST write each record and each link that fits a request alone.
+
+**Reason:** the import's writes are held to both settings as any other writer's are, and the preview said that every record is good.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › saves every item, at a limit its pages fit and at limits far below them`, `› saves every row of a table`, `› saves every item with its link`.
+
+### `transfers/request-limit-lowered`
+
+When the owner lowers `max_request_bytes` or `max_bulk_request_bytes` while an import is writing, the server MUST write each record that still fits a request alone.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › saves every record that fits when a limit is lowered between its writes`.
+
+### `transfers/request-limit-record`
+
+If a record of a confirmed import is larger than one request may be, then the server MUST list it as failed with the limit and its setting in its `note`.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › fails a record larger than a request may be alone, naming the limit and its setting`.
+
+### `transfers/request-limit-link`
+
+If a link of a saved record is larger than one request may be, then the server MUST list the record under `links_not_written` with the limit and its setting in its `note`.
+
+**Reason:** a report that called the record complete would hide that its link is missing.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › lists a saved record whose link is larger than a request may be, naming the limit and its setting`.
+
+### `transfers/request-limit-lookup`
+
+If the text a record's link names is larger than one lookup may be, then the server MUST list the record as refused in the preview with the limit and its setting in its reasons.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › refuses in the preview a record whose link names more text than a lookup may hold`.
+
 ### `transfers/confirm-not-previewed`
 
 If the caller confirms a transfer that is not previewed, then the server MUST answer `409 transfer_not_previewed`.
