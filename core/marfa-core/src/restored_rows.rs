@@ -142,7 +142,7 @@ pub(crate) fn keep_receipts(
         return Ok(());
     };
     let now = store::now_millis();
-    let_go_of_old(conn, now)?;
+    let_go_of_old(conn)?;
     let undoes = undos::undone_batch(write);
     let ord: i64 = conn.query_row_cached(
         "SELECT COALESCE(MAX(ord), 0) + 1 FROM row_receipts",
@@ -252,13 +252,13 @@ pub(crate) fn names_any(asked: &HashSet<String>, event: &RowsEvent) -> bool {
     asked.contains(&event.item.id) || event.rows.iter().any(|row| asked.contains(&row.id))
 }
 
-fn let_go_of_old(conn: &Connection, now: i64) -> Result<()> {
+fn let_go_of_old(conn: &Connection) -> Result<()> {
     conn.prepare_cached(&format!(
         "DELETE FROM row_receipts WHERE {} AND NOT {}",
         not_kept("row_receipts", 1),
         compared("row_receipts")
     ))?
-    .execute([shown_floor(now)])?;
+    .execute([shown_floor(conn)?])?;
     Ok(())
 }
 
@@ -335,7 +335,7 @@ fn receipts(conn: &Connection, item: &str, table: &str) -> Result<Vec<Receipt>> 
         kept("row_receipts", 3),
         compared("row_receipts")
     ))?;
-    let floor = shown_floor(store::now_millis());
+    let floor = shown_floor(conn)?;
     let mut rows = query.query(params![item, table, floor])?;
     let mut receipts = Vec::new();
     while let Some(row) = rows.next()? {
@@ -890,7 +890,7 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
                                    AND (q.verdict IS NULL OR q.verdict IN ('blocked', 'dead'))))",
                 kept("r", 3)
             ),
-            params![item, table, shown_floor(store::now_millis())],
+            params![item, table, shown_floor(conn)?],
             |row| row.get(0),
         )
         .optional()?;
@@ -906,9 +906,8 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
 
 /// A row already set aside stays as it was first set aside (`device/restored-rows-kept`).
 pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
-    let now = store::now_millis();
-    let_go_of_old(conn, now)?;
-    let shown = shown_floor(now);
+    let_go_of_old(conn)?;
+    let shown = shown_floor(conn)?;
     let tables: Vec<(String, String)> = conn
         .prepare(&format!(
             "SELECT item_id, name FROM item_tables WHERE state IN ('filling', 'whole') OR rows > 0

@@ -274,6 +274,7 @@ pub(crate) fn went_back(
         store::restored::stream_checked(&conn)?;
         if matches!(read, LogRead::Taken) {
             store::restored::caught_up(&conn, opening.opened)?;
+            store::restored::log_compared(&conn, opening.proven())?;
         }
     }
     if !opening.proven {
@@ -914,6 +915,51 @@ impl Lost {
             } => held.version > 0 && !self.unproven.contains(&held.id),
             _ => false,
         })
+    }
+
+    /// `device/restored-aged-removed-let-go`
+    fn let_go_removed(&mut self, core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
+        let before = store::restored::rows_before(&*core.conn()?)?;
+        if before.is_empty() || (self.items.is_empty() && self.edges.is_empty()) {
+            return Ok(());
+        }
+        let ids: Vec<String> = before.iter().map(|(id, ..)| id.clone()).collect();
+        let read = ask_unless_stopped(stop, http, move |http| http.items_by_id_each(&ids));
+        let mut rows = heard(read)?.unwrap_or_default();
+        let kept = before.into_iter().filter_map(|(id, version, print, at)| {
+            let item = rows.remove(&id)??.item;
+            let same = item.version == version
+                && item.updated_at == at
+                && item.fingerprint() == Some(print);
+            same.then_some(at)
+        });
+        let Some(kept) = kept.max() else {
+            return Ok(());
+        };
+        let conn = core.conn()?;
+        let earlier = |answer: &Receipt| {
+            let at = answer.updated_at.as_deref();
+            at.is_some_and(|at| later(&kept, at))
+        };
+        let mut let_go = HashSet::new();
+        for held in self.items.iter().filter_map(LostItem::content) {
+            let own = store::restored::item_receipts(&conn, &held.id)?;
+            let mut own = own.iter().filter(|answer| !answer.removal).peekable();
+            if own.peek().is_some() && own.all(earlier) {
+                let_go.insert(held.id.clone());
+            }
+        }
+        for held in self.edges.iter().filter_map(LostEdge::content) {
+            if store::restored::edge_answer(&conn, &held.id)?.is_some_and(|own| earlier(&own)) {
+                let_go.insert(held.id.clone());
+            }
+        }
+        let stays = |held: Option<&String>| held.is_none_or(|id| !let_go.contains(id));
+        self.items
+            .retain(|item| stays(item.content().map(|held| &held.id)));
+        self.edges
+            .retain(|edge| stays(edge.content().map(|held| &held.id)));
+        Ok(())
     }
 }
 
@@ -1618,6 +1664,9 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     }
     if !folder && (restored || store::restored::checking(&*core.conn()?)?) {
         answers::judge(core, &mut reads, &mut lost, restored)?;
+    }
+    if !restored && !lost.went_back() {
+        lost.let_go_removed(core, http, stop)?;
     }
     let went_back = restored || !lost.items.is_empty() || !lost.edges.is_empty();
     // A removal is judged apart from the content: keeping content queues no state (`device/restored-state-kept`).

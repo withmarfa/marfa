@@ -47,7 +47,7 @@ fn a_run_of_skipped_events_commits_the_cursor_in_batches() {
     assert_eq!(stored_cursor(&core), Some(last.to_string()));
     let writes = writes.load(Ordering::Relaxed);
     assert!(
-        writes <= 11,
+        writes <= 12,
         "{writes} writes to meta for {} skipped events",
         last - 10
     );
@@ -207,7 +207,7 @@ fn a_run_of_table_events_for_an_item_the_copy_does_not_hold_commits_in_batches()
     assert_eq!(stored_cursor(&core), Some(last.to_string()));
     let writes = writes.load(Ordering::Relaxed);
     assert!(
-        writes <= 11,
+        writes <= 12,
         "{writes} writes to meta for {} table events that changed nothing",
         last - 10
     );
