@@ -155,6 +155,8 @@ struct Placing<'a> {
     item: &'a Item,
     bound: Option<state::Bound>,
     want: String,
+    // The path its placement named when the pull read it, or the one the pull gave it since.
+    placed: std::cell::RefCell<Option<String>>,
     rank: placement::Rank,
     claim: placement::Rank,
 }
@@ -534,6 +536,7 @@ impl Folder {
         let entry = Placing {
             item: &work[0].0,
             want: bound.path.clone(),
+            placed: std::cell::RefCell::new(Some(bound.path.clone())),
             bound: Some(bound),
             rank: placement::unplaced_rank(true),
             claim: placement::unplaced_rank(true),
@@ -606,6 +609,11 @@ impl Folder {
         };
         let settings = self.settings()?;
         let lists = settings.lists()?;
+        // Before the items: a text read before the placement that came with it would take the file back.
+        let renaming = Renaming {
+            reserved: self.placed_here()?,
+            lists: &lists,
+        };
         let (catalog, edge_types) = {
             let conn = self.core.conn()?;
             (crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?)
@@ -708,15 +716,20 @@ impl Folder {
             selection.name_pinned(self, pick, &catalog, &pinned)?;
         }
         let withheld = self.withheld()?;
-        let renaming = Renaming {
-            reserved: self.placed_here()?,
-            lists: &lists,
-        };
         let hosts = self.document_hosts(&work, &withheld, &settings, &catalog, &renaming)?;
         let mut embedded = self.embedded(&hosts, &members, &catalog, renaming.lists)?;
         self.report_unread(&hosts, &unread, &mut embedded)?;
         work.extend(files.into_iter().map(|item| (item, true)));
         report.embeds = embedded.reports;
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| "folder-pull-embedded");
+        let mut placed_before: Vec<_> = renaming.reserved.values().flatten().collect();
+        placed_before.retain(|edge| embedded.at.contains_key(&edge.from_id));
+        placed_before.sort_by_key(|edge| std::cmp::Reverse(placement::rank_of(edge)));
+        let placed_before: HashMap<&str, _> = placed_before
+            .into_iter()
+            .map(|edge| (edge.from_id.as_str(), edge))
+            .collect();
         let missing: Vec<String> = embedded
             .at
             .keys()
@@ -900,6 +913,10 @@ impl Folder {
                     .and_then(path_of)
                     .is_none_or(|path| !placement::is_beside(path, at))
             });
+            let read = shown_at
+                .and_then(|_| placed_before.get(item.id.as_str()).copied())
+                .or(placed.as_ref());
+            let read = std::cell::RefCell::new(placement::placed_path(read));
             let Some(want) = shown_at
                 .cloned()
                 .or_else(|| {
@@ -961,6 +978,7 @@ impl Folder {
                 item,
                 bound,
                 want,
+                placed: read,
                 rank,
                 claim,
             });
@@ -1111,6 +1129,8 @@ impl Folder {
             .into_iter()
             .map(|(path, _)| marfa_rules::names::folded(&path))
             .collect();
+        #[cfg(debug_assertions)]
+        crate::fault::gate("gate-folder-pull-read");
         for entry in placing {
             context.same_copy(&*self.core.conn()?)?;
             if unasked.contains(&entry.item.id) {
@@ -1323,7 +1343,7 @@ impl Folder {
             && rendering.pick.is_some_and(|pick| pick.skips(&item.id))
             && self.exists(self.root.join(&want))
         {
-            return self.stay(item, bound, &want, rendering, withheld, report);
+            return self.stay(entry, bound, rendering, withheld, report);
         }
         let path = self.root.join(&want);
         let (bytes, wrote, lines) = match bytes_of(item, catalog) {
@@ -1564,11 +1584,17 @@ impl Folder {
         }
         let mut waiting = crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?;
         waiting.retain(|write| write.writes_item() && write.verdict != Some(Verdict::Dead));
+        // Before the file goes there: a move that stopped part way would read as one the person made.
+        if !ours
+            && placement::placed_path(self.placement(&item.id)?.as_ref()) != *entry.placed.borrow()
+        {
+            return Ok(PlacementWrite::Done);
+        }
         // A move goes as a rename first, so an editor holding the file
         // follows it, and only then are new bytes written over it.
         let moved = match bound {
             Some(old) if !ours && !self.exists(&path) => {
-                self.move_bound(old, &want, item, (rendering, withheld))?
+                self.move_bound(old, entry, (rendering, withheld))?
             }
             _ => None,
         };
@@ -1685,9 +1711,8 @@ impl Folder {
                 (catalog, rendering.edge_types),
             )?;
             return self.stay(
-                item,
+                entry,
                 left.as_ref().or(found.as_ref()).unwrap_or(bound),
-                &want,
                 rendering,
                 withheld,
                 report,
@@ -1927,7 +1952,7 @@ impl Folder {
             state::journal_clear(&conn, &bound.path, &bound.item_id)?;
             report.moved += 1;
         }
-        report.placed += usize::from(self.place(&item.id, &want, withheld)?);
+        report.placed += usize::from(self.place_as_read(entry, &want, withheld)?);
         if let Some(found) = identity::of(&written) {
             let conn = self.core.conn()?;
             rendering.bind(&conn, &binding(Some(found.key())))?;
@@ -1949,15 +1974,34 @@ impl Folder {
         Ok(PlacementWrite::Done)
     }
 
+    // folder-files/placement-moved-meanwhile
+    fn place_as_read(
+        &self,
+        entry: &Placing<'_>,
+        path: &str,
+        withheld: &placement::Withheld,
+    ) -> Result<bool> {
+        let mut read = entry.placed.borrow_mut();
+        let placed = self.core.queueing(|tx| {
+            let now = self.placement_in(tx, &entry.item.id)?;
+            Ok(placement::placed_path(now.as_ref()) == *read
+                && self.place_in(tx, &entry.item.id, path, None, withheld)?)
+        })?;
+        if placed {
+            *read = placement::cleaned(path);
+        }
+        Ok(placed)
+    }
+
     fn stay(
         &self,
-        item: &Item,
+        entry: &Placing<'_>,
         bound: &state::Bound,
-        want: &str,
         rendering: &Rendering<'_>,
         withheld: &placement::Withheld,
         report: &mut PullReport,
     ) -> Result<PlacementWrite> {
+        let Placing { item, want, .. } = entry;
         if bound.writes.deferred_title.is_some() {
             state::bind(
                 &*self.core.conn()?,
@@ -1973,7 +2017,7 @@ impl Folder {
         if bytes_of(item, rendering.catalog).is_some() {
             self.keep_executable(item, want, &rendering.context.borrow())?;
         }
-        report.placed += usize::from(self.place(&item.id, want, withheld)?);
+        report.placed += usize::from(self.place_as_read(entry, want, withheld)?);
         report.unchanged += 1;
         if let Some(pick) = rendering.pick {
             pick.settle(&item.id);
@@ -1984,10 +2028,10 @@ impl Folder {
     fn move_bound(
         &self,
         bound: &state::Bound,
-        want: &str,
-        item: &Item,
+        entry: &Placing<'_>,
         (rendering, withheld): (&Rendering<'_>, &placement::Withheld),
     ) -> Result<Option<(state::Bound, bool)>> {
+        let Placing { item, want, .. } = entry;
         let from = self.root.join(&bound.path);
         let to = self.root.join(want);
         if bound.writes.landing.is_some()
@@ -2024,7 +2068,7 @@ impl Folder {
         // Queued before the rename, so a crash after it leaves the placement
         // where the file is going, and the next pull finishes the move rather
         // than moving it back.
-        let placed = self.place(&item.id, want, withheld)?;
+        let placed = self.place_as_read(entry, want, withheld)?;
         landing::move_folder_if_asked(&self.root);
         let renamed = self.inside(to.parent()).and_then(|()| {
             let (from_dir, from_name) = self.location(&from, false)?;
@@ -2045,7 +2089,7 @@ impl Folder {
             }
             drop(conn);
             if placed {
-                self.place(&item.id, &bound.path, withheld)?;
+                self.place_as_read(entry, &bound.path, withheld)?;
                 if let Ok(mut refused) = self.refused_renames.lock() {
                     refused.insert(item.id.clone(), (bound.path.clone(), want.to_string()));
                 }
@@ -3558,6 +3602,7 @@ mod tests {
                 item: &item,
                 bound: None,
                 want: "fixture.bin".into(),
+                placed: Default::default(),
                 rank: placement::unplaced_rank(true),
                 claim: placement::unplaced_rank(true),
             };
@@ -3712,6 +3757,7 @@ mod tests {
                 item: &item,
                 bound: Some(bound),
                 want: "a.md".into(),
+                placed: Default::default(),
                 rank: placement::unplaced_rank(false),
                 claim: placement::unplaced_rank(false),
             };

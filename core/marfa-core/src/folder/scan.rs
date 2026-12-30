@@ -1862,8 +1862,14 @@ impl Folder {
                         removal_waits.wait(&file.key, error.to_string(), report);
                         continue;
                     }
-                    self.unbind_if_still(&bound)?;
                     state::note_left(&*self.core.conn()?, &self.folder, &item_id, &bound.path)?;
+                    // folder-files/placement-before-title. Before the binding goes too, so a scan that stops here finds the rename again.
+                    let placed = self.place(&item_id, &file.key, &withheld);
+                    if removal_waits.of(placed, &file.key, report)?.is_none() {
+                        self.keep_renamed_while_held(&before, file)?;
+                        continue;
+                    }
+                    self.unbind_if_still(&bound)?;
                     state::clear_moved_from(&*self.core.conn()?, &item_id)?;
                     let document = (carries_frontmatter(&file.path)
                         && !self.file_item(&item_id, catalog)?)
@@ -1938,11 +1944,6 @@ impl Folder {
                             .warnings
                             .extend(self.size_warning(file, &item_id, catalog)?),
                         Some(false) => {}
-                    }
-                    let placed = self.place(&item_id, &file.key, &withheld);
-                    if removal_waits.of(placed, &file.key, report)?.is_none() {
-                        self.keep_renamed_while_held(&before, file)?;
-                        continue;
                     }
                     report.renamed += 1;
                 }
@@ -3431,6 +3432,7 @@ impl Folder {
                 .as_ref()
                 .and_then(|agreed| line_of(agreed.front()));
             let mut renamed = || -> Result<()> {
+                self.place(&bound.item_id, &file.key, withheld)?;
                 if let Some(retitle) =
                     self.renamed_title(&bound.item_id, &bound, file, None, catalog)?
                     && retitle.refusal(&retitle.title, catalog).is_none()
@@ -3444,7 +3446,6 @@ impl Folder {
                         default: false,
                     });
                 }
-                self.place(&bound.item_id, &file.key, withheld)?;
                 Ok(())
             };
             if let Err(error) = renamed() {

@@ -2,8 +2,8 @@ use super::health::tests::aged;
 #[cfg(unix)]
 use super::test_support::OnAnotherVolume;
 use super::test_support::{
-    FILES_CAPTURED, FILES_READ, ScannedDir, bound_paths, deletes_queued, past_the_grace, settle,
-    unsynced_fixtures, watched_notes, watched_notes_in,
+    FILES_CAPTURED, FILES_READ, ScannedDir, bound_paths, deletes_queued, id_at, limited,
+    past_the_grace, settle, unsynced_fixtures, watched_notes, watched_notes_in,
 };
 use super::watched;
 use super::*;
@@ -23,15 +23,9 @@ fn names(count: usize) -> Vec<String> {
 fn watched(names: &[String]) -> (ScannedDir, Folder, Scripted, watch::Passes) {
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let (dir, folder, server, mut passes) = watched_notes(&refs);
-    let conn = folder.core.conn().unwrap();
     for name in names {
-        let item = state::bound_at(&conn, name).unwrap().unwrap().item_id;
-        server.on(
-            &format!("/items/{item}"),
-            (0..8).map(|_| refusal(429, "rate_limited")).collect(),
-        );
+        limited(&server, &folder, &id_at(&folder, name));
     }
-    drop(conn);
     for name in names {
         aged(&dir.path().join(name));
     }

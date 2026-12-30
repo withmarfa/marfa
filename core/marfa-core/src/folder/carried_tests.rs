@@ -1,5 +1,5 @@
 use super::test_support::{
-    bound_item, deletes_queued, folder_with, landed, past_the_grace, watched_notes_in,
+    bound_item, deletes_queued, folder_with, landed, limited, past_the_grace, watched_notes_in,
 };
 use super::*;
 use crate::model::WriteKind;
@@ -182,12 +182,7 @@ fn a_quick_pass_that_would_set_a_bound_item_aside_walks_first() {
             bound_item(&folder, "other.md").unwrap(),
         );
         for id in [&a, &b] {
-            server.on(
-                &format!("/items/{id}"),
-                (0..8)
-                    .map(|_| crate::scripted::refusal(429, "rate_limited"))
-                    .collect(),
-            );
+            limited(&server, &folder, id);
         }
         if carried {
             rename(dir.path(), "note.md", "note.bin");
@@ -1370,12 +1365,7 @@ fn a_watch_that_hears_the_two_renames_apart_keeps_both_notes() {
             bound_item(&folder, "other.md").unwrap(),
         );
         for id in [&a, &b] {
-            server.on(
-                &format!("/items/{id}"),
-                (0..8)
-                    .map(|_| crate::scripted::refusal(429, "rate_limited"))
-                    .collect(),
-            );
+            limited(&server, &folder, id);
         }
         rename(dir.path(), "note.md", "note.bin");
         rename(dir.path(), "other.md", "note.md");
