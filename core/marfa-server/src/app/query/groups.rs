@@ -1,7 +1,7 @@
 use marfa_rules::catalog::STATUS_GROUPS;
 use marfa_rules::filter::{self, Today};
 use marfa_rules::group::{self, Bucket, Grouping, Tally};
-use marfa_rules::pointer;
+use marfa_rules::{pointer, whole_day};
 use rusqlite::types::Value;
 use serde_json::{Value as Json, json};
 
@@ -166,13 +166,18 @@ fn groups(read: &Reader<'_, '_>, id: &str, today: &Today) -> Result<String> {
     }
 
     let (key, join) = key_of(&grouping, &reach, &read.catalog)?;
+    let date = grouping.date_bucket();
+    let own_zone = date
+        .and_then(|_| group::property_name(grouping.by?).ok())
+        .and_then(|name| whole_day::zone_sql("i.properties", name));
     let mut sql = Sql::new("SELECT ");
     sql.append(&key);
+    sql.push(", ");
+    sql.push(own_zone.as_deref().unwrap_or("NULL"));
     sql.push(" FROM items i");
     sql.append(&join);
     sql.push(" WHERE ");
     sql.append(&selected);
-    let date = grouping.date_bucket();
     let mut tally = Tally::new(setting);
     let mut statement = read.tx.prepare(&sql.text)?;
     let mut rows = statement.query(rusqlite::params_from_iter(&sql.values))?;
@@ -182,7 +187,9 @@ fn groups(read: &Reader<'_, '_>, id: &str, today: &Today) -> Result<String> {
         let mut key: Json = serde_json::from_str(&text)
             .map_err(|_| Refusal::internal("a group key is not JSON"))?;
         if let Some(bucket) = date {
-            key = group::date_key(&key, bucket, today.zone());
+            let own: Option<String> = row.get(1)?;
+            let zone = whole_day::read_in(own.as_deref(), today.zone());
+            key = group::date_key(&key, bucket, &zone);
             text = key.to_string();
         }
         let held = tally.len();

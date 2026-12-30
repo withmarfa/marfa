@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use rusqlite::Connection;
+use rusqlite::types::ValueRef;
 use serde_json::{Map, Value};
 
 use crate::catalog::CatalogExt;
@@ -13,6 +14,7 @@ use marfa_rules::catalog::{Catalog, STATUS_GROUPS};
 use marfa_rules::filter::parse_fixed;
 use marfa_rules::group::{self, Bucket, EdgeField, Grouping, Tally};
 use marfa_rules::recurrence::Zone;
+use marfa_rules::whole_day;
 
 pub const VIEW_TYPE: &str = "system.view";
 
@@ -221,16 +223,23 @@ impl Core {
                 }
                 Some(field) => (field_sql(field, &scope.catalog, true)?, String::new()),
             };
-            let readable = if grouping.reads_properties() {
-                "CASE WHEN json_valid(items.properties) THEN json_type(items.properties) = 'object' ELSE 0 END"
+            let date_bucket = grouping.date_bucket();
+            let own_zone = date_bucket
+                .and_then(|_| group::property_name(by?).ok())
+                .and_then(|name| whole_day::zone_sql("items.properties", name));
+            // 0 where the properties do not read, else the zone of a whole day or 1.
+            let read = if grouping.reads_properties() {
+                format!(
+                    "CASE WHEN json_valid(items.properties) THEN CASE json_type(items.properties) WHEN 'object' THEN IFNULL({}, 1) ELSE 0 END ELSE 0 END",
+                    own_zone.as_deref().unwrap_or("NULL")
+                )
             } else {
-                "1"
+                "1".into()
             };
             let sql = format!(
-                "SELECT {key_sql}, {readable}, items.id FROM items {join} WHERE {}",
+                "SELECT {key_sql}, {read}, items.id FROM items {join} WHERE {}",
                 scope.clauses.join(" AND ")
             );
-            let date_bucket = grouping.date_bucket();
             let mut statement = conn.prepare(&sql)?;
             let params = key_values
                 .iter()
@@ -240,7 +249,8 @@ impl Core {
             let mut rows = statement.query(rusqlite::params_from_iter(params.iter()))?;
             let mut tally = Tally::new(group);
             while let Some(row) = rows.next()? {
-                if !row.get::<_, bool>(1)? {
+                let read = row.get_ref(1)?;
+                if read == ValueRef::Integer(0) {
                     let item_id: String = row.get(2)?;
                     return Err(invalid(&format!(
                         "this copy cannot group the view: item {item_id} has unreadable properties"
@@ -251,6 +261,7 @@ impl Core {
                     CoreError::Store(format!("cannot read view group: {error}"))
                 })?;
                 if let Some(bucket) = date_bucket {
+                    let zone = whole_day::read_in(read.as_str().ok(), &zone);
                     key = group::date_key(&key, bucket, &zone);
                 }
                 tally
@@ -945,6 +956,87 @@ mod tests {
         ] {
             assert!(refused.unwrap_err().to_string().contains("Mars/Olympus"));
         }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_whole_day_item_is_on_its_own_day_for_every_reader() {
+        at("2026-07-01T12:00:00Z");
+        let core = copy();
+        let midnight = "2026-06-30T23:00:00Z";
+        for (id, properties) in [
+            (
+                "event",
+                json!({"date": midnight, "starts_at": midnight, "all_day": true, "timezone": "Europe/London"}),
+            ),
+            (
+                "task",
+                json!({"date": midnight, "starts_at": midnight, "precision": "day", "timezone": "Europe/London"}),
+            ),
+            (
+                "timed",
+                json!({"date": midnight, "starts_at": midnight, "timezone": "Europe/London"}),
+            ),
+            (
+                "dated",
+                json!({"starts_at": "2026-07-01", "all_day": true, "timezone": "Asia/Tokyo"}),
+            ),
+        ] {
+            put(&core, id, properties, &[]);
+        }
+        let listed = |filter: &str, zone: &str| {
+            let filters = crate::ListFilters {
+                filter: Some(filter.into()),
+                time_zone: Some(zone.into()),
+                ..Default::default()
+            };
+            let mut ids = core.list_ids(&filters, None).unwrap().rows;
+            ids.sort();
+            ids
+        };
+        let whole = ["dated", "event", "task"];
+        let all = ["dated", "event", "task", "timed"];
+        let grouped = |zone: &str, bucket: &str| -> Vec<(Value, u64)> {
+            view(
+                &core,
+                json!({"group": {"by": "properties.starts_at", "bucket": bucket}}),
+            );
+            let rows = core.view_groups("view", Some(zone)).unwrap().rows;
+            rows.into_iter().map(|g| (g.key, g.count)).collect()
+        };
+        for zone in ["UTC", "America/New_York"] {
+            assert_eq!(
+                listed("properties.starts_at eq today", zone),
+                whole,
+                "{zone}"
+            );
+            assert_eq!(
+                listed("properties.starts_at lt today", zone),
+                ["timed"],
+                "{zone}"
+            );
+            assert_eq!(
+                listed("properties.starts_at eq this_week", zone),
+                all,
+                "{zone}"
+            );
+            assert_eq!(
+                grouped(zone, "day"),
+                [(json!("2026-06-30"), 1), (json!("2026-07-01"), 3)],
+                "{zone}"
+            );
+            assert_eq!(
+                grouped(zone, "month"),
+                [(json!("2026-06-01"), 1), (json!("2026-07-01"), 3)],
+                "{zone}"
+            );
+            assert!(
+                listed("properties.date eq today", zone).is_empty(),
+                "{zone}"
+            );
+        }
+        assert_eq!(listed("properties.starts_at eq today", "Asia/Tokyo"), all);
+        assert_eq!(grouped("Asia/Tokyo", "day"), [(json!("2026-07-01"), 4)]);
     }
 
     #[cfg(debug_assertions)]

@@ -22,6 +22,8 @@ use rusqlite::Transaction;
 use tokio::sync::watch;
 
 pub use hold::{Holding, Permit};
+#[cfg(test)]
+pub use open::register_functions;
 pub use open::{Inspection, Lock, Options, inspect};
 pub use writer::{Pulse, Watcher};
 

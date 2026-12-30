@@ -101,6 +101,7 @@ impl Today {
         let first = |away: i64| {
             let day = relative.unit.first_day(self.day, away);
             Edge {
+                day,
                 date: date_bound(day),
                 turns: self.zone.turns(day),
             }
@@ -118,7 +119,15 @@ pub(super) struct Days {
     pub end: Edge,
 }
 
+impl Days {
+    /// The dates from and before which a date-time is written that one zone can put on these days and another not: an offset moves a date by a day at most, once as the text is written and once as a clock reads it.
+    pub fn near(&self) -> [String; 2] {
+        [self.start.day - 2, self.end.day + 2].map(date_bound)
+    }
+}
+
 pub(super) struct Edge {
+    pub day: i64,
     // The day, as a date alone is stored.
     pub date: String,
     pub turns: Vec<i64>,

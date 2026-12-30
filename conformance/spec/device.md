@@ -7710,9 +7710,9 @@ If a view's `group.by` or `group.bucket` is one that this chapter does not defin
 
 ### `device/view-date-bucket`
 
-When a view buckets a date field by day, week, month, or year, a device MUST group each value by the day it is on (`search-and-filters/calendar-day`) in the caller's time zone or the device's time zone when none is named, identifying each group by its first date as `YYYY-MM-DD`, with weeks beginning on Monday.
+When a view buckets a date field by day, week, month, or year, a device MUST group each value by the day it is on (`search-and-filters/calendar-day`, `search-and-filters/whole-day`) for a reader in the caller's time zone, or in the device's time zone when none is named, identifying each group by its first date as `YYYY-MM-DD`, with weeks beginning on Monday.
 
-**Tests:** `device/views.test.ts › buckets %s by local calendar dates across a DST change`, `› uses the device time zone when a caller names none`.
+**Tests:** `device/views.test.ts › buckets %s by local calendar dates across a DST change`, `› uses the device time zone when a caller names none`, `device/whole-days-live.test.ts › keeps a whole day on its own day in a copy's groups and filters, as the server does`.
 
 ### `device/view-date-missing`
 

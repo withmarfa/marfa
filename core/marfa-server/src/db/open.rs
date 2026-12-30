@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use marfa_rules::server_log::{UpgradeRefusal, upgraded};
 use marfa_rules::update_record::{Folder as UpdateRecord, Upgrade};
+use marfa_rules::whole_day::{OWN_DAY, own_day};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 
 use super::migrate::{self, Migration, Standing};
@@ -556,7 +558,7 @@ fn prepare_writer(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "foreign_keys", true)?;
     conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
     conn.pragma_update(None, "wal_autocheckpoint", AUTOCHECKPOINT_PAGES)?;
-    super::rank::register(conn)
+    register_functions(conn)
 }
 
 fn prepare_reader(conn: &Connection, options: &Options) -> rusqlite::Result<()> {
@@ -564,7 +566,22 @@ fn prepare_reader(conn: &Connection, options: &Options) -> rusqlite::Result<()> 
     make_durable(conn)?;
     conn.pragma_update(None, "foreign_keys", true)?;
     conn.pragma_update(None, "query_only", true)?;
-    super::rank::register(conn)
+    register_functions(conn)
+}
+
+pub fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
+    super::rank::register(conn)?;
+    conn.create_scalar_function(
+        OWN_DAY,
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let text = |at| context.get_raw(at).as_str().ok();
+            Ok(text(0)
+                .zip(text(1))
+                .and_then(|(text, zone)| own_day(text, zone)))
+        },
+    )
 }
 
 /// So a new or upgraded file holds its schema without its log.

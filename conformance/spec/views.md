@@ -458,13 +458,13 @@ If a view lists no item to the key, then the server MUST answer `groups` as an e
 
 ### `views/groups-time-zone`
 
-When `GET /views/{id}/groups` names a `time_zone`, the server MUST bucket a date in that IANA time zone.
+When `GET /views/{id}/groups` names a `time_zone`, the server MUST take that IANA time zone as the reader's when it buckets a date.
 
 **Tests:** `compliance/views-groups.test.ts › buckets by %s in the named zone across a clock change, and in UTC with no zone named`.
 
 ### `views/groups-utc`
 
-If `GET /views/{id}/groups` names no `time_zone`, then the server MUST bucket a date in UTC.
+If `GET /views/{id}/groups` names no `time_zone`, then the server MUST take UTC as the reader's time zone when it buckets a date.
 
 **Reason:** the server has no zone of the caller's own, and UTC answers the same groups to every caller.
 
@@ -472,7 +472,7 @@ If `GET /views/{id}/groups` names no `time_zone`, then the server MUST bucket a 
 
 ### `views/groups-relative-date`
 
-When `GET /views/{id}/groups` reads a view whose `query.filter` holds a relative date, the server MUST count it from today in the time zone it buckets dates in.
+When `GET /views/{id}/groups` reads a view whose `query.filter` holds a relative date, the server MUST count it from today in the time zone it takes as the reader's when it buckets a date.
 
 **Reason:** the groups then hold the items `GET /views/{id}/items` lists for that zone (`views/groups-items`).
 
