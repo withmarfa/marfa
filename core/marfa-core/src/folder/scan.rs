@@ -1806,7 +1806,11 @@ impl Folder {
                         }
                         // An editor's atomic save gives the same bytes a new inode, so a stale record would lose the next rename.
                         let recorded = file.recorded_mark();
-                        if bound.identity != recorded || !by_path.contains_key(file.key.as_str()) {
+                        if bound.identity != recorded
+                            || by_path.get(file.key.as_str()).is_none_or(|row| {
+                                row.item_id != item_id || row.writes.renamed_from.is_some()
+                            })
+                        {
                             let conn = self.core.conn()?;
                             state::bind(
                                 &conn,

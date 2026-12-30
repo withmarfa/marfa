@@ -864,7 +864,8 @@ impl Folder {
                 (bound.held.is_some()
                     || bound.holds_refusal()
                     // A rename a scan has yet to send.
-                    || bound.writes.renamed_from.is_some())
+                    || bound.writes.renamed_from.is_some()
+                        && bound.content_hash != super::removal::PUT_BACK)
                     && !(deleted.contains(&(bound.path.clone(), item.id.clone()))
                         && !self.exists(self.root.join(&bound.path)))
             }) {

@@ -1013,6 +1013,70 @@ fn a_file_renamed_back_after_a_stopped_scan_keeps_its_old_name() {
 }
 
 #[test]
+fn files_that_get_their_names_back_after_a_stopped_exchange_hear_pulls_again() {
+    let (_, _registry) = registry::tests::own_registry();
+    for at in 1.. {
+        let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d033");
+        for name in ["one.md", "two.md"] {
+            note(dir.path(), &folder, name, &format!("in {name}\n"));
+        }
+        settled_queue(&folder);
+        let exchange = || {
+            rename(dir.path(), "one.md", "aside");
+            rename(dir.path(), "two.md", "one.md");
+            rename(dir.path(), "aside", "two.md");
+        };
+        exchange();
+        let stopped = stopped_at(&folder, at);
+        exchange();
+        folder.scan().unwrap();
+        for path in ["one.md", "two.md"] {
+            let bound = state::bound_at(&folder.core.conn().unwrap(), path).unwrap();
+            assert_eq!(
+                bound.unwrap().writes.renamed_from,
+                None,
+                "{path}, stopped at write {at}"
+            );
+        }
+        if !stopped {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_restore_writes_back_a_file_whose_rename_was_stopped() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d034");
+    let mut names: Vec<String> = (0..12).map(|at| format!("note {at}.md")).collect();
+    for name in &names {
+        note(dir.path(), &folder, name, &format!("in {name}\n"));
+    }
+    settled_queue(&folder);
+    names[0] = "renamed.md".into();
+    rename(dir.path(), "note 0.md", &names[0]);
+    let begun = || {
+        let bound = state::bound_at(&folder.core.conn().unwrap(), &names[0]).unwrap();
+        bound.is_some_and(|bound| bound.writes.renamed_from.is_some())
+    };
+    for at in 1.. {
+        assert!(stopped_at(&folder, at), "the rename ended");
+        if begun() {
+            break;
+        }
+    }
+
+    for name in &names {
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
+    folder.scan().unwrap();
+    folder.restore().unwrap();
+    for name in &names {
+        assert!(dir.path().join(name).exists(), "{name}");
+    }
+}
+
+#[test]
 fn an_item_is_never_bound_twice_at_one_name_in_two_cases() {
     let (_, _registry) = registry::tests::own_registry();
     let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d025");
