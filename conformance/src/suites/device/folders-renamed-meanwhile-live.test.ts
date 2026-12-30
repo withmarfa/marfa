@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { CliFolder } from "../../device/cli-adapter.js";
-import { Gate } from "../../utils/device-faults.js";
+import { Gate, withFault } from "../../utils/device-faults.js";
 import {
   cleanup,
   createTestContext,
@@ -167,3 +167,51 @@ it("keeps the directory a note was moved to when another device syncs before the
   for (const at of [mine, theirs])
     expect(filesIn(at)).toEqual(["Work/Roadmap.md"]);
 });
+
+it.for([
+  ["a rename", { Plan: "Roadmap" }],
+  ["an exchange of names", { Plan: "Roadmap", Roadmap: "Plan" }],
+] as const)(
+  "ends %s that a stopped push began",
+  async ([, renamed]: readonly [string, Record<string, string>]) => {
+    const names = Object.keys(renamed);
+    const folder = await notesFolder();
+    const mine = await directory(
+      folder,
+      Object.fromEntries(
+        names.map((name) => [`${name}.md`, `${name} words\n`]),
+      ),
+    );
+    const notes = async () =>
+      (
+        await client.listItemBackrefs(folder, { edge_type: "in-folder" })
+      ).data.data.map((edge) => [edge.from_id, edge.properties?.path]);
+    const before = await notes();
+    for (const [id] of before) trackItem(ctx, id as string);
+
+    for (const name of names)
+      renameSync(join(mine.dir, `${name}.md`), join(mine.dir, name));
+    for (const name of names)
+      renameSync(join(mine.dir, name), join(mine.dir, `${renamed[name]}.md`));
+    await expect(
+      withFault("crash-after-exchange=Roadmap.md", () => mine.push()),
+    ).rejects.toThrow(/could not be run/);
+    value(await mine.pull());
+    value(await mine.push());
+
+    const renames = Object.entries(renamed);
+    expect(filesIn(mine).sort()).toEqual(
+      renames.map(([, to]) => `${to}.md`).sort(),
+    );
+    for (const [from, to] of renames) {
+      const [id] = before.find(([, path]) => path === `${from}.md`)!;
+      expect(await notes()).toContainEqual([id, `${to}.md`]);
+      const { data } = await client.getItem(id as string);
+      expect(data.item.properties).toMatchObject({
+        title: to,
+        body: `${from} words\n`,
+      });
+    }
+    expect(await notes()).toHaveLength(names.length);
+  },
+);
