@@ -2844,11 +2844,19 @@ When the server's edge comes in place of an edge the copy showed for a create by
 
 ### `queue-and-verdicts/replaced-edge-write-follows`
 
-When the server's edge comes in place of an edge the copy showed for a create by natural key, of a type that lets a from item hold one edge, and no later create by that key that names edges of the type waits, a device MUST send each unsent edit queued since the create of another edge the item held or was shown with when the create was queued to the server's edge, on the base `device/create-edge-edit-base` gives, the first with the properties the copy showed the other edge with, and each naming the to item it left its edge at where the writes of the create's edge end in a delete, unless a later write deletes the other edge or a write moves the from item of either.
+When the server's edge comes in place of an edge the copy showed for a create by natural key, of a type that lets a from item hold one edge, and no later create by that key that names edges of the type waits, a device MUST send each unsent edit queued since the create of another edge the item held or was shown with when the create was queued to the server's edge, on the base `device/create-edge-edit-base` gives, the first with the properties the copy showed the other edge with, and each naming the to item it left its edge at where the writes of the create's edge end in a delete, unless a later write deletes the other edge, a write moves the from item of either or `queue-and-verdicts/replaced-edge-words-kept` leaves the edit as it stands.
 
 **Reason:** the item holds one edge of the type, so the server let the other go when it took the create, and would refuse the edit `edge_not_found`. The person made the edit after the save, on a link they still saw, so the last move decides where the item's link leads, and what was written on either edge stays with it. A create queued after the edit replaces the link in its turn, so such an edit is sent as it stands: the server refuses it, and the queue keeps what the person wrote. An edge moved to another from item is no longer the item's.
 
 **Tests:** `device/create-edges-read-live.test.ts › leaves an item that holds one link with the one the person last put, behind a create by natural key that gives it another, in a page or not`, `› moves the link a create by natural key made where its answer was lost and the person then moved the one it replaced`, `› moves the link a create by natural key made, which the copy took from the event before the create's answer was settled, after a removal of the one the copy showed for it`, `› keeps in the queue what the person wrote on the link an item held before the last of two creates by natural key, which leave it out`, `› leaves alone a link that runs from another item since a create by natural key gave its item another`.
+
+### `queue-and-verdicts/replaced-edge-words-kept`
+
+When a device sends the edits of an edge that a create by natural key replaced to the server's edge (`queue-and-verdicts/replaced-edge-write-follows`), and a property is named by an unsent write of another edge so replaced or, unless the writes of the create's edge end in a delete, is held by the server's edge or named by a write of the create's edge, a device MUST send every edit of the edge as it stands where one of them names that property, and otherwise leave the property out of those the copy showed the edge with.
+
+**Reason:** the copy showed both edges, each with its own value, and one would replace the other on the server without the person knowing. The server refuses an edit sent as it stands, so the queue keeps what it wrote.
+
+**Tests:** `device/create-edges-read-live.test.ts › leaves an item that holds one link with the one the person last put, behind a create by natural key that gives it another, in a page or not`, `› keeps in the queue what the person wrote on the link an item held, where they wrote in the same field of the one a create by natural key gave it`.
 
 ### `queue-and-verdicts/replaced-edge-let-go`
 
@@ -2857,14 +2865,6 @@ When the server's edge comes in place of an edge the copy showed for a create by
 **Reason:** the server let it go when it took the create, and an edit the person made of it before the next catch-up would be refused.
 
 **Tests:** `device/create-edges-read-live.test.ts › leaves an item that holds one link with the one the person last put, behind a create by natural key that gives it another, in a page or not`, `› leaves alone a link that runs from another item since a create by natural key gave its item another`.
-
-### `queue-and-verdicts/keyed-create-later-edit`
-
-When a device first sends a create that carries a `source_id` and names an edge of a type that lets a from item hold one edge, and an edit queued after the create and answered `accepted` left the edge of that type the lookup gives as the server holds it, a device MUST name that edge's to item in place of the one the create named.
-
-**Reason:** the create can wait, `blocked`, while the edit goes ahead of it. Sent as it was queued, it would replace the link the person has put elsewhere, or written on, since.
-
-**Tests:** `device/create-edges-read-live.test.ts › leaves the one link an item holds where the person put it while a create by natural key that gives the item another waited, and what they then did to the create's link`.
 
 ### `queue-and-verdicts/edit-on-answer-kept`
 

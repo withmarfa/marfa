@@ -1,12 +1,11 @@
 //! What the copy showed under a create's natural key when it was queued, kept as what the create read. `queue-and-verdicts/keyed-create-keeps-edges` and `queue-and-verdicts/keyed-create-edit-shown` judge by it.
 
-use super::Cached;
 use super::queue::read_writes;
-use super::rows::{WAITING, redraw_edge};
+use super::rows::WAITING;
 use super::verdicts::{payload_of, read_of, record_read};
 use crate::error::CoreError;
 use crate::folder::placement::is_duplicate;
-use crate::model::{Draft, QueuedWrite, Verdict, projected_edge_id};
+use crate::model::{Draft, QueuedWrite, Verdict};
 use crate::wire::WireEdge;
 use marfa_rules::catalog::End;
 use marfa_rules::conflict::same;
@@ -180,8 +179,6 @@ pub(crate) struct EdgesDecided {
     pub(crate) read_edges: Value,
     // The to items of edges the copy never showed, which `edges` lists so that they stay.
     kept: Value,
-    // The type, the to item the create named and the one `edges` names in its place.
-    redrawn: Vec<(String, String, String)>,
 }
 
 impl EdgesDecided {
@@ -189,15 +186,7 @@ impl EdgesDecided {
         body.get("edges") == Some(&self.edges) && body.get("read_edges") == Some(&self.read_edges)
     }
 
-    pub(crate) fn record(&self, conn: &Connection, create: &QueuedWrite) -> Result<(), CoreError> {
-        for (edge_type, named, left) in &self.redrawn {
-            let item = create.item_id.as_deref().unwrap_or_default();
-            let drawn = |to: &str| projected_edge_id(item, edge_type, to);
-            redraw_edge(conn, &drawn(named), &drawn(left), |end| {
-                if end == named { left } else { end }.to_string()
-            })?;
-        }
-        let create = &create.id;
+    pub(crate) fn record(&self, conn: &Connection, create: &str) -> Result<(), CoreError> {
         let mut read = read_value(conn, create)?;
         if read.get("kept").unwrap_or(&json!({})) == &self.kept {
             return Ok(());
@@ -219,7 +208,6 @@ pub(crate) fn decide_edges(
     };
     let read = read_value(conn, create)?;
     let (mut edges, mut read_edges, mut kept) = (Map::new(), Map::new(), Map::new());
-    let mut redrawn = Vec::new();
     for (edge_type, targets) in named {
         let before: Vec<&Value> = listed(read["kept"].get(edge_type)).collect();
         let mut targets: Vec<Value> = listed(Some(targets))
@@ -231,15 +219,6 @@ pub(crate) fn decide_edges(
             .collect();
         let (mut known, mut unseen): (Vec<&WireEdge>, Vec<&WireEdge>) = (Vec::new(), Vec::new());
         for edge in served.iter().filter(|edge| edge.edge_type == *edge_type) {
-            // The person edited the item's one edge after the create, and the edit went first.
-            if edit_stands(conn, create, edge)? && one_from_each(conn, edge_type)? {
-                for named in targets.iter().filter_map(Value::as_str) {
-                    if named != edge.to_id {
-                        redrawn.push((edge_type.clone(), named.into(), edge.to_id.clone()));
-                    }
-                }
-                targets = vec![edge.to_id.clone().into()];
-            }
             if targets.iter().any(|to| *to == *edge.to_id)
                 || was_shown(conn, create, &shown, edge)?
                     && (edits_since(conn, create, &edge.id, edge)?.is_empty()
@@ -273,20 +252,7 @@ pub(crate) fn decide_edges(
         edges: edges.into(),
         read_edges: read_edges.into(),
         kept: kept.into(),
-        redrawn,
     }))
-}
-
-// Whether an edit queued after `create` left `edge` as the server holds it. An answer the device made from a read of the edge can hold another writer's change.
-fn edit_stands(conn: &Connection, create: &str, edge: &WireEdge) -> Result<bool, CoreError> {
-    Ok(conn.query_row_cached(
-        "SELECT EXISTS (SELECT 1 FROM queue
-          WHERE edge_id = ?2 AND kind = 'update_edge' AND verdict = 'accepted'
-            AND seq > (SELECT seq FROM queue WHERE id = ?1)
-            AND answer ->> '$.edge.version' = ?3 AND answer ->> '$.acknowledged' IS NOT 1)",
-        params![create, edge.id, edge.version],
-        |row| row.get(0),
-    )?)
 }
 
 // An edge under another ID is another edge, though it joins the same items. The queue can have let an edge's create go, so it is asked only about one shown with no ID.
@@ -427,7 +393,6 @@ pub(super) fn drawn_base(
         // A later create replaces what these edits leave, and knows it only by what it was shown.
         Some(save) if !edits_since(conn, &save.id, id, served)?.is_empty() => {
             served.properties.is_empty()
-                || edit_stands(conn, &save.id, served)?
                 || shown_with(conn, &save, &served.edge_type)?
                     .iter()
                     .any(|edge| {

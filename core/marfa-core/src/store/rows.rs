@@ -325,7 +325,15 @@ fn redraw_edges_of_creates(
                 }
                 let shown = projected_edge_id(source, edge_type, &target);
                 let renamed = projected_edge_id(&adopted(source), edge_type, &adopted(&target));
-                redraw_edge(conn, &shown, &renamed, adopted)?;
+                if let Some(edge) = edge_ends(conn, &shown)? {
+                    let mut wire = edge.as_wire();
+                    wire.from_id = adopted(&wire.from_id);
+                    wire.to_id = adopted(&wire.to_id);
+                    wire.id = renamed.clone();
+                    forget_edge(conn, &shown)?;
+                    upsert_edge(conn, &wire)?;
+                }
+                readdress_edge_writes(conn, &shown, &renamed, None)?;
                 if target == local {
                     *end = Value::String(answered.to_string());
                     redrawn = true;
@@ -339,25 +347,6 @@ fn redraw_edges_of_creates(
             )?;
         }
     }
-    Ok(())
-}
-
-// Gives the edge `shown` for a create, and its waiting writes, another ID and the ends `adopted` gives.
-pub(super) fn redraw_edge(
-    conn: &Connection,
-    shown: &str,
-    renamed: &str,
-    adopted: impl Fn(&str) -> String,
-) -> Result<(), CoreError> {
-    if let Some(edge) = edge_ends(conn, shown)? {
-        let mut wire = edge.as_wire();
-        wire.from_id = adopted(&wire.from_id);
-        wire.to_id = adopted(&wire.to_id);
-        wire.id = renamed.to_string();
-        forget_edge(conn, shown)?;
-        upsert_edge(conn, &wire)?;
-    }
-    readdress_edge_writes(conn, shown, renamed, None)?;
     Ok(())
 }
 

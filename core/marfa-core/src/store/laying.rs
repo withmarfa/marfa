@@ -79,33 +79,57 @@ fn settle_beside(conn: &Connection, drawn: &str, served: &WireEdge) -> Result<bo
     let on_drawn = waiting_writes_for_edge(conn, drawn)?;
     let on_served = edits_since(conn, &save.id, &served.id, served)?;
     let removed = ends_in(&on_drawn, WriteKind::DeleteEdge);
-    let mut follows = false;
+    let mut replaced = Vec::new();
     for id in replaced_by(conn, &save, served)? {
-        let held = edge_ends(conn, &id)?;
         let edits = edits_since(conn, &save.id, &id, served)?;
+        replaced.push((id, edits));
+    }
+    let named = |writes: &[QueuedWrite]| -> Vec<String> {
+        (writes
+            .iter()
+            .filter_map(|write| write.body["properties"].as_object()))
+        .flat_map(|properties| properties.keys().cloned())
+        .collect()
+    };
+    let mut follows = false;
+    for (id, edits) in &replaced {
+        let held = edge_ends(conn, id)?;
+        // What stands on the served edge, or was written on another edge that became it, is never replaced unsaid.
+        let mut kept: HashSet<String> = (replaced.iter().filter(|(other, _)| other != id))
+            .flat_map(|(_, edits)| named(edits))
+            .collect();
+        if !removed {
+            kept.extend(served.properties.keys().cloned());
+            kept.extend(named(&on_drawn));
+            kept.extend(named(&on_served));
+        }
         // Moved to another item, by another writer or by the person, it is not this item's.
-        if leaves(&edits) || (held.as_ref()).is_some_and(|edge| edge.from_id != served.from_id) {
+        if leaves(edits)
+            || (held.as_ref()).is_some_and(|edge| edge.from_id != served.from_id)
+            || named(edits).iter().any(|key| kept.contains(key))
+        {
             continue;
         }
-        if ends_in(&edits, WriteKind::UpdateEdge) && (removed || !leaves(&on_drawn)) {
+        if ends_in(edits, WriteKind::UpdateEdge) && (removed || !leaves(&on_drawn)) {
             follows = true;
             // As shown at the save: the refusal of an edit made before it takes that edit off the row.
             let shown = shown_with(conn, &save, &served.edge_type)?;
-            let mut shown = (shown.iter().find(|edge| edge["id"] == *id))
+            let mut shown = (shown.iter().find(|edge| edge["id"] == **id))
                 .and_then(|edge| edge["properties"].as_object().cloned())
                 .or(held.map(|edge| edge.properties))
                 .unwrap_or_default();
-            for edit in &edits {
+            shown.retain(|key, _| !kept.contains(key));
+            for edit in edits {
                 // Of one of two edges shown that both became this one.
                 if edit.kind == WriteKind::DeleteEdge {
-                    settle_overtaken(conn, edit, &id)?;
+                    settle_overtaken(conn, edit, id)?;
                 } else {
                     follow(conn, edit, served, std::mem::take(&mut shown), removed)?;
                 }
             }
         }
-        if !edge_write_waits(conn, &id)? {
-            forget_edge(conn, &id)?;
+        if !edge_write_waits(conn, id)? {
+            forget_edge(conn, id)?;
         }
     }
     let stood = read_by(&save, &served.edge_type).any(|edge| edge["id"] == *served.id);
