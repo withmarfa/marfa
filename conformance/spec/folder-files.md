@@ -1874,6 +1874,54 @@ When another device changes a deleted item in content its file shows during the 
 
 **Tests:** `device/folders-identity.test.ts › writes a deleted file back when another device changes its item inside the grace, and sends no delete`, `device/folders-pass-writeback.test.ts › writes a remote change into a file in place, and brings back a file deleted after the scan once its delete is journaled`, `device/folders-one-mac-moves.test.ts › still writes back a file deleted where both folders hold its item when another device changes it`, `device/folders-held-links.test.ts › writes back a deleted held file when another device changes its item inside the grace`.
 
+### `folder-files/refused-delete-restores`
+
+If the server refuses the deletion a folder queued for a missing file's item, then a device MUST restore the file from the item at the next pull, where the folder still holds the item.
+
+**Reason:** The person sees the file again and can delete it again. The deletion leaves the folder's queue, also where another write would wait for its grant (`queue-and-verdicts/blocked-retried-itself`), since one left there would keep the file away and could put the item in the bin weeks later. A server that failed to answer the deletion, or that refused the credential, has not refused the deletion. Where the item changed elsewhere before the deletion reached the server, the folder no longer holds what the file showed, so any change of version wins. A change heard inside the grace wins only where the file shows it (`folder-files/delete-remote-revives`, `folder-files/delete-unshown-change`).
+
+**Tests:** `device/folders-restored-live.test.ts › brings back a deleted file whose item changed elsewhere before the deletion reached the server, and says so`, `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back: %s`.
+
+### `folder-files/refused-delete-behind`
+
+If the deletion a folder queued for a missing file's item waits for an earlier change of the item that the server refused for a missing grant, then a device MUST restore the file from the item at the next pull, with that change, where the folder still holds the item.
+
+**Reason:** The deletion needs a grant too, so it would keep the file away for as long as the change waits.
+
+**Tests:** `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back: %s`.
+
+### `folder-files/refused-delete-same-push`
+
+When the CLI waits out a rate limit that refused a request for restoring a file under `folder-files/refused-delete-restores`, the CLI MUST restore the file in the same command.
+
+**Tests:** `device/folders-identity.test.ts › says a refused deletion once and writes the file back in the same push, where a rate limit refused the read after it`.
+
+### `folder-files/refused-delete-said`
+
+If the deletion a folder queued for a missing file's item does not stand under `folder-files/refused-delete-restores` or `folder-files/refused-delete-behind` and the item is not in the bin, then the CLI MUST say once in the command's report that the item was not trashed and why.
+
+**Tests:** `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back: %s`, `› says a refused deletion once and writes the file back in the same push, where a rate limit refused the read after it`.
+
+### `folder-files/delete-credential-refused-waits`
+
+If the server refuses the credential of a folder that has queued the deletion of a missing file's item, then a device MUST keep the deletion queued until a working credential is kept.
+
+**Tests:** `device/folders-restored-live.test.ts › calls no item trashed whose deletion waits for a working credential, and trashes it once there is one`.
+
+### `folder-files/delete-credential-refused-said`
+
+If the server refuses the folder's credential in the run that queues the deletion of a missing file's item, then the CLI MUST say that the deletion waits and that the item was not trashed.
+
+**Tests:** `device/folders-restored-live.test.ts › calls no item trashed whose deletion waits for a working credential, and trashes it once there is one`.
+
+### `folder-files/delete-conflicted-save-restores`
+
+When a save of a file that has since been deleted goes to a conflicted copy, a device MUST restore the file from its item at the next pull, where the folder still holds the item.
+
+**Reason:** The item kept another writer's text, which the file never showed. The person's text is in the conflicted copy.
+
+**Tests:** `device/folders-second-save-live.test.ts › writes a file deleted while its save waited, where that save then goes to a conflicted copy`.
+
 ### `folder-files/delete-revived-cancels`
 
 When a deleted file is revived by a visible remote change, a device MUST cancel its journaled deletion.
@@ -2832,9 +2880,9 @@ When a missing file’s deletion grace expires in a scan that read the whole dir
 
 ### `folder-files/missing-file-trashed-path-reported`
 
-When a scan queues deletion of a missing file's item under `folder-files/missing-file-trashed`, a device MUST name the path in the scan report’s `trashed`.
+When a scan queues deletion of a missing file's item under `folder-files/missing-file-trashed`, a device MUST name the path in the scan report’s `trashed`, unless `folder-files/refused-delete-said` or `folder-files/delete-credential-refused-said` applies in the same run.
 
-**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-one-mac-gone-folders.test.ts › trashes an unchanged file item's missing file from a scan with no server, whose bytes it no longer holds`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-one-mac-gone-folders.test.ts › trashes an unchanged file item's missing file from a scan with no server, whose bytes it no longer holds`, `device/folders-restored-live.test.ts › brings back a deleted file whose item changed elsewhere before the deletion reached the server, and says so`.
 
 ### `folder-files/missing-file-held`
 
@@ -3158,9 +3206,9 @@ When a sweep past a missing file's rename grace, or the confirm of its paused re
 
 ### `folder-files/missing-file-said`
 
-When a scan queues deletion of a missing file's item under `folder-files/missing-file-trashed`, the CLI MUST say that no directory on the machine holds the file.
+When a scan queues deletion of a missing file's item under `folder-files/missing-file-trashed`, the CLI MUST say that no directory on the machine holds the file, unless `folder-files/refused-delete-said` or `folder-files/delete-credential-refused-said` applies in the same run.
 
-**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back: %s`.
 
 ### `folder-files/missing-file-held-said`
 

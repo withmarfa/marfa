@@ -6,8 +6,7 @@ use crate::store::restored::Answer;
 /// Adds to `lost` what the answered writes the server lost had changed: laid, in the order it answered them, over the row the comparison puts back, or over the server's own.
 pub(super) fn judge(
     core: &Core,
-    http: &Http,
-    stop: &AtomicBool,
+    reads: &mut Reads<'_>,
     lost: &mut Lost,
     restored: bool,
 ) -> Result<()> {
@@ -44,6 +43,8 @@ pub(super) fn judge(
             places.insert((true, held.id.clone()), at);
         }
     }
+    let items = rows.keys().filter(|(edge, _)| !edge);
+    reads.expect(items.map(|(_, id)| (id.as_str(), None)));
     for ((edge, id), judged) in rows {
         let kept = places.get(&(edge, id.clone())).copied();
         let subject = if edge { Subject::Edge } else { Subject::Item };
@@ -56,8 +57,8 @@ pub(super) fn judge(
             kept,
         };
         match subject {
-            Subject::Item => item(core, http, stop, lost, &id, &answers, &judged)?,
-            Subject::Edge => link(core, http, stop, lost, &id, &answers, &judged)?,
+            Subject::Item => item(core, reads, lost, &id, &answers, &judged)?,
+            Subject::Edge => link(core, reads, lost, &id, &answers, &judged)?,
         }
     }
     Ok(())
@@ -195,27 +196,30 @@ fn copies(
 
 fn item(
     core: &Core,
-    http: &Http,
-    stop: &AtomicBool,
+    reads: &mut Reads<'_>,
     lost: &mut Lost,
     id: &str,
     answers: &[Answer],
     judged: &Judged,
 ) -> Result<()> {
     let newest = judged.newest(answers);
+    if newest.is_some() {
+        reads.forget(id);
+    }
     let filled = filled_item(&*core.conn()?, id)?.filter(|item| Some(item.version) >= newest);
     let server = match filled {
         Some(item) => Some(item),
-        None => match heard(read_server_item(http, stop, id))? {
+        None => match heard(reads.served_item(id))? {
             Some(server) => server,
             None => return Ok(()),
         },
     };
+    let stands = |server: &Item, (version, print): (i64, &str)| {
+        (server.version, server.fingerprint().as_deref()) == (version, Some(print))
+    };
     let asked: Vec<(i64, &str)> = match &server {
-        Some(server) => answers
+        Some(server) => unheld(answers, judged, |_, at| stands(server, at))
             .iter()
-            .filter(|answer| answer.copy_id.is_none())
-            .filter(|answer| judged.writes.contains(&answer.receipt.write_id))
             .filter_map(|answer| answer.receipt.content_answered())
             .filter(|(version, _)| *version < server.version)
             .collect(),
@@ -223,7 +227,7 @@ fn item(
     };
     let history = match asked.is_empty() {
         true => Vec::new(),
-        false => match heard(history_holds(http, stop, id, &asked))? {
+        false => match heard(history_holds(reads.http, reads.stop, id, &asked))? {
             Some(history) => history,
             None => return Ok(()),
         },
@@ -231,7 +235,7 @@ fn item(
     let set_aside = store::restored::held_item(&*core.conn()?, id)?;
     if let Some(of) = server.as_ref().or(set_aside.as_ref()) {
         lost.items
-            .extend(copies(core, http, stop, of, answers, judged)?);
+            .extend(copies(core, reads.http, reads.stop, of, answers, judged)?);
     }
     let gone = unheld(answers, judged, |receipt, at| {
         let Some(server) = &server else {
@@ -239,7 +243,7 @@ fn item(
         };
         match asked.iter().position(|asked| *asked == at) {
             Some(n) => history[n].unwrap_or(!judged.absent(receipt)),
-            None => (server.version, server.fingerprint().as_deref()) == (at.0, Some(at.1)),
+            None => stands(server, at),
         }
     });
     let Some(first) = gone.first() else {
@@ -310,8 +314,7 @@ fn item(
 
 fn link(
     core: &Core,
-    http: &Http,
-    stop: &AtomicBool,
+    reads: &mut Reads<'_>,
     lost: &mut Lost,
     id: &str,
     answers: &[Answer],
@@ -323,10 +326,13 @@ fn link(
         return Ok(());
     }
     let newest = judged.newest(answers);
+    if newest.is_some() {
+        reads.forget(id);
+    }
     let filled = filled_edge(&*core.conn()?, id)?.filter(|edge| Some(edge.version) >= newest);
     let server = match filled {
         Some(edge) => Some(edge),
-        None => match heard(read_server_edge(http, stop, id))? {
+        None => match heard(reads.served_edge(id))? {
             Some(server) => server,
             None => return Ok(()),
         },
@@ -336,8 +342,8 @@ fn link(
         match &server {
             Some(server) if server.fingerprint() == print => true,
             Some(server) if server.version <= version => false,
-            // The copy took a later change over it, and nothing shows the server went back to before it.
-            Some(_) if receipt.seen && set_aside > Some(version) => true,
+            // The copy took a later change over it or let the edge go, and nothing shows the server went back to before it.
+            Some(_) if receipt.seen && set_aside.is_none_or(|at| at > version) => true,
             _ => !judged.absent(receipt),
         }
     });

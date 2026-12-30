@@ -222,7 +222,9 @@ fn uncertified_read_after_success_keeps_original_receipt_and_expires() {
     );
     let (_dir, core) = deleting(&server, &["a"]);
     let original = core.queue().unwrap().remove(0);
-    assert_eq!(core.drain().unwrap_err(), reach::invalid());
+    let expired = core.drain().unwrap_err();
+    assert!(matches!(&expired, CoreError::CopyExpired { reason, .. } if reason == "reach_invalid"));
+    assert_eq!(expired.answer().map(|answer| answer.status), Some(404));
     let conn = core.conn().unwrap();
     let settled = store::queued_write(&conn, &original.id).unwrap().unwrap();
     assert_eq!(settled.verdict, Some(Verdict::Accepted));

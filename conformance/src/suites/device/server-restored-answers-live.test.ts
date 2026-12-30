@@ -7,6 +7,7 @@ import { pastTheGrace } from "../../utils/core-waits.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { requireBinary } from "./harness.js";
 import {
+  ageLogPast,
   note,
   parentOf,
   queue,
@@ -1395,6 +1396,202 @@ describe("an answered write the copy never read back", () => {
       expect((await w.client().getItem(id)).data.item.properties).toEqual({
         title: "mine",
       });
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["a tag", ""],
+    ["a pin", ""],
+    ["a read it still owed", ""],
+    ["a tag", ", and another client edited it again while the copy filled"],
+  ])(
+    "keeps an edit the stream had shown, where %s had the device read the item before it found the restore%s",
+    async (what, during) => {
+      const w = await world("answer-read-past");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      await edit(w, id, { body: "mine" });
+      value(await w.device.drain());
+      if (what === "a read it still owed") {
+        value(await w.device.addTag(id, "red"));
+        expect(await answered(w)).toBe("accepted");
+      }
+      value(await w.device.catchUp());
+      await w.restore(image);
+      await theirs(w, id, { title: "one" });
+      await theirs(w, id, { title: "two" });
+      if (what === "a tag") value(await w.device.addTag(id, "red"));
+      if (what === "a pin") value(await w.device.pin(id));
+      value(await w.device.drain());
+      expect(value(await w.device.get(id)).properties).toEqual({
+        title: "two",
+      });
+      expect((await w.device.catchUp()).ok).toBe(false);
+      let title = "two";
+      w.sent.splice(0);
+      w.answerInstead(async (_, path) => {
+        const replays = path === "/events" && w.sent.includes("GET /items");
+        if (during !== "" && replays && title === "two") {
+          title = "three";
+          await theirs(w, id, { title });
+        }
+        return undefined;
+      });
+      await filled(w);
+      w.answerInstead(() => undefined);
+      expect(title).toBe(during === "" ? "two" : "three");
+      expect(await offered(w)).toEqual([["update_item", { body: "mine" }]]);
+      await released(w);
+      expect((await w.client().getItem(id)).data.item.properties).toEqual({
+        title,
+        body: "mine",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an edit the stream had shown, where the restored server answered the read still owed after it and its log aged past the copy's cursor",
+    async ({ signal }) => {
+      const w = await world("answer-read-aged");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      await edit(w, id, { body: "mine" });
+      expect(await answered(w)).toBe("accepted");
+      const { cursor } = value(await w.device.catchUp());
+      await w.restore(image);
+      await theirs(w, id, { title: "one" });
+      await theirs(w, id, { title: "two" });
+      value(await w.device.drain());
+      expect(value(await w.device.get(id)).properties).toEqual({
+        title: "two",
+      });
+      await ageLogPast(w, image, cursor, signal);
+      await filled(w);
+      expect(await offered(w)).toEqual([["update_item", { body: "mine" }]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an edit the stream had shown, where a read let the item go from the slice before the device found the restore",
+    async () => {
+      const w = await world("answer-read-outside");
+      const made = await w.client().createItem({
+        type: "core.note",
+        tier: "feed",
+        properties: { title: "first" },
+      });
+      const { id, version } = made.data.item;
+      const image = await w.original.image();
+      const moved = await w
+        .client()
+        .updateItem(id, { version, tier: "library" } as never);
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      value(await w.device.catchUp());
+      await edit(w, id, { body: "mine" });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      await w.restore(image);
+      await theirs(w, id, { title: "one" });
+      await theirs(w, id, { title: "two" });
+      value(await w.device.addTag(id, "red"));
+      value(await w.device.drain());
+      expect((await w.device.get(id)).ok).toBe(false);
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      expect(await offered(w)).toEqual([["update_item", { body: "mine" }]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "lays nothing of a link's edit the stream had shown over another client's later one, where the device read the link and let it go before it found the restore",
+    async () => {
+      const w = await world("answer-link-let-go");
+      const a = (await note(w.client(), "a")).id;
+      const b = (await note(w.client(), "b")).id;
+      const edge = await linked(w, a, b, "references");
+      value(await w.device.catchUp());
+      await editLink(w, edge, { properties: { weight: 2 } });
+      value(await w.device.drain());
+      const image = await w.original.image();
+      await note(w.client(), "lost");
+      value(await w.device.catchUp());
+      await w.restore(image);
+      await theirLink(w, edge, { weight: 3 });
+      const { version } = (await w.client().getItem(a)).data.item;
+      const moved = await w
+        .client()
+        .updateItem(a, { version, tier: "feed" } as never);
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      value(await w.device.pin(a));
+      expect(value(await w.device.edge(edge)).version).toBe(3);
+      value(await w.device.unpin(a));
+      expect((await w.device.edge(edge)).ok).toBe(false);
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      expect(await offered(w)).toEqual([["create_item", { title: "lost" }]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "brings back no conflicted copy another client deleted for good, where the device read the item before it found the restore",
+    async () => {
+      const w = await world("answer-copy-purged");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      await theirs(w, id, { body: "theirs" });
+      await edit(w, id, { body: "mine" });
+      w.loseAnswers((method) => method === "PATCH");
+      await w.device.drain();
+      w.loseAnswers(() => false);
+      const copies = await w
+        .client()
+        .rawRequest("/items?limit=1&tags=conflicted-copy");
+      const [copy] = (copies.data as { data: { id: string }[] }).data;
+      if (!copy) throw new Error("the edit made no conflicted copy");
+      expect((await w.client().deleteItem(copy.id)).ok).toBe(true);
+      expect((await w.client().purgeItem(copy.id)).ok).toBe(true);
+      value(await w.device.catchUp());
+      value(await w.device.drain());
+      expect((await queue(w.device))[0]?.conflicted_copy_id).toBe(copy.id);
+      await theirs(w, id, { title: "later" });
+      value(await w.device.catchUp());
+      await w.restore(image);
+      for (const title of ["one", "two", "three"])
+        await theirs(w, id, { title });
+      value(await w.device.pin(id));
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      expect(await offered(w)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it.each(["now", "in its history"])(
+    "keeps nothing of an edit the stream had shown that the restored server still holds %s, where the device read the item before it found the restore",
+    async (where) => {
+      const w = await world("answer-read-held");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      await edit(w, id, { body: "mine" });
+      value(await w.device.drain());
+      const image = await w.original.image();
+      await note(w.client(), "lost");
+      value(await w.device.catchUp());
+      await w.restore(image);
+      if (where === "in its history") await theirs(w, id, { title: "theirs" });
+      value(await w.device.transitionItem(id, "archived"));
+      value(await w.device.drain());
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      expect(await offered(w)).toEqual([["create_item", { title: "lost" }]]);
     },
     TIMEOUT,
   );

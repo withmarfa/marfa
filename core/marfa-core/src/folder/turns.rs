@@ -9,7 +9,7 @@ use super::{
     SendReport, SettingsFileReport, Settled, SyncReport, Synced,
 };
 use crate::error::CoreError;
-use crate::model::HydrateReport;
+use crate::model::{BlockedReason, HydrateReport};
 use crate::{Result, store};
 
 /// A limit the server set on this device's requests, which ended the step that met it.
@@ -118,7 +118,7 @@ impl Turn for SyncReport {
     }
 
     fn got_through(&self) -> bool {
-        self.drain.report.answered > 0 || self.pull.as_ref().is_some_and(Turn::got_through)
+        self.drain.got_through() || self.pull.as_ref().is_some_and(Turn::got_through)
     }
 
     fn absorb(&mut self, later: Self) {
@@ -130,6 +130,7 @@ impl Turn for SyncReport {
         // The pull tells every hold again.
         self.scan.follow(earlier.scan, &HashSet::new());
         self.drain.follow(earlier.drain);
+        self.scan.untrash(&mut self.drain);
         follow_caught(&mut self.catch_up, earlier.catch_up);
         match (&mut self.pull, earlier.pull) {
             (Some(pull), Some(earlier)) => pull.follow(&earlier),
@@ -144,7 +145,7 @@ impl Turn for SendReport {
     }
 
     fn got_through(&self) -> bool {
-        self.drain.report.answered > 0
+        self.drain.got_through()
     }
 
     fn absorb(&mut self, later: Self) {
@@ -154,6 +155,7 @@ impl Turn for SendReport {
         self.settings.absorb(&earlier.settings);
         self.scan.follow(earlier.scan, &self.standing);
         self.drain.follow(earlier.drain);
+        self.scan.untrash(&mut self.drain);
     }
 }
 
@@ -258,6 +260,7 @@ impl ScanReport {
             self.waiting = earlier.waiting;
         }
         self.trashed.splice(0..0, earlier.trashed);
+        self.trashed_items.splice(0..0, earlier.trashed_items);
         earlier.flagged.retain(|file| {
             file.told_once()
                 || standing.contains(&file.path)
@@ -281,6 +284,14 @@ impl SettingsFileReport {
 }
 
 impl Drained {
+    // Every drain sends a write again that lacks a grant, so its refusal is no progress.
+    fn got_through(&self) -> bool {
+        let lacks = BlockedReason::CredentialRefused.as_str();
+        let verdicts = self.report.verdicts.iter();
+        let refused = verdicts.filter(|verdict| verdict.reason.as_deref() == Some(lacks));
+        self.report.answered > refused.count()
+    }
+
     fn limited(&self) -> Option<Limited> {
         self.report
             .limited

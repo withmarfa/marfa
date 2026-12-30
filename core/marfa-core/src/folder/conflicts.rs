@@ -352,7 +352,10 @@ impl Folder {
                 Some(copy) => self.core.get(copy)?.is_some(),
                 None => false,
             };
-            let (Some(copy), true) = (copy, held) else {
+            // folder-files/delete-conflicted-save-restores: a deleted file shows no more links for its copy.
+            let deleted = !self.is_file(self.root.join(&bound.path))
+                && state::journaled_at(&*self.core.conn()?, &bound.path, &bound.item_id)?.is_some();
+            let (Some(copy), true) = (copy, held && !deleted) else {
                 let conn = self.core.conn()?;
                 let mut bound = bound;
                 bound.writes.links_due = None;
