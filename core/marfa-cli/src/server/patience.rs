@@ -47,7 +47,7 @@ impl Patience {
         }
     }
 
-    pub fn seconds(&self) -> u64 {
+    fn seconds(&self) -> u64 {
         self.wait.as_secs()
     }
 
@@ -124,18 +124,37 @@ impl Patience {
         let doing = doing(progress);
         let stopped =
             format!("this command stopped waiting, and the server is still running: it is {doing}");
-        match self.again {
-            0 => format!(
+        match self.cut_short(log_at) {
+            None => format!(
                 "{stopped}, and its log has shown no progress for {seconds} seconds. Leave it running, because the upgrade begins again if it is stopped or restarted. {status} shows how far it is. If it gets no further, stop it with `marfa server stop --dir {dir}`, and the next start begins the upgrade again."
             ),
-            again => format!(
-                "{stopped}. While this command waited, the server stopped and began its upgrade again {}, and for {seconds} seconds it has got no further than it had before. An upgrade that is cut short each time never ends, so look in the log for why the server stopped: {log_at}. {status} shows how far it is.",
-                match again {
-                    1 => "once".to_string(),
-                    times => format!("{times} times"),
-                }
+            Some(why) => format!(
+                "{stopped}, and for {seconds} seconds it has got no further than it had before. {why} {status} shows how far it is."
             ),
         }
+    }
+
+    // Why the wait ended for a server that does not run, or not at this moment: a service manager pauses between two starts.
+    pub fn not_running(&self, last: &str, log_at: &str) -> String {
+        let ended = format!(
+            "the server did not become healthy in {} seconds ({last}).",
+            self.seconds()
+        );
+        match self.cut_short(log_at) {
+            Some(why) => format!("{ended} {why}"),
+            None => ended,
+        }
+    }
+
+    fn cut_short(&self, log_at: &str) -> Option<String> {
+        let times = match self.again {
+            0 => return None,
+            1 => "once".to_string(),
+            times => format!("{times} times"),
+        };
+        Some(format!(
+            "While this command waited, the server stopped and began its upgrade again {times}. An upgrade that is cut short each time never ends, so look in the log for why the server stopped: {log_at}."
+        ))
     }
 }
 
@@ -308,6 +327,16 @@ mod tests {
         );
         assert!(!words.contains("Leave it running"), "{words}");
         assert!(!words.contains("shown no progress"), "{words}");
+
+        let paused = patience.not_running("no answer yet", "/l/marfa.log");
+        assert!(
+            paused.starts_with("the server did not become healthy in 120 seconds (no answer yet).")
+                && paused.contains("began its upgrade again 3 times")
+                && paused.contains("/l/marfa.log"),
+            "{paused}"
+        );
+        let first = Patience::new(120, start).not_running("no answer yet", "/l/marfa.log");
+        assert!(!first.contains("again"), "{first}");
     }
 
     #[test]

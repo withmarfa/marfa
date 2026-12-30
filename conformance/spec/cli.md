@@ -3232,7 +3232,7 @@ If the CLI stops waiting for a server that still runs, then the CLI MUST say tha
 
 ### `cli/server-wait-says-again`
 
-If the CLI stops waiting for a server whose log shows that it began its database upgrade again while the CLI waited, then the CLI MUST say how often it did and where that server's log is.
+If the time that the CLI waits for a server runs out, and the server's log shows that it began its database upgrade again meanwhile, then the CLI MUST say how often it did and where that server's log is.
 
 **Reason:** a server that something ends each time, such as a lack of memory, never finishes its upgrade, so its owner must look for why and not only wait.
 

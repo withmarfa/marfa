@@ -1016,12 +1016,7 @@ fn wait_with(
             let failed = log.as_deref().is_some_and(ends_in_failure);
             let why = match watch.running() && !failed {
                 true => patience.still_running(&last, watch.dir(), &watch.log_at()),
-                false => {
-                    format!(
-                        "the server did not become healthy in {} seconds ({last}).",
-                        patience.seconds()
-                    )
-                }
+                false => patience.not_running(&last, &watch.log_at()),
             };
             return Err(CliError::Install(format!(
                 "{why} {}",
