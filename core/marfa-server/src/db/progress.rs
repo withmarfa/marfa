@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -6,6 +7,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use marfa_rules::server_log::{UpgradeStep, upgrading};
+use marfa_rules::update_record::{Folder as UpdateRecord, Upgrade};
 use rusqlite::Connection;
 
 // SQLite counts them for each prepared statement, so a run of short ones is heard only while this
@@ -54,6 +56,8 @@ pub struct Reporter {
     every: Duration,
     calls: Arc<AtomicU64>,
     files: Files,
+    marks: Option<UpdateRecord>,
+    reported: Cell<bool>,
 }
 
 pub struct Reporting {
@@ -82,6 +86,15 @@ struct Step {
     began: Began,
     calls: Arc<AtomicU64>,
     files: Files,
+    marks: Option<UpdateRecord>,
+}
+
+fn mark(marks: Option<&UpdateRecord>, upgrade: Upgrade) {
+    if let Some(record) = marks
+        && let Err(error) = record.mark_upgrade(upgrade)
+    {
+        tracing::warn!(error = %error, "The database upgrade could not be marked for marfa server run");
+    }
 }
 
 impl Step {
@@ -112,6 +125,7 @@ impl Step {
             "{}",
             self.step.message()
         );
+        mark(self.marks.as_ref(), Upgrade::Began);
     }
 
     fn report(&self, every: Duration, ended: &mpsc::Receiver<()>) {
@@ -133,6 +147,7 @@ impl Reporter {
         log: PathBuf,
         copy: PathBuf,
         every: Duration,
+        marks: Option<UpdateRecord>,
     ) -> rusqlite::Result<Reporter> {
         let calls = Arc::<AtomicU64>::default();
         let counted = calls.clone();
@@ -152,7 +167,16 @@ impl Reporter {
                 log,
                 copy,
             },
+            marks,
+            reported: Cell::new(false),
         })
+    }
+
+    // Marks the end of what was reported, if anything was.
+    pub fn end(&self) {
+        if self.reported.get() {
+            mark(self.marks.as_ref(), Upgrade::Ended);
+        }
     }
 
     // Reports `step` until what it returns is dropped.
@@ -165,7 +189,9 @@ impl Reporter {
             began: self.began.clone(),
             calls: self.calls.clone(),
             files: self.files.clone(),
+            marks: self.marks.clone(),
         };
+        self.reported.set(true);
         step.say();
         let (ended, ending) = mpsc::channel();
         let every = self.every;

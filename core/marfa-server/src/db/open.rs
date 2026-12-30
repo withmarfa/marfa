@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use marfa_rules::server_log::{UpgradeRefusal, UpgradeStep, upgraded};
-use marfa_rules::update_record::{Folder as UpdateRecord, Upgrade};
+use marfa_rules::update_record::Folder as UpdateRecord;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 
 use super::migrate::{self, Migration, Standing};
@@ -531,14 +531,6 @@ fn vacuum_if_owed(
     }
 }
 
-fn mark(options: &Options, upgrade: Upgrade) {
-    if let Some(record) = &options.upgrade_marks
-        && let Err(error) = record.mark_upgrade(upgrade)
-    {
-        tracing::warn!(error = %error, "The database upgrade could not be marked for marfa server run");
-    }
-}
-
 /// On macOS only the full flush gets past the drive's cache.
 fn make_durable(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "synchronous", "FULL")?;
@@ -641,6 +633,7 @@ fn reporter_of(
         sibling(path, "-wal"),
         partial_copy(path),
         options.upgrade_report,
+        options.upgrade_marks.clone(),
     )
 }
 
@@ -689,9 +682,6 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
         )),
         None => None,
     };
-    if matches!(standing, Standing::Behind(_)) {
-        mark(options, Upgrade::Began);
-    }
     let mut copy = None;
     if let (Standing::Behind(from), true, Some((path, reporter))) =
         (&standing, judged.copy, &on_disk)
@@ -704,6 +694,7 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
         Standing::Current => {
             if let Some((path, reporter)) = &on_disk {
                 vacuum_if_owed(&writer, path, options, faults, &label, reporter);
+                reporter.end();
             }
         }
         Standing::Unfinished => {
@@ -719,7 +710,7 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
             move_schema_into_file(&writer);
             drop(reporting);
             vacuum_if_owed(&writer, path, options, faults, &label, reporter);
-            mark(options, Upgrade::Ended);
+            reporter.end();
             tracing::info!(
                 { upgraded::SCHEMA_FROM } = from,
                 { upgraded::SCHEMA_TO } = migrate::latest(options.migrations),

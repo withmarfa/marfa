@@ -78,8 +78,8 @@ pub struct Pending {
     pub limit_ended: Option<String>,
 }
 
-/// How far a start of the new release has come with upgrading the database, which the server
-/// marks so that `marfa server run` does not time the upgrade as a start that will not settle.
+/// How far a start of the new release has come with upgrading the database, or with a vacuum an
+/// earlier start left owed, which the server marks so that `marfa server run` does not time the upgrade as a start that will not settle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Upgrade {
@@ -235,6 +235,12 @@ impl Folder {
 
     pub fn upgrade(&self) -> io::Result<Option<Upgrade>> {
         self.read(UPGRADE)
+    }
+
+    /// Changes each time the server marks its upgrade, which it does as long as the upgrade gets
+    /// further.
+    pub fn upgrade_marked_at(&self) -> io::Result<SystemTime> {
+        fs::metadata(self.0.join(UPGRADE))?.modified()
     }
 
     /// Clears a mark an earlier start left, so that only this start's upgrade is timed.

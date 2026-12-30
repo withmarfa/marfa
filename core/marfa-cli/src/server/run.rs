@@ -40,7 +40,7 @@ const RESTART: i32 = 75;
 
 const TRIAL_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// An upgrade rewrites the database in one transaction, which takes many minutes on a large database on a slow disk.
+/// Counted from the server's last mark that its upgrade got further. A server that works can go silent for the sync of a large copy to a slow disk, and one of an earlier release marks only the beginning of an upgrade that may take hours.
 const UPGRADE_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// The last `marfa server run` of the install, or a server that outlived it, holds its files until it ends.
@@ -886,6 +886,7 @@ fn on_trial(
     };
     let (mut stage, mut since) = (Stage::Starting, Instant::now());
     let mut looked = since;
+    let mut marked_at = None;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok((status, None));
@@ -901,7 +902,11 @@ fn on_trial(
                 (Stage::Starting | Stage::Upgrading, Some(Upgrade::Ended)) => Stage::Upgraded,
                 _ => stage,
             };
-            if now != stage {
+            let mut further = false;
+            if let Ok(at) = install.record.upgrade_marked_at() {
+                further = marked_at.replace(at) != Some(at) && now == Stage::Upgrading;
+            }
+            if now != stage || further {
                 (stage, since) = (now, Instant::now());
             }
         }
@@ -912,7 +917,7 @@ fn on_trial(
                     format!("did not settle within {} of starting", spoken(settle_limit))
                 }
                 Stage::Upgrading => format!(
-                    "did not finish upgrading the database within {}",
+                    "showed no progress in upgrading the database for {}",
                     spoken(upgrade_limit)
                 ),
                 Stage::Upgraded => format!(

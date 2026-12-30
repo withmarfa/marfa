@@ -6015,7 +6015,7 @@ fn a_database_upgrade_longer_than_the_limit_is_not_ended_and_the_release_settles
 fn an_upgrade_that_never_ends_and_a_start_that_never_settles_after_one_are_each_ended() {
     let rig = Rig::new("u-upgrade-hung");
     rig.swapped("0.0.0", "0.0.1", 0, OPENS_SCHEMA_1);
-    let upgrading = "did not finish upgrading the database within 3 seconds";
+    let upgrading = "showed no progress in upgrading the database for 3 seconds";
     let upgraded = "did not settle within 1500 ms of upgrading the database";
     for (round, tenths, said) in [(1, "600", upgrading), (2, "5", upgraded)] {
         let _ = fs::remove_file(rig.state.join("ready"));

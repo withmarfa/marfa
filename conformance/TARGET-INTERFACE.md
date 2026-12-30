@@ -689,7 +689,8 @@ name>` line) and on the names the server uses in the programs folder:
   away and removes the log folder so that `marfa server run` makes them again,
   writes bytes that do not read over
   `pending.json` or `last.json`, and writes the database's schema version, loads
-  `fixtures/database-v0.0.90.sql` in its place or holds its write lock. No door
+  `fixtures/database-v0.0.90.sql` in its place, makes an item of it large,
+  writes the row that owes a vacuum, or holds its write lock. No door
   or fault makes an update stop in any of these states. It also
   starts a copy of the server itself on some or all of the install's paths, as a
   server that outlived its `marfa server run`. The new release's programs are
