@@ -1440,20 +1440,13 @@ describe("an answered write the copy never read back", () => {
       const read = async () =>
         (await w.client().getItem(known ?? "")).data.item.properties;
       expect(await read()).toEqual({ title: "first", body: "later" });
-      // Behind an aged log the whole item is put back, beside what the edit made of it.
-      const whole = when.includes("ages");
-      expect(await offered(w)).toEqual([
-        ["update_item", { title: "mine", ...(whole && { body: "later" }) }],
-      ]);
+      expect(await offered(w)).toEqual([["update_item", { title: "mine" }]]);
       await released(w);
-      expect(await read()).toEqual({
-        title: whole ? "first" : "mine",
-        body: "later",
-      });
+      expect(await read()).toEqual({ title: "mine", body: "later" });
       const same = value(await w.device.list({ limit: 50 })).filter(
-        (item) => item.properties.title === "mine",
+        (item) => item.properties.body === "later",
       );
-      expect(same.map((item) => item.id === known)).toEqual([!whole]);
+      expect(same.map((item) => item.id)).toEqual([known]);
     },
   );
 

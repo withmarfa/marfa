@@ -755,7 +755,7 @@ fn replay(
                             catalog = adopt(core, context, &refreshed_catalog, catalog_changed)?;
                         }
                         if !unchecked && !context.building() {
-                            store::restored::taking_unchecked(&*core.conn()?, opening.proven())?;
+                            store::restored::taking_unchecked(&*core.conn()?)?;
                             unchecked = true;
                         }
                         let taken = take(

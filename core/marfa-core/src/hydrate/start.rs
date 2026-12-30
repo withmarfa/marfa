@@ -217,8 +217,6 @@ fn asks_the_log(conn: &rusqlite::Connection) -> Result<bool> {
 pub(super) struct LogSince {
     /// The log holds the event at the copy's cursor.
     pub(super) proven: bool,
-    /// The log no longer holds it.
-    pub(super) aged: bool,
     /// Set where the log was read on to the head: what the transaction that replaces the cursor has yet to record of it.
     pub(super) shown: Option<Shown>,
     /// Every event since could be read, so a write none of them shows is one the log lacks.
@@ -284,7 +282,6 @@ pub(super) fn start_compared(
         None => log_held(http, &mut opening, &cursor, stop)?,
     };
     log.proven = went.is_none() && (log.shown.is_some() || opening.proven());
-    log.aged = went == Some(HydrateRestart::HeadAgedOut);
     Ok(match (went, planned) {
         (None, planned) => planned,
         (Some(HydrateRestart::ReachChanged), _) => Start::Reread(HydrateRestart::ReachChanged),
@@ -349,7 +346,6 @@ pub(super) fn refill_compared(
         if !Opening::compared(&conn, &refill.cursor, fingerprint.clone(), anchor.clone())?
             .compares()
         {
-            log.aged = true;
             return Ok(None);
         }
         // The position goes once the fill begins, which then replays the log from its own cursor.
@@ -368,7 +364,6 @@ pub(super) fn refill_compared(
         false => log_held(http, &mut opening, &cursor, stop)?,
     };
     log.proven = went.is_none() && (asks || opening.proven());
-    log.aged = went == Some(HydrateRestart::HeadAgedOut);
     log.shown = (asks && log.proven).then(Shown::default);
     Ok(match went {
         Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),
