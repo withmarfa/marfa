@@ -104,7 +104,6 @@ async function restore(on: FreshServer, given: Uint8Array) {
   return restored.data;
 }
 
-/** Every event of the owner's after `cursor`, up to a note written once this is called. */
 async function after(
   on: FreshServer,
   key: string,

@@ -280,8 +280,8 @@ impl Commit {
             let agreements = self.restore_agreements(unit)?;
             let purged_links = self.restore_purged_links(unit)?;
             let (rows_imported, rows_skipped) = self.restore_rows(unit, &catalog, &items)?;
-            // Last of what it writes: each document takes the newest event as the restore's end, so
-            // one announced after this would read as made since.
+            // After every step that announces: each document takes the newest event as the restore's
+            // end, so an event announced later would read as made since.
             let states = self.restore_states(unit)?;
             // Asked after every row this restore writes, so it holds for what commits.
             let unwritable = match &configured.levers.allowlist {
