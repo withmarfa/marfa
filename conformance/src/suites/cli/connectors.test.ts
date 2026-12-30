@@ -25,6 +25,14 @@ interface Connector {
   problems: Record<string, string>;
 }
 
+interface Kept {
+  source: string;
+  plugin: string | null;
+  state: boolean;
+  agreements: number;
+  purged_links: number;
+}
+
 describe("connectors from the terminal", () => {
   it("registers, heartbeats, reports a run, and is removed by the operator", async () => {
     // A key of the connector's own, so the operator's refusal below is not a self-refusal.
@@ -501,5 +509,79 @@ describe("connectors from the terminal", () => {
     expect(none.data).toEqual([]);
 
     await c.operator.json(["connectors", "delete", registered.id]);
+  });
+
+  it("names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes", async () => {
+    // A space, so the command printed has to quote the source.
+    const source = `${unique("cli left")} here`;
+    const left = async () => {
+      const own = await connectorFor(c.ctx, unique("cli-left"), { source });
+      const connector = c.cli.as(own.key);
+      const held = [own.id, "--process", "first"];
+      await connector.json(["connectors", "hold", ...held]);
+      await connector.json([
+        "connectors",
+        "state",
+        "put",
+        ...held,
+        "--body",
+        '{"cursor":"c1"}',
+      ]);
+      const removed = await c.operator.run(["plugins", "remove", own.plugin]);
+      expect(removed.code, removed.stderr).toBe(0);
+      return { removed: removed.stdout, plugin: own.plugin };
+    };
+    const kept = async () => {
+      const { data } = await c.operator.json<{ data: Kept[] }>([
+        "connectors",
+        "kept",
+        "list",
+      ]);
+      return data.find((row) => row.source === source);
+    };
+    const row: Kept = {
+      source,
+      plugin: null,
+      state: true,
+      agreements: 0,
+      purged_links: 0,
+    };
+
+    expect((await left()).removed).toContain(
+      `source ${source} keeps a state document, for the plugin installed again; to delete that for good: marfa connectors kept clear '${source}'`,
+    );
+    expect(await kept()).toEqual(row);
+    const plain = await c.operator.run(["connectors", "kept", "list"]);
+    expect(plain.stdout.split("\n")[0]!.split(/ {2,}/)).toEqual([
+      "source",
+      "plugin",
+      "state",
+      "agreements",
+      "purged links",
+    ]);
+    expect(plain.stdout).toContain(source);
+
+    const clear = ["connectors", "kept", "clear", source];
+    const unasked = await c.operator.run(clear);
+    expect(unasked.code).toBe(2);
+    expect(unasked.stdout).toContain(`source ${source} keeps a state document`);
+    expect(unasked.stderr).toContain("add --yes");
+    expect((await c.operator.refused(clear)).code).toBe(2);
+    const declined = await c.operator.runAtTerminal(clear, "n");
+    expect(declined.code).not.toBe(0);
+    expect(declined.stdout).toContain("nothing deleted");
+    expect(await kept()).toEqual(row);
+
+    const agreed = await c.operator.runAtTerminal(clear, "y");
+    expect(agreed.code, agreed.stdout).toBe(0);
+    expect(agreed.stdout).toContain(
+      `deleted a state document of source ${source}; its items stay`,
+    );
+    expect(await kept()).toBeUndefined();
+
+    await left();
+    expect(await c.operator.json<Kept>([...clear, "--yes"])).toEqual(row);
+    const again = await c.operator.refused([...clear, "--yes"]);
+    expect(again.envelope.error.server?.code).toBe("source_not_found");
   });
 });

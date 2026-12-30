@@ -107,6 +107,7 @@ The instance draws no owner console, so each task an owner has is a command. Eac
 | Read and change the owner's username, email, name and avatar, or clear the email or the avatar | `marfa profile show`, `marfa profile update`, `marfa profile avatar` |
 | See connectors, their runs and their problems | `marfa connectors list`, `marfa connectors get`, `marfa connectors runs` |
 | Remove a connector, or only its state | `marfa connectors delete`, `marfa connectors state delete` |
+| See and delete what a removed plugin's connector left | `marfa connectors kept list`, `marfa connectors kept clear` |
 | Manage a connector's inbound endpoints and deliveries | `marfa connectors endpoints list`, `marfa connectors endpoints create`, `marfa connectors endpoints retire`, `marfa connectors deliveries list`, `marfa connectors deliveries body`, `marfa connectors deliveries handle` |
 | List, make, update and revoke folders, read their sync reports, and list their directories | `marfa folders inventory`, `marfa folders create`, `marfa folders update`, `marfa folders revoke`, `marfa folders health`, `marfa folders directories` |
 | Manage webhooks and their deliveries | `marfa webhooks create`, `marfa webhooks list`, `marfa webhooks get`, `marfa webhooks update`, `marfa webhooks replace-secret`, `marfa webhooks delete`, `marfa webhooks deliveries`, `marfa webhooks redeliver` |
@@ -1799,7 +1800,7 @@ marfa plugins get [OPTIONS] <NAME>
 
 ### marfa plugins remove
 
-Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state, agreements and purged links. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
+Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state, agreements and purged links, which `marfa connectors kept clear` deletes. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
 
 ```text
 marfa plugins remove [OPTIONS] <NAME>
@@ -3791,6 +3792,38 @@ marfa connectors state delete [OPTIONS] <ID>
 | Argument | Description |
 | --- | --- |
 | `<ID>` | The connector id. |
+
+### marfa connectors kept
+
+What the instance keeps for a source that no connector is registered for, such as one a removed plugin left. Requires `connectors.manage`.
+
+```text
+marfa connectors kept [OPTIONS] <COMMAND>
+```
+
+### marfa connectors kept list
+
+Each source that no connector is registered for and that keeps a state document, agreements or purged links, with how many. A plugin is named where it is installed and its connector has not registered yet.
+
+```text
+marfa connectors kept list [OPTIONS]
+```
+
+### marfa connectors kept clear
+
+Delete the state document, agreements and purged links of a source for good. Shows what goes and asks first, or deletes at once with `--yes`; with `--json`, or without a terminal, and without `--yes`, nothing is deleted. The source's items stay, but no longer count as a connector's: another connector whose mapping sets `owner_items` for their type then reaches them as it does your own. If the plugin is installed again, its connector starts from nothing, and may send or bring in everything again. For a source with a registered connector, use `marfa connectors state delete`.
+
+```text
+marfa connectors kept clear [OPTIONS] <SOURCE>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<SOURCE>` | The source, as `marfa connectors kept list` shows it. |
+
+| Option | Description |
+| --- | --- |
+| `--yes` | Delete without asking. |
 
 ### marfa connectors agreements
 

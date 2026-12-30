@@ -37,7 +37,7 @@ pub enum PluginsCommand {
         /// The plugin's name.
         name: String,
     },
-    /// Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state, agreements and purged links. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
+    /// Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state, agreements and purged links, which `marfa connectors kept clear` deletes. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
     Remove {
         /// The plugin's name.
         name: String,
@@ -1002,9 +1002,9 @@ fn removed_words(answer: &Value) -> String {
     if removed.is_object() {
         let registrations = removed["registrations"].as_array().map_or(0, Vec::len);
         let kept = &answer["kept"]["connector"];
-        let agreements = kept["agreements"].as_u64().unwrap_or_default();
+        let source = removed["source"].as_str().unwrap_or_default();
         said.push_str(&format!(
-            "; its connector stopped: {}, {registrations} {} removed; source {} keeps {} and {agreements} {}",
+            "; its connector stopped: {}, {registrations} {} removed; source {source} keeps ",
             if removed["key_id"].is_string() {
                 "its key revoked"
             } else {
@@ -1015,22 +1015,13 @@ fn removed_words(answer: &Value) -> String {
             } else {
                 "registrations"
             },
-            removed["source"].as_str().unwrap_or_default(),
-            if kept["state"].as_bool() == Some(true) {
-                "its state"
-            } else {
-                "no state"
-            },
-            if agreements == 1 {
-                "agreement"
-            } else {
-                "agreements"
-            },
         ));
-        match kept["purged_links"].as_u64().unwrap_or_default() {
-            0 => {}
-            1 => said.push_str(", with the link of 1 purged item"),
-            links => said.push_str(&format!(", with the links of {links} purged items")),
+        match super::connectors::kept_words(kept) {
+            Some(words) => said.push_str(&format!(
+                "{words}, for the plugin installed again; to delete that for good: marfa connectors kept clear {}",
+                crate::hint::shell_word(source)
+            )),
+            None => said.push_str("nothing of its connector"),
         }
     }
     said

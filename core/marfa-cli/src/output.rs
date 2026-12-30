@@ -1154,6 +1154,20 @@ fn record_columns(record: &Value) -> Cols {
             ],
         );
     }
+    if let (Some(links), Some(agreements)) = (record.get("purged_links"), record.get("agreements"))
+    {
+        let state = record["state"] == Value::Bool(true);
+        return Cols::new(
+            &["source", "plugin", "state", "agreements", "purged links"],
+            vec![
+                owned("source"),
+                record["plugin"].as_str().unwrap_or("none").to_string(),
+                if state { "yes" } else { "no" }.to_string(),
+                scalar_text(agreements),
+                scalar_text(links),
+            ],
+        );
+    }
     if is_agreement(record) {
         let waiting = record["waiting"] == Value::Bool(true);
         return Cols::new(

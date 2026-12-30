@@ -2390,6 +2390,24 @@ When `marfa plugins remove` removes a plugin with a connector, the CLI MUST prin
 
 **Tests:** `cli/connector-hosts.test.ts › assigns a connector to a host and to none, and says what removing its plugin stops and keeps`.
 
+### `cli/plugins-remove-kept-command`
+
+When `marfa plugins remove` removes a plugin whose connector's source keeps a state document, an agreement or a purged link, the CLI MUST print the `marfa connectors kept clear` command that deletes them.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`.
+
+### `cli/connectors-kept-asks`
+
+When `marfa connectors kept clear` runs at a terminal without `--yes` and without `--json`, the CLI MUST print what the source keeps and delete it only once the person answers yes.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`.
+
+### `cli/connectors-kept-unasked`
+
+If `marfa connectors kept clear` runs without `--yes`, and with `--json` or without a terminal, then the CLI MUST delete nothing and exit `2`.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`.
+
 ### `cli/connectors-agreements-plain`
 
 When `marfa connectors agreements list` or `lookup` prints without `--json`, the CLI MUST print each agreement's item, whether it is waiting and when it was written, and not its record.

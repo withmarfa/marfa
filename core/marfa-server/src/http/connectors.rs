@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::answers::listed;
 use crate::app::connectors::{
-    self, Batch, Connectors, Lookup, Register, Replace, Run, Take, Window, released,
+    self, Batch, Connectors, KeptSources, Lookup, Register, Replace, Run, Take, Window, released,
 };
 
 const PAGE: i64 = 50;
@@ -165,6 +165,22 @@ pub async fn clear_state(
     query::only(&uri, &[])?;
     connectors::clear_state(&app, &caller, id).await?;
     Ok(ok())
+}
+
+pub async fn list_kept(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
+    query::only(&uri, &[])?;
+    Ok(sliced_answer(listed(&app, &caller, KeptSources).await?))
+}
+
+pub async fn clear_kept(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(source): Path<String>,
+    uri: Uri,
+) -> Answer {
+    query::only(&uri, &[])?;
+    let cleared = connectors::clear_kept(&app, &caller, source).await?;
+    Ok(json_answer(StatusCode::OK, &cleared))
 }
 
 pub async fn write_agreements(
