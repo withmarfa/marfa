@@ -239,3 +239,30 @@ fn a_file_without_birth_identity_makes_its_parent_inventory_incomplete() {
         );
     }
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_name_that_vanishes_as_the_walk_lists_it_is_a_problem_only_where_the_lists_would_take_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("Work")).unwrap();
+    let directory = Directory::open(&root).unwrap();
+    let problems = |include: &[&str], vanishes: &str| {
+        std::fs::write(root.join(vanishes), "").unwrap();
+        let _vanish = crate::fault::fail_on_this_thread(&format!("vanish-once-listed:{vanishes}"));
+        let include: Vec<String> = include.iter().map(|line| line.to_string()).collect();
+        let mut walked = Walked::default();
+        let lists = Lists::new(&include, &[]).unwrap();
+        walk(&root, &root, &directory, &lists, &mut walked);
+        assert!(!root.join(vanishes).exists());
+        let flagged = walked.directories.into_iter().map(|dir| dir.path);
+        flagged.collect::<Vec<_>>()
+    };
+    for vanishes in ["a.txt", "Work/a.txt"] {
+        assert!(problems(&["/Work/Notes/"], vanishes).is_empty());
+    }
+    assert_eq!(problems(&["/Work/Notes/", "/a.txt"], "a.txt"), [""]);
+    assert_eq!(problems(&["/Work/Notes/", "*.txt"], "Work/a.txt"), ["Work"]);
+    let kept = "Work/.marfa-kept-0.tmp";
+    assert_eq!(problems(&["/Work/Notes/"], kept), ["Work"]);
+}

@@ -1880,8 +1880,88 @@ describe("a write a restored server lost, released after another writer changed 
     },
   );
 
-  // The server's clock moves on and its log loses events, which a second
-  // run against the same image could not undo.
+  // The edit and the three notes `ageLogPast` writes bring the restored log, four events behind `cursor`, to it again, and the sweep takes them.
+  async function ageLogTo(
+    w: World,
+    state: string,
+    cursor: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await ageLogPast(w, state, String(Number(cursor) - 1), signal);
+    const next = await withStream(
+      w.upstream(),
+      w.original.workingKey,
+      { lastEventId: cursor },
+      (stream) =>
+        collectUntil(
+          stream,
+          (seen) => seen.length > 1,
+          "the event after the cursor",
+          signal,
+        ),
+    );
+    expect(next.events[1]?.event).toBe("item.created");
+  }
+
+  // As above.
+  it(
+    "puts back an edit, a link and a table row the stream showed, where a catch-up meets a restored server's log that starts right after the copy's cursor",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("restored-log-starts-after");
+      const row = uuidv7();
+      const { type, items } = await steps(w.client(), "log-starts-after", [
+        [put(row, 1)],
+      ]);
+      const item = items[0]!;
+      const held = await note(w.client(), "before the backup");
+      const other = await note(w.client(), "linked since");
+      const slice = ["core.note", type];
+      value(await w.device.hydrate(slice, "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.fillTables());
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "after the backup" },
+          version: held.version,
+        }),
+      );
+      const { edge_id: link } = value(
+        await w.device.createEdge({
+          source: held.id,
+          target: other.id,
+          type: "references",
+        }),
+      );
+      value(await w.device.writeRows(item, "steps", [put(row, 2)]));
+      expect((await sent(w.device)).answered).toBe(3);
+      const theirs = await note(w.client(), "lost");
+      const { cursor } = value(await w.device.catchUp());
+
+      await w.restore(image);
+      const edited = await w.client().updateItem(held.id, {
+        properties: { title: "theirs" },
+        version: held.version,
+      });
+      expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+      await ageLogTo(w, image, cursor, signal);
+
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(slice, "library"));
+      value(await w.device.fillTables());
+      expect(await keptBlocked(w.device)).toEqual([
+        ["create_edge", link],
+        ["create_item", theirs.id],
+        ["update_item", held.id],
+        ["write_rows", item],
+      ]);
+      expect(await copySteps(w.device, item)).toEqual({ [row]: 2 });
+    },
+  );
+
+  // As above.
   it(
     "puts back an edit the stream showed where another writer moved the item on after the restore and the log starts right after the copy's cursor, when the copy is filled again",
     { retry: 0, timeout: TIMEOUT },
@@ -1906,21 +1986,7 @@ describe("a write a restored server lost, released after another writer changed 
         version: held.version,
       });
       expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
-      // The edit and the three notes it writes bring the log to the copy's cursor again.
-      await ageLogPast(w, image, String(Number(cursor) - 1), signal);
-      const next = await withStream(
-        w.upstream(),
-        w.original.workingKey,
-        { lastEventId: cursor },
-        (stream) =>
-          collectUntil(
-            stream,
-            (seen) => seen.length > 1,
-            "the event after the cursor",
-            signal,
-          ),
-      );
-      expect(next.events[1]?.event).toBe("item.created");
+      await ageLogTo(w, image, cursor, signal);
       w.unprovenAt(cursor);
 
       value(await w.device.refill());

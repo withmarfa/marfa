@@ -625,7 +625,7 @@ impl Folder {
             }
         };
         let incomplete = walked.incomplete();
-        if scoped.is_none() && reads.full && !incomplete {
+        if reads.full && walked.kept_everywhere {
             self.clear_unfound(&walked.kept)?;
             self.forget_unwalked(&walked.kept)?;
         }

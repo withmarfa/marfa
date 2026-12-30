@@ -284,6 +284,7 @@ pub fn follow_row_under_key(
     Ok(())
 }
 
+/// A create goes first, wherever it stands in the queue: a restore can queue one behind the writes that wait for it.
 pub fn refollow(conn: &Connection, item_id: &str, answered: &str) -> Result<(), CoreError> {
     let kinds = Subject::Item.kinds();
     let places = vec!["?"; kinds.len()].join(", ");
@@ -291,7 +292,7 @@ pub fn refollow(conn: &Connection, item_id: &str, answered: &str) -> Result<(), 
         "SELECT id FROM queue
           WHERE item_id = ? AND id != ? AND kind IN ({places})
             AND (verdict IS NULL OR verdict NOT IN (?, ?, ?))
-          ORDER BY seq"
+          ORDER BY kind <> 'create_item', seq"
     ))?;
     let ids: Vec<String> = statement
         .query_map(

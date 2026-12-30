@@ -1,3 +1,5 @@
+import { chmodSync, mkdirSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import type { FolderSettings } from "../../device/cli-adapter.js";
 import { folderHarness, type FolderHarness } from "./harness.js";
@@ -228,5 +230,37 @@ it.each(["include", "ignore"] as const)(
     expect(await foldedListed("STRASSE.md")).toEqual(
       foldedNamed(["Stra\u00dfe.md"]),
     );
+  },
+);
+
+it.each([
+  [["/Notes/**", "!/Other/**"], 1, []],
+  // The witness: a line that can match in any directory brings the walk to it.
+  [["/Notes/**", "*.txt"], 0, [["Other", "unreadable"]]],
+])(
+  "walks only the directories its include lines start at, with %j",
+  async (include, missing, unread) => {
+    const harness = await folderHarness("patterns-walk", {
+      settings: { query: { types: ["core.note"] }, include },
+      files: { "Notes/a.md": "a note\n", "Notes/b.md": "a note\n" },
+    });
+    harnesses.push(harness);
+    expect((await harness.folder.scan()).ok).toBe(true);
+    const outside = join(harness.dir, "Other");
+    mkdirSync(outside);
+    renameSync(join(harness.dir, "Notes/a.md"), join(outside, "a.md"));
+    chmodSync(outside, 0);
+    try {
+      const scan = await harness.folder.scan();
+      expect(
+        scan.ok && [
+          scan.value.missing,
+          scan.value.directories.map((entry) => [entry.path, entry.flag]),
+        ],
+        JSON.stringify(scan),
+      ).toEqual([missing, unread]);
+    } finally {
+      chmodSync(outside, 0o700);
+    }
   },
 );

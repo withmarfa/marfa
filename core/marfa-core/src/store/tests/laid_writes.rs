@@ -244,6 +244,38 @@ fn a_landing_orders_the_row_again_by_the_order_writes_were_queued() {
 }
 
 #[test]
+fn a_create_queued_behind_a_write_that_waits_for_it_goes_first() {
+    let conn = conn();
+    let queue = |kind, depends_on: &[String]| {
+        enqueue(
+            &conn,
+            &NewWrite {
+                kind,
+                item_id: Some("row"),
+                to_id: None,
+                edge_id: None,
+                namespace: None,
+                tag: None,
+                blob: None,
+                base_version: None,
+                payload: "{}",
+                depends_on,
+            },
+        )
+        .unwrap()
+        .id
+    };
+    let edit = queue(WriteKind::UpdateItem, &[]);
+    let create = queue(WriteKind::CreateItem, &[]);
+    let tag = queue(WriteKind::AddTag, std::slice::from_ref(&create));
+    refollow(&conn, "row", "answered").unwrap();
+    let follows = |id: &str| queued_write(&conn, id).unwrap().unwrap().follows;
+    assert_eq!(follows(&create), None);
+    assert_eq!(follows(&edit), Some(create));
+    assert_eq!(follows(&tag), Some(edit));
+}
+
+#[test]
 fn a_row_is_older_than_a_later_version_held_or_one_stamped_later_at_the_same() {
     let conn = conn();
     let held_at = "2026-01-01T00:00:01.500Z";
