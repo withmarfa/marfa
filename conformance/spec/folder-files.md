@@ -1884,7 +1884,27 @@ If the server answers the deletion a folder queued for a missing file's item `40
 
 ### `folder-files/refused-delete-said`
 
-If the deletion a folder queued for a missing file's item is refused and the item is not in the bin, then the CLI MUST say that the item was not trashed and why.
+If the deletion a folder queued for a missing file's item does not stand under `folder-files/refused-delete-restores` or `folder-files/refused-delete-behind` and the item is not in the bin, then the CLI MUST say once in the command's report that the item was not trashed and why.
+
+**Tests:** `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back: %s`, `› says a refused deletion once and writes the file back in the same push, where a rate limit refused the read after it`.
+
+### `folder-files/delete-credential-refused-waits`
+
+If the server refuses the credential of a folder that has queued the deletion of a missing file's item, then a device MUST keep the deletion queued until a working credential is kept.
+
+**Tests:** `device/folders-restored-live.test.ts › calls no item trashed whose deletion waits for a working credential, and trashes it once there is one`.
+
+### `folder-files/delete-credential-refused-said`
+
+If the server refuses the folder's credential in the run that queues the deletion of a missing file's item, then the CLI MUST say that the deletion waits and that the item was not trashed.
+
+**Tests:** `device/folders-restored-live.test.ts › calls no item trashed whose deletion waits for a working credential, and trashes it once there is one`.
+
+### `folder-files/delete-conflicted-save-restores`
+
+When a save of a file that has since been deleted goes to a conflicted copy, a device MUST restore the file from its item at the next pull, where the folder still holds the item.
+
+**Reason:** The item kept another writer's text, which the file never showed. The person's text is in the conflicted copy.
 
 **Tests:** `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back`.
 
