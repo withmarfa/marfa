@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::catalog::STATUS_GROUPS;
 use crate::recurrence::{DAY, Zone, week_start};
 use crate::time::{self, civil_from_days, days_from_civil};
+use crate::whole_day;
 
 /// A calendar bucket a date groups by, each named by the first date it holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,10 +195,11 @@ pub fn bucket_start(text: &str, bucket: DateBucket, zone: &Zone) -> Option<Strin
     Some(time::date_text(day * DAY * 1000))
 }
 
-pub fn date_key(value: &Value, bucket: DateBucket, zone: &Zone) -> Value {
+/// The key of the group a stored date is in, with `own` as [`whole_day::zone_sql`] answers it.
+pub fn date_key(value: &Value, bucket: DateBucket, own: Option<&str>, reader: &Zone) -> Value {
     value
         .as_str()
-        .and_then(|text| bucket_start(text, bucket, zone))
+        .and_then(|text| bucket_start(text, bucket, &whole_day::read_in(text, own, reader)))
         .map_or(Value::Null, Value::String)
 }
 
@@ -331,10 +333,13 @@ mod tests {
             Some("2026-03-29")
         );
         assert_eq!(
-            date_key(&json!("not a date"), DateBucket::Day, &london),
+            date_key(&json!("not a date"), DateBucket::Day, None, &london),
             Value::Null
         );
-        assert_eq!(date_key(&json!(5), DateBucket::Day, &london), Value::Null);
+        assert_eq!(
+            date_key(&json!(5), DateBucket::Day, None, &london),
+            Value::Null
+        );
     }
 
     #[test]
