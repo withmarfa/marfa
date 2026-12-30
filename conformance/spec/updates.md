@@ -424,7 +424,7 @@ If an update starts while another server that uses the same programs is updating
 
 ## Trying the new release
 
-The service runs `marfa server run`, the CLI of the release that ran before the update, until the new release settles: once the new server has stayed up for 20 seconds, with its health not `down`, it settles the update. Until then the CLI counts each start of the new release, and ends a start that has not settled within 10 minutes. The time the new server spends upgrading the database is not part of those 10 minutes, and has a limit of 2 hours of its own.
+The service runs `marfa server run`, the CLI of the release that ran before the update, until the new release settles: once the new server has stayed up for 20 seconds, with its health not `down`, it settles the update. Until then the CLI counts each start of the new release, and ends a start that has not settled within 10 minutes. The time the new server spends upgrading the database is not part of those 10 minutes. It has a limit of its own: 2 hours in which the upgrade gets no further.
 
 ### `updates/start-counted-before-run`
 
@@ -484,11 +484,11 @@ If a start of the new release is not upgrading the database and its update has n
 
 ### `updates/start-upgrade-limit`
 
-If a start of the new release has spent 2 hours upgrading the database and the upgrade has not ended, then the CLI MUST stop that server, keep the start counted, and end `marfa server run` with status 75.
+If the server of a start of the new release has written `began` to the update's `upgrade.json` and then writes nothing there for 2 hours, then the CLI MUST stop that server, keep the start counted, and end `marfa server run` with status 75.
 
-**Reason:** an upgrade rewrites the database in one transaction that a stop undoes, so a large database on a slow disk must not be stopped while its upgrade makes progress, and an upgrade that hangs must still let the old release come back.
+**Reason:** an upgrade rewrites the database in one transaction that a stop undoes, so a large database on a slow disk must not be stopped while its upgrade gets further, and an upgrade that hangs must still let the old release come back. An upgrade that works can be silent for long, such as while a large copy is synced to a slow disk, and a release that writes `began` only once has these 2 hours for its whole upgrade.
 
-**Tests:** `cli/server-run-updates.test.ts › times a database upgrade apart from the start, ends one that outlasts its own limit, and times the start again from its end`.
+**Tests:** `cli/server-run-updates.test.ts › times a database upgrade apart from the start, ends one that outlasts its own limit, and times the start again from its end`, `› gives a database upgrade its limit again each time the server marks that it got further`.
 
 ### `updates/upgrade-began-marked`
 
@@ -497,6 +497,22 @@ When a start of the new release of an update that has not settled begins to upgr
 **Reason:** `marfa server run` reads the mark to time the upgrade apart from the start.
 
 **Tests:** `cli/server-run-updates.test.ts › marks that the database upgrade began before it changes the database, and that it ended`.
+
+### `updates/upgrade-progress-marked`
+
+While the database upgrade of a start of the new release of an update that has not settled gets further, the server MUST write `began` to the update's `upgrade.json` again every 10 seconds.
+
+**Reason:** `marfa server run` counts the limit of the upgrade from the last mark (`updates/start-upgrade-limit`).
+
+**Tests:** `cli/server-run-updates.test.ts › marks again and again that a database upgrade gets further`.
+
+### `updates/upgrade-vacuum-marked`
+
+When a start of the new release of an update that has not settled vacuums the database for an upgrade an earlier start made, the server MUST mark that vacuum in the update's `upgrade.json` as it marks an upgrade.
+
+**Reason:** the vacuum of a large database can take longer than the 10 minutes a start has to settle.
+
+**Tests:** `cli/server-run-updates.test.ts › marks the vacuum a start owes to an earlier upgrade as it marks an upgrade`.
 
 ### `updates/upgrade-ended-marked`
 

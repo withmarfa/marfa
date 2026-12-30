@@ -338,6 +338,31 @@ describe("the choice that the owner's own items sync with a two-way connector", 
     expect((await owner.getItem(others.id)).data.item.state).toBe("active");
   });
 
+  it("counts as the owner's the items of a removed plugin once what its source keeps is cleared", async () => {
+    const first = await synced();
+    const type = first.plugin.ticket;
+    const second = await synced(type);
+    const left = await made(second.key.client, type);
+    const { client } = second.key;
+    const registered = await client.registerConnector({ name: "left" });
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const { id } = registered.data;
+    await client.takeConnectorHold(id, "left");
+    const put = await client.replaceConnectorState(id, {
+      process: "left",
+      state: { cursor: "1" },
+    });
+    expect(put.status, JSON.stringify(put.error)).toBe(200);
+    expect((await owner.removePlugin(second.plugin.name)).status).toBe(200);
+    await first.choose({ owner_items: true });
+    await closedTo(first.key.client, left.id);
+
+    const cleared = await owner.clearKeptConnectorSource(second.plugin.source);
+    expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
+    expect((await first.key.client.getItem(left.id)).status).toBe(200);
+    expect((await patch(first.key.client, left.id)).status).toBe(200);
+  });
+
   it("creates no item under a source that is not its own, and moves an owner's item only where the choice opens it", async () => {
     const { plugin, key, choose } = await synced();
     const own = key.client;

@@ -213,9 +213,10 @@ impl Walk<'_> {
                 return Ok(Err(Flow::Next));
             }
         }
-        let current = store::queued_write(&*pass.core.conn()?, &row.id)?;
-        let answered = current.as_ref().and_then(|now| now.verdict);
-        let row = current.unwrap_or(row);
+        let Some(row) = store::queued_write(&*pass.core.conn()?, &row.id)? else {
+            return Ok(Err(Flow::Next));
+        };
+        let answered = row.verdict;
         if row.batched_with.is_some() {
             return Ok(Err(Flow::Next));
         }

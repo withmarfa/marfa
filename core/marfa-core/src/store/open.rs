@@ -5,6 +5,8 @@ use super::queue::raise_queue_seq;
 use super::unsent::{folder_unsent, unsendable, untaken, untaken_count};
 use crate::error::CoreError;
 use crate::file_cache::{Place, volume_is_full};
+use marfa_rules::whole_day::{OWN_DAY, own_day};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, config::DbConfig};
 use std::collections::HashMap;
 use std::path::Path;
@@ -1273,6 +1275,17 @@ fn tune(conn: &Connection) -> Result<(), CoreError> {
     conn.set_prepared_statement_cache_capacity(256);
     // Without it, a bound value makes each cached statement plan again at every reuse.
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+    conn.create_scalar_function(
+        OWN_DAY,
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let text = |at| context.get_raw(at).as_str().ok();
+            Ok(text(0)
+                .zip(text(1))
+                .and_then(|(text, zone)| own_day(text, zone)))
+        },
+    )?;
     Ok(())
 }
 

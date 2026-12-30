@@ -57,9 +57,10 @@ pub enum ViewsCommand {
         /// The view's `system.view` id.
         id: String,
         /// An IANA time zone, such as `Europe/Paris`, for date buckets and for
-        /// dates relative to today in the view's filter. This computer's own
-        /// zone if not given, not UTC, so a script that needs the same groups
-        /// everywhere names one, such as `--time-zone UTC`.
+        /// dates relative to today in the view's filter. A whole day, such as
+        /// an all-day event, is on its date in the item's own time zone. This
+        /// computer's own zone if not given, not UTC, so a script that needs
+        /// the same groups everywhere names one, such as `--time-zone UTC`.
         #[arg(long, value_name = "ZONE")]
         time_zone: Option<String>,
     },

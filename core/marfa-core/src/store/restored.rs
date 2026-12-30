@@ -747,7 +747,9 @@ pub(crate) fn server_gave(
                   SELECT 1 FROM queue AS later
                    WHERE ({back}) AND later.{column} = ?1 AND later.seq > removal.seq
                      AND (later.verdict IS NULL
-                          OR later.verdict IN ('accepted', 'merged', 'blocked', 'dead')))
+                          OR later.verdict IN ('accepted', 'merged', 'blocked', 'dead')
+                          OR (later.verdict = 'refused' AND later.reason = 'item_not_found'
+                              AND later.kind <> 'create_edge')))
                 AND NOT EXISTS (
                   SELECT 1 FROM answer_receipts AS answered JOIN items ON items.id = answered.id
                    WHERE answered.write_id = removal.id
@@ -1574,29 +1576,128 @@ pub(crate) fn placed_at(
 }
 
 /// `device/restored-removal-met` and `device/restored-removal-undone`: lets go of the answers a later write of the person takes back, where the server refuses that write because what it asks for already holds.
-pub(super) fn forget_undone(
-    conn: &Connection,
-    row: &QueuedWrite,
-    reason: Option<&str>,
-) -> Result<(), CoreError> {
-    let undone = match (row.kind, reason) {
+pub(super) fn forget_undone(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
+    if in_folder(conn)? {
+        return Ok(());
+    }
+    let undone = match (row.kind, row.reason.as_deref()) {
         (_, Some("item_not_found")) if row.trashes() => {
             "subject = 'item' AND id = ?1
              OR subject = 'edge' AND ?1 IN (body ->> 'from_id', body ->> 'to_id')"
         }
-        (WriteKind::RestoreItem, Some("invalid_transition")) => {
-            "subject = 'item' AND id = ?1 AND removal = 1"
-        }
         (WriteKind::DeleteEdge, Some("edge_not_found")) => "subject = 'edge' AND id = ?1",
-        _ => return Ok(()),
+        _ => "",
     };
-    if !in_folder(conn)? {
+    if !undone.is_empty() {
         conn.execute_cached(
             &format!("DELETE FROM answer_receipts WHERE {undone}"),
             [row.subject_id()],
         )?;
     }
+    if state_met(row).unwrap_or(false) && !kept_otherwise(conn, &row.id)? {
+        state_stands(conn, row)?;
+    }
     Ok(())
+}
+
+fn state_asked(row: &QueuedWrite) -> Option<&str> {
+    match row.kind {
+        WriteKind::RestoreItem => Some(ItemState::Active.as_str()),
+        _ if row.trashes() => Some(ItemState::Trashed.as_str()),
+        _ => moved_to(row),
+    }
+}
+
+/// Whether the change takes back one to the state `to`. A restore takes back a move into the bin alone.
+fn takes_back(row: &QueuedWrite, to: Option<&str>) -> bool {
+    match row.kind {
+        WriteKind::RestoreItem => to == Some(ItemState::Trashed.as_str()),
+        _ => to != state_asked(row),
+    }
+}
+
+/// Whether the refusal of a change of state shows the item in the state it asked for, out of the bin it was to leave, or lost by the server.
+fn state_met(row: &QueuedWrite) -> Option<bool> {
+    let asked = state_asked(row)?;
+    let answer: serde_json::Value = serde_json::from_str(row.answer.as_deref()?).ok()?;
+    let details = answer.get("error")?.get("details");
+    let detail = |name: &str| details.and_then(|details| details.get(name));
+    let binned = ItemState::Trashed.as_str();
+    Some(match row.reason.as_deref()? {
+        "invalid_transition" => row.kind == WriteKind::RestoreItem,
+        "state_conflict" => {
+            let actual = detail("actual")?.as_str()?;
+            let left = row.body.get("from").and_then(serde_json::Value::as_str) == Some(binned);
+            actual == asked || left && actual != binned
+        }
+        "item_not_found" => {
+            let trashed = detail("trashed").and_then(serde_json::Value::as_bool) == Some(true);
+            trashed == (asked == binned)
+        }
+        _ => false,
+    })
+}
+
+/// Lets go of each change of the item's state that a restore lost and `refused` takes back, judged or not, and has the copy hold the item as asked.
+fn state_stands(conn: &Connection, refused: &QueuedWrite) -> Result<(), CoreError> {
+    let restore = refused.kind == WriteKind::RestoreItem;
+    let asked = params![refused.item_id, state_asked(refused), restore];
+    let forgotten = conn.execute_cached(
+        "DELETE FROM answer_receipts
+          WHERE subject = 'item' AND id = ?1
+            AND iif(?3 OR removal = 1, removal = 1 AND ?2 <> 'trashed',
+                    kind IN ('restore_item', 'transition_item')
+                    AND coalesce(body ->> 'state', 'active') <> ?2)",
+        asked,
+    )?;
+    // Later than the change taken back, which is what `trash_back` compares, and no later than any the server makes since.
+    let moved = conn.execute_cached(
+        "UPDATE beneath SET row = json_set(row, '$.state', ?2, '$.updated_at',
+                strftime('%Y-%m-%dT%H:%M:%fZ', row ->> 'updated_at', '+0.001 seconds'))
+          WHERE subject = 'item' AND id = ?1 AND json_valid(row)
+            AND iif(?3, row ->> 'state' = 'trashed', row ->> 'state' <> ?2)",
+        asked,
+    )?;
+    let let_go = let_go_of_kept_states(conn, refused, i64::MAX)?;
+    if forgotten + moved + let_go == 0 {
+        return Ok(());
+    }
+    super::laying::put_back(conn, refused)
+}
+
+/// `device/restored-kept-undone`, once the server took the change of state.
+pub(super) fn state_taken(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
+    match state_asked(row) {
+        Some(_) => let_go_of_kept_states(conn, row, row.seq).map(|_| ()),
+        None => Ok(()),
+    }
+}
+
+fn let_go_of_kept_states(
+    conn: &Connection,
+    by: &QueuedWrite,
+    before: i64,
+) -> Result<usize, CoreError> {
+    let mut kept = super::queue::read_writes(
+        conn,
+        "WHERE seq < ?2 AND EXISTS (SELECT 1 FROM recoveries
+                        WHERE write_id = queue.id AND phase <> 'unproven'
+                          AND ?1 IN (item_id, queue.item_id))
+           AND kind IN ('restore_item', 'transition_item', 'trash_named_item', 'delete_item')
+           AND (verdict IS NULL AND sent = 0
+                OR verdict = 'blocked' AND reason IN ('server_restored', 'awaiting_dependency'))",
+        params![by.item_id, before],
+    )?;
+    kept.retain(|write| takes_back(by, state_asked(write)));
+    for write in &kept {
+        forget_recovery(conn, &write.id)?;
+        super::verdicts::stop_waiting_on(conn, &write.id)?;
+        super::withdraw(conn, write, &[])?;
+        if let Some(item) = &write.item_id {
+            super::queue::refollow(conn, item, &write.id)?;
+        }
+    }
+    Ok(kept.len())
 }
 
 /// The source a create of the item names again: none where the server gave it one, as a create of this device that named none and a conflicted copy are.
@@ -2374,7 +2475,12 @@ pub(crate) enum TrashBack {
     Whole,
 }
 
-pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreError> {
+/// `leaving` names the links this comparison takes from where the restored server holds them.
+pub(crate) fn trash_back(
+    conn: &Connection,
+    id: &str,
+    leaving: &HashSet<String>,
+) -> Result<TrashBack, CoreError> {
     let alone = super::trashed_alone(conn, id)?;
     // A comparison that set nothing aside judges by the copy as it stands.
     hold_states(conn)?;
@@ -2408,22 +2514,40 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
     }
     // What the trash took can have left the bin before it, and after the time known at the send.
     let trashed_at = receipt.updated_at.as_deref();
+    let since = receipt.changed_at();
+    // `device/restored-trash-moved-out`. With no time of the removal, no link reads as one that came back.
+    let came_back = |from: &str, to: &str, part: u8| {
+        format!(
+            "coalesce(edges.updated_at <= ?2, 0)
+             AND (edges.{from}, edges.{to}, {part}) NOT IN held_reaches
+             AND NOT EXISTS (SELECT 1 FROM held_states
+                              WHERE id = edges.{to} AND state = 'trashed')"
+        )
+    };
+    let (child, part) = (
+        came_back("from_id", "to_id", 0),
+        came_back("to_id", "from_id", 1),
+    );
     let mut children = conn.prepare(&format!(
         "SELECT to_id FROM held_reaches WHERE from_id = ?1 AND part = 0
-         UNION SELECT edges.to_id FROM edges {CASCADES} AND edges.from_id = ?1"
+         UNION SELECT edges.to_id FROM edges {CASCADES} AND edges.from_id = ?1 AND NOT ({child})"
     ))?;
     let mut parts = conn.prepare(&format!(
         "SELECT to_id FROM held_reaches WHERE from_id = ?1 AND part = 1
-         UNION SELECT edges.from_id FROM edges {PARTS} AND edges.to_id = ?1"
+         UNION SELECT edges.from_id FROM edges {PARTS} AND edges.to_id = ?1 AND NOT ({part})"
     ))?;
     let mut hosts = conn.prepare(&format!(
         "SELECT from_id FROM held_reaches WHERE to_id = ?1 AND part = 1
-         UNION SELECT edges.to_id FROM edges {PARTS} AND edges.from_id = ?1"
+         UNION SELECT edges.to_id FROM edges {PARTS} AND edges.from_id = ?1 AND NOT ({part})"
+    ))?;
+    let mut back = conn.prepare(&format!(
+        "SELECT edges.id, edges.to_id FROM edges {CASCADES} AND edges.from_id = ?1 AND {child}
+         UNION SELECT edges.id, edges.from_id FROM edges {PARTS} AND edges.to_id = ?1 AND {part}"
     ))?;
     let ids =
         |statement: &mut rusqlite::Statement<'_>, id: &str| -> Result<Vec<String>, CoreError> {
             Ok(statement
-                .query_map([id], |row| row.get(0))?
+                .query_map(params![id, since], |row| row.get(0))?
                 .collect::<Result<_, _>>()?)
         };
     let mut judged: HashSet<String> = HashSet::from([id.to_string()]);
@@ -2484,6 +2608,13 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
             next.push(part);
         }
     }
+    // A trash of the whole would take what such a link leads to, unless the link leaves before it.
+    for at in &going {
+        for link in back.query_map(params![at, since], |row| Ok((row.get(0)?, row.get(1)?)))? {
+            let (link, to): (String, String) = link?;
+            kept |= !leaving.contains(&link) && !going.contains(&to) && !binned_there(conn, &to)?;
+        }
+    }
     Ok(if kept { TrashBack::Named(taken) } else { whole })
 }
 
@@ -2495,7 +2626,7 @@ fn binned_there(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(state.as_deref() == Some(ItemState::Trashed.as_str()))
 }
 
-fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+pub(crate) fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(super::queue::waiting_writes_for_item(conn, id)?
         .iter()
         .rev()

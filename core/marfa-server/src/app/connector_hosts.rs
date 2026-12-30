@@ -282,12 +282,7 @@ pub(crate) fn remove_for_plugin(unit: &Unit<'_, '_>, plugin: &str) -> Result<Opt
             "key_id": key_id,
             "registrations": registrations,
         }),
-        kept: json!({
-            "source": record.source,
-            "state": kept.state,
-            "agreements": kept.agreements,
-            "purged_links": kept.purged_links,
-        }),
+        kept: kept.json(&record.source),
     }))
 }
 

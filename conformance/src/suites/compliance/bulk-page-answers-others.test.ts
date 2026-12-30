@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { postSignInForm, signInOutcome } from "../../client/owner-session.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -10,7 +11,8 @@ import { issuerOrigin } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
 // `hold:bulk-page=2` stops a page at its second entry, so the first is done and the page has not answered. Own server: one test sets the write wait, and the limiter counts in memory.
-const BUDGET_MS = 300;
+// Longer than a slow disk takes to flush a page, which beats no pulse.
+const BUDGET_MS = 1500;
 const PAGE = 20;
 const SCHEDULER_NEVER_POLLS_MS = "3600000";
 
@@ -49,6 +51,9 @@ function notes(tag: string, body: string, atomic: boolean) {
     })),
   };
 }
+
+// A second run of a test finds what the first one made.
+const fresh = (name: string) => `${name}-${randomUUID().slice(0, 8)}`;
 
 async function seed(tag: string): Promise<string[]> {
   const response = await send(
@@ -112,9 +117,10 @@ describe("a bulk page leaves the server answering other requests", () => {
   it("answers a read of an item an atomic items page is updating, with the item as it was", async ({
     signal,
   }) => {
-    const ids = await seed("atomic-read");
+    const tag = fresh("atomic-read");
+    const ids = await seed(tag);
     const page = await heldPage(
-      () => send("POST", "/items/bulk", notes("atomic-read", "after", true)),
+      () => send("POST", "/items/bulk", notes(tag, "after", true)),
       signal,
     );
 
@@ -128,9 +134,10 @@ describe("a bulk page leaves the server answering other requests", () => {
   it("answers a read of an item an items page under atomic: false is updating, with the item as it was", async ({
     signal,
   }) => {
-    const ids = await seed("partial-read");
+    const tag = fresh("partial-read");
+    const ids = await seed(tag);
     const page = await heldPage(
-      () => send("POST", "/items/bulk", notes("partial-read", "after", false)),
+      () => send("POST", "/items/bulk", notes(tag, "after", false)),
       signal,
     );
 
@@ -145,7 +152,8 @@ describe("a bulk page leaves the server answering other requests", () => {
   it("answers a read while an atomic edges page is written", async ({
     signal,
   }) => {
-    const [hub, ...targets] = await seed("edges-read");
+    const tag = fresh("edges-read");
+    const [hub, ...targets] = await seed(tag);
     const page = await heldPage(
       () =>
         send("POST", "/edges/bulk", {
@@ -175,9 +183,10 @@ describe("a write that waits behind a bulk page", () => {
   it("lands after an atomic page that holds the lock longer than the write wait", async ({
     signal,
   }) => {
-    await seed("waiting-write");
+    const tag = fresh("waiting-write");
+    await seed(tag);
     const page = await heldPage(
-      () => send("POST", "/items/bulk", notes("waiting-write", "after", true)),
+      () => send("POST", "/items/bulk", notes(tag, "after", true)),
       signal,
     );
 
@@ -196,10 +205,10 @@ describe("a write that waits behind a bulk page", () => {
   it("lands after a best-effort page that holds the lock longer than the write wait", async ({
     signal,
   }) => {
-    await seed("waiting-partial");
+    const tag = fresh("waiting-partial");
+    await seed(tag);
     const page = await heldPage(
-      () =>
-        send("POST", "/items/bulk", notes("waiting-partial", "after", false)),
+      () => send("POST", "/items/bulk", notes(tag, "after", false)),
       signal,
     );
 
@@ -219,10 +228,10 @@ describe("a write that waits behind a bulk page", () => {
     signal,
   }) => {
     const origin = await issuerOrigin(server);
-    await seed("waiting-sign-in");
+    const tag = fresh("waiting-sign-in");
+    await seed(tag);
     const page = await heldPage(
-      () =>
-        send("POST", "/items/bulk", notes("waiting-sign-in", "after", true)),
+      () => send("POST", "/items/bulk", notes(tag, "after", true)),
       signal,
     );
 
