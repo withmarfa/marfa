@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import {
   bootFreshServer,
@@ -23,6 +23,8 @@ beforeAll(async () => {
   ({ working: client } = clientsFor(server));
 }, FRESH_SERVER_TIMEOUT_MS);
 
+// A failed try leaves the writer held, and a retry would wait behind it.
+afterEach(() => server.clearFault(HELD_PAGE));
 afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 
 const note = (title: string) => ({

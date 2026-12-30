@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import type { Transfer, TransferImport } from "../../client/types.js";
 import {
@@ -41,6 +41,11 @@ beforeAll(async () => {
   ({ working: client, operator } = clientsFor(server));
 }, FRESH_SERVER_TIMEOUT_MS);
 
+// A failed try leaves the writes held and the limits low, and a retry would meet both.
+afterEach(async () => {
+  await server.clearFault(HOLD.betweenWrites);
+  await sizes(DEFAULTS);
+});
 afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 
 const name = () => `sizes-${randomUUID().slice(0, 8)}`;
