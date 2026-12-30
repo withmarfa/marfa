@@ -76,13 +76,21 @@ ${script}exec '${real}' "$@"
 `,
   );
   writeFileSync(`${install.database}.release`, `${EARLIER}\n`);
-  // Where systemd runs the service, its log is the journal.
+  // Where systemd runs the service, its log is the journal, which a command reads from where it stood when it began.
   writeFileSync(
     join(install.home, "bin", "journalctl"),
     `#!/bin/sh
-case "$*" in *json*) exit 0 ;; esac
-cat '${journal}' 2>/dev/null
-exit 0
+[ -e '${journal}' ] || exit 0
+for word in "$@"; do
+  case "$word" in
+  --output=json)
+    printf '{"__CURSOR":"%s"}\\n' "$(($(wc -l < '${journal}')))"
+    exit 0
+    ;;
+  --after-cursor=*) exec tail -n "+$((\${word#--after-cursor=} + 1))" '${journal}' ;;
+  esac
+done
+exec cat '${journal}'
 `,
     { mode: 0o755 },
   );
