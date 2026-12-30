@@ -977,6 +977,8 @@ export interface BindingFolderStatus {
   toConfirm: Array<{
     kind: "removals" | "additions";
     count: number;
+    gone: number;
+    takenAway: number;
     digest: string;
   }>;
   firstSync?: {
@@ -1105,6 +1107,8 @@ export class BindingFolder {
   }
   restore(): Call<{
     putBack: number;
+    moved: Array<{ path: string; reason: string }>;
+    unsure: Array<{ path: string; reason: string }>;
     restored: number;
     pull: BindingFolderPull;
   }> {

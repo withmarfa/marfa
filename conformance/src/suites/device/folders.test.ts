@@ -6372,6 +6372,45 @@ describe("large removals, status and size", () => {
     expect(deletes(harness)).toEqual([]);
   });
 
+  it("leaves every missing file paused while part of the directory cannot be read, and restores once it can", async () => {
+    harness = await folderHarness("folder-removal-restore-unread", {
+      items: { "core.note": [0, 1, 2, 3, 4, 5].map(noteRow) },
+      settings: tight,
+    });
+    scriptFolderWrites(harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const names = [0, 1, 2, 3].map((n) => `Note ${String(n)}.md`);
+    const shown = read(harness, names[0]!);
+    for (const name of names) rmSync(join(harness.dir, name));
+    const paused = await harness.folder.scan();
+    expect(paused.ok && paused.value.paused).toBe(4);
+    put(harness, "sub/Back.md", `${shown}edited\n`);
+    chmodSync(join(harness.dir, "sub"), 0o000);
+    try {
+      const restored = await harness.folder.restore();
+      expect(restored.ok, JSON.stringify(restored)).toBe(true);
+      if (!restored.ok) return;
+      expect(restored.value.put_back).toBe(0);
+      expect(restored.value.unsure.map((file) => file.path)).toEqual(names);
+      for (const { reason } of restored.value.unsure)
+        expect(reason).toContain("`sub` could not be read");
+      const status = await harness.folder.status();
+      expect(status.ok && status.value.paused.disk).toBe(4);
+    } finally {
+      chmodSync(join(harness.dir, "sub"), 0o755);
+    }
+    expect(await harness.folder.restore()).toMatchObject({
+      ok: true,
+      value: { put_back: 3, unsure: [] },
+    });
+    expect((await harness.folder.push()).ok).toBe(true);
+    expect(
+      sentCreates(harness),
+      "a file back in the unread part became a second item",
+    ).toEqual([]);
+    expect(deletes(harness)).toEqual([]);
+  });
+
   it("does not count as put back a file something else stands in for", async () => {
     harness = await folderHarness("folder-removal-restore-foreign", {
       items: { "core.note": [0, 1, 2, 3, 4, 5].map(noteRow) },

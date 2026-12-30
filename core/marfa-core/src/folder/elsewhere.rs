@@ -275,18 +275,37 @@ impl Peer {
     }
 
     fn awaits(&self, file: &OnDisk, item_id: &str, file_item: bool) -> bool {
-        let Some(folder) = &self.folder else {
-            return false;
-        };
         let bound = self.bound();
         file.id.is_none()
             && (file_item || !carries_frontmatter(&file.path))
             && !bound.contains_key(&file.key)
             && !bound.values().any(|bound| bound.item == item_id)
-            && folder
+            && self.takes(&file.key)
+    }
+
+    // Whether a scan of this folder could still bind the note's file to the item its ID line names.
+    fn awaits_note(&self, file: &OnDisk, item_id: &str) -> bool {
+        let bound = self.bound();
+        let read = |hash: &str| file.hash() == Some(hash);
+        file.id.as_deref() == Some(item_id)
+            && !bound.values().any(|bound| bound.item == item_id)
+            && !bound.get(&file.key).is_some_and(|bound| read(&bound.hash))
+            && !self
+                .folder
+                .as_ref()
+                .and_then(|folder| state::unheld(&*folder.core.conn().ok()?).ok())
+                .and_then(|mut unheld| unheld.remove(&file.key))
+                .is_some_and(|(id, hash)| id == item_id && read(&hash))
+            && self.takes(&file.key)
+    }
+
+    fn takes(&self, key: &str) -> bool {
+        self.folder.as_ref().is_some_and(|folder| {
+            folder
                 .settings()
                 .and_then(|settings| settings.lists())
-                .is_ok_and(|lists| lists.takes(&file.key))
+                .is_ok_and(|lists| lists.takes(key))
+        })
     }
 
     fn present(&self, key: &str) -> bool {
@@ -403,6 +422,10 @@ impl Peer {
     fn files(&self) -> &[OnDisk] {
         &self.walked().files
     }
+}
+
+fn instance_of(folder: &Folder) -> Option<String> {
+    store::meta_get(&*folder.core.conn().ok()?, store::META_INSTANCE_ID).ok()?
 }
 
 #[cfg(test)]
@@ -775,6 +798,32 @@ impl<'a> Peers<'a> {
                 })
         });
         Self::unless_unanswered(found, self.all().iter())
+    }
+
+    // folder-guards/restore-moved-elsewhere. A file with no ID is looked for only where `moved_to` found it `arriving`.
+    pub(super) fn taker(&self, lost: &Lost<'_>, file_item: bool, arriving: bool) -> Option<&Path> {
+        let own = instance_of(self.of);
+        let same_instance = |peer: &Peer| match (&own, peer.folder.as_ref().and_then(instance_of)) {
+            (Some(own), Some(theirs)) => *own == theirs,
+            _ => true,
+        };
+        let is_it = |file: &OnDisk| {
+            lost.identity.is_some() && file.mark.as_deref() == lost.identity
+                || file.hash().is_some() && file.hash() == lost.content_hash
+        };
+        self.all()
+            .iter()
+            .find(|peer| {
+                same_instance(peer)
+                    && peer.files().iter().any(|file| {
+                        if arriving {
+                            peer.awaits(file, lost.item_id, file_item) && is_it(file)
+                        } else {
+                            !file_item && peer.awaits_note(file, lost.item_id)
+                        }
+                    })
+            })
+            .map(|peer| peer.root.as_path())
     }
 
     pub(super) fn held_elsewhere(&self, item_id: &str) -> std::result::Result<bool, state::Unsure> {

@@ -215,6 +215,40 @@ it.each(["trashed", "archived"] as const)(
   },
 );
 
+it("restores both halves of a removal, and a file edited or renamed meanwhile keeps its item", async () => {
+  harness = await departing("contract-b-restore-both");
+  expect(await harness.folder.pull()).toMatchObject({ value: { paused: 3 } });
+  const at = (name: string) => join(harness!.dir, name);
+  for (const n of [3, 4, 5]) rmSync(at(`Note ${String(n)}.md`));
+  expect(await harness.folder.scan()).toMatchObject({ value: { paused: 3 } });
+  const waits = await harness.folder.status();
+  expect(waits.ok && waits.value.to_confirm).toMatchObject([
+    { kind: "removals", count: 6, gone: 3, taken_away: 3 },
+  ]);
+  writeFileSync(
+    at("Note 0.md"),
+    `${readFileSync(at("Note 0.md"), "utf8")}edited\n`,
+  );
+  renameSync(at("Note 1.md"), at("Renamed.md"));
+  expect(await harness.folder.restore()).toMatchObject({
+    ok: true,
+    value: { restored: 3, put_back: 3 },
+  });
+  const status = await harness.folder.status();
+  const items = new Map(
+    status.ok ? status.value.files.map((f) => [f.path, f.item_id]) : [],
+  );
+  expect([items.get("Note 0.md"), items.get("Renamed.md")]).toEqual([
+    row(0).item.id,
+    row(1).item.id,
+  ]);
+  const queued = await harness.folder.device().queue();
+  expect(
+    queued.ok && queued.value.filter((write) => write.kind === "create_item"),
+    "a file of a restored item became a new item",
+  ).toEqual([]);
+});
+
 it("keeps the server's newer state when a queued folder restore reaches it after an archive", async () => {
   harness = await departing("contract-b-stale-bin-restore");
   expect(await harness.folder.pull()).toMatchObject({

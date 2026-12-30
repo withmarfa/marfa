@@ -1334,6 +1334,8 @@ export interface StatusReport {
   to_confirm: Array<{
     kind: "removals" | "additions";
     count: number;
+    gone: number;
+    taken_away: number;
     digest: string;
   }>;
   sync_paused: boolean;
@@ -1643,6 +1645,8 @@ export class CliFolder {
     Outcome<{
       put_back: number;
       not_written_back: FlaggedFile[];
+      moved: Array<{ path: string; reason: string }>;
+      unsure: Array<{ path: string; reason: string }>;
       restored: number;
       pull: PullReport;
     }>

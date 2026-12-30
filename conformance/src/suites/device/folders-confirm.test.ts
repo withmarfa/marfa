@@ -133,7 +133,7 @@ describe("a folder where a removal and new files both wait", () => {
         answer,
       );
       expect(output).toContain(
-        "the items of 3 file(s) gone from the disk go to the bin",
+        "3 file(s) are gone from the disk: the item of each goes to the bin, unless its file moved or may have moved to another folder on this computer",
       );
       expect(output).toContain("3 new file(s) become items");
       const does = answer === "no" ? 0 : 3;
@@ -175,6 +175,25 @@ describe("a confirm that says what the person was shown", () => {
     },
   );
 
+  it.each([
+    ["removals", { deleted: 3, added: 0 }, { disk: 0, additions: 3 }],
+    ["additions", { deleted: 0, added: 3 }, { disk: 3, additions: 0 }],
+  ] as const)(
+    "answers for the kind a digest is of when it names none: %s",
+    async (kind, does, left) => {
+      const harness = await bothPaused(`confirm-digest-alone-${kind}`);
+      const stale = await harness.folder.confirm({ digest: "shown" });
+      expect(!stale.ok && stale.refusal.local).toBe("pause_changed");
+      expect(await paused(harness)).toEqual({ disk: 3, additions: 3 });
+      const confirmed = await harness.folder.confirm({
+        digest: await digest(harness, kind),
+      });
+      expect(confirmed.ok, JSON.stringify(confirmed)).toBe(true);
+      expect(await sent(harness)).toEqual(does);
+      expect(await paused(harness)).toEqual(left);
+    },
+  );
+
   it("takes the kind and the digest from an app", async () => {
     const harness = await bothPaused("confirm-shown-binding");
     const { bound, device } = await openBindingFolder(harness);
@@ -183,8 +202,8 @@ describe("a confirm that says what the person was shown", () => {
       if (!status.ok) throw new Error(status.refusal.raw);
       const [removal, addition] = status.value.toConfirm;
       expect([removal, addition]).toMatchObject([
-        { kind: "removals", count: 3 },
-        { kind: "additions", count: 3 },
+        { kind: "removals", count: 3, gone: 3, takenAway: 0 },
+        { kind: "additions", count: 3, gone: 0, takenAway: 0 },
       ]);
       const { kind, digest } = addition!;
       const refused = await bound.confirm(kind, removal!.digest);

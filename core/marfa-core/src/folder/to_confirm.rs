@@ -32,8 +32,9 @@ impl ConfirmKind {
 pub struct ToConfirm {
     pub kind: ConfirmKind,
     pub count: usize,
-    /// Of `count`, the files a confirm takes away because their items left elsewhere.
-    #[serde(skip)]
+    /// Of a removal, the files gone from the disk. A confirm moves the item of each to the bin, unless the file moved or may have moved to another folder.
+    pub gone: usize,
+    /// Of a removal, the files a confirm takes off the disk because their items left elsewhere.
     pub taken_away: usize,
     /// Opaque: a SHA-256 in hex that differs whenever a file joins or leaves, or holds another item.
     pub digest: String,
@@ -62,20 +63,21 @@ pub(super) fn to_confirm(conn: &Connection) -> Result<Vec<ToConfirm>> {
     for path in &additions {
         entry(&mut added, "addition", path, "");
     }
-    let waits = |kind, count, taken_away, digest: Sha256| ToConfirm {
-        kind,
-        count,
-        taken_away,
-        digest: hex::encode(digest.finalize()),
-    };
     let mut waiting = vec![
-        waits(
-            ConfirmKind::Removals,
-            disk.len() + pull.len(),
-            pull.len(),
-            removals,
-        ),
-        waits(ConfirmKind::Additions, additions.len(), 0, added),
+        ToConfirm {
+            kind: ConfirmKind::Removals,
+            count: disk.len() + pull.len(),
+            gone: disk.len(),
+            taken_away: pull.len(),
+            digest: hex::encode(removals.finalize()),
+        },
+        ToConfirm {
+            kind: ConfirmKind::Additions,
+            count: additions.len(),
+            gone: 0,
+            taken_away: 0,
+            digest: hex::encode(added.finalize()),
+        },
     ];
     waiting.retain(|waits| waits.count > 0);
     Ok(waiting)

@@ -141,6 +141,10 @@ pub enum ConfirmKind {
 pub struct ToConfirm {
     pub kind: ConfirmKind,
     pub count: u64,
+    /// Of a removal, the files gone from the disk. A confirm moves the item of each to the bin, unless the file moved or may have moved to another folder.
+    pub gone: u64,
+    /// Of a removal, the files a confirm takes off the disk because their items left the query elsewhere.
+    pub taken_away: u64,
     /// Opaque. Pass it to `Folders.confirm` with `kind`, so that it answers only for these files.
     pub digest: String,
 }
@@ -153,6 +157,8 @@ fn to_confirm(waits: marfa_core::ToConfirm) -> ToConfirm {
             marfa_core::ConfirmKind::Every => ConfirmKind::Every,
         },
         count: waits.count as u64,
+        gone: waits.gone as u64,
+        taken_away: waits.taken_away as u64,
         digest: waits.digest,
     }
 }
@@ -333,6 +339,16 @@ pub struct FolderSync {
 pub struct UnsureFile {
     pub path: String,
     pub reason: String,
+}
+
+fn unsure_files(files: Vec<marfa_core::folder::Unsure>) -> Vec<UnsureFile> {
+    files
+        .into_iter()
+        .map(|file| UnsureFile {
+            path: file.path,
+            reason: file.reason,
+        })
+        .collect()
 }
 
 /// A file that holds the person's text while its item holds another, where Marfa can't keep both.
@@ -607,6 +623,10 @@ pub struct RestoredRemoval {
     /// Files gone from the disk that could not be written back, such as one whose bytes could not be fetched, each with why.
     /// Every later sync tries each again.
     pub not_written_back: Vec<FlaggedFile>,
+    /// Files gone from the disk that moved to another folder on this machine, which has yet to take them, each with where. A later sync writes each here once it has.
+    pub moved: Vec<UnsureFile>,
+    /// Files gone from the disk that may be back where the folder could not be read, each with why. Each stays paused.
+    pub unsure: Vec<UnsureFile>,
     /// Items that left elsewhere, restored at the next sync.
     pub restored: u64,
     pub pull: FolderPull,
@@ -829,22 +849,8 @@ guarded! {
                 moved: confirmed.moved as u64,
                 removed: confirmed.removed as u64,
                 added: confirmed.added as u64,
-                unsure: confirmed
-                    .unsure
-                    .into_iter()
-                    .map(|file| UnsureFile {
-                        path: file.path,
-                        reason: file.reason,
-                    })
-                    .collect(),
-                refused: confirmed
-                    .refused
-                    .into_iter()
-                    .map(|file| UnsureFile {
-                        path: file.path,
-                        reason: file.reason,
-                    })
-                    .collect(),
+                unsure: unsure_files(confirmed.unsure),
+                refused: unsure_files(confirmed.refused),
             })
         }
 
@@ -858,6 +864,8 @@ guarded! {
                     .into_iter()
                     .map(flagged_file)
                     .collect(),
+                moved: unsure_files(restored.moved),
+                unsure: unsure_files(restored.unsure),
                 restored: restored.restored as u64,
                 pull: pull_of(restored.pull),
             })

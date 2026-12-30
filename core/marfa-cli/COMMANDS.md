@@ -5560,12 +5560,12 @@ marfa folders confirm [OPTIONS] <DIR>
 | --- | --- |
 | `--removals` | Answer only the paused removal. Held new files stay held. |
 | `--additions` | Answer only the held new files. A paused removal stays paused. |
-| `--digest <DIGEST>` | The digest `folders status --json` gave in `to_confirm` for the removal or the new files. If the files that wait have changed since, nothing is confirmed. |
+| `--digest <DIGEST>` | The digest `folders status --json` gave in `to_confirm` for the removal or the new files, which are then all it answers. If the files that wait have changed since, nothing is confirmed. |
 | `--yes` | Confirm both without asking, for scripts. Without it, a confirm where a removal and new files both wait asks at a terminal, and is refused with `--json` or anywhere else. |
 
 ### marfa folders restore
 
-Cancel a paused large removal: files gone from the disk are written back, and items that left elsewhere are restored. Reads the directory first, so a file that is already back stays as it is. A file that moved to another directory on this machine stays there.
+Cancel a paused large removal: files gone from the disk are written back, and items that left elsewhere are restored. Reads the directory first, so a file that is already back stays as it is. A file that moved to another folder on this machine, which has yet to take it, stays there. While part of the directory cannot be read, a missing file may be there, so it stays paused.
 
 ```text
 marfa folders restore [OPTIONS] <DIR>

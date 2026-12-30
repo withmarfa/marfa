@@ -166,8 +166,8 @@ pub enum FoldersCommand {
         #[arg(long)]
         additions: bool,
         /// The digest `folders status --json` gave in `to_confirm` for the
-        /// removal or the new files. If the files that wait have changed since,
-        /// nothing is confirmed.
+        /// removal or the new files, which are then all it answers. If the
+        /// files that wait have changed since, nothing is confirmed.
         #[arg(long)]
         digest: Option<String>,
         /// Confirm both without asking, for scripts. Without it, a confirm
@@ -179,7 +179,9 @@ pub enum FoldersCommand {
     /// Cancel a paused large removal: files gone from the disk are written
     /// back, and items that left elsewhere are restored. Reads the directory
     /// first, so a file that is already back stays as it is. A file that moved
-    /// to another directory on this machine stays there.
+    /// to another folder on this machine, which has yet to take it, stays
+    /// there. While part of the directory cannot be read, a missing file may be
+    /// there, so it stays paused.
     Restore {
         /// The directory.
         dir: PathBuf,
@@ -865,6 +867,8 @@ fn run_command(
                             Restored {
                                 put_back: rest.written.len(),
                                 not_written_back: rest.left,
+                                moved: Vec::new(),
+                                unsure: Vec::new(),
                                 restored: 0,
                                 pull: rest.pull,
                             }
@@ -897,8 +901,11 @@ fn run_command(
                     "{} file(s) written back; {} item(s) restored, sent at the next push{unwritten}",
                     restored.put_back, restored.restored
                 )];
-                if restored.pull.elsewhere > 0 {
-                    lines.push(format!("{} {MOVED_ELSEWHERE}", restored.pull.elsewhere));
+                lines.extend(left_missing(&restored.moved, ""));
+                lines.extend(left_missing(&restored.unsure, ", and stay paused"));
+                let elsewhere = restored.pull.elsewhere.saturating_sub(restored.moved.len());
+                if elsewhere > 0 {
+                    lines.push(format!("{elsewhere} {MOVED_ELSEWHERE}"));
                 }
                 lines.extend(flagged_lines(&restored.pull.told_once()));
                 lines.join("\n")
@@ -1260,9 +1267,14 @@ fn confirm(
     let folder = working(dir, None)?;
     // The first sync goes first; a removal paused beside it waits for the next confirm.
     let first_sync = kind.is_none() && digest.is_none() && folder.confirm_first_sync()?;
-    let (kind, agreed) = match (kind, folder.to_confirm()?.as_slice()) {
+    let waiting = folder.to_confirm()?;
+    let shown = waiting
+        .iter()
+        .find(|waits| Some(waits.digest.as_str()) == digest);
+    let (kind, agreed) = match (kind.or(shown.map(|waits| waits.kind)), waiting.as_slice()) {
         (Some(kind), _) => (kind, true),
-        _ if first_sync => (ConfirmKind::Every, true),
+        // The core refuses a digest that no entry gives.
+        _ if first_sync || digest.is_some() => (ConfirmKind::Every, true),
         (None, [one]) => (one.kind, true),
         (None, []) => (ConfirmKind::Every, true),
         (None, both) => (ConfirmKind::Every, yes || asks_to_confirm(dir, both, json)?),
@@ -1350,19 +1362,19 @@ fn would_do(waits: &ToConfirm) -> String {
     if waits.kind == ConfirmKind::Additions {
         return format!("{} new file(s) become items", waits.count);
     }
-    let gone = waits.count - waits.taken_away;
-    let gone =
-        (gone > 0).then(|| format!("the items of {gone} file(s) gone from the disk go to the bin"));
+    let gone = (waits.gone > 0).then(|| {
+        format!(
+            "{} file(s) are gone from the disk: the item of each goes to the bin, unless its file moved or may have moved to another folder on this computer",
+            waits.gone
+        )
+    });
     let taken = (waits.taken_away > 0).then(|| {
         format!(
             "{} file(s) whose items left elsewhere are taken away",
             waits.taken_away
         )
     });
-    gone.into_iter()
-        .chain(taken)
-        .collect::<Vec<_>>()
-        .join(", and ")
+    gone.into_iter().chain(taken).collect::<Vec<_>>().join("; ")
 }
 
 fn asks_to_confirm(dir: &Path, waiting: &[ToConfirm], json: bool) -> Result<bool, CliError> {
@@ -2660,6 +2672,24 @@ pub fn settings_line(report: &marfa_core::SettingsFileReport) -> Option<String> 
         (None, true) => Some("the settings file's edit went through the folder operations".into()),
         (None, false) => None,
     }
+}
+
+fn left_missing(files: &[marfa_core::folder::Unsure], and: &str) -> Vec<String> {
+    let mut reasons: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for file in files {
+        reasons.entry(&file.reason).or_default().push(&file.path);
+    }
+    reasons
+        .into_iter()
+        .map(|(reason, paths)| {
+            format!(
+                "{} file(s) not written back{and}, {} first: {}",
+                paths.len(),
+                printable(paths[0]),
+                printable(reason)
+            )
+        })
+        .collect()
 }
 
 const MOVED_ELSEWHERE: &str = "item(s) whose file was moved to another directory on this machine, written here once that directory takes it";
