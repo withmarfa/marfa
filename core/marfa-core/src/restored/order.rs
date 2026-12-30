@@ -29,7 +29,6 @@ pub(super) struct Step {
 
 impl Step {
     fn new(tx: &Connection, row: LostRow) -> Result<Self> {
-        let (mut back, mut named) = (TrashBack::Nothing, Vec::new());
         let (mut left, mut joined) = (None, None);
         let (subject, id, removal, names) = match &row {
             LostRow::Item(LostItem::Create(held) | LostItem::Update { held, .. }) => {
@@ -37,10 +36,8 @@ impl Step {
                 (Subject::Item, id.clone(), false, vec![id])
             }
             LostRow::Item(LostItem::Remove(server)) => {
-                (back, named) = trash_of(tx, &server.id)?;
-                let names = std::iter::once(server).chain(&named);
-                let names = names.map(|item| item.id.clone()).collect();
-                (Subject::Item, server.id.clone(), true, names)
+                let id = server.id.clone();
+                (Subject::Item, id.clone(), true, vec![id])
             }
             LostRow::Edge(edge) => {
                 (left, joined) = match edge {
@@ -61,8 +58,8 @@ impl Step {
         Ok(Self {
             at: store::restored::placed_at(tx, subject, &id, removal)?,
             row,
-            back,
-            named,
+            back: TrashBack::Nothing,
+            named: Vec::new(),
             names,
             left,
             joined,
@@ -75,8 +72,12 @@ impl Step {
     }
 }
 
-fn trash_of(tx: &Connection, id: &str) -> Result<(TrashBack, Vec<Item>)> {
-    let back = store::restored::trash_back(tx, id)?;
+fn trash_of(
+    tx: &Connection,
+    id: &str,
+    leaving: &HashSet<String>,
+) -> Result<(TrashBack, Vec<Item>)> {
+    let back = store::restored::trash_back(tx, id, leaving)?;
     let mut named = Vec::new();
     if let TrashBack::Named(ids) = &back {
         for held in store::items_by_ids(tx, ids)? {
@@ -101,6 +102,21 @@ pub(super) fn of(tx: &Connection, items: Vec<LostItem>, edges: Vec<LostEdge>) ->
         .chain(edges.into_iter().map(LostRow::Edge))
         .map(|row| Step::new(tx, row))
         .collect::<Result<Vec<_>>>()?;
+    let leaving = steps
+        .iter()
+        .filter_map(|step| {
+            let ends = |edge: &Edge| (edge.from_id.clone(), edge.to_id.clone());
+            let left = step.left.as_ref()?;
+            (step.joined.as_ref().map(ends) != Some(ends(left))).then(|| left.id.clone())
+        })
+        .collect();
+    for step in &mut steps {
+        if let LostRow::Item(LostItem::Remove(server)) = &step.row {
+            (step.back, step.named) = trash_of(tx, &server.id, &leaving)?;
+            step.names
+                .extend(step.named.iter().map(|item| item.id.clone()));
+        }
+    }
     make_again(tx, &types, &mut steps)?;
     let made = |step: &Step| matches!(step.row, LostRow::Item(LostItem::Create(_)));
     steps.sort_by_key(|step| (!made(step), step.at));

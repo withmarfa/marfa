@@ -2040,7 +2040,7 @@ When a device first sets aside what its copy holds for a comparison under `devic
 
 When a device records the items its copy holds under `device/restored-held-states`, a device MUST record each item a trash of one of them would reach through a `cascade` edge or a `with-hosts` edge the copy holds.
 
-**Reason:** a trash takes the to items of `cascade` edges and the parts whose hosts all go (`items/trash-cascade`, `edges/parts-trash`), and a fill clears or replaces the edges the copy held. The device also follows the edges the restored server holds, which a removal of an edge the restore lost brings back.
+**Reason:** a trash takes the to items of `cascade` edges and the parts whose hosts all go (`items/trash-cascade`, `edges/parts-trash`), and a fill clears or replaces the edges the copy held. The device also follows the edges the restored server holds, but for one `device/restored-trash-moved-out` leaves out.
 
 **Tests:** `device/server-restored-live.test.ts › puts back this device's delete as a trash of what it took that nobody took out of the bin since`.
 
@@ -2083,6 +2083,14 @@ When a device queues a removal under `device/restored-trash-reaches-kept`, a dev
 **Reason:** the person's removal took these and nobody took them out of the bin since, so they go back where the person last saw them, each judged against its own state, version and fingerprint (`device/restored-state-guarded`). What lies beneath an item another writer took out of the bin came back with it (`items/restore-child`). A part is reached only where each of its hosts is the removed item, one of these, or in the bin on the restored server (`edges/parts-trash`).
 
 **Tests:** `device/server-restored-live.test.ts › puts back this device's delete as a trash of what it took that nobody took out of the bin since`.
+
+### `device/restored-trash-moved-out`
+
+When a device decides under `device/restored-trash-reaches-kept` and `device/restored-trash-reaches-taken` what a trash of an item reaches, a device MUST leave out a link that `device/restored-held-reaches` did not record and that the restored server holds with an `updated_at` no later than the time of the removal (`device/receipt-bin-time`), unless the record of `device/restored-held-states` holds the item it leads to in the bin.
+
+**Reason:** the restore brought back a link that someone had moved or removed before the folder went into the bin, so the item it leads to was not in the folder. A link with a later time is one another client has made or moved since the backup.
+
+**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released all at once`, `› leaves out of the bin a note another client took out of the folder before its trash`.
 
 ### `device/restored-kept-blocked`
 
@@ -2148,11 +2156,27 @@ When the server refuses `item_not_found` a move of an item into the bin, or `edg
 
 ### `device/restored-removal-undone`
 
-When the server refuses `invalid_transition` a restore of an item from the bin, a device MUST NOT queue under `device/restored-kept` a removal of that item the server had answered before it.
+When the server refuses a change of an item's state because the item is already in the state it asks for, is already out of the bin it was to leave, or is one the server lacks, a device MUST NOT queue under `device/restored-kept` the changes it takes back that the server had answered before it: a move into the bin where the refused change is a restore, and otherwise each change to another state.
 
-**Reason:** a restore lost the removal, and the person then took the item out of the bin, where the server already holds it.
+**Reason:** a restore lost the earlier change, and the person then took it back, so what they did last stands. A refusal that names any other state shows another writer's change, so the lost one is still the person's to decide on. A restore takes back a move into the bin and nothing else: an archive before it stands.
 
-**Tests:** `device/server-restored-order-live.test.ts › keeps nothing of %s`.
+**Tests:** `device/server-restored-order-live.test.ts › keeps nothing of %s`, `› offers a note the person took out of the bin %s the device found that the server lacks it`.
+
+### `device/restored-kept-undone`
+
+When the server accepts a change of an item's state that the person made after a device queued another under `device/restored-kept`, or refuses one as `device/restored-removal-undone` gives, a device MUST take out of the queue the changes of that item it queued so and the person's change takes back, as `device/restored-removal-undone` gives, with each it queued for the same trash under `device/restored-trash-reaches-taken`.
+
+**Reason:** the person took the change back while it waited, so a release of everything would undo what they did last. Nothing of it is left to answer. What they typed stays queued.
+
+**Tests:** `device/server-restored-order-live.test.ts › lets go of %s the person takes back while it waits`, `› lets go of an archive once the person bins the note and takes it out again`, `› leaves out of the bin a note the person edited, binned and took out again %s the release went`.
+
+### `device/restored-unbinned-kept`
+
+When a device compares its copy under `device/restored-kept`, a device MUST take an item as out of the bin where this device's last change of its state takes it out and still waits, or was refused as `device/restored-removal-undone` gives.
+
+**Reason:** the person's last word is to keep the item. Taken as binned last, an item the server lacks would not be offered, and one that a folder's trash took would go back into the bin with the folder.
+
+**Tests:** `device/server-restored-order-live.test.ts › offers a note the person took out of the bin %s the device found that the server lacks it`, `› leaves out of the bin a note the person took out of a folder whose trash goes back`.
 
 ### `device/restored-create-answered-id`
 
@@ -2198,9 +2222,9 @@ When a device makes an item again under `device/restored-kept` or `device/restor
 
 When the server accepts an edit released under `device/restored-release-exact`, `device/restored-release-merge` or `device/restored-answer-base` as the version after the one a move of state queued behind it under `device/restored-kept` names, and the queue holds no move of that item's state the person made since and none the server refused, a device MUST name in that move the version and fingerprint the answer gave.
 
-**Reason:** the version is new only by the person's own edit, so the move is not refused as made on what another writer changed since (`device/restored-lifecycle-changed`). A person who has since taken the item out of the bin again does not want it back there, so that removal stays blocked for them to decide.
+**Reason:** the version is new only by the person's own edit, so the move is not refused as made on what another writer changed since (`device/restored-lifecycle-changed`). A person who has since taken the item out of the bin again does not want it back there, so that removal is not sent over what they did last (`device/restored-kept-undone`).
 
-**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released all at once`, `› leaves out of the bin a note the person edited, binned and has taken out since`.
+**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released all at once`, `› leaves out of the bin a note the person edited, binned and took out again %s the release went`.
 
 ### `device/restored-rows-kept`
 
@@ -2654,7 +2678,7 @@ When a device puts back under `device/restored-kept` a change of state of this d
 
 **Reason:** a change of state is sent only from the person's own kept write, and only against the state and content the person's release was judged on, so another writer's change since is refused (`items/transition-from`, `versions/lifecycle-fingerprint`) rather than undone. A change of state moves no version (`versions/state-keeps-version`), so the version alone would not show that another writer archived an item the person saw active. A state or extension write alone keeps no fingerprint, so whether the server lost one is still judged by time (`device/restored-kept`).
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › puts back an archive as a transition from the state the server's item was in, naming its version and fingerprint`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › puts back an archive as a transition from the state the server's item was in, naming its version and fingerprint`, `device/server-restored-order-live.test.ts › puts back an archive the copy had not read back`, `› leaves active a note another client took out of the archive since the backup`.
 
 ### `device/restored-archive-from-bin`
 

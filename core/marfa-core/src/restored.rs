@@ -1075,6 +1075,9 @@ fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
 
 /// The state of an item set aside, or the one this device gave it since where the copy had not read that back.
 fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
+    if held.state == ItemState::Trashed && store::restored::leaving_bin(conn, &held.id)? {
+        return Ok(ItemState::Active);
+    }
     if store::restored::binned_unshown(conn, &held.id)?.is_some_and(|binned| {
         Some(held.version) <= binned.version
             && binned.changed_at().is_some()
@@ -1082,12 +1085,10 @@ fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
     }) {
         return Ok(ItemState::Trashed);
     }
-    let since = match held.state {
-        ItemState::Trashed => store::restored::own_state_change(conn, &held.id)?,
-        _ => None,
-    };
-    Ok(match since {
-        Some((state, at)) if later(&at, &held.updated_at) => state,
+    Ok(match store::restored::own_state_change(conn, &held.id)? {
+        Some((state, at)) if held.state != ItemState::Revoked && later(&at, &held.updated_at) => {
+            state
+        }
         _ => held.state,
     })
 }
@@ -1818,7 +1819,11 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                 show_item(tx, catalog, server)?;
                 kept.extend(queue_state(tx, server, ItemState::Trashed, alone)?);
                 for held in &steps[at].named {
-                    kept.extend(queue_state(tx, held, ItemState::Trashed, true)?);
+                    for write in queue_state(tx, held, ItemState::Trashed, true)? {
+                        // Under the item whose trash took it, so that taking that item out of the bin lets go of both.
+                        store::restored::keep_recovery(tx, &write, &server.id, None)?;
+                        kept.push(write);
+                    }
                 }
             }
             LostRow::Edge(LostEdge::Create(held)) => {
@@ -1871,7 +1876,10 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             .collect();
         // The server lacks the edge, so with none made again there is nothing to remove.
         let removed = refused_missing && row.kind == WriteKind::DeleteEdge && edge_create.is_none();
-        if creates.is_empty() || removed {
+        // The create carries the state.
+        let made_so = refused_missing
+            && matches!(row.kind, WriteKind::RestoreItem | WriteKind::TransitionItem);
+        if creates.is_empty() || removed || made_so {
             continue;
         }
         let mut depends_on = row.depends_on.clone();
