@@ -146,6 +146,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/device/folders-handover.test.ts": 130,
   "src/suites/device/folders-held-links.test.ts": 55,
   "src/suites/device/folders-identity.test.ts": 245,
+  "src/suites/device/folders-moved-unsent-live.test.ts": 90,
   "src/suites/device/folders-new-build.test.ts": 20,
   "src/suites/device/folders-old-buffer-edges.test.ts": 40,
   "src/suites/device/folders-one-mac-gone-folders.test.ts": 400,
