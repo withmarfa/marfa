@@ -248,12 +248,16 @@ describe("an answered write the copy never read back", () => {
     TIMEOUT,
   );
 
-  it(
-    "makes again the conflicted copy the server had kept an edit as, beside a later edit of the item",
-    async () => {
+  it.for([
+    "",
+    ", where the log aged past the copy's cursor before any event of it",
+  ])(
+    "makes again the conflicted copy the server had kept an edit as, beside a later edit of the item%s",
+    { timeout: TIMEOUT },
+    async (aged, { signal }) => {
       const w = await world("answer-copy-lost");
       const { id } = await note(w.client(), "first");
-      value(await w.device.catchUp());
+      const { cursor } = value(await w.device.catchUp());
       await theirs(w, id, { body: "theirs" });
       const image = await w.original.image();
       await edit(w, id, { body: "mine" });
@@ -266,6 +270,7 @@ describe("an answered write the copy never read back", () => {
       ]);
       const copy = answers[0]?.conflicted_copy_id ?? "";
       await w.restore(image);
+      if (aged !== "") await ageLogPast(w, image, cursor, signal);
       await filled(w);
       expect(await offered(w)).toEqual([
         ["create_item", { title: "first", body: "mine" }],
@@ -277,7 +282,6 @@ describe("an answered write the copy never read back", () => {
       expect(item.properties).toEqual({ title: "first", body: "mine" });
       expect(metadata.tags).toEqual(["conflicted-copy"]);
     },
-    TIMEOUT,
   );
 
   it(

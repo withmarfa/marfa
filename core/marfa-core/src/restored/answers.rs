@@ -71,6 +71,11 @@ impl Judged {
         self.restored || !receipt.seen && receipt.answered_at < self.absent
     }
 
+    /// No log says whether another client deleted for good an item that the server lacks.
+    fn log_silent(&self, core: &Core, http: &Http, stop: &AtomicBool) -> Result<bool> {
+        Ok(!self.restored && self.absent == 0 && !log_follows(core, http, stop)?)
+    }
+
     /// The latest version answered since the fill began, which can have read the row before it.
     fn newest(&self, answers: &[Answer]) -> Option<i64> {
         answers
@@ -188,7 +193,7 @@ fn copies(
             continue;
         };
         if judged.writes.contains(&answer.receipt.write_id)
-            && judged.absent(&answer.receipt)
+            && (judged.absent(&answer.receipt) || judged.log_silent(core, http, stop)?)
             && store::restored::held_item(&*core.conn()?, id)?.is_none()
             && let Some(None) = heard(read_server_item(http, stop, id))?
         {
@@ -247,11 +252,7 @@ fn item(
         lost.items
             .extend(copies(core, http, stop, of, answers, judged)?);
     }
-    // With no log to say another client deleted the item for good, the server lost it.
-    let lost_whole = server.is_none()
-        && !judged.restored
-        && judged.absent == 0
-        && !log_follows(core, http, stop)?;
+    let lost_whole = server.is_none() && judged.log_silent(core, http, stop)?;
     let gone = unheld(answers, judged, |receipt, at| {
         let Some(server) = &server else {
             return !lost_whole && !judged.absent(receipt);
