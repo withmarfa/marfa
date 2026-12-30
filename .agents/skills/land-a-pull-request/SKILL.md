@@ -64,7 +64,7 @@ The only change since that run is a merge or rebase from `main` with no conflict
 
 ### What always waits
 
-**A change to data, access, the contract, a migration or the release waits for `Full CI` to pass,** after an update from `main` too. A fix that changes only tests changes none of these. The push to `main` runs what a skipped run would have caught.
+**A change to data, access, the contract, a migration or the release waits for `Full CI` to pass;** a clean update from `main` of a head that passed it follows the section above. A fix that changes only tests changes none of these. The push to `main` runs what a skipped run would have caught.
 
 ## Afterward
 
