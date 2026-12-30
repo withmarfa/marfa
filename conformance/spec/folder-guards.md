@@ -288,6 +288,54 @@ When a pass that can decide a file runs after a confirm that kept the file's rem
 
 **Tests:** `device/folders-contract-b.test.ts › judges what a confirm could not decide anew, and holds no later deletion for it`, `device/folders-one-mac-gone-folders.test.ts › keeps a confirmed removal held as unsure while the file's own directory cannot be read`.
 
+### `folder-guards/confirm-one-kind`
+
+When a confirm names a paused removal or paused new files, a device MUST NOT take it as an answer for the other of the two.
+
+**Reason:** the two are answered for different reasons, and an answer meant for new files would otherwise put other files' items in the bin.
+
+**Tests:** `device/folders-confirm.test.ts › answers only for the %s it is told to, and leaves the rest paused`, `device/folders-confirm.test.ts › takes the kind and the digest from an app`.
+
+### `folder-guards/confirm-unnamed`
+
+When `folders confirm` names neither `--removals` nor `--additions`, and only one of a removal and new files waits for an answer, the CLI MUST answer for that one alone.
+
+**Tests:** `device/folders-confirm.test.ts › answers only for the %s it is told to, and leaves the rest paused`.
+
+### `folder-guards/confirm-digest-alone`
+
+When `folders confirm` names neither `--removals` nor `--additions` and gives the `digest` of an entry of `to_confirm` (`folder-guards/status-to-confirm`), the CLI MUST answer for that entry's kind alone.
+
+**Tests:** `device/folders-confirm.test.ts › answers for the kind a digest is of when it names none: %s`.
+
+### `folder-guards/confirm-both-terminal`
+
+When `folders confirm` names neither `--removals`, `--additions` nor a `--digest` at a terminal, without `--yes` or `--json`, while a removal and new files both wait, the CLI MUST say what confirming does for each and confirm them only for the answer `y` or `yes` without regard to case.
+
+**Tests:** `device/folders-confirm.test.ts › says at a terminal what it would do for each, and obeys %s`.
+
+### `folder-guards/confirm-both-no-terminal`
+
+If `folders confirm` names neither `--removals`, `--additions` nor a `--digest` while a removal and new files both wait, with `--json` or without a terminal, and without `--yes`, then the CLI MUST refuse with `usage`, naming `--removals`, `--additions` and `--yes`, and confirm nothing.
+
+**Reason:** a script that has not said which it means has not agreed to both.
+
+**Tests:** `device/folders-confirm.test.ts › is refused in a script that names neither, and answers for both with --yes`.
+
+### `folder-guards/confirm-both-yes`
+
+When `folders confirm` is given `--yes` and names neither `--removals`, `--additions` nor a `--digest`, the CLI MUST answer for a removal and new files that both wait without asking.
+
+**Tests:** `device/folders-confirm.test.ts › is refused in a script that names neither, and answers for both with --yes`.
+
+### `folder-guards/confirm-digest-changed`
+
+If a confirm names a `digest`, and the paused files it would answer for are not exactly those of one entry of `to_confirm` that gives that digest (`folder-guards/status-to-confirm`), then a device MUST refuse with `pause_changed`, giving `to_confirm` as it is now in the details, and change nothing.
+
+**Reason:** files join a pause while the person decides, so an answer to what an app showed earlier could let go of files the person never saw.
+
+**Tests:** `device/folders-confirm.test.ts › is refused once other files wait among the %s, and changes nothing`, `device/folders-confirm.test.ts › takes the kind and the digest from an app`.
+
 ### `folder-guards/confirm-moves-first`
 
 When a paused disk removal is confirmed, a device MUST check other directories on the machine for each missing file.
@@ -424,9 +472,55 @@ When a paused pull removal is confirmed and the volume refuses a departed file's
 
 ### `folder-guards/restore-disk-files`
 
-When a paused disk removal is restored and the missing files’ items still match the folder’s query, a device MUST write the missing files back from the held copy.
+When a paused disk removal is restored and the missing files’ items still match the folder’s query, a device MUST write the missing files back from the held copy, unless `folder-guards/restore-moved-elsewhere` or `folder-guards/restore-unread` leaves one out.
 
 **Tests:** `device/folders.test.ts › lets a paused removal go once confirmed, or puts it back`.
+
+### `folder-guards/restore-reads-first`
+
+When a paused disk removal is restored, a device MUST take each of its files that is back in the directory, at its path or under another name, as a scan does, before it writes any file back.
+
+**Reason:** a person can copy some files back, or save one anew, and then ask for the rest. Written back without a look, a file that is back under another name would become a second item, and an edited one would lose its item. A different file at a missing file's path counts as that item's edit, as it does in any pass.
+
+**Tests:** `device/folders.test.ts › reads the directory first, so a file that is back keeps its item, and writes back only the rest`.
+
+### `folder-guards/restore-bin-first`
+
+When a paused disk removal and a paused pull removal are restored together, a device MUST take each file of the pull removal that was edited or renamed since as the file of the item it had.
+
+**Reason:** a file read while its item is in the bin becomes a new item, without the item's history and links.
+
+**Tests:** `device/folders-contract-b.test.ts › restores both halves of a removal, and a file edited or renamed meanwhile keeps its item`.
+
+### `folder-guards/restore-unread`
+
+If a paused disk removal is restored while the device cannot read the whole directory, then a device MUST keep the removal of each file it still misses paused.
+
+**Reason:** a missing file may be back in the part that cannot be read, also under another name. Written back, it would be there twice, and the one the person put back would become a second item.
+
+**Tests:** `device/folders.test.ts › leaves every missing file paused while part of the directory cannot be read, and restores once it can`.
+
+### `folder-guards/restore-unread-named`
+
+When a restore leaves a file paused under `folder-guards/restore-unread`, a device MUST name the file in `unsure`, with the reason.
+
+**Tests:** `device/folders.test.ts › leaves every missing file paused while part of the directory cannot be read, and restores once it can`.
+
+### `folder-guards/restore-moved-elsewhere`
+
+If a paused disk removal is restored while another registered directory has a missing file and could still take it as the same item, then a device MUST NOT write that file back until that directory has bound it.
+
+**Reason:** written back sooner, the file would make the moved file read as a copy, which the other directory takes as a second item. Once that directory has it, a pull writes the file here too while this folder's query holds the item (`folder-files/moved-out-of-query-written-again`). A directory whose sync is paused, or whose first sync waits, could still take it. One could not, and the file is written back, where its lists leave the file out, it follows another instance, it has another file of the item, it read the file as another item's, or the server would not show it the item.
+
+**Tests:** `device/folders-restore-moved-live.test.ts › writes back only what is in no folder, asks nothing again and makes no second item`, `device/folders-one-mac-held.test.ts › restores a note another folder has only where its lists leave it out, and leaves one that folder could take`.
+
+### `folder-guards/restore-moved-named`
+
+When a restore leaves a file out under `folder-guards/restore-moved-elsewhere`, a device MUST name the file in `moved`, with the other directory's path in the reason.
+
+**Reason:** the file comes back only once that directory syncs, which the person may have to start.
+
+**Tests:** `device/folders-one-mac-held.test.ts › restores a note another folder has only where its lists leave it out, and leaves one that folder could take`.
 
 ### `folder-guards/restore-disk-attachments`
 
@@ -446,7 +540,7 @@ When a paused disk removal is restored and the missing files’ items still matc
 
 If a paused disk removal is restored and a missing file whose item still matches the folder’s query cannot be written back, such as one whose bytes cannot be fetched, then a device MUST list that file in `not_written_back` with the reason, rather than count it as `put_back`.
 
-**Tests:** `device/folders.test.ts › counts as put back only the files a restore wrote, and keeps the item of one it could not`, `› does not count as put back a file somebody else's file stands in for`.
+**Tests:** `device/folders.test.ts › counts as put back only the files a restore wrote, and keeps the item of one it could not`, `› does not count as put back a file something else stands in for`.
 
 ### `folder-guards/restore-written-by-binding`
 
@@ -454,13 +548,13 @@ When a device decides whether a restore wrote a missing file back, a device MUST
 
 **Reason:** a file at the old path can be somebody else's, and a file the pull wrote where another device moved it is still the file put back.
 
-**Tests:** `device/folders.test.ts › does not count as put back a file somebody else's file stands in for`, `device/folders-placement.test.ts › counts as put back a file a restore wrote where another Mac moved it while the removal waited`.
+**Tests:** `device/folders.test.ts › does not count as put back a file something else stands in for`, `device/folders-placement.test.ts › counts as put back a file a restore wrote where another Mac moved it while the removal waited`.
 
 ### `folder-guards/restore-not-written-flag`
 
 When a device lists a file in `not_written_back`, a device MUST give it the flag and reason the pull flagged its item with, else those the pull flagged its path with while naming no item, or `unwritten` where the pull flagged neither.
 
-**Tests:** `device/folders.test.ts › does not count as put back a file somebody else's file stands in for`.
+**Tests:** `device/folders.test.ts › does not count as put back a file something else stands in for`.
 
 ### `folder-guards/restore-not-written-kept`
 
@@ -548,7 +642,7 @@ When a paused pull removal is restored, a device MUST queue the transition from 
 
 ### `folder-guards/pause-said`
 
-When a folder push reports a paused disk or pull removal, the CLI MUST state the paused count and name `folders confirm` and `folders restore` as the ways to resolve it.
+When a folder push reports a paused disk or pull removal, the CLI MUST state the paused count and name `folders confirm --removals` and `folders restore` as the ways to resolve it.
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders-contract-b.test.ts › says a pull-side removal waits in push output with both ways to resolve it`.
 
@@ -712,6 +806,14 @@ When a device reads a folder’s status, a device MUST report paused disk and pu
 
 **Tests:** `device/folders.test.ts › pauses a large removal from another device`, `device/folders-contract-b.test.ts › pauses only past both default removal thresholds ($missing of $total)`.
 
+### `folder-guards/status-to-confirm`
+
+While paused files wait for an answer, a device MUST give in the status, under `to_confirm`, one entry for a removal and one for new files, each with its `count`, its split into `gone` (files gone from the disk) and `taken_away` (files a confirm removes because their items left elsewhere), and a `digest` that changes whenever a file joins or leaves the entry, its item changes, or it moves between the disk and the pull removal.
+
+**Reason:** what a confirm answered for and could not decide is no open question (`folder-guards/confirm-left-judged-anew`), so it is in `paused` alone. Only a file gone from the disk can take its item to the bin, so an app needs the two counts to word its question.
+
+**Tests:** `device/folders-contract-b.test.ts › restores both halves of a removal, and a file edited or renamed meanwhile keeps its item`, `device/folders-confirm.test.ts › is refused once other files wait among the %s, and changes nothing`, `device/folders-confirm.test.ts › takes the kind and the digest from an app`.
+
 ### `folder-guards/status-unreached`
 
 When the folder’s lists exclude a bound file, a device MUST report its status as `unreached`.
@@ -818,9 +920,9 @@ While new files are paused, a device MUST report their count as `paused.addition
 
 ### `folder-guards/addition-paused-text`
 
-While new files are paused, a device MUST say so in its text, apart from a paused removal.
+While new files are paused, a device MUST say so in its text, apart from a paused removal, and name `folders confirm --additions` as the way to send them.
 
-**Tests:** `device/folders-additions.test.ts › is held, named apart from a removal in status, and its files stay on the disk`.
+**Tests:** `device/folders-additions.test.ts › is held, named apart from a removal in status, and its files stay on the disk`, `device/folders-confirm.test.ts › answers only for the %s it is told to, and leaves the rest paused`.
 
 ### `folder-guards/addition-paused-edits-go`
 
@@ -830,13 +932,13 @@ While new files are paused, a device MUST go on sending the edits of files it al
 
 ### `folder-guards/addition-confirm`
 
-When a person confirms a folder with paused additions, a device MUST queue the paused files as new items and send them with the next push.
+When a person confirms paused new files, a device MUST queue them as new items and send them with the next push.
 
 **Tests:** `device/folders-additions.test.ts › is sent once confirmed, and not held again`.
 
 ### `folder-guards/addition-confirm-count`
 
-When a person confirms a folder with paused additions, a device MUST report as `added` the number of paused files the confirmation released.
+When a person confirms paused new files, a device MUST report as `added` the number of paused files the confirmation released.
 
 **Reason:** A watch can take the release before the confirming command's own scan does, so the count is of the files released and not of the items that scan makes.
 
@@ -852,7 +954,7 @@ A device MUST count the new files that arrive after a confirmation against `addi
 
 When a push is told to confirm additions, a device MUST send every new file the scan finds, however many.
 
-**Reason:** A script that no one attends has no one to run `folders confirm`.
+**Reason:** A script that no one attends has no one to run `folders confirm --additions`.
 
 **Tests:** `device/folders-additions.test.ts › is sent by a push told to confirm additions`.
 

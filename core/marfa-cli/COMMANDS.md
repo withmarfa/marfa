@@ -5544,7 +5544,9 @@ marfa folders resume [OPTIONS] <DIR>
 
 ### marfa folders confirm
 
-Let a directory's first sync go, or what it holds back: a paused large removal, whose deletes are queued and whose files that items left elsewhere are taken away, and new files held for being more than the addition threshold lets in at once, which are queued as new items.
+Let a directory's first sync go, or what it holds back: a paused large removal, whose deletes are queued and whose files that items left elsewhere are taken away, or new files held for being more than the addition threshold lets in at once, which are queued as new items.
+
+Without `--removals` or `--additions`, it answers whichever waits. Where both wait, it says what each would do and asks first. While the first sync waits, it lets only that go.
 
 ```text
 marfa folders confirm [OPTIONS] <DIR>
@@ -5554,9 +5556,16 @@ marfa folders confirm [OPTIONS] <DIR>
 | --- | --- |
 | `<DIR>` | The directory. |
 
+| Option | Description |
+| --- | --- |
+| `--removals` | Answer only the paused removal. Held new files stay held. |
+| `--additions` | Answer only the held new files. A paused removal stays paused. |
+| `--digest <DIGEST>` | The digest `folders status --json` gave in `to_confirm` for the removal or the new files, which are then all it answers. If the files that wait have changed since, nothing is confirmed. |
+| `--yes` | Confirm both without asking, for scripts. Without it, a confirm where a removal and new files both wait asks at a terminal, and is refused with `--json` or anywhere else. |
+
 ### marfa folders restore
 
-Cancel a paused large removal: files gone from the disk are written back, and items that left elsewhere are restored.
+Cancel a paused large removal: files gone from the disk are written back, and items that left elsewhere are restored. Reads the directory first, so a file that is already back stays as it is. A file that moved to another folder on this machine, which has yet to take it, stays there. While part of the directory cannot be read, a missing file may be there, so it stays paused.
 
 ```text
 marfa folders restore [OPTIONS] <DIR>
@@ -5623,7 +5632,7 @@ marfa folders push [OPTIONS] <DIR>
 | Option | Description |
 | --- | --- |
 | `--send-only` | Send what the directory holds and go no further: scan and drain, catch up with nothing and pull nothing, so no item's file is written into the directory or removed from it. A copy never hydrated hydrates first, which writes only the directory's store. A later push without this pulls what the server holds. Refused while the first sync waits to be confirmed. |
-| `--confirm-additions` | Send every new file this push finds, however many, in place of holding a drop of more than the folder's `addition_threshold` for `folders confirm`. For a script that no one is at; the decision is the script's. |
+| `--confirm-additions` | Send every new file this push finds, however many, in place of holding a drop of more than the folder's `addition_threshold` for `folders confirm --additions`. For a script that no one is at; the decision is the script's. |
 
 ### marfa folders unmatched
 

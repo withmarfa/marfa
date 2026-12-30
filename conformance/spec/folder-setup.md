@@ -404,7 +404,7 @@ When `folders add` is given `--yes`, the CLI MUST confirm the folder’s first s
 
 ### `folder-setup/first-sync-confirm`
 
-When `folders confirm` is given a waiting folder, the CLI MUST clear the first-sync wait.
+When `folders confirm` is given a waiting folder and names no kind of pause and no digest, the CLI MUST clear the first-sync wait.
 
 **Tests:** `device/folders.test.ts › goes once it is confirmed, and does not ask again`, `device/folders-contract-b.test.ts › refuses restore while first sync waits and confirms without a server request`.
 
@@ -413,6 +413,14 @@ When `folders confirm` is given a waiting folder, the CLI MUST clear the first-s
 When `folders confirm` is given a waiting folder, the CLI MUST NOT contact the server.
 
 **Tests:** `device/folders.test.ts › goes once it is confirmed, and does not ask again`, `device/folders-contract-b.test.ts › refuses restore while first sync waits and confirms without a server request`.
+
+### `folder-setup/first-sync-confirm-named`
+
+If `folders confirm` names `--removals`, `--additions` or a `--digest` while the folder's first sync waits, then the CLI MUST refuse with `first_sync_waiting` and leave the first sync waiting.
+
+**Reason:** the caller answers for paused files it was shown, which says nothing of a first sync.
+
+**Tests:** `device/folders-confirm.test.ts › never answers for a first sync`.
 
 ### `folder-setup/first-sync-confirmation-kept`
 
