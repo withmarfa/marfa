@@ -14008,7 +14008,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the updated item and its metadata, with `acknowledged: true` if the update changed nothing. If `conflict=auto` resolved a collision, `conflict_resolution` lists the fields and strategies. A `keep_both_copies` field keeps the current value and puts yours on a new sibling tagged `conflicted-copy`, with a `derived-from` edge to this item. */
+            /** @description Returns the updated item and its metadata, with `acknowledged: true` if the update changed nothing. If `conflict=auto` resolved a collision, `conflict_resolution` lists the fields and strategies. A `keep_both_copies` field keeps the current value and puts yours on a new sibling tagged `conflicted-copy`, with a `derived-from` edge to this item. If the item has changed type since your version, Marfa keeps text that only the earlier type declares in the same way, on a sibling of the earlier type. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

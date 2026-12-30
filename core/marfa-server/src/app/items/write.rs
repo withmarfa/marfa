@@ -956,6 +956,13 @@ impl Writing {
     }
 }
 
+struct Kept<'a> {
+    type_id: &'a str,
+    properties: Map<String, Value>,
+    over: &'a Map<String, Value>,
+    set: Map<String, Value>,
+}
+
 struct Settled {
     properties: Map<String, Value>,
     base: Option<BTreeSet<String>>,
@@ -1669,13 +1676,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             write: false,
             source: Some(original.source.clone()),
         });
-        self.gate()
-            .type_gate_under(&put.type_id, Some(&original.source))?;
-        self.refuse_unlisted_source(&put.type_id, &original.source)?;
+        self.copy_gates(&put.type_id, &original.source)?;
         let caller = self.caller();
-        if caller.is_plugin_connector() && original.source != caller.own_source() {
-            caller.require_type(&put.type_id, Level::Write)?;
-        }
         if let Some(held) = rows::by_id(tx, &id)? {
             if !caller.may_read_item(&held.type_id, &held.source) {
                 return Err(Refusal::new(
@@ -1715,6 +1717,16 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         )?;
         let copy = rows::by_id(tx, &copy.id)?.ok_or_else(not_found)?;
         self.answer_edges(201, &copy, "")
+    }
+
+    fn copy_gates(&self, type_id: &str, source: &str) -> Result<()> {
+        self.gate().type_gate_under(type_id, Some(source))?;
+        self.refuse_unlisted_source(type_id, source)?;
+        let caller = self.caller();
+        if caller.is_plugin_connector() && source != caller.own_source() {
+            caller.require_type(type_id, Level::Write)?;
+        }
+        Ok(())
     }
 
     fn copy_created(&self, original: &Item, put: Put, id: &str) -> Result<Item> {
@@ -2155,7 +2167,10 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             ancestor: &held,
             ancestor_fields: &ancestor_fields,
         };
-        let detection = conflict::detect(&stale);
+        let left_behind = rules
+            .text_left_behind(&ancestor.type_id, &row.type_id, stale.changed_names())
+            .map_err(ruled)?;
+        let detection = conflict::detect(&stale).colliding_on(&left_behind);
         let policy = self.policy_of(&row.type_id);
         if writing.destination.is_some() && row.type_id != ancestor.type_id {
             let mut conflicting = detection.conflicting.clone();
@@ -2175,7 +2190,19 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                         &policy,
                     )?);
                 }
-                self.resolved(row, named, &ancestor, &stale, &detection, &policy)?
+                match self.resolved(row, named, &ancestor, &stale, &detection, &left_behind) {
+                    // The copy is refused, not the edit, and only the edit's writer can keep its text.
+                    Err(refusal) if !left_behind.is_empty() && refusal.code.status() < 500 => {
+                        return Err(collision(
+                            row,
+                            named,
+                            &ancestor,
+                            &detection.conflicting,
+                            &policy,
+                        )?);
+                    }
+                    resolved => resolved?,
+                }
             }
         };
         Ok(Settled {
@@ -2200,17 +2227,24 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         ancestor: &Snapshot,
         stale: &Stale<'_>,
         detection: &Detection,
-        policy: &MergePolicy,
+        left_behind: &[String],
     ) -> Result<Outcome> {
-        let plan = conflict::plan(stale, detection, policy);
+        let policy = self.policy_of(&row.type_id).keeping_both(left_behind);
+        let plan = conflict::plan(stale, detection, &policy);
+        let edited = stale.edited();
+        let type_id = if left_behind.is_empty() {
+            &row.type_id
+        } else {
+            &ancestor.type_id
+        };
         // The copy holds no link, so neither a link kept both ways nor a required one can go on it.
-        let copy_lacks_link = self.catalog.link_field(&row.type_id).is_some_and(|field| {
-            (plan.keep_both.iter().any(|kept| kept == field)
+        let copy_lacks_link = self.catalog.link_field(type_id).is_some_and(|field| {
+            (stale.changed_names().any(|changed| changed == field)
                 && !conflict::same(
-                    stale.sent.get(field).unwrap_or(&Value::Null),
-                    stale.current.get(field).unwrap_or(&Value::Null),
+                    edited.get(field).unwrap_or(&Value::Null),
+                    plan.merged.get(field).unwrap_or(&Value::Null),
                 ))
-                || self.catalog.rules.requires(&row.type_id, field)
+                || self.catalog.rules.requires(type_id, field)
         });
         if !plan.keep_both.is_empty() && copy_lacks_link {
             return Err(collision(
@@ -2218,7 +2252,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 named,
                 ancestor,
                 &detection.conflicting,
-                policy,
+                &policy,
             )?);
         }
         let strategies: Map<String, Value> = plan
@@ -2232,7 +2266,28 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let copy = if plan.keep_both.is_empty() {
             None
         } else {
-            let copy = self.conflicted_copy(row, named, stale, &plan.keep_both)?;
+            let kept = if left_behind.is_empty() {
+                Kept {
+                    type_id,
+                    properties: conflict::copy_properties(stale, &plan.keep_both),
+                    over: stale.current,
+                    set: stale
+                        .sent
+                        .iter()
+                        .filter(|(name, _)| plan.keep_both.contains(name))
+                        .map(|(name, value)| (name.clone(), value.clone()))
+                        .collect(),
+                }
+            } else {
+                self.copy_gates(type_id, &row.source)?;
+                Kept {
+                    type_id,
+                    properties: edited,
+                    over: stale.ancestor,
+                    set: stale.sent.clone(),
+                }
+            };
+            let copy = self.conflicted_copy(row, named, stale.ancestor, kept)?;
             resolution["conflicted_copy_id"] = Value::from(copy.1.id.as_str());
             copy.0.then_some(copy.1)
         };
@@ -2243,29 +2298,28 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         &self,
         row: &Item,
         named: i64,
-        stale: &Stale<'_>,
-        keep_both: &[String],
+        ancestor: &Map<String, Value>,
+        kept: Kept<'_>,
     ) -> Result<(bool, Item)> {
         let tx = self.unit.tx();
         let rules = &self.catalog.rules;
-        let mut properties = conflict::copy_properties(stale, keep_both);
-        if self.is_file(&row.type_id) {
-            let taken: Map<String, Value> = stale
-                .sent
-                .iter()
-                .filter(|(name, _)| keep_both.contains(name))
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect();
-            conflict::forget_reading_of_old_bytes(stale.current, &mut properties, &taken);
+        let Kept {
+            type_id,
+            mut properties,
+            over,
+            set,
+        } = kept;
+        if self.is_file(type_id) {
+            conflict::forget_reading_of_old_bytes(over, &mut properties, &set);
         }
-        if let Some(field) = self.catalog.link_field(&row.type_id) {
+        if let Some(field) = self.catalog.link_field(type_id) {
             properties.shift_remove(field);
         }
-        let written = conflict::changed(&properties, stale.current);
+        let written = conflict::changed(&properties, over);
         rules
-            .validate_merged(&row.type_id, &properties, true, &written, stale.current)
+            .validate_merged(type_id, &properties, true, &written, over)
             .map_err(|error| self.invalid(error, None))?;
-        let mut properties = rules.coerced_properties(&row.type_id, &properties);
+        let mut properties = rules.coerced_properties(type_id, &properties);
         let id = match self.claim {
             // A caller may mint any id, so the id must be one it cannot work
             // out, or a row it placed there would pass for this attempt's copy.
@@ -2278,11 +2332,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         if let Some(held) = rows::by_id(tx, &id)? {
             return Ok((false, held));
         }
-        let base = references::digests(stale.ancestor);
+        let base = references::digests(ancestor);
         let inherited = references::held(tx, Referencing::Item(row.seq))?;
         let decided = self.referenced(
             None,
-            &row.type_id,
+            type_id,
             &mut properties,
             Naming {
                 base: Some(&base),
@@ -2292,17 +2346,17 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         )?;
         let at = self.unit.at.as_str();
         let writer = self.writer();
-        let key = title_key(rules, &row.type_id, &properties);
+        let key = title_key(rules, type_id, &properties);
         let copy = self.insert(&NewRow {
             id: &id,
-            type_id: &row.type_id,
+            type_id,
             state: "active",
             tier: &row.tier,
             source: &row.source,
             source_id: None,
             properties: &number::object(&properties),
             title_key: key.as_deref(),
-            schema_version: self.catalog.version_of(&row.type_id),
+            schema_version: self.catalog.version_of(type_id),
             occurred_at: at,
             at,
             trashed_at: None,

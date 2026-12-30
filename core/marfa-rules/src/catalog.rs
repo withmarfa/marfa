@@ -1227,6 +1227,31 @@ impl Catalog {
         Ok(fields)
     }
 
+    /// Of `names`, the text fields that `was` declares and `now` does not, which an item moved from `was` to `now` no longer shows. A `was` this catalog does not hold can say nothing of its fields, so each that `now` does not declare counts.
+    pub fn text_left_behind<'a>(
+        &self,
+        was: &str,
+        now: &str,
+        names: impl IntoIterator<Item = &'a String>,
+    ) -> Result<Vec<String>, RuleError> {
+        if was == now {
+            return Ok(Vec::new());
+        }
+        let (held, shown) = (self.resolved(was)?, self.resolved(now)?);
+        let known = self.known(was);
+        Ok(names
+            .into_iter()
+            .filter(|name| {
+                let was_text = held.get(*name).is_some_and(|field| {
+                    field.get("type").and_then(Value::as_str) == Some("string")
+                });
+                let every_type_takes = EVERY_TYPE_TAKES.iter().any(|(every, _)| every == name);
+                !shown.contains_key(*name) && !every_type_takes && (was_text || !known)
+            })
+            .cloned()
+            .collect())
+    }
+
     /// The type's one `status` field as it resolves, if its chain resolves and declares one.
     pub fn status_field(&self, type_id: &str) -> Option<StatusField> {
         StatusField::of(type_id, &self.resolved(type_id).ok()?)
@@ -1708,6 +1733,50 @@ mod tests {
 
     fn held(types: serde_json::Value) -> Vec<WireType> {
         serde_json::from_value(types).unwrap()
+    }
+
+    #[test]
+    fn only_text_the_new_type_does_not_declare_is_left_behind() {
+        let mut catalog = catalog(&[
+            ("note", None),
+            ("memo", Some("note")),
+            ("event", None),
+            ("party", Some("event")),
+        ]);
+        let entries = Arc::get_mut(&mut catalog.entries).unwrap();
+        for (id, fields) in [
+            (
+                "note",
+                serde_json::json!({
+                    "title": {"type": "string"},
+                    "body": {"type": "string"},
+                    "language": {"type": "string", "format": "bcp47"},
+                    "status": {"type": "status"},
+                    "start": {"type": "datetime"},
+                    "url": {"type": "url"},
+                    "names": {"type": "array", "items_type": "string"},
+                }),
+            ),
+            ("event", serde_json::json!({"title": {"type": "string"}})),
+        ] {
+            entries.get_mut(id).unwrap().definitions = fields.as_object().unwrap().clone();
+        }
+        let every = [
+            "title", "body", "language", "status", "start", "url", "names", "extra", "links",
+        ]
+        .map(str::to_string);
+        let left = |was, now| catalog.text_left_behind(was, now, &every).unwrap();
+        assert_eq!(left("note", "event"), ["body", "language"]);
+        assert_eq!(left("memo", "party"), ["body", "language"]);
+        assert_eq!(left("note", "note"), [""; 0]);
+        assert_eq!(left("note", "memo"), [""; 0]);
+        assert_eq!(left("event", "note"), [""; 0]);
+        assert_eq!(
+            left("gone", "event"),
+            [
+                "body", "language", "status", "start", "url", "names", "extra"
+            ]
+        );
     }
 
     #[test]

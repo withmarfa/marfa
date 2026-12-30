@@ -62,6 +62,13 @@ impl MergePolicy {
         self
     }
 
+    pub fn keeping_both(mut self, fields: &[String]) -> MergePolicy {
+        for field in fields {
+            self.fields.insert(field.clone(), Strategy::KeepBothCopies);
+        }
+        self
+    }
+
     pub fn to_json(&self) -> Value {
         let mut out = Map::new();
         if !self.fields.is_empty() {
@@ -183,17 +190,46 @@ impl Stale<'_> {
                 && self.current.contains_key(*name)
         })
     }
+
+    pub fn changed_names(&self) -> impl Iterator<Item = &String> {
+        self.sent
+            .iter()
+            .filter(|(name, value)| self.changes(name, value))
+            .map(|(name, _)| name)
+            .chain(self.clears())
+    }
+
+    /// What the writer was editing: the version read, with the write's changes over it.
+    pub fn edited(&self) -> Map<String, Value> {
+        let mut edited = self.ancestor.clone();
+        for name in self.cleared {
+            edited.shift_remove(name);
+        }
+        for (name, value) in self.sent {
+            edited.insert(name.clone(), value.clone());
+        }
+        edited
+    }
+}
+
+impl Detection {
+    /// Has a change of each of `fields` collide, though nobody else changed it.
+    pub fn colliding_on(mut self, fields: &[String]) -> Detection {
+        if !fields.is_empty() {
+            self.conflicting.extend_from_slice(fields);
+            self.conflicting.sort();
+            self.conflicting.dedup();
+            self.merged = None;
+        }
+        self
+    }
 }
 
 /// A field sent at the value the writer read is an echo: it changes nothing and collides with nothing, or it would revert a value written since.
 pub fn detect(stale: &Stale<'_>) -> Detection {
     let moved_since = |name: &str| !same_at(stale.current, stale.ancestor, name);
     let mut conflicting: Vec<String> = stale
-        .sent
-        .iter()
-        .filter(|(name, value)| stale.changes(name, value))
-        .map(|(name, _)| name)
-        .chain(stale.clears())
+        .changed_names()
         .filter(|name| moved_since(name))
         .cloned()
         .collect();
@@ -697,6 +733,45 @@ mod tests {
                 map(case.copy),
                 "{}",
                 case.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_field_the_items_type_left_behind_collides_and_keeps_both_whatever_the_policy() {
+        let ancestor = map(json!({"title": "a", "body": "b", "notes": "n"}));
+        let sent = map(json!({"title": "mine", "body": "late"}));
+        let cleared = ["notes".to_string()];
+        let none = ItemFields::default();
+        for current in [
+            json!({"title": "a", "body": "b"}),
+            json!({"title": "a", "description": "moved"}),
+        ] {
+            let current = map(current);
+            let stale = Stale {
+                sent: &sent,
+                cleared: &cleared,
+                fields: &none,
+                current: &current,
+                current_fields: &none,
+                ancestor: &ancestor,
+                ancestor_fields: &none,
+            };
+            let left = ["body".to_string()];
+            let found = detect(&stale).colliding_on(&left);
+            assert_eq!(found.conflicting, left);
+            assert!(found.merged.is_none());
+            let policy = MergePolicy::default().laid_over_by(&json!({
+                "default": "last_writer_wins", "fields": {"body": "last_writer_wins"}
+            }));
+            let settled = plan(&stale, &found, &policy.keeping_both(&left));
+            assert_eq!(settled.keep_both, left);
+            let mut landed = current.clone();
+            landed.insert("title".into(), json!("mine"));
+            assert_eq!(settled.merged, landed);
+            assert_eq!(
+                stale.edited(),
+                map(json!({"title": "mine", "body": "late"}))
             );
         }
     }
