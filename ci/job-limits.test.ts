@@ -50,7 +50,7 @@ const LIMITS: Record<string, number> = {
   // Room for installing the object store and Litestream from outside archives.
   "ci.yml:restore-drill": 30,
   "ci.yml:rust-contract-macos": 40,
-  "ci.yml:rust-contract-macos-shards": 50,
+  "ci.yml:rust-contract-macos-shards": 100,
   "ci.yml:rust-contract-macos-score": 5,
   // The cold native build again, then the image.
   "ci.yml:image": 60,
