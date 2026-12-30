@@ -120,7 +120,7 @@ pub(super) struct Days {
 }
 
 impl Days {
-    /// The dates from and before which a date-time is written that one zone can put on these days and another not: an offset moves a date by a day at most, once as the text is written and once as a clock reads it.
+    // The dates from and before which a date-time is written that one zone can put on these days and another not: an offset moves a date by a day at most, once as the text is written and once as a clock reads it.
     pub fn near(&self) -> [String; 2] {
         [self.start.day - 2, self.end.day + 2].map(date_bound)
     }

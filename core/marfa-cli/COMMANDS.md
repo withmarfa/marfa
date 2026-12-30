@@ -3245,7 +3245,7 @@ marfa views groups [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for date buckets and for dates relative to today in the view's filter. This computer's own zone if not given, not UTC, so a script that needs the same groups everywhere names one, such as `--time-zone UTC`. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for date buckets and for dates relative to today in the view's filter. A whole day, such as an all-day event, stays on its own date. This computer's own zone if not given, not UTC, so a script that needs the same groups everywhere names one, such as `--time-zone UTC`. |
 
 ## webhooks
 
@@ -4573,7 +4573,7 @@ marfa device views groups [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
-| `--time-zone <ZONE>` | An IANA time zone for date buckets and for dates relative to today in the view's filter; otherwise use the device's zone. |
+| `--time-zone <ZONE>` | An IANA time zone for date buckets and for dates relative to today in the view's filter; otherwise use the device's zone. A whole day, such as an all-day event, stays on its own date. |
 
 Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 

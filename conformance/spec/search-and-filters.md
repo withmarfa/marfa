@@ -1102,7 +1102,7 @@ The server MUST take a date alone to be on that date in every time zone, and a d
 
 Where an item holds `all_day: true`, or a `precision` of `day`, `month` or `year`, the server MUST take a date-time in its `starts_at`, `ends_at`, `original_starts_at` or `due_at` to be on the date that a clock in the item's `timezone` shows at its instant, whatever the reader's time zone.
 
-**Reason:** the item says that the value is a day and not a time, and a day belongs to the zone it is lived in, so an all-day event is on the day that `GET /occurrences` places it (`occurrences/allday-instant`). Its `ends_at` is on the day it names, which is the day after the last one the event covers (`occurrences/allday-end`).
+**Reason:** the item says that the value is a day and not a time, and a day belongs to the zone it is lived in, so an all-day event is on the day that `GET /occurrences` places it (`occurrences/allday-instant`). Its `ends_at` is on the day it names, which is normally the day after the last one the event covers (`occurrences/allday-end`).
 
 **Tests:** `compliance/whole-days.test.ts › is on its own day in a filter for a reader in %s, beside a time on the reader's day`, `› is in the group of its own %s for every reader, beside a time in the reader's`, `device/whole-days-live.test.ts › keeps a whole day on its own day in a copy's groups and filters, as the server does`.
 

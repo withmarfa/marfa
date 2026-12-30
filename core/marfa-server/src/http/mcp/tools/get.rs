@@ -49,7 +49,7 @@ pub fn definition() -> Definition {
                 "groups": { "type": "boolean",
                     "description": "With one saved view's ID, return only the view's groups, each with the count of items it lists to you, in the view's group order." },
                 "time_zone": { "type": "string", "minLength": 1,
-                    "description": "With groups, the IANA time zone that date groups, and dates relative to today in the view's filter, are read in, such as Europe/Paris; UTC when left out." },
+                    "description": "With groups, the IANA time zone that date groups, and dates relative to today in the view's filter, are read in, such as Europe/Paris; UTC when left out. A whole day, such as an all-day event, stays on its own date." },
             },
             "required": ["ids"],
             "additionalProperties": false,

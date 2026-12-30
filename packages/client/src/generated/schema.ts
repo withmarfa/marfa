@@ -39009,7 +39009,7 @@ export interface operations {
     listViewGroups: {
         parameters: {
             query?: {
-                /** @description The IANA time zone, such as `Europe/Paris`, to bucket times in. An all-day event, or an item with a `precision` of `day`, `month` or `year`, stays on its own date. It also sets which day is today for a date relative to today in the view's filter. */
+                /** @description The IANA time zone, such as `Europe/Paris`, to bucket times in. Grouped by `starts_at`, `ends_at`, `original_starts_at` or `due_at`, an all-day event, or an item with a `precision` of `day`, `month` or `year`, stays on its own date. It also sets which day is today for a date relative to today in the view's filter. */
                 time_zone?: string;
             };
             header?: never;
