@@ -600,7 +600,7 @@ If a record of a confirmed import is larger, sent alone, than the lowest limit t
 
 ### `transfers/request-limit-no-repeat`
 
-If an import that names neither a `match_key` nor a `match_id`, or that makes a new table, lists a record as failed for a request limit, then the server MUST NOT say in its `note` to import the file again.
+If an import that names neither a `match_key` nor a `match_id` and whose file has no column of row ids, or that makes a new table, lists a record as failed for a request limit, then the server MUST NOT say in its `note` to import the file again.
 
 **Reason:** a second import would not find the records the first saved, and would save each of them again.
 
