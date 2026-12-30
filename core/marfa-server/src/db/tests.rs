@@ -1,18 +1,21 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use marfa_rules::server_log::{
-    DatabaseUpgrade, RefusedUpgrade, UpgradeRefusal, last_upgrade, refused_upgrade, upgraded,
+    DatabaseUpgrade, RefusedUpgrade, UpgradeRefusal, UpgradeStanding, UpgradeStep, last_upgrade,
+    refused_upgrade, upgrade_standing, upgraded, upgrading,
 };
 use rusqlite::{Connection, Transaction, ffi};
 use tempfile::TempDir;
 
 use super::migrate::{MIGRATIONS, Migration};
-use super::{Db, Lock, Options, Write};
+use super::{After, Db, Lock, Options, Write};
 use crate::app::clock::{self, Clock};
 use crate::app::faults::Faults;
 use crate::app::items::bulk::each;
@@ -130,6 +133,7 @@ fn options(file: &Path, migrations: &'static [Migration]) -> Options {
         migrations,
         reserve: 0,
         upgrade_marks: None,
+        upgrade_report: Duration::from_secs(10),
         sealer: Arc::new(Sealer::for_tests()),
     }
 }
@@ -345,6 +349,81 @@ async fn a_write_withdrawn_from_the_queue_never_runs() {
     db.write(WRITE, |tx| add(tx, 3)).await.unwrap();
     assert!(!ran.load(Ordering::SeqCst));
     assert_eq!(ids(&db).await, [1, 3]);
+}
+
+// Holds the writer while `request` queues a write of `action`, drops `request`, and returns once that write has ended.
+pub(crate) async fn dropped_while_queued(db: &Db, action: &str, request: impl Future) {
+    let (release, released) = mpsc::channel::<()>();
+    let (started, running) = tokio::sync::oneshot::channel();
+    let busy = db.write(Write::own(), move |_| {
+        let _ = started.send(());
+        let _ = released.recv();
+        Ok(())
+    });
+    let leaving = async {
+        running.await.unwrap();
+        let mut request = Box::pin(request);
+        std::future::poll_fn(|context| {
+            assert!(request.as_mut().poll(context).is_pending());
+            if db.faults().queued_writes().contains(&Some(action)) {
+                return Poll::Ready(());
+            }
+            context.waker().wake_by_ref();
+            Poll::Pending
+        })
+        .await;
+        drop(request);
+        release.send(()).unwrap();
+    };
+    let (held, ()) = tokio::join!(busy, leaving);
+    held.unwrap();
+    db.write(Write::own(), |_| Ok(())).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_follows_a_write_runs_before_its_answer_and_is_told_how_it_ended() {
+    let place = folder();
+    let faults = Arc::new(Faults::default());
+    let db = Arc::new(open_patiently(&place.file, faults.clone()));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = |ending: fn(&Transaction<'_>) -> Result<()>| {
+        let told = told.clone();
+        move |tx: &Transaction<'_>, after: &After| {
+            after.then(move |committed| told.lock().unwrap().push(committed));
+            ending(tx)
+        }
+    };
+    let ended = || std::mem::take(&mut *told.lock().unwrap());
+
+    db.write_then(WRITE, telling(|tx| add(tx, 1)))
+        .await
+        .unwrap();
+    assert_eq!(ended(), [true]);
+
+    let refuse = telling(|_| Err(Refusal::validation("no")));
+    db.write_then(WRITE, refuse).await.unwrap_err();
+    assert_eq!(ended(), [false]);
+
+    let panicking = telling(|_| panic!("a bug"));
+    db.write_then(WRITE, panicking).await.unwrap_err();
+    assert_eq!(ended(), [false]);
+
+    let after = |tx: &Transaction<'_>, after: &After| {
+        after.then(|_| panic!("a bug"));
+        add(tx, 4)
+    };
+    db.write_then(WRITE, after).await.unwrap();
+
+    faults.set("fail:commit", None).unwrap();
+    let failing = telling(|tx| add(tx, 2));
+    db.write_then(WRITE, failing).await.unwrap_err();
+    assert_eq!(ended(), [false]);
+    faults.clear(Some("fail:commit"));
+
+    let left = db.write_then(WRITE, telling(|tx| add(tx, 3)));
+    dropped_while_queued(&db, "key.create", left).await;
+    assert_eq!(ended(), [true]);
+    assert_eq!(ids(&db).await, [1, 3, 4]);
 }
 
 #[tokio::test]
@@ -739,6 +818,146 @@ async fn an_upgrade_of_a_database_with_no_rows_logs_its_versions_and_no_copy() {
             copy: None
         })
     );
+}
+
+const REPORT_EVERY: Duration = Duration::from_millis(5);
+
+fn logged_while_reporting(file: &Path, migrations: &'static [Migration]) -> (Db, String) {
+    let options = Options {
+        upgrade_report: REPORT_EVERY,
+        ..options(file, migrations)
+    };
+    crate::log::captured(|| {
+        db_open(&options, Arc::default())
+            .map_err(|failure| failure.message)
+            .unwrap()
+    })
+}
+
+fn step_lines(log: &str, step: UpgradeStep) -> Vec<serde_json::Value> {
+    log.lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|line| line["message"] == step.message())
+        .collect()
+}
+
+fn rising(lines: &[serde_json::Value], field: &str) -> bool {
+    lines
+        .windows(2)
+        .all(|pair| pair[0][field].as_u64().unwrap() <= pair[1][field].as_u64().unwrap())
+}
+
+fn hold_megabytes(file: &Path, megabytes: u32) {
+    Connection::open(file)
+        .unwrap()
+        .execute(
+            "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO notes (body) SELECT hex(randomblob(500)) FROM n",
+            [megabytes * 1000],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_upgrade_logs_its_copy_before_it_starts_and_how_far_it_is_until_it_ends() {
+    let place = folder();
+    opened(&place.file, INSTANCE_ONE, Arc::default())
+        .close()
+        .await;
+    hold_megabytes(&place.file, 60);
+
+    let (db, log) = logged_while_reporting(&place.file, VACUUMED_TWO);
+    db.close().await;
+    let first: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+    assert_eq!(first["message"], UpgradeStep::Copy.message(), "{log}");
+    assert_eq!(
+        first[upgrading::COPY],
+        copy_of(&place.file).to_string_lossy().as_ref()
+    );
+    assert_eq!(first[upgrading::WRITTEN], 0, "logged before it is written");
+
+    let copying = step_lines(&log, UpgradeStep::Copy);
+    let bytes = copying[0][upgrading::BYTES].as_u64().unwrap();
+    assert!(bytes > 60_000_000, "{log}");
+    assert!(copying.len() > 2, "{log}");
+    assert!(rising(&copying, upgrading::ELAPSED), "{log}");
+    assert!(rising(&copying, upgrading::WRITTEN), "{log}");
+    assert!(
+        copying
+            .iter()
+            .all(|line| line[upgrading::BEGAN] == first[upgrading::BEGAN]),
+        "{log}"
+    );
+    let written = copying.last().unwrap()[upgrading::WRITTEN]
+        .as_u64()
+        .unwrap();
+    assert!(written > 0 && written <= bytes, "{log}");
+
+    assert!(!step_lines(&log, UpgradeStep::Migrate).is_empty(), "{log}");
+    let vacuuming = step_lines(&log, UpgradeStep::Vacuum);
+    assert!(vacuuming.len() > 2, "{log}");
+    assert_eq!(upgrade_standing(&log), Some(UpgradeStanding::Done), "{log}");
+
+    let (db, log) = logged_while_reporting(&place.file, VACUUMED_TWO);
+    db.close().await;
+    assert_eq!(log, "", "a start with nothing to upgrade says nothing");
+}
+
+const WORK_FOR: Duration = Duration::from_millis(400);
+
+fn fill_working(conn: &Connection, _: &Sealer) -> rusqlite::Result<()> {
+    let began = std::time::Instant::now();
+    while began.elapsed() < WORK_FOR {
+        conn.execute("UPDATE notes SET body = body || 'x'", [])?;
+    }
+    Ok(())
+}
+
+fn fill_hanging(_: &Connection, _: &Sealer) -> rusqlite::Result<()> {
+    std::thread::sleep(WORK_FOR);
+    Ok(())
+}
+
+const fn filled_by(fill: fn(&Connection, &Sealer) -> rusqlite::Result<()>) -> [Migration; 2] {
+    [
+        BASE,
+        Migration {
+            version: 2,
+            sql: PINNED,
+            done: None,
+            fill: Some(fill),
+            vacuum: false,
+        },
+    ]
+}
+const WORKING_TWO: &[Migration] = &filled_by(fill_working);
+const HANGING_TWO: &[Migration] = &filled_by(fill_hanging);
+
+fn longest_silence(log: &str) -> i64 {
+    let at: Vec<i64> = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .map(|line| marfa_rules::time::epoch_ms(line["timestamp"].as_str().unwrap()).unwrap())
+        .collect();
+    at.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap()
+}
+
+#[tokio::test]
+async fn an_upgrade_that_works_goes_on_saying_so_and_one_that_hangs_falls_silent() {
+    for (migrations, works) in [(WORKING_TWO, true), (HANGING_TWO, false)] {
+        let place = folder();
+        let db = open(&place.file);
+        db.write(WRITE, |tx| add(tx, 1)).await.unwrap();
+        db.close().await;
+        let (db, log) = logged_while_reporting(&place.file, migrations);
+        db.close().await;
+        let lines = step_lines(&log, UpgradeStep::Migrate);
+        if works {
+            assert!(lines.len() > 5, "{log}");
+        } else {
+            assert!(longest_silence(&log) > 300, "{log}");
+        }
+    }
 }
 
 #[tokio::test]

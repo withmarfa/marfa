@@ -649,14 +649,21 @@ async fn a_cap_too_small_for_any_body_is_mended_on_the_control_socket() {
     );
 
     let past_the_default = json!({ "name": "n".repeat(1_048_576) });
-    let refused = instance.patch(past_the_default).await;
+    let refused = instance.patch(past_the_default.clone()).await;
     assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+    let details = |reply: &Reply| reply.body["error"]["details"].clone();
+    // The default holds here, whatever the setting says.
+    assert_eq!(details(&refused), json!({ "limit_bytes": 1_048_576 }));
+    let set_to = |bytes| json!({ "limit_bytes": bytes, "setting": "max_request_bytes" });
+    assert_eq!(details(&public), set_to(2));
     assert_eq!(instance.app.settings.live().get(MAX_REQUEST_BYTES), 2);
 
     let mended = instance.patch(mending.clone()).await;
     assert_eq!(mended.status, StatusCode::OK, "{}", mended.text);
     let public = instance.as_key(&key, Method::PATCH, mending).await;
     assert_eq!(public.status, StatusCode::OK, "{}", public.text);
+    let refused = instance.patch(past_the_default).await;
+    assert_eq!(details(&refused), set_to(1_048_576));
 }
 
 #[tokio::test]

@@ -4306,7 +4306,12 @@ async fn a_request_past_the_limit_is_answered_in_json_rpc_naming_the_limit_and_b
     assert_eq!(import.status, StatusCode::OK, "{}", import.body);
     assert_eq!(import.body["id"], 7);
     assert_eq!(import.body["error"]["code"], -32600);
-    assert_eq!(import.body["error"]["data"]["limit_bytes"], SMALL_LIMIT);
+    let data = json!({
+        "code": "request_too_large",
+        "limit_bytes": SMALL_LIMIT,
+        "setting": "max_request_bytes",
+    });
+    assert_eq!(import.body["error"]["data"], data);
     let text = named(&import);
     assert!(text.contains("4096") && text.contains("blob") && text.contains("POST /blobs"));
 
@@ -4326,6 +4331,7 @@ async fn a_request_past_the_limit_is_answered_in_json_rpc_naming_the_limit_and_b
         .await;
     assert_eq!(late.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", late.body);
     assert!(late.body["id"].is_null());
+    assert_eq!(late.body["error"]["data"], data);
     assert!(named(&late).contains("blob"));
 
     let batch = instance

@@ -750,10 +750,8 @@ async fn an_item_written_before_its_type_changed_still_takes_a_write() {
     assert_eq!(answer.json()["item"]["properties"]["added"], "new");
 }
 
-#[tokio::test]
-async fn a_field_made_searchable_reaches_the_rows_past_the_first_page() {
-    let instance = Instance::start().await;
-    let (_, token) = instance.key("paged", json!({ "*": "write" })).await;
+// Items past the page a type change indexes itself, the last of which holds "lastword", and the change that makes the field searchable.
+async fn made_searchable(instance: &Instance, token: &str) -> Value {
     let marked = |searchable: bool, version: i64| {
         json!({
             "id": "user.paged",
@@ -778,29 +776,34 @@ async fn a_field_made_searchable_reaches_the_rows_past_the_first_page() {
         .collect();
     let page = json!({ "atomic": false, "items": items });
     let loaded = instance
-        .call(&token, Method::POST, "/items/bulk", page)
+        .call(token, Method::POST, "/items/bulk", page)
         .await;
     assert_eq!(loaded.status, StatusCode::OK, "{}", loaded.text);
-    let hits = async || {
-        let found = instance.get(&token, "/search?q=lastword").await;
-        assert_eq!(found.status, StatusCode::OK, "{}", found.text);
-        found.json()["data"].as_array().unwrap().len()
-    };
-    assert_eq!(hits().await, 0);
-
+    assert_eq!(last_words(instance, token).await, 0);
     let mut searchable = marked(true, 2);
     searchable["revision"] = instance.revision("user.paged").await.into();
+    searchable
+}
+
+async fn last_words(instance: &Instance, token: &str) -> usize {
+    let found = instance.get(token, "/search?q=lastword").await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.text);
+    found.json()["data"].as_array().unwrap().len()
+}
+
+#[tokio::test]
+async fn a_field_made_searchable_reaches_the_rows_past_the_first_page() {
+    let instance = Instance::start().await;
+    let (_, token) = instance.key("paged", json!({ "*": "write" })).await;
+    let searchable = made_searchable(&instance, &token).await;
     let changed = instance
         .local(Method::PUT, "/types/user.paged", searchable)
         .await;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
-    for _ in 0..500 {
-        if hits().await == 1 {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("The last row never reached the search index.");
+    until("the last row never reached the search index", async || {
+        last_words(&instance, &token).await == 1
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -2003,8 +2006,8 @@ fn urlencoding(text: &str) -> String {
     form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
-// Holds the writer while `request` queues its job write, drops `request`, then lets the writer go.
-async fn dropped_while_its_write_waits(instance: &Instance, request: impl Future) {
+// Holds the writer while `request` queues its write, drops `request`, then lets the writer go.
+async fn dropped_while_its_write_waits(instance: &Instance, action: &str, request: impl Future) {
     let (release, held) = std::sync::mpsc::channel::<()>();
     let (taken, running) = tokio::sync::oneshot::channel::<()>();
     let app = instance.app.clone();
@@ -2021,7 +2024,7 @@ async fn dropped_while_its_write_waits(instance: &Instance, request: impl Future
     std::future::poll_fn(|cx| {
         assert!(request.as_mut().poll(cx).is_pending());
         let queued = instance.app.faults.queued_writes();
-        if queued.contains(&Some("items.bulk_action")) {
+        if queued.contains(&Some(action)) {
             return std::task::Poll::Ready(());
         }
         cx.waker().wake_by_ref();
@@ -2059,7 +2062,7 @@ async fn a_bulk_action_whose_request_is_dropped_during_the_write_still_runs() {
         "filter": { "type": "core.note" },
     });
     let request = instance.call(&token, Method::POST, "/items/bulk-actions", body);
-    dropped_while_its_write_waits(&instance, request).await;
+    dropped_while_its_write_waits(&instance, "items.bulk_action", request).await;
 
     until("the dropped request's job never ran", async || {
         instance.get(&token, &path).await.json()["data"][0]["state"] == "trashed"
@@ -2101,10 +2104,107 @@ async fn a_type_move_whose_request_is_dropped_during_the_write_still_runs() {
         "/types/user.from/move",
         json!({ "to": "user.to" }),
     );
-    dropped_while_its_write_waits(&instance, request).await;
+    dropped_while_its_write_waits(&instance, "items.bulk_action", request).await;
 
     until("the dropped request's move never ran", async || {
         instance.get(&token, &path).await.json()["item"]["type"] == "user.to"
+    })
+    .await;
+    instance.app.close().await;
+}
+
+struct Importing {
+    instance: Instance,
+    token: String,
+}
+
+impl Importing {
+    async fn start() -> Importing {
+        let instance = Instance::start().await;
+        let app = &instance.app;
+        let door = marfa_server::http::transfer_door(app.clone());
+        app.transfers.attach(door);
+        marfa_server::app::transfers::start(app);
+        // Time for the runner to find nothing queued and wait to be woken.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let token = instance.key("imports", json!({ "*": "write" })).await.1;
+        Importing { instance, token }
+    }
+
+    fn request(&self) -> impl Future<Output = Reply> {
+        let import = json!({ "import": {
+            "content": "id,title\n1,one\n", "format": "csv", "type": "core.note",
+            "name": "a", "match_key": "id",
+        } });
+        self.instance
+            .call(&self.token, Method::POST, "/transfers", import)
+    }
+
+    async fn previewed(&self) -> String {
+        let started = self.request().await;
+        assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text);
+        let path = format!("/transfers/{}", started.json()["id"].as_str().unwrap());
+        self.reaches(&path, "previewed").await;
+        path
+    }
+
+    async fn reaches(&self, path: &str, phase: &str) {
+        until(&format!("the import never read {phase}"), async || {
+            self.instance.get(&self.token, path).await.json()["phase"] == phase
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn an_import_whose_start_is_dropped_during_the_write_is_still_previewed() {
+    let imports = Importing::start().await;
+    let instance = &imports.instance;
+    dropped_while_its_write_waits(instance, "transfers.start", imports.request()).await;
+    until("the import never read previewed", async || {
+        let open = instance.get(&imports.token, "/transfers").await.json();
+        open["data"][0]["phase"] == "previewed"
+    })
+    .await;
+    instance.app.close().await;
+}
+
+#[tokio::test]
+async fn an_import_whose_confirm_is_dropped_during_the_write_is_still_written() {
+    let imports = Importing::start().await;
+    let instance = &imports.instance;
+    let path = imports.previewed().await;
+    let confirm = format!("{path}/confirm");
+    let request = instance.call(&imports.token, Method::POST, &confirm, json!({}));
+    dropped_while_its_write_waits(instance, "transfers.confirm", request).await;
+    imports.reaches(&path, "completed").await;
+    instance.app.close().await;
+}
+
+#[tokio::test]
+async fn an_import_whose_cancel_is_dropped_during_the_write_lets_go_of_what_it_read() {
+    let imports = Importing::start().await;
+    let instance = &imports.instance;
+    let path = imports.previewed().await;
+    let held = || instance.app.transfers.machines_held();
+    assert_eq!(held(), 1, "the witness: a preview is held");
+    let cancel = format!("{path}/cancel");
+    let request = instance.call(&imports.token, Method::POST, &cancel, json!({}));
+    dropped_while_its_write_waits(instance, "transfers.cancel", request).await;
+    imports.reaches(&path, "canceled").await;
+    assert_eq!(held(), 0);
+    instance.app.close().await;
+}
+
+#[tokio::test]
+async fn a_type_change_whose_request_is_dropped_during_the_write_reaches_every_row() {
+    let instance = Instance::start().await;
+    let (_, token) = instance.key("paged", json!({ "*": "write" })).await;
+    let searchable = made_searchable(&instance, &token).await;
+    let request = instance.local(Method::PUT, "/types/user.paged", searchable);
+    dropped_while_its_write_waits(&instance, "type.replace", request).await;
+    until("the last row never reached the search index", async || {
+        last_words(&instance, &token).await == 1
     })
     .await;
     instance.app.close().await;

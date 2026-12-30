@@ -39,6 +39,7 @@ import {
   collectUntil,
   withStream,
 } from "../../utils/stream.js";
+import { pollUntil } from "../../utils/wait.js";
 import { createNote } from "../../generators/items.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
@@ -156,7 +157,9 @@ describe("restore", () => {
     }
   });
 
-  it("keeps a blob whose files.ndjson.gz line names a type no header can carry under application/octet-stream", async () => {
+  it("keeps a blob whose files.ndjson.gz line names a type no header can carry under application/octet-stream", async ({
+    signal,
+  }) => {
     const data = new Uint8Array(randomBytes(40));
     const hash = blobHash(data);
     const restored = await owner.restoreArchive(
@@ -169,16 +172,20 @@ describe("restore", () => {
     expect(new Uint8Array(read.data)).toEqual(data);
     // An object store takes the type as a header too, so the blob is copied
     // there, and replication has nothing left.
-    for (let run = 0; run < 20; run++) {
-      const ran = await owner.runHousekeeping("blob-replicate");
-      if (ran.status === 409) continue;
-      expect(ran.status, JSON.stringify(ran.error)).toBe(200);
-      const left = (ran.data.result as { remaining: number }).remaining;
-      const copies = await owner.listBlobCopies(hash);
-      if (left === 0 && copies.data.data.some((copy) => copy.kind === "s3"))
-        return;
-    }
-    throw new Error("replication never copied the restored blob");
+    await pollUntil(
+      "replication to copy the restored blob",
+      async () => {
+        const ran = await owner.runHousekeeping("blob-replicate");
+        // Another run is under way.
+        if (ran.status === 409) return undefined;
+        expect(ran.status, JSON.stringify(ran.error)).toBe(200);
+        const left = (ran.data.result as { remaining: number }).remaining;
+        const copies = await owner.listBlobCopies(hash);
+        const copied = copies.data.data.some((copy) => copy.kind === "s3");
+        return left === 0 && copied ? true : undefined;
+      },
+      signal,
+    );
   });
 
   it("refuses an archive recording a state the type's lifecycle cannot produce, and writes nothing", async () => {

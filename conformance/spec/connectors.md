@@ -1386,7 +1386,7 @@ When a caller authorized by `connectors.manage` or local authority clears a regi
 
 When a key registers under a source whose earlier registration was removed and a caller authorized by `connectors.manage` or local authority clears through the new registration, the server MUST remove what the earlier registration left.
 
-**Reason:** nothing else removes what a removed registration left, so a source's store is cleared through a registration of that source.
+**Reason:** the store belongs to the source, whichever registration wrote it. Until a key registers, `DELETE /connectors/kept/{source}` clears it (`connectors/kept-clear`).
 
 **Tests:** `compliance/connector-state.test.ts › clears what a removed registration left, through a later registration of its source`.
 
@@ -1404,7 +1404,7 @@ If the server refuses `DELETE /connectors/{id}/state` to an ordinary key that is
 
 ### `connectors/clear-audited`
 
-When the server clears a source's state, the server MUST record a `connector_state.delete` audit entry against the registration the request named, under the key that cleared it.
+When the server clears a registration's state, the server MUST record a `connector_state.delete` audit entry against the registration the request named, under the key that cleared it.
 
 **Tests:** `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`, `› hands the state and the agreements to the next key with the same source`.
 
@@ -1413,6 +1413,112 @@ When the server clears a source's state, the server MUST record a `connector_sta
 When the server records a `connector_state.delete` audit entry, the server MUST carry the `source`, whether a state document went as `state`, the number of agreements removed as `agreements` and the number of purged links removed as `purged_links` in its `details`.
 
 **Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`, `› goes with a purged item`.
+
+## What a source with no registration keeps
+
+A plugin's removal deletes its connector's registration and keeps what the connector's source holds (`plugins/remove-connector-keeps`), and a restore can bring the records of a source whose plugin the instance never had. `GET /connectors/kept` lists such sources, and `DELETE /connectors/kept/{source}` clears one.
+
+### `connectors/kept-list`
+
+When a caller authorized by `connectors.manage` or local authority sends `GET /connectors/kept`, the server MUST answer each source that keeps a state document, an agreement or a purged link and that no registration names, and no other source, ordered by code, in one page whose `next_cursor` is `null`.
+
+**Reason:** an owner who removed a plugin long ago does not remember its connector's source.
+
+**Tests:** `compliance/connector-kept.test.ts › is listed with what it keeps and cleared whole, so an archive carries none of it, and its items, its name and another source stay`, `› is listed and cleared where it keeps purged links alone, and a second clear answers 404`, `› is listed and cleared with no plugin of it here, whatever characters its code holds`, `› is refused once a connector registers between the list and the clear, naming the registration, which clears it`.
+
+### `connectors/kept-list-entry`
+
+When the server lists a source at `GET /connectors/kept`, the server MUST answer its `source`, `state` saying whether it keeps a state document, `agreements` counting its agreements, `purged_links` counting its purged links, and as `plugin` the name of the installed plugin whose connector holds the source, or `null` where none does.
+
+**Tests:** `compliance/connector-kept.test.ts › is listed with what it keeps and cleared whole, so an archive carries none of it, and its items, its name and another source stay`, `› is listed and cleared where it keeps purged links alone, and a second clear answers 404`, `› is cleared while its plugin is installed and its connector has not registered, and says which plugin`.
+
+### `connectors/kept-refused`
+
+If a caller that `connectors.manage` or local authority does not authorize, the connector's own key among them, sends `GET /connectors/kept` or `DELETE /connectors/kept/{source}`, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage`.
+
+**Reason:** the refusal is the same whether or not the source keeps anything or a registration names it, so it does not tell the caller that the source exists.
+
+**Tests:** `compliance/connector-kept.test.ts › takes connectors.manage of a key, an app and the private socket, and refuses every other credential alike whether or not the source keeps anything`.
+
+### `connectors/kept-source-path`
+
+The server MUST take the source code of `DELETE /connectors/kept/{source}` from the `source` path segment, percent-decoded.
+
+**Reason:** a valid code can hold `/`, `?` or `#`, or be `state` or `agreements`.
+
+**Tests:** `compliance/connector-kept.test.ts › is listed and cleared with no plugin of it here, whatever characters its code holds`.
+
+### `connectors/kept-source-code`
+
+If a caller authorized by `connectors.manage` or local authority sends `DELETE /connectors/kept/{source}` with a code that `keys-and-oauth/source-code-length` does not admit, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/connector-kept.test.ts › refuses 400 a code no source can have`.
+
+### `connectors/kept-clear`
+
+When a caller authorized by `connectors.manage` or local authority sends `DELETE /connectors/kept/{source}` for a source that keeps a state document, an agreement or a purged link and that no registration names, the server MUST remove the source's state document, every agreement of the source and every purged link of the source.
+
+**Reason:** what a removed plugin's connector leaves can hold data from its service, and every archive that a caller with `connectors.manage` exports carries it.
+
+**Tests:** `compliance/connector-kept.test.ts › is listed with what it keeps and cleared whole, so an archive carries none of it, and its items, its name and another source stay`, `› is listed and cleared where it keeps purged links alone, and a second clear answers 404`, `› is listed and cleared with no plugin of it here, whatever characters its code holds`.
+
+### `connectors/kept-clear-answer`
+
+When the server clears a source at `DELETE /connectors/kept/{source}`, the server MUST answer `200` with the source as `GET /connectors/kept` lists it, its `state`, `agreements` and `purged_links` saying what the clear removed.
+
+**Tests:** `compliance/connector-kept.test.ts › is listed with what it keeps and cleared whole, so an archive carries none of it, and its items, its name and another source stay`, `› is listed and cleared where it keeps purged links alone, and a second clear answers 404`, `› is listed and cleared with no plugin of it here, whatever characters its code holds`, `› is cleared while its plugin is installed and its connector has not registered, and says which plugin`.
+
+### `connectors/kept-clear-installed`
+
+While a plugin is installed whose connector holds a source and has no registration, the server MUST clear the source at `DELETE /connectors/kept/{source}` as it clears one no installed plugin holds.
+
+**Reason:** a connector registers only once a host runs it, so after a restore, or with no host, its plugin has no registration to clear the state through. The answer's `plugin` says that the plugin is installed.
+
+**Tests:** `compliance/connector-kept.test.ts › is cleared while its plugin is installed and its connector has not registered, and says which plugin`.
+
+### `connectors/kept-clear-registered`
+
+If a caller authorized by `connectors.manage` or local authority sends `DELETE /connectors/kept/{source}` for a source that a registration names, then the server MUST answer `409 connector_source_held` with `details.source` and the registration's ID as `details.connector_id`, and remove nothing.
+
+**Reason:** `DELETE /connectors/{id}/state` clears that source, and names the connector it stops from going on where it was.
+
+**Tests:** `compliance/connector-kept.test.ts › is refused once a connector registers between the list and the clear, naming the registration, which clears it`, `› is decided on the state the write commits, for a clear held while a connector registers`.
+
+### `connectors/kept-clear-committed`
+
+When a connector registers while a `DELETE /connectors/kept/{source}` for its source waits, the server MUST decide whether a registration names the source on the state the write commits.
+
+**Reason:** a connector that has just registered reads what its source keeps, and loses none of it to a clear asked for before it came.
+
+**Tests:** `compliance/connector-kept.test.ts › is decided on the state the write commits, for a clear held while a connector registers`.
+
+### `connectors/kept-clear-none`
+
+If a caller authorized by `connectors.manage` or local authority sends `DELETE /connectors/kept/{source}` for a source that keeps no state document, no agreement and no purged link and that no registration names, then the server MUST answer `404 source_not_found`.
+
+**Tests:** `compliance/connector-kept.test.ts › is listed and cleared where it keeps purged links alone, and a second clear answers 404`, `› takes connectors.manage of a key, an app and the private socket, and refuses every other credential alike whether or not the source keeps anything`, `› refuses 400 a code no source can have`.
+
+### `connectors/kept-clear-keeps`
+
+When the server clears a source at `DELETE /connectors/kept/{source}`, the server MUST keep the source's items, its name and mark, and what every other source keeps.
+
+**Reason:** the items stay, but the source no longer keeps a connector's records, so unless a plugin or a key of a registration holds it, its items count as the owner's to another connector's mapping (`plugins/reach-owner-source`).
+
+**Tests:** `compliance/connector-kept.test.ts › is listed with what it keeps and cleared whole, so an archive carries none of it, and its items, its name and another source stay`.
+
+### `connectors/kept-clear-afresh`
+
+When a connector registers under a source that was cleared at `DELETE /connectors/kept/{source}`, the server MUST answer it an empty state document with `restored_at` and `restored_event_id` `null`, and none of the agreements and purged links the source kept.
+
+**Reason:** the connector starts from nothing, so it can send or bring in everything again.
+
+**Tests:** `compliance/connector-kept.test.ts › starts from nothing when its plugin is installed again after the clear`.
+
+### `connectors/kept-clear-audited`
+
+When the server clears a source at `DELETE /connectors/kept/{source}`, the server MUST record a `connector_state.delete` audit entry whose `resource_type` is `source` and whose `resource_id` is the source, with the `details` that `connectors/clear-audit-details` states.
+
+**Tests:** `compliance/connector-kept.test.ts › is listed with what it keeps and cleared whole, so an archive carries none of it, and its items, its name and another source stay`.
 
 ## A vendor entry a purge left a tombstone for
 
@@ -1722,7 +1828,7 @@ When a key reads an item again that it could not read for a time, whether by its
 
 ## Purged links
 
-A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and carries the marks of a trash by the server or by a cascade (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice. An item removed with an app's data, and a view that is deleted, can go without having been in the bin, and its event then says `active` or `archived` and carries no such mark. The event doesn't say that the connector's own key put the item in the bin, and another item can stand for the same record by the time the connector reads the link, so a connector checks both before it deletes the record.
+A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector or the owner clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and carries the marks of a trash by the server or by a cascade (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice. An item removed with an app's data, and a view that is deleted, can go without having been in the bin, and its event then says `active` or `archived` and carries no such mark. The event doesn't say that the connector's own key put the item in the bin, and another item can stand for the same record by the time the connector reads the link, so a connector checks both before it deletes the record.
 
 ### `connectors/purged-link-kept`
 

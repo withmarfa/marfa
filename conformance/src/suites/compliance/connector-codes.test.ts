@@ -116,6 +116,8 @@ describe("a revoked key", () => {
     const doors: [string, string, string, Record<string, unknown>?][] = [
       ["POST", "/connectors", "/connectors", { name: "again" }],
       ["GET", "/connectors", "/connectors"],
+      ["GET", "/connectors/kept", "/connectors/kept"],
+      ["DELETE", "/connectors/kept/{source}", "/connectors/kept/revoked"],
       ["GET", "/connectors/{id}", base],
       ["DELETE", "/connectors/{id}", base],
       ["POST", "/connectors/{id}/heartbeat", `${base}/heartbeat`],

@@ -9,7 +9,7 @@ use marfa_rules::plugin_connector;
 use serde_json::json;
 
 use super::answer::{Answer, json_answer, refusal_answer};
-use super::body::JsonBody;
+use super::body::{Cap, JsonBody};
 use super::listing::{Params, whole_limit};
 use super::query;
 use crate::app::App;
@@ -120,13 +120,6 @@ fn refused(refusal: &Refusal) -> Response {
         .headers_mut()
         .insert(header::CONNECTION, HeaderValue::from_static("close"));
     response
-}
-
-fn too_large(limit: u64) -> Refusal {
-    Refusal::new(
-        Code::RequestTooLarge,
-        format!("The body is larger than {limit} bytes."),
-    )
 }
 
 fn declared_length(request: &Request) -> Option<u64> {
@@ -245,13 +238,11 @@ pub async fn receive(
         Ok(place) => place,
         Err(refusal) => return refused(&refusal),
     };
-    let live = app.settings.live();
-    let (limit, flight) = (
-        live.get(INBOUND_MAX_BYTES),
-        live.get(INBOUND_IN_FLIGHT_BYTES),
-    );
+    let cap = Cap::set_by(&app, INBOUND_MAX_BYTES);
+    let limit = cap.bytes as u64;
+    let flight = app.settings.live().get(INBOUND_IN_FLIGHT_BYTES);
     if declared > Some(limit) {
-        return refused(&too_large(limit));
+        return refused(&cap.too_large());
     }
     let mut reservation = app.inbound.reservation(&place.source);
     // A declared length is held whole before the body is read, as it is the buffer made for it.
@@ -289,7 +280,7 @@ pub async fn receive(
         };
         let more = data.len() as u64;
         if bytes.len() as u64 + more > limit {
-            return refused(&too_large(limit));
+            return refused(&cap.too_large());
         }
         if declared.is_some_and(|declared| bytes.len() as u64 + more > declared) {
             return refused(&Refusal::validation("The body did not arrive whole."));

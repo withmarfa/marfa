@@ -230,6 +230,10 @@ describe("POST /items/bulk entry and body limits", () => {
     );
     expect(over.status).toBe(413);
     expect(over.code).toBe("request_too_large");
+    expect(over.details).toEqual({
+      limit_bytes: BULK_BODY_CAP,
+      setting: "max_bulk_request_bytes",
+    });
 
     const overAction = await post(
       apiKey,

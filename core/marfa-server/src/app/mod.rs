@@ -116,7 +116,7 @@ pub struct App {
     pub instance_id: String,
     pub health: Health,
     pub usage: Usage,
-    pub limiter: Limiter,
+    pub limiter: Arc<Limiter>,
     pub refusal_records: auth::allowance::RefusalRecords,
     pub metrics: metrics::Permit,
     pub archiving: archive::Permit,
@@ -209,6 +209,7 @@ impl App {
                 .live()
                 .get(crate::settings::registry::DISK_RESERVE_BYTES),
             upgrade_marks: None,
+            upgrade_report: start.tuning.upgrade_report,
             sealer: settings.shared_sealer(),
         };
         let opening = faults.clone();
@@ -306,7 +307,7 @@ impl App {
             stop: watch::channel(false).0,
             health: Health::default(),
             usage: Usage::default(),
-            limiter: Limiter::default(),
+            limiter: Arc::default(),
             refusal_records: auth::allowance::RefusalRecords::default(),
             metrics: metrics::Permit::default(),
             archiving: archive::Permit::default(),

@@ -228,8 +228,5 @@ pub async fn end_confirmed(
         |_, total| Ok(total),
     )
     .await?;
-    if asked.remove_data && matches!(confirmed, Confirmed::Done { .. }) {
-        app.publish_catalog().await;
-    }
     Ok((Some(kind), confirmed))
 }

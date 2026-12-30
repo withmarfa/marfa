@@ -2089,6 +2089,7 @@ mod tests {
             migrations: MIGRATIONS,
             reserve: 0,
             upgrade_marks: None,
+            upgrade_report: Duration::from_secs(10),
             sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
         };
         let lock = Lock::take(&options.path)

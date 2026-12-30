@@ -42,7 +42,7 @@ pub(super) fn hold(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> 
         Some(_) => "AND c.item_id = ?2 AND c.name = ?3",
         None => "",
     };
-    let shown = shown_floor(conn)?;
+    let shown = shown_floor(store::now_millis());
     let mut bound: Vec<&dyn ToSql> = vec![&shown];
     if let Some((item, table)) = &only {
         bound.extend([item as &dyn ToSql, table]);
@@ -102,7 +102,7 @@ fn hold_beneath(conn: &Connection, item: &str, table: &str, id: &str) -> Result<
             uncompared("n")
         ))?
         .execute(params![
-            shown_floor(conn)?,
+            shown_floor(store::now_millis()),
             item,
             table,
             id,
@@ -260,7 +260,7 @@ pub(crate) fn promote(conn: &Connection) -> Result<()> {
               AND a.id = row_receipts.id)",
         [],
     )?;
-    let shown = shown_floor(conn)?;
+    let shown = shown_floor(store::now_millis());
     let named: Vec<(String, String)> = conn
         .prepare(&format!(
             "SELECT DISTINCT r.item_id, r.name FROM row_receipts r
@@ -338,7 +338,7 @@ fn let_go_unnamed(conn: &Connection) -> Result<()> {
                  OR NOT {}",
             answered("aside_rows", 1)
         ),
-        [shown_floor(conn)?],
+        [shown_floor(store::now_millis())],
     )?;
     conn.execute(
         "DELETE FROM aside_tables WHERE NOT EXISTS (

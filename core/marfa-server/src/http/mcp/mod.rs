@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::answer::{Unhandled, refusal_answer};
 use super::auth::visit_of;
-use super::body::{Arrival, JsonBody};
+use super::body::{Arrival, Cap, JsonBody};
 use super::caller::{forget, identify, refused};
 use super::query;
 use super::room::{BodyRoom, before_answer, until_sent};
@@ -345,7 +345,7 @@ async fn post(app: Arc<App>, group: Group, request: Request) -> Response {
     }
 }
 
-fn past_the_limit(prefix: &[u8], limit: usize) -> Response {
+fn past_the_limit(prefix: &[u8], limit: Cap) -> Response {
     let mut response =
         rpc::too_large(Glimpse::of(prefix), limit, tools::IMPORT_NAME).into_response();
     response

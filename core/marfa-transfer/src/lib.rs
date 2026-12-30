@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cap;
 mod convert;
 mod error;
 mod export;

@@ -112,6 +112,13 @@ describe("the limit on a body, named by the instance", () => {
       Buffer.alloc(1, 0x61),
     ]);
     expect(split.status).toBe(413);
+    for (const refused of [declared, streamed, split]) {
+      expect(JSON.parse(refused.body)).toMatchObject({
+        error: {
+          details: { limit_bytes: MAX_BYTES, setting: "inbound_max_bytes" },
+        },
+      });
+    }
 
     expect((await stored(owner)).map((row) => row.size)).toEqual([
       MAX_BYTES,

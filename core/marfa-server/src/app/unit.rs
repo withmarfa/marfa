@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::App;
 use super::access::Caller;
 use super::audit::{self, Entry};
-use super::catalog::Snapshot;
+use super::catalog::{self, Snapshot};
 use super::clock::Stamp;
 use super::connectors::{ReadOnly, Registry, read_only};
 use super::events::{self, Event};
@@ -17,7 +17,7 @@ use super::items;
 use super::provenance::{self, Origin};
 use super::query::Secret;
 use super::refusal::Result;
-use crate::db::Write;
+use crate::db::{After, Write};
 
 const A_YEAR_MS: i64 = 365 * 24 * 60 * 60 * 1000;
 
@@ -31,6 +31,7 @@ pub struct Unit<'t, 'c> {
     pub instant: Stamp,
     origin: Origin,
     read_only: Arc<ArcSwap<Registry>>,
+    pub after: &'t After,
     pub cursors: Secret,
     pub links: Links,
     pub bulk_cap: usize,
@@ -57,6 +58,7 @@ impl<'c> Unit<'_, 'c> {
             instant: self.instant,
             origin: self.origin.clone(),
             read_only: self.read_only.clone(),
+            after: self.after,
             cursors: self.cursors.clone(),
             links: self.links.clone(),
             bulk_cap: self.bulk_cap,
@@ -171,14 +173,14 @@ impl App {
         let links = self.item_links();
         let bulk_cap = self.bulk_cap();
         let faults = self.faults.clone();
-        let cache = self.catalog_handle();
+        let (cache, reindexing) = (self.catalog_handle(), self.reindexing.clone());
         let write = if matches!(caller, Caller::Server) {
             Write::server(action)
         } else {
             Write::caller(action)
         };
         self.db
-            .write(write, move |tx| {
+            .write_then(write, move |tx, after| {
                 let instant = clock.instant();
                 let at = instant.text();
                 let caller = caller.current(tx, &at)?;
@@ -191,6 +193,7 @@ impl App {
                     instant,
                     origin,
                     read_only,
+                    after,
                     cursors,
                     links,
                     bulk_cap,
@@ -198,6 +201,7 @@ impl App {
                     faults,
                 })?;
                 items::settle_write(tx, &cache)?;
+                catalog::publish_after(tx, after, &cache, &reindexing)?;
                 Ok(done)
             })
             .await

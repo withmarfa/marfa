@@ -126,6 +126,7 @@ mod tests {
             migrations: MIGRATIONS.get(..41).unwrap(),
             reserve: 0,
             upgrade_marks: None,
+            upgrade_report: Duration::from_secs(10),
             sealer: Arc::new(Sealer::for_tests()),
         };
         let lock = Lock::take(&options.path).unwrap();

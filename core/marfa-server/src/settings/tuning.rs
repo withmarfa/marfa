@@ -28,6 +28,7 @@ pub struct Tuning {
     pub blob_integrity_batch_bytes: u64,
     pub fingerprint_fill_batch: u64,
     pub fingerprint_fill_pause: Duration,
+    pub upgrade_report: Duration,
     intervals: Vec<(String, u64)>,
 }
 
@@ -53,6 +54,7 @@ impl Default for Tuning {
             blob_integrity_batch_bytes: 1 << 30,
             fingerprint_fill_batch: 500,
             fingerprint_fill_pause: Duration::ZERO,
+            upgrade_report: Duration::from_secs(10),
             intervals: Vec::new(),
         }
     }
@@ -106,6 +108,7 @@ impl Tuning {
                 "blob_integrity_batch_bytes" => tuning.blob_integrity_batch_bytes = number,
                 "fingerprint_fill_batch" => tuning.fingerprint_fill_batch = number,
                 "fingerprint_fill_pause_ms" => tuning.fingerprint_fill_pause = millis,
+                "upgrade_report_ms" => tuning.upgrade_report = millis,
                 _ => {
                     let job = name
                         .strip_prefix(INTERVAL)

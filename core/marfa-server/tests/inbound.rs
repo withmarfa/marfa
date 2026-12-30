@@ -315,3 +315,19 @@ async fn one_source_may_hold_half_the_bytes_in_flight_and_no_more() {
     assert!(!held.is_finished(), "the stalled delivery was answered");
     held.abort();
 }
+
+#[tokio::test]
+async fn a_delivery_past_the_limit_is_told_the_limit_and_its_setting_declared_or_not() {
+    let instance = Instance::start(&[("MARFA_INBOUND_MAX_BYTES", "8")]).await;
+    let whole = Body::from("a".repeat(9));
+    let chunks = ["aaaaa", "aaaa"].map(Ok::<_, std::io::Error>);
+    let streamed = Body::from_stream(futures_util::stream::iter(chunks));
+    for body in [whole, streamed] {
+        let sent = Instance::post(&instance.address, body);
+        let (status, answer) = json_of(&instance.public, sent).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{answer}");
+        let named = json!({ "limit_bytes": 8, "setting": "inbound_max_bytes" });
+        assert_eq!(answer["error"]["details"], named);
+    }
+    assert_eq!(instance.deliveries(), 0);
+}

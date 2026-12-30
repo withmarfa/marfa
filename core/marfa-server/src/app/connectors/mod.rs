@@ -10,7 +10,7 @@ use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
 use super::App;
-use super::access::Caller;
+use super::access::{Caller, Permission};
 use super::answers::Listing;
 use super::faults::HOLD_CONNECTOR_WRITE;
 use super::fingerprint::Fingerprint;
@@ -48,7 +48,9 @@ pub(crate) fn source_held(tx: &Transaction<'_>, source: &str) -> Result<bool> {
 }
 
 pub(crate) fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
-    store::sources(tx)
+    let mut held = store::keeping(tx)?;
+    held.extend(store::registered(tx)?);
+    Ok(held)
 }
 
 pub(crate) fn keep_purged_links(unit: &Unit<'_, '_>, item_id: &str) -> Result<()> {
@@ -340,11 +342,94 @@ pub struct Kept {
 impl Kept {
     pub fn of(tx: &Transaction<'_>, source: &str) -> Result<Kept> {
         Ok(Kept {
-            state: store::document(tx, source)?.is_some(),
+            state: store::holds_document(tx, source)?,
             agreements: store::agreement_counts(tx, source)?.0,
             purged_links: purged_links::count(tx, source)?,
         })
     }
+
+    fn is_empty(&self) -> bool {
+        !self.state && self.agreements == 0 && self.purged_links == 0
+    }
+
+    pub fn json(&self, source: &str) -> Value {
+        json!({
+            "source": source,
+            "state": self.state,
+            "agreements": self.agreements,
+            "purged_links": self.purged_links,
+        })
+    }
+
+    fn listed(&self, tx: &Transaction<'_>, source: &str) -> Result<Value> {
+        let mut listed = self.json(source);
+        listed["plugin"] = super::connector_hosts::plugin_holding(tx, source)?.into();
+        Ok(listed)
+    }
+}
+
+pub struct KeptSources;
+
+impl Listing for KeptSources {
+    type Named = String;
+
+    fn named(&self, read: &Reader<'_, '_>) -> Result<Vec<String>> {
+        read.caller.require(Permission::ConnectorsManage)?;
+        Ok(store::keeping(read.tx)?.into_iter().collect())
+    }
+
+    fn record(&self, read: &Reader<'_, '_>, source: &String) -> Result<Option<Value>> {
+        if store::of_source(read.tx, source)?.is_some() {
+            return Ok(None);
+        }
+        let kept = Kept::of(read.tx, source)?;
+        if kept.is_empty() {
+            return Ok(None);
+        }
+        kept.listed(read.tx, source).map(Some)
+    }
+}
+
+pub async fn clear_kept(app: &App, caller: &Caller, source: String) -> Result<Value> {
+    app.faults.hold(HOLD_CONNECTOR_WRITE, None).await;
+    app.write(caller, STATE_CLEARED, move |unit| {
+        unit.caller.require(Permission::ConnectorsManage)?;
+        super::sources::check_code(&source)?;
+        if let Some(registration) = store::of_source(unit.tx(), &source)? {
+            return Err(source_registered(&registration));
+        }
+        let cleared = clear_source(unit, &source)?;
+        if cleared.is_empty() {
+            return Err(Refusal::new(
+                Code::SourceNotFound,
+                "No connector's state, agreements or purged links are kept for this source.",
+            ));
+        }
+        unit.audit("source", &source, Some(cleared.json(&source)))?;
+        cleared.listed(unit.tx(), &source)
+    })
+    .await
+}
+
+fn source_registered(registration: &Registration) -> Refusal {
+    Refusal::new(
+        Code::ConnectorSourceHeld,
+        format!(
+            "Connector {} is registered for this source. Clear its state with DELETE /connectors/{}/state.",
+            registration.id, registration.id
+        ),
+    )
+    .with_detail("source", registration.source.as_str())
+    .with_detail("connector_id", registration.id.as_str())
+}
+
+fn clear_source(unit: &Unit<'_, '_>, source: &str) -> Result<Kept> {
+    let tx = unit.tx();
+    Ok(Kept {
+        state: store::clear_document(tx, source)?,
+        agreements: store::clear_agreements(tx, source)? as i64,
+        purged_links: purged_links::drop_source(tx, source)? as i64,
+    })
 }
 
 fn summary(registration: &Registration) -> Value {
@@ -577,25 +662,13 @@ pub async fn clear_state(app: &App, caller: &Caller, id: String) -> Result<()> {
     .await
 }
 
-pub(crate) fn clear_in(unit: &Unit<'_, '_>, id: &str) -> Result<usize> {
-    let tx = unit.tx();
-    let registration = find(tx, id)?;
+pub(crate) fn clear_in(unit: &Unit<'_, '_>, id: &str) -> Result<i64> {
+    let registration = find(unit.tx(), id)?;
     unit.caller
         .require_connector_key_or_manager(&registration.key_id)?;
-    let state = store::clear_document(tx, &registration.source)?;
-    let agreements = store::clear_agreements(tx, &registration.source)?;
-    let purged_links = purged_links::drop_source(tx, &registration.source)?;
-    unit.audit(
-        "connector",
-        id,
-        Some(json!({
-            "source": registration.source,
-            "state": state,
-            "agreements": agreements,
-            "purged_links": purged_links,
-        })),
-    )?;
-    Ok(agreements)
+    let cleared = clear_source(unit, &registration.source)?;
+    unit.audit("connector", id, Some(cleared.json(&registration.source)))?;
+    Ok(cleared.agreements)
 }
 
 pub struct Clearing {
@@ -856,7 +929,7 @@ pub fn archived(tx: &rusqlite::Transaction<'_>) -> super::refusal::Result<Archiv
 }
 
 pub fn holds_state(tx: &rusqlite::Transaction<'_>, source: &str) -> super::refusal::Result<bool> {
-    Ok(store::document(tx, source)?.is_some())
+    store::holds_document(tx, source)
 }
 
 pub fn holds_agreement(

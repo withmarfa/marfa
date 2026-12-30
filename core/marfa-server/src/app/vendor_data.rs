@@ -576,9 +576,6 @@ pub async fn remove(app: &App, caller: &Caller, vendor: String) -> Result<Value>
             remove_in(unit, &cache, &vendor)
         })
         .await?;
-    if removal.types > 0 {
-        app.publish_catalog().await;
-    }
     Ok(json!({
         "vendor": named,
         "removed_items": removal.items,

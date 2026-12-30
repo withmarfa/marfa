@@ -425,23 +425,26 @@ pub async fn recover(app: &App, new_password: String, remove_passkeys: bool) -> 
     }
     let host = super::passkeys::signing_host(app)?;
     let hash = app.passwords.hash(new_password).await?;
-    let passkeys = app
-        .write(&Caller::local(), RECOVERED, move |unit| {
-            let recovered = recover_in(
-                unit.tx(),
-                &unit.at,
-                &unit.caller,
-                &Visit::default(),
-                &hash,
-                remove_passkeys,
-                host.as_deref(),
-            )?;
-            unit.audit("owner", &recovered.owner.id, None)?;
-            Ok(recovered.passkeys)
-        })
-        .await?;
-    limits::clear_for_recovery(&app.limiter);
-    Ok(passkeys)
+    let limiter = app.limiter.clone();
+    app.write(&Caller::local(), RECOVERED, move |unit| {
+        unit.after.then(move |committed| {
+            if committed {
+                limits::clear_for_recovery(&limiter);
+            }
+        });
+        let recovered = recover_in(
+            unit.tx(),
+            &unit.at,
+            &unit.caller,
+            &Visit::default(),
+            &hash,
+            remove_passkeys,
+            host.as_deref(),
+        )?;
+        unit.audit("owner", &recovered.owner.id, None)?;
+        Ok(recovered.passkeys)
+    })
+    .await
 }
 
 #[cfg(test)]

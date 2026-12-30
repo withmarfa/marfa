@@ -652,7 +652,7 @@ where
 {
     let inside = clock.clone();
     let written = db
-        .write(Write::caller(CLOCK_CONFIRMED), move |tx| {
+        .write_then(Write::caller(CLOCK_CONFIRMED), move |tx, after| {
             let at = inside.stamp();
             let caller = caller.current(tx, &at)?;
             caller.require(Permission::InstanceMaintain)?;
@@ -660,7 +660,15 @@ where
             if let Some(stopped) = gate(tx, hold)? {
                 return Ok(Err(stopped));
             }
+            let settling = inside.clone();
             let confirmation = confirming(tx, &inside)?;
+            after.then(move |committed| {
+                if committed {
+                    settling.confirmed(confirmation);
+                } else {
+                    settling.unstage();
+                }
+            });
             audit::record_from(
                 tx,
                 &at,
@@ -678,17 +686,11 @@ where
             )?;
             Ok(Ok(confirmation))
         })
-        .await;
-    let confirmation = match written {
-        Ok(Ok(confirmation)) => confirmation,
-        Ok(Err(stopped)) => return Ok(ClockConfirmed::Stopped(stopped)),
-        Err(error) => {
-            clock.unstage();
-            Err(error)?
-        }
-    };
-    clock.confirmed(confirmation);
-    Ok(ClockConfirmed::Done(confirmation.at()))
+        .await?;
+    Ok(match written {
+        Ok(confirmation) => ClockConfirmed::Done(confirmation.at()),
+        Err(stopped) => ClockConfirmed::Stopped(stopped),
+    })
 }
 
 fn confirming(tx: &rusqlite::Transaction<'_>, clock: &Clock) -> Result<Confirmation> {
@@ -731,6 +733,7 @@ mod tests {
             migrations: NO_CLOCK_TABLE,
             reserve: 0,
             upgrade_marks: None,
+            upgrade_report: Duration::from_secs(10),
             sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
         };
         let lock = crate::db::Lock::take(&options.path)
@@ -762,8 +765,7 @@ mod tests {
         assert!(matches!(clock.standing(), Standing::Ahead { .. }));
     }
 
-    #[tokio::test]
-    async fn a_confirmation_changes_nothing_a_clean_up_reads_until_its_write_commits() {
+    fn held() -> (Db, Arc<Clock>) {
         let options = Options {
             path: DatabasePath::Memory,
             write_wait: Duration::from_secs(5),
@@ -771,6 +773,7 @@ mod tests {
             migrations: crate::db::migrate::MIGRATIONS,
             reserve: 0,
             upgrade_marks: None,
+            upgrade_report: Duration::from_secs(10),
             sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
         };
         let lock = crate::db::Lock::take(&options.path)
@@ -785,7 +788,12 @@ mod tests {
         clock.jump(180 * DAY_MS).unwrap();
         db.keep_clock(clock.clone());
         assert_eq!(clock.judging(), None, "the witness: the clock holds");
+        (db, clock)
+    }
 
+    #[tokio::test]
+    async fn a_confirmation_changes_nothing_a_clean_up_reads_until_its_write_commits() {
+        let (db, clock) = held();
         let inside = clock.clone();
         let seen = db
             .write(Write::own(), move |tx| {
@@ -806,5 +814,15 @@ mod tests {
         assert_eq!(clock.judging(), Some(confirmed));
         let kept = db.read(crate::app::clock::kept).await.unwrap().unwrap();
         assert_eq!(kept.trusted_at, confirmed);
+    }
+
+    #[tokio::test]
+    async fn a_confirmation_whose_request_is_dropped_during_the_write_still_counts() {
+        let (db, clock) = held();
+        let db = Arc::new(db);
+        let request = confirm_on(&db, &clock, Caller::Server, Default::default(), open);
+        crate::db::tests::dropped_while_queued(&db, CLOCK_CONFIRMED, request).await;
+        let kept = db.read(crate::app::clock::kept).await.unwrap().unwrap();
+        assert_eq!(clock.judging(), Some(kept.trusted_at));
     }
 }

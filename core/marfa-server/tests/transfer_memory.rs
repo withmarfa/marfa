@@ -1,7 +1,10 @@
 // What the server holds is counted, so each of these runs in a process of its own.
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::task::Poll;
 use std::time::Duration;
 
 use axum::Router;
@@ -9,6 +12,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, header};
 use futures_util::future::join_all;
 use marfa_server::app::{App, transfers};
+use marfa_server::db::Write;
 use marfa_server::http::{control, public, transfer_door};
 use marfa_server::settings::{Environment, Settings};
 use serde_json::{Value, json};
@@ -18,6 +22,10 @@ use tower::ServiceExt;
 struct Counting;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static FREED: Cell<usize> = const { Cell::new(0) };
+}
 
 // SAFETY: every call goes to the system allocator unchanged.
 unsafe impl GlobalAlloc for Counting {
@@ -30,6 +38,7 @@ unsafe impl GlobalAlloc for Counting {
 
     unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
         LIVE.fetch_sub(layout.size(), Relaxed);
+        FREED.set(FREED.get() + layout.size());
         // SAFETY: the caller keeps the contract of `dealloc`.
         unsafe { System.dealloc(at, layout) }
     }
@@ -42,6 +51,7 @@ const MIB: usize = 1 << 20;
 
 struct Instance {
     _dir: TempDir,
+    app: Arc<App>,
     public: Router,
     control: Router,
     key: String,
@@ -66,13 +76,15 @@ impl Instance {
             ("MARFA_BLOB_PATH", blobs.as_str()),
             ("MARFA_CONTROL_SOCKET", socket.as_str()),
             ("MARFA_RATE_LIMIT_ENABLED", "false"),
+            ("MARFA_TEST_HOOKS", "true"),
         ]));
         let app: Arc<App> = App::start(settings.unwrap()).await.unwrap();
         app.transfers.attach(transfer_door(app.clone()));
         transfers::start(&app);
         let mut instance = Instance {
             public: public(app.clone()),
-            control: control(app),
+            control: control(app.clone()),
+            app,
             _dir: dir,
             key: String::new(),
         };
@@ -139,6 +151,29 @@ impl Instance {
         }
     }
 
+    async fn start_import(&self, type_id: &str, records: &[Value], links: &[String]) -> String {
+        let file = serde_json::to_vec(records).unwrap();
+        let blob = self.asked(Method::POST, "/blobs", Body::from(file));
+        let (stored, _) = send(&self.public, blob).await;
+        let import = json!({
+            "blob": stored["hash"], "format": "json", "type": type_id, "name": "a",
+            "match_key": "id", "links": links,
+        });
+        let body = Body::from(json!({ "import": import }).to_string());
+        let request = self.asked(Method::POST, "/transfers", body);
+        let started = send(&self.public, request).await.0;
+        started["id"].as_str().unwrap().to_string()
+    }
+
+    // What the writer's thread has freed.
+    async fn freed_on_the_writer(&self) -> usize {
+        self.app
+            .db
+            .write(Write::own(), |_| Ok(FREED.get()))
+            .await
+            .unwrap()
+    }
+
     async fn import(&self, records: &[Value], links: &[String]) -> (usize, usize) {
         self.import_into("user.note", records, links).await
     }
@@ -150,22 +185,9 @@ impl Instance {
         records: &[Value],
         links: &[String],
     ) -> (usize, usize) {
-        let file = serde_json::to_vec(records).unwrap();
-        let (stored, _) = send(
-            &self.public,
-            self.asked(Method::POST, "/blobs", Body::from(file)),
-        )
-        .await;
-        let import = json!({
-            "blob": stored["hash"], "format": "json", "type": type_id, "name": "a",
-            "match_key": "id", "links": links,
-        });
         let before = LIVE.load(Relaxed);
         PEAK.store(before, Relaxed);
-        let body = Body::from(json!({ "import": import }).to_string());
-        let request = self.asked(Method::POST, "/transfers", body);
-        let started = send(&self.public, request).await.0;
-        let id = started["id"].as_str().unwrap();
+        let id = &self.start_import(type_id, records, links).await;
         let preview = self.until(id, "previewed").await;
         join_all((0..6).map(|_| self.read(id))).await;
         let confirm = format!("/transfers/{id}/confirm");
@@ -267,4 +289,59 @@ async fn the_lists_of_a_preview_and_a_report_end_where_their_texts_come_to_eight
     let (held, answer) = instance.import_into("user.wide", &records, &[]).await;
     check("reasons", (held, answer), 128 * MIB, 17 * MIB);
     assert!(answer > 8 * MIB);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_canceled_before_it_writes_is_never_freed_on_the_writer() {
+    const ROWS: usize = 40;
+    let instance = Instance::start(0).await;
+    let records: Vec<Value> = (0..ROWS)
+        .map(|row| json!({ "id": row.to_string(), "note": "a".repeat(LONG) }))
+        .collect();
+    let faults = &instance.app.faults;
+    let mut on_the_writer = Vec::new();
+    for leaves in [true, false] {
+        let id = instance.start_import("user.note", &records, &[]).await;
+        instance.until(&id, "previewed").await;
+        let (live, freed) = (LIVE.load(Relaxed), instance.freed_on_the_writer().await);
+        let cancel = format!("/transfers/{id}/cancel");
+        let request = instance.asked(Method::POST, &cancel, Body::empty());
+        let mut answer = Box::pin(instance.public.clone().oneshot(request));
+        if leaves {
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let busy = instance.app.db.write(Write::own(), move |_| {
+                let _ = released.recv();
+                Ok(())
+            });
+            let mut busy = Box::pin(busy);
+            std::future::poll_fn(|context| {
+                assert!(busy.as_mut().poll(context).is_pending());
+                assert!(answer.as_mut().poll(context).is_pending());
+                if faults.queued_writes().contains(&Some("transfers.cancel")) {
+                    return Poll::Ready(());
+                }
+                context.waker().wake_by_ref();
+                Poll::Pending
+            })
+            .await;
+            drop(answer);
+            release.send(()).unwrap();
+            busy.await.unwrap();
+        } else {
+            faults.set("fail:commit", Some("transfers.cancel")).unwrap();
+            assert!(answer.await.unwrap().status().is_server_error());
+            faults.clear(None);
+        }
+        on_the_writer.push((instance.freed_on_the_writer().await - freed) / MIB);
+        // The witness: what it held was freed all the same.
+        for _ in 0..500 {
+            if LIVE.load(Relaxed) + ROWS * LONG / 2 < live {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let left = LIVE.load(Relaxed);
+        assert!(left + ROWS * LONG / 2 < live, "{leaves}: {left} of {live}");
+    }
+    assert_eq!(on_the_writer, [0, 0], "MiB freed on the writer");
 }

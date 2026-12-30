@@ -325,8 +325,8 @@ impl Convert {
     fn date(&self, cell: &Cell, layout: Option<&Layout>) -> Result<Value, String> {
         match cell {
             Cell::Date(serial) => {
-                let (day, seconds) = serial_day(serial)?;
-                if seconds != 0 {
+                let (day, ms) = serial_day(serial)?;
+                if ms != 0 {
                     return Err("holds a time of day, and the column holds a date only. Use a date and time column, or remove the time.".into());
                 }
                 Ok(Value::String(day_text(day)))
@@ -376,7 +376,7 @@ impl Convert {
                         "\"{source}\" is a date alone, which is read as midnight in a time zone, and none is named. Name the zone the dates are in, such as Europe/London, or UTC."
                     ));
                 }
-                return self.instant(local.wall(), source).map(written_text);
+                return self.instant(local.wall() * 1000, source).map(written_text);
             }
         }
         let value = self.datetime(cell, layout)?;
@@ -392,13 +392,12 @@ impl Convert {
     fn datetime(&self, cell: &Cell, layout: Option<&Layout>) -> Result<Value, String> {
         match cell {
             Cell::Date(serial) => {
-                let (day, seconds) = serial_day(serial)?;
-                let wall = day * 86_400 + seconds;
-                let shown = format!("{} {}", day_text(day), clock_text(seconds));
+                let (day, ms) = serial_day(serial)?;
+                let shown = format!("{} {}", day_text(day), clock_text(ms));
                 if self.zone.is_none() {
                     return Err(need_zone(&format!("\"{shown}\"")));
                 }
-                self.instant(wall, &shown)
+                self.instant(day * DAY_MS + ms, &shown)
             }
             Cell::Text(source) => {
                 let source = source.trim();
@@ -416,23 +415,23 @@ impl Convert {
                 if self.zone.is_none() {
                     return Err(need_zone(&format!("\"{}\"", shown(source))));
                 }
-                self.instant(local.wall(), &shown(source))
+                self.instant(local.wall() * 1000, &shown(source))
             }
             other => Err(not_a(other, "a date and time")),
         }
     }
 
-    fn instant(&self, wall: i64, shown: &str) -> Result<Value, String> {
+    fn instant(&self, wall_ms: i64, shown: &str) -> Result<Value, String> {
         let zone = self.zone.as_ref().ok_or("The time has no time zone.")?;
         let zone_name = &self.zone_name;
-        let ms = zone.instant_of_exact(wall).map_err(|clash| match clash {
+        let ms = zone.instant_of_exact(wall_ms.div_euclid(1000)).map_err(|clash| match clash {
             Clash::Skipped => format!(
                 "\"{shown}\" never happened in {zone_name}: a clock change skips it. Write the time with an offset such as +01:00, or correct it."
             ),
             Clash::Repeated => format!(
                 "\"{shown}\" happened twice in {zone_name}: a clock change repeats it. Write the time with an offset such as +00:00 or +01:00 to say which."
             ),
-        })?;
+        })? + wall_ms.rem_euclid(1000);
         if !(0..=9999).contains(&time::civil_date(ms).0) {
             return Err(format!(
                 "\"{shown}\" is outside the years 0000 to 9999 in UTC."
@@ -452,13 +451,19 @@ fn written_text(value: Value) -> String {
     value.as_str().unwrap_or_default().to_string()
 }
 
-fn clock_text(seconds: i64) -> String {
-    format!(
+fn clock_text(ms: i64) -> String {
+    let (seconds, part) = (ms / 1000, ms % 1000);
+    let clock = format!(
         "{:02}:{:02}:{:02}",
         seconds / 3600,
         seconds / 60 % 60,
         seconds % 60
-    )
+    );
+    if part == 0 {
+        clock
+    } else {
+        format!("{clock}.{part:03}")
+    }
 }
 
 fn iso_local(source: &str) -> Option<Local> {
@@ -505,39 +510,43 @@ fn day_text(days: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-const LAST_SERIAL: f64 = 2_958_465.999_99;
+const DAY_MS: i64 = 86_400_000;
+const PAST_LAST_SERIAL: f64 = 2_958_466.0;
 
+// The day, and the milliseconds into it. A workbook's 15 digits place a time within half a millisecond on any day it holds.
 fn serial_day(serial: &Serial) -> Result<(i64, i64), String> {
     if serial.duration {
         return Err("holds a length of time, not a date.".into());
     }
     let out_of_range =
         || "is not a date or time a workbook can hold, which ends on 31 December 9999.".to_string();
-    if !serial.value.is_finite() || serial.value > LAST_SERIAL {
+    if !serial.value.is_finite() || serial.value >= PAST_LAST_SERIAL {
         return Err(out_of_range());
     }
-    let whole = serial.value.floor();
-    let seconds = ((serial.value - whole) * 86_400.0).round() as i64;
-    let held = whole as i64;
+    let ms = (serial.value * DAY_MS as f64).round() as i64;
+    let (held, ms) = (ms.div_euclid(DAY_MS), ms.rem_euclid(DAY_MS));
     let days = match serial.system {
+        DateSystem::Year1900 if serial.value < 1.0 => {
+            return Err("holds a time with no date.".into());
+        }
         DateSystem::Year1900 => match held {
-            ..=0 => return Err("holds a time with no date.".into()),
             60 => {
                 return Err(
                     "holds 29 February 1900, a day Excel counts that never existed.".into(),
                 );
             }
-            1..=59 => time::days_from_civil(1899, 12, 31) + held,
+            ..60 => time::days_from_civil(1899, 12, 31) + held,
             _ => time::days_from_civil(1899, 12, 30) + held,
         },
-        DateSystem::Year1904 if held < 0 => return Err("holds a date before 1904.".into()),
+        DateSystem::Year1904 if serial.value < 0.0 => {
+            return Err("holds a date before 1904.".into());
+        }
         DateSystem::Year1904 => time::days_from_civil(1904, 1, 1) + held,
     };
-    let days = days + seconds.div_euclid(86_400);
     if time::civil_from_days(days).0 > 9999 {
         return Err(out_of_range());
     }
-    Ok((days, seconds.rem_euclid(86_400)))
+    Ok((days, ms))
 }
 
 fn not_a(cell: &Cell, wanted: &str) -> String {
@@ -1002,6 +1011,73 @@ mod tests {
         assert!(iso.value(&text("2026-03-29 01:30:00"), &kind).is_err());
         let skipped_in_workbook = iso.value(&at(46110.0 + 1.5 / 24.0, DateSystem::Year1900), &kind);
         assert!(skipped_in_workbook.is_err_and(|why| why.contains("skips")));
+    }
+
+    #[test]
+    fn a_workbook_time_is_read_to_the_millisecond() {
+        let kind = serde_json::json!({ "type": "datetime" });
+        let convert = convert(None, Some("UTC"));
+        for (serial, read) in [
+            ("46174.3960358796", "2026-06-01T09:30:17.500Z"),
+            ("46174.39603587963", "2026-06-01T09:30:17.500Z"),
+            ("46174.0000000116", "2026-06-01T00:00:00.001Z"),
+            ("46174.9999999884", "2026-06-01T23:59:59.999Z"),
+            ("46174.9999999999", "2026-06-02T00:00:00.000Z"),
+            ("2958465.99999999", "9999-12-31T23:59:59.999Z"),
+        ] {
+            assert_eq!(
+                convert.value(&at(serial.parse().unwrap(), DateSystem::Year1900), &kind),
+                Ok(Value::String(read.into())),
+                "{serial}"
+            );
+        }
+        for (serial, why) in [
+            ("0.99999999999", "a time with no date"),
+            ("59.99999999999", "29 February 1900"),
+            ("2958465.999999999", "31 December 9999"),
+        ] {
+            let refused = convert.value(&at(serial.parse().unwrap(), DateSystem::Year1900), &kind);
+            assert!(
+                refused.as_ref().is_err_and(|said| said.contains(why)),
+                "{serial}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_second_in_a_workbook_is_read_as_that_second_all_day() {
+        for (day, system) in [
+            (46174, DateSystem::Year1900),
+            (44712, DateSystem::Year1904),
+            (2_958_465, DateSystem::Year1900),
+        ] {
+            for second in 0..86_400_i64 {
+                let exact = day as f64 + second as f64 / 86_400.0;
+                let digits = 15 - day.to_string().len();
+                let written: f64 = format!("{exact:.digits$}").parse().unwrap();
+                for value in [exact, written] {
+                    let serial = Serial {
+                        value,
+                        system,
+                        duration: false,
+                    };
+                    let read = serial_day(&serial).map(|(_, ms)| ms);
+                    assert_eq!(read, Ok(second * 1000), "{value} {system:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_date_field_takes_a_workbook_day_and_refuses_a_part_of_a_second() {
+        let kind = serde_json::json!({ "type": "date" });
+        let convert = convert(None, None);
+        let read = |value| convert.value(&at(value, DateSystem::Year1900), &kind);
+        assert_eq!(
+            read(46_174.999_999_999_9),
+            Ok(Value::String("2026-06-02".into()))
+        );
+        assert!(read(46_174.000_003).is_err_and(|why| why.contains("a time of day")));
     }
 
     #[test]

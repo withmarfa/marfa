@@ -15,7 +15,7 @@ use crate::link::{
 };
 use crate::read::{MAX_CELLS, MAX_RECORD_VALUES, values_in};
 use crate::room::{self, Room};
-use crate::run::MAX_ITEM_PAGE_BYTES;
+use crate::run::{MAX_ITEM_PAGE_BYTES, too_large_to_send};
 use crate::sheet::{
     Cell, NOTE, Position, Record, Sheet, cut, is_blank, listed, shown, shown_value, written,
 };
@@ -865,6 +865,11 @@ impl Import {
         }
     }
 
+    // Whether a second import of the file finds what the first one saved.
+    pub(crate) fn finds_again(&self) -> bool {
+        self.key.is_some() && !matches!(self.target, Target::NewTable { .. })
+    }
+
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.records.len()
@@ -990,10 +995,7 @@ impl Import {
         let mut occurred_at = None;
         let mut values = Values::default();
         let (most_bytes, too_large) = match self.target {
-            Target::Items { .. } => (
-                MAX_ITEM_PAGE_BYTES,
-                "The record is too large to send.".to_string(),
-            ),
+            Target::Items { .. } => (MAX_ITEM_PAGE_BYTES, too_large_to_send(MAX_ITEM_PAGE_BYTES)),
             _ => (
                 MAX_ROW_BYTES,
                 format!(

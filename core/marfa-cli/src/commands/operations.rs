@@ -181,6 +181,8 @@ pub const OPERATIONS: &[Operation] = &[
     reached("getConnectorState", "connectors state get"),
     reached("replaceConnectorState", "connectors state put"),
     reached("deleteConnectorState", "connectors state delete"),
+    reached("listKeptConnectorSources", "connectors kept list"),
+    reached("deleteKeptConnectorSource", "connectors kept clear"),
     reached("writeConnectorAgreements", "connectors agreements write"),
     reached("lookupConnectorAgreements", "connectors agreements lookup"),
     reached("listConnectorAgreements", "connectors agreements list"),

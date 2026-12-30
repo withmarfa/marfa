@@ -267,7 +267,6 @@ fn attempt(
     let restart = checked.went.or(restart).or(ended);
     let mut log = LogSince {
         proven: checked.proven,
-        aged: false,
         shown: (checked.replayed && !store::restored::in_folder(&*core.conn()?)?)
             .then(Shown::default),
         whole: checked.proven,
@@ -375,8 +374,11 @@ fn attempt(
                 true => log.shown.as_ref(),
                 false => None,
             };
-            let refills = in_place && !store::refilling(&tx)?;
-            if refills {
+            if in_place && !store::refilling(&tx)? {
+                // `device/restored-aged-cursor-checked`
+                if !log.proven {
+                    store::restored::hold_answered(&tx)?;
+                }
                 crate::reach::owe_refill(&tx)?;
             }
             if let Some(shown) = shown {
@@ -408,9 +410,8 @@ fn attempt(
                 }
             }
             crate::folder::descents_broken_by_fill(&tx, purged.as_deref())?;
-            let compares = refills || of_reach && log.aged || store::restored::in_folder(&tx)?;
-            if of_instance && !log.proven && compares {
-                // `device/restored-aged-cursor-checked`, `folder-setup/restored-aged-history-silent`
+            if of_instance && !log.proven && store::restored::in_folder(&tx)? {
+                // `folder-setup/restored-aged-history-silent`
                 store::restored::hold_answered(&tx)?;
             }
             if of_instance
@@ -797,7 +798,6 @@ fn attempt(
             store::meta_delete(&tx, store::META_HYDRATE_RESUME)?;
             // The fill compared what the copy held with the server, which checks what it read.
             store::restored::stream_checked(&tx)?;
-            store::restored::log_filled(&tx)?;
             if in_place {
                 store::sweep_refill(&tx)?;
             }

@@ -9,7 +9,7 @@ use http_body_util::BodyExt;
 
 use super::answer::{Answer, Stopped, json_answer};
 use super::blobs::{SANDBOX, header_of, stream};
-use super::body::JsonBody;
+use super::body::{Cap, JsonBody};
 use super::query;
 use super::room::{BodyRoom, Holds};
 use crate::app::App;
@@ -34,13 +34,6 @@ pub fn reads_own_body(request: &Request) -> bool {
         || super::inbound::is_delivery(request)
 }
 
-fn too_large() -> Refusal {
-    Refusal::new(
-        Code::RequestTooLarge,
-        format!("An avatar is at most {MAX_BYTES} bytes."),
-    )
-}
-
 fn declared_length(headers: &HeaderMap) -> Option<usize> {
     headers
         .get(header::CONTENT_LENGTH)
@@ -55,7 +48,7 @@ async fn arrived(
     room: &mut BodyRoom<'_>,
 ) -> Result<Vec<u8>, Stopped> {
     if declared > Some(MAX_BYTES) {
-        return Err(too_large().into());
+        return Err(Cap::fixed(MAX_BYTES).too_large().into());
     }
     let mut bytes = Vec::new();
     loop {
@@ -72,7 +65,7 @@ async fn arrived(
             Ok(Some(Ok(frame))) => {
                 if let Ok(data) = frame.into_data() {
                     if bytes.len().saturating_add(data.len()) > MAX_BYTES {
-                        return Err(too_large().into());
+                        return Err(Cap::fixed(MAX_BYTES).too_large().into());
                     }
                     room.reach(bytes.len() + data.len()).await?;
                     bytes.extend_from_slice(&data);

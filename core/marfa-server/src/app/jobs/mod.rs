@@ -1,7 +1,6 @@
 mod store;
 mod worker;
 
-use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -18,7 +17,6 @@ use super::housekeeping::{DAY_MS, Report, Run};
 use super::idempotency::{self, Claim, Need};
 use super::items::Selected;
 use super::items::write::RowAct;
-use super::provenance;
 use super::query::{self, Ask};
 use super::refusal::{Code, Refusal, Result};
 use super::types::Listed;
@@ -262,22 +260,6 @@ fn selection_moved() -> Refusal {
     )
 }
 
-// Its own task, so a request that goes away cancels neither the write nor the wake after it.
-pub(crate) async fn written<T, F>(app: &Arc<App>, write: F) -> Result<T>
-where
-    T: Send + 'static,
-    F: Future<Output = Result<T>> + Send + 'static,
-{
-    let app = app.clone();
-    tokio::spawn(provenance::carried(async move {
-        let done = write.await;
-        app.jobs.wake();
-        done
-    }))
-    .await
-    .map_err(|_| Refusal::internal("a bulk action did not finish"))?
-}
-
 pub async fn queue(
     app: &Arc<App>,
     caller: &Caller,
@@ -334,33 +316,38 @@ pub async fn queue(
     }
     app.faults.hold(HOLD_JOB_SELECTED, None).await;
     let queued = Queued { action, fanout };
-    let (door, who) = (app.clone(), caller.clone());
-    let answered = written(app, async move {
-        door.write(&who, "items.bulk_action", move |unit| {
+    let door = app.clone();
+    let answered = app
+        .write(caller, "items.bulk_action", move |unit| {
             if purge {
                 unit.caller.require(super::access::Permission::ItemsPurge)?;
             }
             if unit.caller.levers()?.source_filter_form() != form {
                 return Err(selection_moved());
             }
-            let body = enqueue(unit, &queued, &selected)?;
+            let body = enqueue(&door, unit, &queued, &selected)?;
             if let Some(claim) = &claim {
                 needs(claim);
                 idempotency::complete(unit, claim, 202, body.as_bytes())?;
             }
             Ok(body)
         })
-        .await
-    })
-    .await?;
+        .await?;
     Ok((202, answered))
 }
 
-pub(crate) fn enqueue(unit: &Unit<'_, '_>, queued: &Queued, items: &[Selected]) -> Result<String> {
+pub(crate) fn enqueue(
+    app: &Arc<App>,
+    unit: &Unit<'_, '_>,
+    queued: &Queued,
+    items: &[Selected],
+) -> Result<String> {
     let tx = unit.tx();
     let owner = unit.caller.job_owner()?;
     let id = Uuid::now_v7().to_string();
     store::insert(tx, &id, queued, &owner, items, &unit.at)?;
+    let app = app.clone();
+    unit.after.then(move |_| app.jobs.wake());
     unit.audit(
         "items.bulk_action",
         &id,
@@ -388,21 +375,19 @@ pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
 }
 
 pub async fn cancel(app: &Arc<App>, caller: &Caller, id: String) -> Result<Value> {
-    let (door, who) = (app.clone(), caller.clone());
-    written(app, async move {
-        door.write(&who, "items.bulk_action.cancel", move |unit| {
-            let tx = unit.tx();
-            let job = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            unit.caller.require_job_cancel(&job.holder)?;
-            if !job.is_open() {
-                return Ok(answer(&job));
-            }
-            store::end(tx, &id, CANCELED, &unit.at, None, None)?;
-            unit.audit("items.bulk_action", &id, None)?;
-            let job = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            Ok(answer(&job))
-        })
-        .await
+    let door = app.clone();
+    app.write(caller, "items.bulk_action.cancel", move |unit| {
+        let tx = unit.tx();
+        let job = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+        unit.caller.require_job_cancel(&job.holder)?;
+        if !job.is_open() {
+            return Ok(answer(&job));
+        }
+        store::end(tx, &id, CANCELED, &unit.at, None, None)?;
+        unit.after.then(move |_| door.jobs.wake());
+        unit.audit("items.bulk_action", &id, None)?;
+        let job = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+        Ok(answer(&job))
     })
     .await
 }

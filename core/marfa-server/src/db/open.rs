@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use marfa_rules::server_log::{UpgradeRefusal, upgraded};
-use marfa_rules::update_record::{Folder as UpdateRecord, Upgrade};
+use marfa_rules::server_log::{UpgradeRefusal, UpgradeStep, upgraded};
+use marfa_rules::update_record::Folder as UpdateRecord;
 use marfa_rules::whole_day::{OWN_DAY, own_day};
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 
 use super::migrate::{self, Migration, Standing};
+use super::progress::Reporter;
 use super::volume;
 use crate::app::faults::{Faults, Volume};
 use crate::app::instance;
@@ -36,10 +37,15 @@ pub struct Options {
     pub migrations: &'static [Migration],
     pub reserve: u64,
     pub upgrade_marks: Option<UpdateRecord>,
+    pub upgrade_report: Duration,
     pub sealer: Arc<Sealer>,
 }
 
 pub const BEFORE_UPGRADE: &str = ".before-upgrade";
+
+fn partial_copy(path: &Path) -> PathBuf {
+    sibling(path, &format!("{BEFORE_UPGRADE}.partial"))
+}
 
 pub const SERVER_LOCK: &str = ".server-lock";
 
@@ -449,9 +455,10 @@ fn copy_before_upgrade(
     faults: &Faults,
     label: &str,
     from: u32,
+    reporter: &Reporter,
 ) -> Result<PathBuf, Failure> {
     let copy = sibling(path, BEFORE_UPGRADE);
-    let partial = sibling(path, &format!("{BEFORE_UPGRADE}.partial"));
+    let partial = partial_copy(path);
     let refused = |why: String| {
         Failure::refused_upgrade(
             UpgradeRefusal::CopyNotMade,
@@ -473,9 +480,11 @@ fn copy_before_upgrade(
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
+        let reporting = reporter.step(UpgradeStep::Copy, Some(live), Some(&copy));
         conn.execute("VACUUM INTO ?1", [partial.to_string_lossy().as_ref()])
             .map_err(std::io::Error::other)?;
         File::open(&partial)?.sync_all()?;
+        drop(reporting);
         std::fs::rename(&partial, &copy)?;
         File::open(folder)?.sync_all()
     })();
@@ -487,7 +496,14 @@ fn copy_before_upgrade(
 }
 
 // A `VACUUM` that fails leaves the file whole, so the start goes on and the next one tries again.
-fn vacuum_if_owed(conn: &Connection, path: &Path, options: &Options, faults: &Faults, label: &str) {
+fn vacuum_if_owed(
+    conn: &Connection,
+    path: &Path,
+    options: &Options,
+    faults: &Faults,
+    label: &str,
+    reporter: &Reporter,
+) {
     if !options.migrations.iter().any(|migration| migration.vacuum) {
         return;
     }
@@ -501,6 +517,7 @@ fn vacuum_if_owed(conn: &Connection, path: &Path, options: &Options, faults: &Fa
         if let Some(why) = short_of_room(folder_of(path), faults, 0, reserve, Some(live)) {
             return Err(why);
         }
+        let _reporting = reporter.step(UpgradeStep::Vacuum, Some(live), None);
         conn.execute_batch("VACUUM").map_err(read)?;
         instance::vacuumed(conn).map_err(read)?;
         Ok(true)
@@ -513,14 +530,6 @@ fn vacuum_if_owed(conn: &Connection, path: &Path, options: &Options, faults: &Fa
             "The database was not vacuumed after its upgrade, so pages it no longer uses may \
              still hold what it replaced. The next start tries again."
         ),
-    }
-}
-
-fn mark(options: &Options, upgrade: Upgrade) {
-    if let Some(record) = &options.upgrade_marks
-        && let Err(error) = record.mark_upgrade(upgrade)
-    {
-        tracing::warn!(error = %error, "The database upgrade could not be marked for marfa server run");
     }
 }
 
@@ -630,6 +639,21 @@ pub fn inspect(path: &Path, migrations: &[Migration]) -> Result<Inspection, Fail
     })
 }
 
+fn reporter_of(
+    conn: &mut Connection,
+    path: &Path,
+    options: &Options,
+) -> rusqlite::Result<Reporter> {
+    Reporter::new(
+        conn,
+        path,
+        sibling(path, "-wal"),
+        partial_copy(path),
+        options.upgrade_report,
+        options.upgrade_marks.clone(),
+    )
+}
+
 /// Nothing is written until the judgment has passed.
 pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Failure> {
     let target = Target::of(&options.path);
@@ -648,11 +672,14 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
         }
     };
     let standing = judged.standing;
-    if matches!(standing, Standing::Behind(_)) && file.is_none() {
-        return Err(Failure::start(format!(
+    let only_on_disk = || {
+        Failure::start(format!(
             "{label} is at an earlier schema version, and only a database on disk is upgraded, \
              since a copy is kept beside it first"
-        )));
+        ))
+    };
+    if matches!(standing, Standing::Behind(_)) && file.is_none() {
+        return Err(only_on_disk());
     }
 
     let write_flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
@@ -665,19 +692,26 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
     writer.busy_timeout(options.write_wait).map_err(refused)?;
     keep_log(&writer, &label, file.is_some())?;
     prepare_writer(&writer).map_err(refused)?;
-    if matches!(standing, Standing::Behind(_)) {
-        mark(options, Upgrade::Began);
-    }
+    let on_disk = match &file {
+        Some(path) => Some((
+            path,
+            reporter_of(&mut writer, path, options).map_err(refused)?,
+        )),
+        None => None,
+    };
     let mut copy = None;
-    if let (Standing::Behind(from), true, Some(path)) = (&standing, judged.copy, &file) {
+    if let (Standing::Behind(from), true, Some((path, reporter))) =
+        (&standing, judged.copy, &on_disk)
+    {
         copy = Some(copy_before_upgrade(
-            &writer, path, options, faults, &label, *from,
+            &writer, path, options, faults, &label, *from, reporter,
         )?);
     }
     match standing {
         Standing::Current => {
-            if let Some(path) = &file {
-                vacuum_if_owed(&writer, path, options, faults, &label);
+            if let Some((path, reporter)) = &on_disk {
+                vacuum_if_owed(&writer, path, options, faults, &label, reporter);
+                reporter.end();
             }
         }
         Standing::Unfinished => {
@@ -686,13 +720,14 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
             move_schema_into_file(&writer);
         }
         Standing::Behind(from) => {
+            let (path, reporter) = on_disk.as_ref().ok_or_else(only_on_disk)?;
+            let reporting = reporter.step(UpgradeStep::Migrate, None, None);
             migrate::upgrade(&mut writer, options.migrations, from, &options.sealer)
                 .map_err(|error| unapplied(Some(from), error))?;
             move_schema_into_file(&writer);
-            if let Some(path) = &file {
-                vacuum_if_owed(&writer, path, options, faults, &label);
-            }
-            mark(options, Upgrade::Ended);
+            drop(reporting);
+            vacuum_if_owed(&writer, path, options, faults, &label, reporter);
+            reporter.end();
             tracing::info!(
                 { upgraded::SCHEMA_FROM } = from,
                 { upgraded::SCHEMA_TO } = migrate::latest(options.migrations),
@@ -705,6 +740,9 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
             );
         }
     }
+    writer
+        .progress_handler(0, None::<fn() -> bool>)
+        .map_err(refused)?;
 
     let readers = (0..options.readers)
         .map(|_| {

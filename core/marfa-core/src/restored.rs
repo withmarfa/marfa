@@ -274,7 +274,6 @@ pub(crate) fn went_back(
         store::restored::stream_checked(&conn)?;
         if matches!(read, LogRead::Taken) {
             store::restored::caught_up(&conn, opening.opened)?;
-            store::restored::log_compared(&conn, opening.proven())?;
         }
     }
     if !opening.proven {
@@ -918,61 +917,6 @@ impl Lost {
             _ => false,
         })
     }
-
-    /// `device/restored-aged-removed-let-go`
-    fn let_go_removed(
-        &mut self,
-        core: &Core,
-        http: &Http,
-        answers_held: Vec<String>,
-        stop: &AtomicBool,
-    ) -> Result<()> {
-        let before = store::restored::rows_before(&*core.conn()?)?;
-        if before.is_empty() || (self.items.is_empty() && self.edges.is_empty()) {
-            return Ok(());
-        }
-        let ids: Vec<String> = before.iter().map(|(id, ..)| id.clone()).collect();
-        let read = ask_unless_stopped(stop, http, move |http| http.items_by_id_each(&ids));
-        let mut rows = heard(read)?.unwrap_or_default();
-        let kept = before.into_iter().filter_map(|(id, version, print, at)| {
-            let item = rows.remove(&id)??.item;
-            let same = item.version == version
-                && item.updated_at == at
-                && item.fingerprint() == Some(print);
-            same.then_some(at)
-        });
-        let newest = |a: String, b: String| if later(&b, &a) { b } else { a };
-        let Some(kept) = kept.chain(answers_held).reduce(newest) else {
-            return Ok(());
-        };
-        let conn = core.conn()?;
-        let earlier = |answer: &Receipt| {
-            let at = answer.updated_at.as_deref();
-            // A row that came after an answer no event has shown came from a log without that write.
-            answer.seen && at.is_some_and(|at| later(&kept, at))
-        };
-        let mut let_go = HashSet::new();
-        for held in self.items.iter().filter_map(LostItem::content) {
-            let own = store::restored::item_receipts(&conn, &held.id)?;
-            let mut own = own.iter().filter(|answer| !answer.removal).peekable();
-            if own.peek().is_some() && own.all(earlier) {
-                let_go.insert(held.id.clone());
-            }
-        }
-        for held in self.edges.iter().filter_map(LostEdge::content) {
-            if store::restored::edge_answer(&conn, &held.id)?.is_some_and(|own| earlier(&own)) {
-                let_go.insert(held.id.clone());
-            }
-        }
-        let stays = |held: Option<&String>| held.is_none_or(|id| !let_go.contains(id));
-        self.items
-            .retain(|item| stays(item.content().map(|held| &held.id)));
-        self.edges
-            .retain(|edge| stays(edge.content().map(|held| &held.id)));
-        self.owed
-            .retain(|(receipt, _)| !let_go.contains(&receipt.id));
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -1131,6 +1075,9 @@ fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
 
 /// The state of an item set aside, or the one this device gave it since where the copy had not read that back.
 fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
+    if held.state == ItemState::Trashed && store::restored::leaving_bin(conn, &held.id)? {
+        return Ok(ItemState::Active);
+    }
     if store::restored::binned_unshown(conn, &held.id)?.is_some_and(|binned| {
         Some(held.version) <= binned.version
             && binned.changed_at().is_some()
@@ -1138,12 +1085,10 @@ fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
     }) {
         return Ok(ItemState::Trashed);
     }
-    let since = match held.state {
-        ItemState::Trashed => store::restored::own_state_change(conn, &held.id)?,
-        _ => None,
-    };
-    Ok(match since {
-        Some((state, at)) if later(&at, &held.updated_at) => state,
+    Ok(match store::restored::own_state_change(conn, &held.id)? {
+        Some((state, at)) if held.state != ItemState::Revoked && later(&at, &held.updated_at) => {
+            state
+        }
         _ => held.state,
     })
 }
@@ -1550,8 +1495,6 @@ pub(crate) fn compare(
     };
     let mut reads = Reads::new(core, http, stop)?;
     let mut named: HashSet<(Subject, String)> = HashSet::new();
-    let mut answers_held: Vec<String> = Vec::new();
-    let reached = store::restored::last_reached(&*core.conn()?)?;
     reads.expect(
         held_items
             .iter()
@@ -1575,21 +1518,6 @@ pub(crate) fn compare(
             unheard(Subject::Item, &held.id)?;
             continue;
         };
-        // Answered before the device was last up to date, so not by a restored server.
-        if matches!(against, Against::Same | Against::Later)
-            && let Some(answer) = own
-                .iter()
-                .rev()
-                .find(|answer| answer.content_answered().is_some())
-            && answer.seen
-            && reached.is_some_and(|reached| answer.answered_at <= reached)
-            && answer
-                .content_answered()
-                .map(|(version, print)| (version, Some(print.to_string())))
-                == Some((held.version, held.fingerprint()))
-        {
-            answers_held.extend(answer.updated_at.clone());
-        }
         if folder && against != Against::Behind {
             let conn = core.conn()?;
             if against == Against::Unheld
@@ -1710,9 +1638,6 @@ pub(crate) fn compare(
     }
     if !folder && (restored || store::restored::checking(&*core.conn()?)?) {
         answers::judge(core, &mut reads, &mut lost, restored)?;
-    }
-    if !restored && !lost.went_back() {
-        lost.let_go_removed(core, http, answers_held, stop)?;
     }
     let went_back = restored || !lost.items.is_empty() || !lost.edges.is_empty();
     // A removal is judged apart from the content: keeping content queues no state (`device/restored-state-kept`).
@@ -1894,7 +1819,11 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                 show_item(tx, catalog, server)?;
                 kept.extend(queue_state(tx, server, ItemState::Trashed, alone)?);
                 for held in &steps[at].named {
-                    kept.extend(queue_state(tx, held, ItemState::Trashed, true)?);
+                    for write in queue_state(tx, held, ItemState::Trashed, true)? {
+                        // Under the item whose trash took it, so that taking that item out of the bin lets go of both.
+                        store::restored::keep_recovery(tx, &write, &server.id, None)?;
+                        kept.push(write);
+                    }
                 }
             }
             LostRow::Edge(LostEdge::Create(held)) => {
@@ -1947,7 +1876,10 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             .collect();
         // The server lacks the edge, so with none made again there is nothing to remove.
         let removed = refused_missing && row.kind == WriteKind::DeleteEdge && edge_create.is_none();
-        if creates.is_empty() || removed {
+        // The create carries the state.
+        let made_so = refused_missing
+            && matches!(row.kind, WriteKind::RestoreItem | WriteKind::TransitionItem);
+        if creates.is_empty() || removed || made_so {
             continue;
         }
         let mut depends_on = row.depends_on.clone();

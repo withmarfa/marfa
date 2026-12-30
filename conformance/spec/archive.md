@@ -752,7 +752,7 @@ When the `manifest.json` of an archive holds no `connector_purged_link_count`, t
 
 If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds a `connector_purged_link` line for an item that neither the instance nor the archive holds, where the instance keeps no purged link for the line's source and item, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_purged_links` naming the source of each such purged link, up to 100 sources.
 
-**Reason:** a connector reads its purged links to know which records it had agreed, and only its own key clears them.
+**Reason:** a connector reads its purged links to know which records it had agreed, and only its own key or a holder of `connectors.manage` clears them.
 
 **Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a purged link, and restores one whose purged links are of items the archive carries or of ones the instance has kept`, `› stores no purged link of an item the archive carries, though the instance holds that item under another ID and the archive's own is not written`.
 
@@ -931,6 +931,44 @@ If an item, an earlier version of an item or an edge of the selection of `GET /e
 **Reason:** a restore reads no line longer than 67108864 bytes (`archive/restore-text-cap`). An archive that held a longer line would be refused by every restore, and the owner would learn it only when they needed the archive. `max_bulk_request_bytes` may be at most half this size ("Stored settings" in `instance.md`), so an item or edge written through the bulk operations fits on its line.
 
 **Tests:** `compliance/archive-line-cap.test.ts › refuses an export and a backup whose item line is past the limit, naming the item`, `› refuses an export whose version line is past the limit, naming the item and the version`.
+
+### `archive/archive-refused-least-value`
+
+If `GET /export?format=archive` refuses the properties of an item, an earlier version of an item or an edge for taking more than `max_bulk_request_bytes`, and they take at most 33554432 bytes, then the server MUST give in the refusal's `details` the `setting` `max_bulk_request_bytes` and as `least_value` the least value of it that lets that entry through.
+
+**Reason:** no change to an item changes what its earlier versions hold, and what removes a version, the version policy or a purge, loses history. Raising the setting loses nothing.
+
+**Tests:** `compliance/export-refused-advice.test.ts › names max_bulk_request_bytes and the least value that lets the properties of an item, an earlier version or an edge through, and that value does`.
+
+### `archive/archive-refused-restore-advice`
+
+If `GET /export?format=archive` gives a `least_value` in the `details` of a refusal, then the server MUST say in the refusal's `message` that an instance that restores the archive needs the same value.
+
+**Reason:** a restore holds every entry to the setting of the instance it runs on (`archive/restore-item-over-cap`), so an instance that keeps the default refuses the archive.
+
+**Tests:** `compliance/export-refused-advice.test.ts › names max_bulk_request_bytes and the least value that lets the properties of an item, an earlier version or an edge through, and that value does`.
+
+### `archive/archive-refused-version-advice`
+
+If `GET /export?format=archive` refuses an earlier version of an item, then the server MUST NOT say in the refusal's `message` that correcting the item helps.
+
+**Tests:** `compliance/export-refused-advice.test.ts › names max_bulk_request_bytes and the least value that lets the properties of an item, an earlier version or an edge through, and that value does`, `› says what a purge costs where an item or an earlier version is past the largest value the setting takes, and that it lets the archive through`.
+
+### `archive/archive-refused-purge`
+
+If `GET /export?format=archive` refuses the properties of an item or an earlier version of an item for taking more than 33554432 bytes, then the server MUST say in the refusal's `message` that a purge of the item is what helps now and that it removes the item's whole history.
+
+**Reason:** `max_bulk_request_bytes` takes no larger value, and shortening the item leaves an earlier version with the properties it had until the version policy removes that version.
+
+**Tests:** `compliance/export-refused-advice.test.ts › says what a purge costs where an item or an earlier version is past the largest value the setting takes, and that it lets the archive through`.
+
+### `archive/archive-refused-shipped-edge`
+
+If `GET /export?format=archive` refuses an edge of a shipped edge type because the edge type does not take the items the edge joins, then the server MUST say in the refusal's `message` to delete the edge, and nothing of the edge type's constraints.
+
+**Reason:** a shipped edge type cannot be redefined, so an owner told to change it meets `409 conflict`.
+
+**Tests:** `compliance/export-refused-advice.test.ts › says only to delete an edge of a shipped edge type whose items it no longer takes, and that does`.
 
 ### `archive/archive-spool-ended`
 

@@ -77,6 +77,7 @@ export interface EdgeTypeRegistration {
   property_schema?: Record<string, unknown>;
   reverse_name?: string;
   written_from?: "from" | "to" | "none";
+  evolve_constraints?: boolean;
 }
 
 export interface EdgeTypeDefinition extends EdgeTypeRegistration {
@@ -481,6 +482,14 @@ export interface ConnectorAgreementRow {
   record: Record<string, unknown>;
   link: string | null;
   updated_at: string;
+}
+
+export interface KeptConnectorSourceRow {
+  source: string;
+  plugin: string | null;
+  state: boolean;
+  agreements: number;
+  purged_links: number;
 }
 
 export interface PurgedLinkRow {

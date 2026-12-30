@@ -170,6 +170,8 @@ pub(crate) struct Found {
     live: Candidates,
     gone: Candidates,
     pub(crate) more: bool,
+    // Why Marfa was not asked for it.
+    pub(crate) unasked: Option<String>,
 }
 
 pub(crate) type Resolved = Vec<HashMap<Arc<str>, Found>>;
@@ -246,21 +248,40 @@ impl Name {
     }
 }
 
-// The next names to look up, as many as one request takes, or the next one alone.
-pub(crate) fn next_ask(link: &Link, names: &mut VecDeque<Name>, alone: bool) -> Option<Ask> {
+// How many of the names go in one request of `most` bytes, `beside` of them for the rest of its body. The first always goes.
+pub(crate) fn fitting<'a>(
+    names: impl Iterator<Item = &'a Arc<str>>,
+    beside: usize,
+    most: usize,
+) -> usize {
+    let mut bytes = beside;
+    names
+        .take_while(|name| {
+            bytes += written(name) + "\"\",".len();
+            bytes <= most
+        })
+        .count()
+        .max(1)
+}
+
+// The next names to look up, as many as a request of `most_bytes` takes, or the next one alone.
+pub(crate) fn next_ask(
+    link: &Link,
+    names: &mut VecDeque<Name>,
+    alone: bool,
+    most_bytes: usize,
+) -> Option<Ask> {
     names.front()?;
     let mut fitting = |most: usize| {
-        let mut bytes = 0;
-        let count = names
-            .iter()
-            .take(most)
-            .take_while(|name| {
-                bytes += written(&name.text) + 1;
-                bytes <= MAX_ASK_BYTES
-            })
-            .count();
+        let source = match &link.by {
+            LinkBy::Source { source } => source.len(),
+            _ => 0,
+        };
+        let beside = 64 + link.type_id.len() + source;
+        let texts = names.iter().take(most).map(|name| &name.text);
+        let count = fitting(texts, beside, most_bytes);
         names
-            .drain(..count.max(1))
+            .drain(..count)
             .map(|name| name.text)
             .collect::<Vec<_>>()
     };
@@ -330,6 +351,9 @@ impl Link {
     pub(crate) fn choose(&self, text: &str, found: Option<&Found>) -> Result<Arc<str>, String> {
         let none = Found::default();
         let found = found.unwrap_or(&none);
+        if let Some(why) = &found.unasked {
+            return Err(why.clone());
+        }
         match found.live.first.as_slice() {
             _ if found.more => Err(format!(
                 "names more items than a title lookup lists, so the {} meant cannot be told. Match it on a field, as {}/FIELD.",

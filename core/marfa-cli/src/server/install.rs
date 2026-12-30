@@ -2,12 +2,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use clap::ValueEnum;
+use marfa_rules::server_log::{UpgradeProgress, ends_in_failure};
 use serde_json::json;
 
 use super::backups;
 use super::docker::Docker;
 use super::envfile::{self, EnvFile};
 use super::lifecycle::{Refusal, refused_update};
+use super::patience::{Patience, doing};
 use super::prompt::Prompter;
 use super::run;
 use super::service::{Control, Manager, Mark, Service};
@@ -554,7 +556,7 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
             let mut started = service.on(autostart, restart, &binary, server)?;
             linger = started.linger.take();
             let watch = Watch::Process { service, mark };
-            wait_until_healthy(&watch, port, args.wait)?;
+            wait_until_healthy(&watch, port, args.wait, &steps)?;
             if restart {
                 if !out.json {
                     started.say_unconfirmed(port);
@@ -570,9 +572,11 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
                 &Watch::Container {
                     docker: &docker,
                     name: &name,
+                    dir: &folder.dir,
                 },
                 port,
                 args.wait,
+                &steps,
             )?;
             // The login agent comes after the server is up, because loading
             // it runs it.
@@ -861,6 +865,7 @@ pub(super) enum Watch<'a> {
     Container {
         docker: &'a Docker,
         name: &'a str,
+        dir: &'a Path,
     },
     Process {
         service: &'a Service<'a>,
@@ -872,43 +877,75 @@ fn shown(log: Option<&str>) -> &str {
     log.unwrap_or("the log could not be read")
 }
 
+struct Look {
+    log: Option<String>,
+    failed: Option<String>,
+}
+
 impl Watch<'_> {
-    fn failed(&self) -> Result<Option<String>, CliError> {
-        Ok(match self {
-            Watch::Container { docker, name } => {
+    fn look(&self) -> Result<Look, CliError> {
+        let (log, stopped) = match self {
+            Watch::Container { docker, name, .. } => {
                 let Some(state) = docker.container(name)? else {
-                    return Ok(None);
+                    return Ok(Look {
+                        log: None,
+                        failed: None,
+                    });
                 };
                 let log = state
                     .started_at
                     .as_deref()
                     .and_then(|started_at| docker.log_since(name, started_at, Some(20)));
-                if matches!(state.status.as_str(), "exited" | "dead") {
-                    Some(format!(
-                        "the server stopped: {}\n{}",
-                        state.status,
-                        shown(log.as_deref())
-                    ))
-                } else {
-                    refusal(log)
-                }
+                let stopped =
+                    matches!(state.status.as_str(), "exited" | "dead").then_some(state.status);
+                (log, stopped)
             }
-            Watch::Process { .. } => refusal(self.log(20)),
-        })
+            Watch::Process { .. } => (self.log(20), None),
+        };
+        let failed = match stopped {
+            Some(status) => Some(format!(
+                "the server stopped: {status}\n{}",
+                shown(log.as_deref())
+            )),
+            None => log.as_deref().and_then(refusal),
+        };
+        Ok(Look { log, failed })
+    }
+
+    fn log_at(&self) -> String {
+        match self {
+            Watch::Container { name, .. } => format!("`docker logs {name}`"),
+            Watch::Process { service, .. } => service.log_at(),
+        }
+    }
+
+    fn running(&self) -> bool {
+        match self {
+            Watch::Container { docker, name, .. } => docker
+                .container(name)
+                .is_ok_and(|state| state.is_some_and(|state| state.status == "running")),
+            Watch::Process { service, .. } => service.running(),
+        }
+    }
+
+    fn dir(&self) -> &Path {
+        match self {
+            Watch::Container { dir, .. } => dir,
+            Watch::Process { service, .. } => service.dir,
+        }
     }
 
     /// A log from an earlier start is not this one.
     pub(super) fn log(&self, lines: usize) -> Option<String> {
         match self {
-            Watch::Container { docker, name } => docker.run_log(name, Some(lines)),
+            Watch::Container { docker, name, .. } => docker.run_log(name, Some(lines)),
             Watch::Process { service, mark } => service.log_after(Some(mark), lines),
         }
     }
 }
 
-fn refusal(log: Option<String>) -> Option<String> {
-    let log = log?;
-    let why = match refused_update(&log)? {
+fn refusal(log: &str) -> Option<String> {
+    let why = match refused_update(log)? {
         Refusal::Database => "the server will not start on its database".to_string(),
         Refusal::Upgrade(_) => "the server did not update its database".to_string(),
     };
@@ -922,10 +959,44 @@ fn answers_health(port: u16) -> bool {
         .is_ok_and(|response| response.status().as_u16() == 200)
 }
 
-pub(super) fn wait_until_healthy(watch: &Watch, port: u16, seconds: u64) -> Result<(), CliError> {
+pub(super) fn wait_until_healthy(
+    watch: &Watch,
+    port: u16,
+    seconds: u64,
+    steps: &Steps,
+) -> Result<(), CliError> {
+    wait_with(Patience::new(seconds, Instant::now()), watch, port, steps)
+}
+
+/// Waits for a server that was upgrading its database before this command ran.
+pub(super) fn wait_for_upgrade(
+    progress: UpgradeProgress,
+    watch: &Watch,
+    port: u16,
+    seconds: u64,
+    steps: &Steps,
+) -> Result<(), CliError> {
+    steps.say(&format!(
+        "{} is upgrading the database already: it is {}. Waiting for it...",
+        progress.release,
+        doing(&progress)
+    ));
+    wait_with(
+        Patience::joining(progress, seconds, Instant::now()),
+        watch,
+        port,
+        steps,
+    )
+}
+
+fn wait_with(
+    mut patience: Patience,
+    watch: &Watch,
+    port: u16,
+    steps: &Steps,
+) -> Result<(), CliError> {
     let agent = http_agent(port);
     let url = health_url(port);
-    let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut last = String::from("no answer yet");
     loop {
         match agent.get(&url).call() {
@@ -933,13 +1004,25 @@ pub(super) fn wait_until_healthy(watch: &Watch, port: u16, seconds: u64) -> Resu
             Ok(response) => last = format!("it answered {}", response.status().as_u16()),
             Err(_) => {}
         }
-        if let Some(why) = watch.failed()? {
+        let look = watch.look()?;
+        if let Some(why) = look.failed {
             return Err(CliError::Install(why));
         }
-        if Instant::now() >= deadline {
+        if let Some(words) = look.log.and_then(|log| patience.read(&log, Instant::now())) {
+            steps.say(&words);
+        }
+        if patience.ended(Instant::now()) {
+            let log = watch.log(20);
+            let failed = log.as_deref().is_some_and(ends_in_failure);
+            let why = match watch.running() && !failed {
+                true => patience.still_running(&last, watch.dir(), &watch.log_at()),
+                false => patience.not_running(&last, &watch.log_at()),
+            };
             return Err(CliError::Install(format!(
-                "the server did not become healthy in {seconds} seconds ({last}). {}",
-                match watch.log(20) {
+                "{why} {}",
+                match log {
+                    Some(log) if log.is_empty() =>
+                        "It has logged nothing since this command began.".to_string(),
                     Some(log) => format!("Its log ends:\n{log}"),
                     None => "The log could not be read.".to_string(),
                 }

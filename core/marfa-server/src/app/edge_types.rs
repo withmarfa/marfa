@@ -236,7 +236,6 @@ pub async fn register(app: &App, caller: &Caller, body: Obj) -> Result<(bool, Va
             Ok((true, built))
         })
         .await?;
-    app.publish_catalog().await;
     Ok((outcome.0, presented(outcome.1)))
 }
 
@@ -344,7 +343,6 @@ pub async fn delete(app: &App, caller: &Caller, id: String, force: bool) -> Resu
         Ok(())
     })
     .await?;
-    app.publish_catalog().await;
     Ok(())
 }
 

@@ -62,6 +62,15 @@ pub fn for_error(error: &CliError, aim: &Aim) -> Option<String> {
         } if code == "sign_in_address_change_unconfirmed" => {
             Some(confirm_address(aim, details.as_deref()))
         }
+        CliError::Refused { code, details, .. }
+            if code == "connector_source_held" && aim.command == "marfa connectors kept clear" =>
+        {
+            let id = details.as_deref()?["connector_id"].as_str()?;
+            Some(format!(
+                "To delete that connector's state, run:\n  {}",
+                crate::commands::connectors::state_delete_command(id, aim.args.clone())
+            ))
+        }
         CliError::Refused {
             status: 409, code, ..
         } if code == "confirmation_stale"
@@ -258,8 +267,31 @@ pub(crate) fn server_words(args: impl IntoIterator<Item = OsString>) -> String {
     kept
 }
 
+pub(crate) fn positional(word: &str) -> String {
+    let quoted = if word.chars().any(crate::output::needs_escape) {
+        let mut bytes = String::new();
+        for byte in word.bytes() {
+            if byte.is_ascii_alphanumeric() {
+                bytes.push(byte.into());
+            } else {
+                bytes.push_str(&format!("\\x{byte:02x}"));
+            }
+        }
+        format!("$'{bytes}'")
+    } else {
+        shell_word(word)
+    };
+    if word.starts_with('-') {
+        format!("-- {quoted}")
+    } else {
+        quoted
+    }
+}
+
 pub(crate) fn shell_word(word: &str) -> String {
+    // zsh reads a leading `=` as the path of the command it names.
     let plain = !word.is_empty()
+        && !word.starts_with('=')
         && word
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
@@ -346,6 +378,42 @@ mod tests {
         assert_eq!(
             for_error(&refusal("plugin_version_installed", &top), &aim),
             None
+        );
+    }
+
+    #[test]
+    fn a_positional_word_reaches_the_command_as_it_is() {
+        for (word, printed) in [
+            ("crm", "crm"),
+            ("it's here", r"'it'\''s here'"),
+            ("$(id)", "'$(id)'"),
+            ("=crm", "'=crm'"),
+            ("-crm", "-- -crm"),
+            ("--yes now", "-- '--yes now'"),
+            ("a\nb", r"$'a\x0ab'"),
+            ("-é\u{202e}'", r"-- $'\x2d\xc3\xa9\xe2\x80\xae\x27'"),
+        ] {
+            assert_eq!(positional(word), printed);
+        }
+    }
+
+    #[test]
+    fn a_source_with_a_registration_is_told_the_command_that_clears_it_there() {
+        let refused = CliError::Refused {
+            status: 409,
+            code: "connector_source_held".into(),
+            message: "refused".into(),
+            retry_after_seconds: None,
+            details: Some(Box::new(
+                serde_json::json!({ "source": "crm", "connector_id": "c1" }),
+            )),
+            request_id: None,
+        };
+        let line = words(&["marfa", "--profile", "work", "connectors", "kept", "clear"]);
+        let aim = Aim::new("marfa connectors kept clear", line, Named::default());
+        assert_eq!(
+            for_error(&refused, &aim).unwrap(),
+            "To delete that connector's state, run:\n  marfa --profile work connectors state delete c1"
         );
     }
 

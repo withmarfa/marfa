@@ -20,6 +20,7 @@ use super::clock::Stamp;
 use super::config::{self, Authority, Request, SignInChange};
 use super::consequences::{self, Consequence};
 use super::events::Event;
+use super::provenance;
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
 use super::{App, instance, stored};
@@ -408,7 +409,28 @@ fn seal(sealer: &Sealer, setting: &str, secret: String) -> Result<String> {
         .ok_or_else(|| Refusal::internal("a secret of the link did not seal"))
 }
 
+// A caller that goes away cancels nothing that follows the link's write.
+async fn owned(work: impl Future<Output = Result<Value>> + Send + 'static) -> Result<Value> {
+    tokio::spawn(provenance::carried(work))
+        .await
+        .unwrap_or_else(|_| {
+            Err(Refusal::internal(
+                "the link's change ended before it answered",
+            ))
+        })
+}
+
 pub async fn start(
+    app: &Arc<App>,
+    caller: &Caller,
+    asked: SignIn,
+    confirmed: bool,
+) -> Result<Value> {
+    let (app, caller) = (app.clone(), caller.clone());
+    owned(async move { start_owned(&app, &caller, asked, confirmed).await }).await
+}
+
+async fn start_owned(
     app: &Arc<App>,
     caller: &Caller,
     asked: SignIn,
@@ -596,9 +618,7 @@ fn end_link(
 /// The tunnel can close before its request finishes.
 pub async fn unlink(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Result<Value> {
     let (app, caller) = (app.clone(), caller.clone());
-    tokio::spawn(async move { unlink_owned(&app, &caller, confirmed).await })
-        .await
-        .unwrap_or_else(|_| Err(Refusal::internal("the unlink ended before it answered")))
+    owned(async move { unlink_owned(&app, &caller, confirmed).await }).await
 }
 
 async fn unlink_owned(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Result<Value> {
@@ -631,11 +651,17 @@ async fn unlink_owned(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Resul
         }
         return Ok(answer);
     };
-    let told = if unlink.link_credential.is_some() {
-        worker::tell(app, &unlink).await
-    } else {
-        worker::cancel(app, &unlink).await
-    };
+    let telling = app.clone();
+    // A task of its own carries no request, whose writes a restore would refuse once Marfa Cloud knows.
+    let told = tokio::spawn(async move {
+        if unlink.link_credential.is_some() {
+            worker::tell(&telling, &unlink).await
+        } else {
+            worker::cancel(&telling, &unlink).await
+        }
+    })
+    .await
+    .unwrap_or(false);
     if !told || !stopped {
         app.cloud.wake();
     }
