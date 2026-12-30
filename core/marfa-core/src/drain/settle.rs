@@ -10,7 +10,7 @@ use super::read_back::{
 };
 use super::report::DrainVerdict;
 use super::send::unavailable;
-use super::unshown::{Base, Properties, decide_edits_behind, place};
+use super::unshown::{Base, Properties, decide_edits_behind, hides_words, place};
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::Answer;
@@ -436,7 +436,7 @@ pub(super) fn holds(conn: &rusqlite::Connection, id: &str, at: &AnsweredAt<'_>) 
             }
         }
     }
-    Ok(true)
+    Ok(!hides_words(conn, id, item)?)
 }
 
 pub(crate) fn against_its_own(

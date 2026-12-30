@@ -165,6 +165,54 @@ it("keeps text typed on a closed note in a conflicted note that the device lists
   }
 }, 60_000);
 
+it("keeps text typed behind an unsent title in the conflicted note, and gives the event the title", async () => {
+  const note = await held();
+  for (const properties of [{ title: "supper" }, { body: "late words" }])
+    value(
+      await note.device.update(note.id, { version: note.version, properties }),
+    );
+  const theirs = await movedElsewhere(note.id, {});
+  await drained(note.device);
+
+  const titled = { ...theirs.properties, title: "supper" };
+  const copy = await keptBeside(
+    note,
+    { ...theirs, properties: titled },
+    "the title first",
+  );
+  expect(copy).toMatchObject({
+    type: "core.note",
+    properties: { body: "late words" },
+  });
+}, 60_000);
+
+it("moves its own note to an event with edits made before and after the move, and makes no copy", async () => {
+  const note = await held();
+  for (const edit of [
+    { properties: { title: "supper" } },
+    { type: "core.event", properties: {} },
+    { properties: { body: "more words" } },
+    { properties: { description: "about it" } },
+  ])
+    value(
+      await note.device.update(note.id, { version: note.version, ...edit }),
+    );
+  await drained(note.device);
+
+  expect(await served(note.id)).toMatchObject({
+    type: "core.event",
+    properties: {
+      title: "supper",
+      body: "more words",
+      description: "about it",
+    },
+  });
+  const queued = value(await note.device.queue());
+  expect(queued.map((write) => write.conflicted_copy_id ?? null)).toEqual(
+    queued.map(() => null),
+  );
+}, 60_000);
+
 it("keeps all that an open editor goes on typing in the one conflicted note", async () => {
   for (const [at, move] of Object.entries(MOVES)) {
     for (const unsent of [true, false]) {
@@ -183,6 +231,121 @@ it("keeps all that an open editor goes on typing in the one conflicted note", as
         body: "late words, and more, and an end",
       });
     }
+  }
+}, 120_000);
+
+it("lands its own move of the text to the event's field where another device moved the type alone", async () => {
+  const note = await held();
+  value(
+    await note.device.update(note.id, {
+      version: note.version,
+      type: "core.event",
+      properties: { description: "first words" },
+      clear: ["body"],
+    }),
+  );
+  await movedElsewhere(note.id, {});
+  await drained(note.device);
+
+  const now = await served(note.id);
+  expect(now.type).toBe("core.event");
+  expect(now.properties).toEqual({
+    title: "dinner",
+    description: "first words",
+  });
+  const queued = value(await note.device.queue());
+  expect(queued.map((write) => write.conflicted_copy_id ?? null)).toEqual([
+    null,
+  ]);
+}, 60_000);
+
+/** Another device moves the note to an event, or, as the control, changes its text. */
+const ELSEWHERE = {
+  "the type moved": (id: string) => movedElsewhere(id, {}),
+  "the text changed": async (id: string) => {
+    const { version } = await served(id);
+    const properties = { body: "their words" };
+    const changed = await client.updateItem(id, { version, properties });
+    expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
+    return changed.data.item;
+  },
+};
+
+async function linkTarget(): Promise<{ id: string; link: string }> {
+  const made = await client.createItem({
+    type: "core.note",
+    tier: "library",
+    source: ctx.source,
+    properties: { title: "target" },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const { id } = made.data.item;
+  trackItem(ctx, id);
+  return { id, link: `[[${id}]]` };
+}
+
+async function referencesFrom(id: string): Promise<string[]> {
+  const listed = await client.listItemEdges(id, { edge_type: "references" });
+  expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
+  return listed.data.data.map((edge) => edge.to_id);
+}
+
+async function copyMade(device: CliDevice): Promise<string> {
+  const copies = value(await device.queue()).flatMap(
+    (write) => write.conflicted_copy_id ?? [],
+  );
+  expect(copies).toHaveLength(1);
+  trackItem(ctx, copies[0]!);
+  return copies[0]!;
+}
+
+it("draws a link typed behind text that conflicted from the conflicted note alone", async () => {
+  for (const [change, elsewhere] of Object.entries(ELSEWHERE)) {
+    for (const answered of [true, false]) {
+      const at = `${change}, the conflict answered first ${String(answered)}`;
+      const target = await linkTarget();
+      const note = await held();
+      await type(note, "late words");
+      await elsewhere(note.id);
+      if (answered) await drained(note.device);
+      await type(note, `late words ${target.link}`);
+      await drained(note.device);
+      value(await note.device.catchUp());
+      await drained(note.device);
+
+      const copy = await copyMade(note.device);
+      expect((await served(copy)).properties.body, at).toBe(
+        `late words ${target.link}`,
+      );
+      expect(await referencesFrom(copy), at).toEqual([target.id]);
+      expect(await referencesFrom(note.id), at).toEqual([]);
+    }
+  }
+}, 120_000);
+
+it("draws no link from the event for text that went to a conflicted note", async () => {
+  for (const [at, elsewhere] of Object.entries(ELSEWHERE)) {
+    const target = await linkTarget();
+    const note = await held();
+    value(
+      await note.device.update(note.id, {
+        version: note.version,
+        properties: { body: `late words ${target.link}` },
+      }),
+    );
+    expect(
+      value(await note.device.queue()).map((write) => write.kind),
+      at,
+    ).toEqual(["update_item", "create_edge"]);
+    await elsewhere(note.id);
+    await drained(note.device);
+    value(await note.device.catchUp());
+    await drained(note.device);
+
+    expect(await referencesFrom(note.id), at).toEqual([]);
+    expect(await referencesFrom(await copyMade(note.device)), at).toEqual([
+      target.id,
+    ]);
   }
 }, 120_000);
 
