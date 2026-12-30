@@ -55,7 +55,7 @@ impl<'a> Reads<'a> {
 
     /// Whatever the fill brought.
     pub(super) fn served_item(&mut self, id: &str) -> Result<Option<Item>> {
-        self.ask_with(id)?;
+        self.ask_with(id, FEWEST)?;
         let row = match self.items.get(id) {
             Some(None) => None,
             Some(Some(_)) => self.items.remove(id).flatten(),
@@ -71,13 +71,13 @@ impl<'a> Reads<'a> {
             .transpose()
     }
 
-    /// `expect` names the from item of each edge judged.
+    /// `expect` names both ends of each edge judged.
     pub(super) fn edge(&mut self, held: &Edge) -> Result<Option<Edge>> {
         let filled = filled_edge(&*self.core.conn()?, &held.id)?;
         if filled.is_some() {
             return Ok(filled);
         }
-        if self.lists_edges_like(held)? {
+        if self.lacks_edge(held)? {
             self.edges_lacked.insert(held.id.clone());
         }
         self.served_edge(&held.id)
@@ -108,8 +108,8 @@ impl<'a> Reads<'a> {
         self.edges_lacked.remove(id);
     }
 
-    /// Whether the fill would have brought the edge. It lists every edge of a type the slice names, and every edge of an item it lists, where an edge never changed still is.
-    fn lists_edges_like(&mut self, held: &Edge) -> Result<bool> {
+    /// Whether the server is known to lack the edge the fill did not bring (`device/restored-edge-unlisted`).
+    fn lacks_edge(&mut self, held: &Edge) -> Result<bool> {
         let whole = self.whole_edge_types.contains(&held.edge_type);
         {
             let conn = self.core.conn()?;
@@ -118,21 +118,25 @@ impl<'a> Reads<'a> {
             {
                 return Ok(false);
             }
-            if crate::reach::listed(&conn, &held.from_id)? {
+            if whole
+                && crate::reach::listed(&conn, &held.from_id)?
+                && crate::reach::answered(&conn, &held.to_id)?
+            {
                 return Ok(true);
             }
         }
-        self.ask_with(&held.from_id)?;
-        Ok(match self.items.get(&held.from_id) {
-            // The credential lists no edge of an item it cannot list.
-            Some(Some(row)) => whole && row.listed == Some(true),
-            Some(None) => true,
-            None => false,
-        })
+        for end in [&held.from_id, &held.to_id] {
+            // Many edges can share one end.
+            self.ask_with(end, 1)?;
+            if matches!(self.items.get(end), Some(None)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Asks about the item together with those expected after it. One that no answer tells of is left to be read by itself.
-    fn ask_with(&mut self, id: &str) -> Result<()> {
+    fn ask_with(&mut self, id: &str, fewest: usize) -> Result<()> {
         if self.items.contains_key(id) {
             return Ok(());
         }
@@ -155,7 +159,7 @@ impl<'a> Reads<'a> {
                 }
             }
         }
-        if asked.len() < FEWEST {
+        if asked.len() < fewest {
             return Ok(());
         }
         let ids: Vec<String> = asked.iter().map(|(id, _)| id.clone()).collect();
@@ -164,9 +168,6 @@ impl<'a> Reads<'a> {
         let found = heard(ask_unless_stopped(self.stop, self.http, move |http| {
             http.items_looked_up(&r#type, &named)
         }))?;
-        let Some(found) = found else {
-            return Ok(());
-        };
         let rows = heard(ask_unless_stopped(self.stop, self.http, move |http| {
             http.items_by_id_each(&ids)
         }))?;
@@ -178,12 +179,12 @@ impl<'a> Reads<'a> {
             match rows.remove(&id) {
                 Some(Some(row)) => _ = self.items.insert(id, Some(row)),
                 Some(None) => {}
-                None if found.contains(&id) => {}
-                None if visible => _ = self.items.insert(id, None),
+                None if found.as_ref().is_some_and(|found| found.contains(&id)) => {}
+                None if visible && found.is_some() => _ = self.items.insert(id, None),
                 None => unsure.push(id),
             }
         }
-        // A lookup leaves out a hidden item, which can be in the bin.
+        // A lookup leaves out a hidden item, which can be in the bin, and is refused where the credential does not read the type it names.
         for ids in unsure.chunks(BIN_READ_IDS) {
             let named = ids.to_vec();
             let binned = heard(ask_unless_stopped(self.stop, self.http, move |http| {

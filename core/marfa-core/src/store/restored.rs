@@ -2846,12 +2846,6 @@ pub(crate) fn send_afresh(conn: &Connection, id: &str) -> Result<(), CoreError> 
     Ok(())
 }
 
-pub(crate) fn follow_nothing(conn: &Connection, id: &str) -> Result<(), CoreError> {
-    conn.prepare_cached("UPDATE queue SET follows = NULL WHERE id = ?1")?
-        .execute([id])?;
-    Ok(())
-}
-
 pub(crate) fn release_compared(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM held_back", [])?;
     super::meta_delete(conn, META_CHECKING)

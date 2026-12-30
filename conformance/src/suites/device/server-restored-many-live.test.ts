@@ -6,6 +6,7 @@ import {
   made,
   note,
   parentOf,
+  queue,
   sent,
   TIMEOUT,
   value,
@@ -157,6 +158,138 @@ it(
       ].sort((a, b) => a.join(" ").localeCompare(b.join(" "))),
     );
     expect(kept.filter(([kind]) => kind === "create_edge")).toHaveLength(1);
+  },
+  TIMEOUT,
+);
+
+it(
+  "keeps no link that another client moved to an item outside the slice after the restore",
+  async () => {
+    const w = await world("restored-link-moved");
+    const [from, to] = await many(w.client(), 2);
+    const [outside] = await many(w.client(), 1, "core.task");
+    if (!from || !to || !outside) throw new Error("the items were not made");
+    const { id, version } = (
+      await w.client().createEdge({
+        from_id: from,
+        to_id: to,
+        edge_type: "parent-of",
+      })
+    ).data.edge;
+    const image = await w.image();
+    const since = (await note(w.client(), "made since")).id;
+    value(await w.device.hydrate(["core.note"], "library"));
+    await w.restore(image);
+    const move = await w.client().updateEdge(id, { from_id: outside, version });
+    expect(move.ok, JSON.stringify(move.error)).toBe(true);
+    expect(expired(await w.device.catchUp())).toBe("copy_expired");
+
+    value(await w.device.hydrate(["core.note"], "library"));
+    expect(await keptBlocked(w.device)).toEqual([["create_item", since]]);
+  },
+  TIMEOUT,
+);
+
+it(
+  "keeps no item or link that another device put back once the hydration had listed the links",
+  async () => {
+    const w = await world("restored-put-back-since");
+    const folder = await note(w.client(), "kept");
+    const image = await w.image();
+    for (const id of await many(w.client(), 3))
+      await parentOf(w.client(), folder.id, id);
+    const slice = { edgeTypes: ["parent-of"] };
+    const other = w.deviceWith(w.original.workingKey, "restored-other");
+    for (const device of [w.device, other])
+      value(await device.hydrate(["core.note"], "library", slice));
+    await w.restore(image);
+    for (const device of [w.device, other])
+      expect(expired(await device.catchUp())).toBe("copy_expired");
+    value(await other.hydrate(["core.note"], "library", slice));
+    expect(await keptBlocked(other)).toHaveLength(6);
+
+    let compared = false;
+    w.answerInstead(async (_, path) => {
+      if (compared || path !== "/items/lookup") return undefined;
+      compared = true;
+      value(await other.release({ reason: "server_restored" }));
+      value(await other.drain());
+      return undefined;
+    });
+    value(await w.device.hydrate(["core.note"], "library", slice));
+    expect(compared).toBe(true);
+    expect(
+      (await queue(other)).filter(({ verdict }) => verdict !== "accepted"),
+    ).toEqual([]);
+    expect(await keptBlocked(w.device)).toEqual([]);
+  },
+  TIMEOUT,
+);
+
+it(
+  "fills again within its request limit where the links it lost all start at two items outside the slice, one of them lost too",
+  async () => {
+    const w = await world("restored-few-from", {
+      MARFA_RATE_LIMIT_ENABLED: "true",
+      MARFA_RATE_LIMIT_REQUESTS: "300",
+    });
+    const [outside] = await many(w.client(), 1, "core.task");
+    const survivors = await many(w.client(), 400);
+    const image = await w.image();
+    const [lost] = await many(w.client(), 1, "core.task");
+    const imported = await many(w.client(), 400);
+    if (!outside || !lost) throw new Error("the tasks were not made");
+    for (const [from_id, ends] of [
+      [outside, imported],
+      [lost, survivors],
+    ] as const) {
+      const linked = await w.client().bulkEdges({
+        edges: ends.map((to_id) => ({
+          from_id,
+          to_id,
+          edge_type: "parent-of",
+        })),
+      });
+      expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+    }
+    const slice = { edgeTypes: ["parent-of"] };
+    value(await w.device.hydrate(["core.note"], "library", slice));
+    await w.restore(image);
+    expect(expired(await w.device.catchUp())).toBe("copy_expired");
+
+    value(await w.device.hydrate(["core.note"], "library", slice));
+    const kept = (await keptBlocked(w.device)).map(([kind]) => kind);
+    expect(kept.filter((kind) => kind === "create_item")).toHaveLength(400);
+    expect(kept.filter((kind) => kind === "create_edge")).toHaveLength(800);
+  },
+  TIMEOUT,
+);
+
+it(
+  "fills again within its request limit under a key that reads one namespace, where the restored server holds nothing of the slice",
+  async () => {
+    const w = await world("restored-namespace", {
+      MARFA_RATE_LIMIT_ENABLED: "true",
+      MARFA_RATE_LIMIT_REQUESTS: "300",
+    });
+    const type = "user.recipe";
+    const registered = await w.client().registerType({
+      id: type,
+      fields: { title: { type: "string" } },
+    });
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    const device = w.deviceWith(
+      await w.keyFor({ "user.*": "write" }),
+      "restored-namespace-key",
+    );
+    const image = await w.image();
+    await many(w.client(), 400, type);
+    value(await device.hydrate(["user.*"], "library"));
+    await w.restore(image);
+    expect(expired(await device.catchUp())).toBe("copy_expired");
+
+    value(await device.hydrate(["user.*"], "library"));
+    expect(await keptBlocked(device)).toHaveLength(400);
   },
   TIMEOUT,
 );

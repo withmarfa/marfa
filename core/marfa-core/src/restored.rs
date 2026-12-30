@@ -1530,7 +1530,12 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             (against, server) => lost_item(&mut lost, against, held, server),
         }
     }
-    reads.expect(held_edges.iter().map(|held| (held.from_id.as_str(), None)));
+    reads.expect(
+        held_edges
+            .iter()
+            .flat_map(|held| [&held.from_id, &held.to_id])
+            .map(|end| (end.as_str(), None)),
+    );
     for held in held_edges {
         named.insert((Subject::Edge, held.id.clone()));
         if !store::untaken_create_for_edge(&*core.conn()?, &held.id)?.is_empty() {
@@ -1992,18 +1997,25 @@ fn keep_create(
     crate::write::pin_unless_declared(tx, catalog, &held.r#type, held.tier, &held.id)?;
     let mut payload: serde_json::Value = serde_json::from_str(&payload)?;
     payload["mode"] = "create_only".into();
-    let create = enqueue(
+    // The create goes first: a write already waiting on the item is made to wait on it, and a create that followed that write would wait forever.
+    let create = store::enqueue_first(
         tx,
-        WriteKind::CreateItem,
-        held,
-        None,
-        &payload.to_string(),
-        bytes,
-    )?;
+        &store::NewWrite {
+            kind: WriteKind::CreateItem,
+            item_id: Some(&held.id),
+            to_id: None,
+            edge_id: None,
+            namespace: None,
+            tag: None,
+            blob: None,
+            base_version: None,
+            payload: &payload.to_string(),
+            depends_on: bytes,
+        },
+    )?
+    .id;
     store::restored::keep_recovery(tx, &create, &held.id, Some(held))?;
     store::restored::set_phase(tx, &create, store::restored::Phase::Create)?;
-    // The create goes first: a write already waiting on the item is made to wait on it, and a create that followed that write would wait forever.
-    store::restored::follow_nothing(tx, &create)?;
     kept.push(create.clone());
     for tag in missing_tags(
         held,
@@ -2247,7 +2259,7 @@ fn keep_edge_create(tx: &Connection, held: &Edge) -> Result<String> {
     let mut row = held.as_wire();
     row.version = 0;
     store::upsert_edge(tx, &row)?;
-    let queued = store::enqueue(
+    let queued = store::enqueue_first(
         tx,
         &store::NewWrite {
             kind: WriteKind::CreateEdge,
@@ -2262,7 +2274,6 @@ fn keep_edge_create(tx: &Connection, held: &Edge) -> Result<String> {
             depends_on: &depends_on,
         },
     )?;
-    store::restored::follow_nothing(tx, &queued.id)?;
     Ok(queued.id)
 }
 
