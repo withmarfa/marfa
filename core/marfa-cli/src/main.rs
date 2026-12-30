@@ -1,4 +1,4 @@
-#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
 
 mod access;
 mod auth;
@@ -12,6 +12,7 @@ mod door;
 mod environment;
 mod error;
 mod folders;
+mod held_signals;
 mod hint;
 mod interrupt;
 mod keyfile;

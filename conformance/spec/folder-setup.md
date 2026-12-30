@@ -1016,7 +1016,7 @@ When a folder query names no states, a device MUST include active and archived i
 
 ### `folder-setup/search-refuse-unsupported`
 
-If folder settings name an unknown setting, query member, defaults member, or removal-threshold member, a `backref` condition, an empty state list, a state other than active or archived, a query tier other than `library`, `feed` or `all`, or a `first_placement` directory the server refuses (`items/folder-setting-followable`), then a device MUST refuse to follow them.
+If folder settings name an unknown setting, query member, defaults member, or removal-threshold member, a `backref` condition, a relative date (`search-and-filters/relative-form`), an empty state list, a state other than active or archived, a query tier other than `library`, `feed` or `all`, or a `first_placement` directory the server refuses (`items/folder-setting-followable`), then a device MUST refuse to follow them.
 
 **Tests:** `device/folders.test.ts › refuses a query condition it does not implement`.
 
@@ -1210,7 +1210,7 @@ When a device fills a folder's copy again and the server's log no longer holds t
 
 ### `folder-setup/restored-last-event-gone`
 
-When a device resumes the event stream for a folder's copy with the fingerprint of the last event the copy took, and the server's log no longer holds that event (`events/resume-fingerprint-retired`), a device MUST fill the copy again, as after `device/expire-aged-cursor`, before it takes a later event, also where the log still holds the next one.
+When a device resumes the event stream for a folder's copy with the fingerprint of the last event the copy took, and the server answers that it compared nothing (`events/resume-fingerprint-retired`), a device MUST fill the copy again, as after `device/expire-aged-cursor`, before it takes a later event, also where the log still holds the next one.
 
 **Reason:** a server put back from a backup that then wrote as many events as it had lost sends the same events as one that went on, so nothing in them shows that it lost what the folder took. A fill reads the items a page at a time, goes on from the last page after a read that failed, and leaves a device to ask about each file whose item changed (`folder-setup/restored-descent-asked`). It takes the head of the log as its cursor, which the next stream proves, so one such gap costs one fill. A copy with no fingerprint of its last event compares that event itself (`device/fingerprint-missing-last-event-other`).
 

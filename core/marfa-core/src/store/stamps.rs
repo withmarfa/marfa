@@ -7,7 +7,7 @@ use super::queue::{
 };
 use super::reach::{edge_brought, note_refused_older};
 use super::reads::{edge_by_id, edge_ends, items_by_ids};
-use super::restored::note_read_ahead;
+use super::restored::{note_item_read, note_read_ahead};
 use super::rows::{server_last_activity, upsert_edge, upsert_served_item};
 use crate::error::CoreError;
 use crate::model::{Edge, Item, QueuedWrite, Subject, WriteKind};
@@ -89,8 +89,7 @@ pub(crate) fn put_server_item(
         note_refused_older(conn, Subject::Item, &item.id)?;
         return Ok(false);
     }
-    let at = (item.version, item.updated_at.as_str());
-    note_read_ahead(conn, Subject::Item, &item.id, at, || item.fingerprint())?;
+    note_item_read(conn, item)?;
     place_server_item(conn, item, tags, catalog)?;
     Ok(true)
 }

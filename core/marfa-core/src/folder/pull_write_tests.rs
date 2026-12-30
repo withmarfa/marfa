@@ -820,3 +820,85 @@ fn a_pull_over_waiting_writes_takes_only_an_edit_of_the_note_as_its_files_base()
         );
     }
 }
+
+// The server took the create of `a.md`, its answer was lost, and another client changed the note.
+fn created_and_changed_elsewhere() -> (super::test_support::ScannedDir, Folder, String) {
+    let (dir, folder) = settled_notes(&["a.md"]);
+    let item_id = super::test_support::id_at(&folder, "a.md");
+    {
+        let conn = folder.core.conn().unwrap();
+        for (key, value) in [
+            (crate::store::META_EVENT_CURSOR, "10"),
+            (crate::reach::FENCE, crate::scripted::FENCE),
+            (crate::store::META_INSTANCE_ID, crate::scripted::INSTANCE),
+            (
+                crate::store::META_SLICE_TYPES,
+                r#"["core.note","core.file"]"#,
+            ),
+            (crate::store::META_SLICE_TIER, "library"),
+        ] {
+            crate::store::meta_set(&conn, key, value).unwrap();
+        }
+        let mut item = crate::store::item_by_id(&conn, &item_id).unwrap().unwrap();
+        item.version = 2;
+        item.properties.insert("body".into(), "theirs\n".into());
+        let catalog = crate::catalog::load(&conn).unwrap();
+        assert!(crate::store::take_server_item(&conn, &item.as_wire(), None, &catalog).unwrap());
+    }
+    (dir, folder, item_id)
+}
+
+// Saves `a.md` with `from` changed to `to`. Gives the base and the properties of each edit queued.
+fn saved(dir: &Path, folder: &Folder, (from, to): (&str, &str)) -> Vec<(i64, Value)> {
+    let shown = read(dir, "a.md").unwrap();
+    assert!(!shown.contains("theirs"), "{shown}");
+    std::fs::write(dir.join("a.md"), shown.replacen(from, to, 1)).unwrap();
+    assert_eq!(folder.scan().unwrap().updated, 1);
+    let queue = folder.core.queue().unwrap().into_iter();
+    queue
+        .filter(|write| write.kind == WriteKind::UpdateItem)
+        .map(|write| {
+            (
+                write.base_version.unwrap(),
+                write.body["properties"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_save_over_a_create_with_no_answer_goes_on_a_version_the_file_showed() {
+    for pulled in [true, false] {
+        for (change, sent) in [
+            (
+                ("\nbody\n", "\nmine\n"),
+                (0, serde_json::json!({ "body": "mine\n" })),
+            ),
+            (
+                ("title: a.md", "title: Mine"),
+                (2, serde_json::json!({ "title": "Mine" })),
+            ),
+        ] {
+            let (dir, folder, _) = created_and_changed_elsewhere();
+            if pulled {
+                folder.pull().unwrap();
+            }
+            let edits = saved(dir.path(), &folder, change);
+            assert_eq!(edits, [sent], "{change:?}, pulled: {pulled}");
+        }
+    }
+}
+
+#[test]
+fn a_save_after_the_server_refused_a_create_it_had_taken_goes_on_the_version_it_made() {
+    let (dir, folder, item_id) = created_and_changed_elsewhere();
+    folder.pull().unwrap();
+    let refused = "UPDATE queue SET verdict = 'refused', reason = 'validation_error'
+                    WHERE item_id = ?1 AND kind = 'create_item'";
+    let conn = folder.core.conn().unwrap();
+    assert_eq!(conn.execute(refused, [&item_id]).unwrap(), 1);
+    drop(conn);
+    folder.settle_answers().unwrap();
+    let edits = saved(dir.path(), &folder, ("\nbody\n", "\nmine\n"));
+    assert_eq!(edits, [(1, serde_json::json!({ "body": "mine\n" }))]);
+}

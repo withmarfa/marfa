@@ -772,8 +772,8 @@
   function goBackToSignIn() {
     const query = new URLSearchParams({ error: "passkey" });
     if (returnTo()) query.set("return_to", returnTo());
-    const authorization = new URLSearchParams(location.search).get("authorization");
-    if (authorization) query.set("authorization", authorization);
+    const prompt = document.querySelector("input[name=prompt]");
+    if (prompt) query.set("prompt", prompt.value);
     location.assign("/auth/sign-in?" + query);
   }
 

@@ -37,10 +37,10 @@ afterEach(async () => {
   }
 });
 
-async function setup(items: WireItemOptions[]) {
+async function setup(items: WireItemOptions[], state?: "active"[]) {
   server = await ScriptedServer.start();
   const settings = scriptFolderItem(server, {
-    query: { types: ["core.note"] },
+    query: { types: ["core.note"], ...(state === undefined ? {} : { state }) },
   });
   const edges: WireEdgeOptions[] = items.map((row, index) => ({
     id: `01a00000-0000-7000-8000-${String(100 + index).padStart(12, "0")}`,
@@ -170,13 +170,16 @@ describe("completed effects of a restarted folder pull", () => {
   });
 
   it("retains removal, purge and placement-end counts across a restart", async () => {
-    const [trashed, purged, kept] = [item(1), item(2), item(3)];
-    const { folder, frames } = await setup([trashed, purged, kept]);
+    const [archived, purged, kept] = [item(1), item(2), item(3)];
+    const { folder, frames } = await setup(
+      [archived, purged, kept],
+      ["active"],
+    );
     frames.push(
       copyItemEvent(
         "2",
-        "item.trashed",
-        wireItem({ ...trashed, state: "trashed", version: 2 }),
+        "item.state_changed",
+        wireItem({ ...archived, state: "archived", version: 2 }),
       ),
       copyItemEvent(
         "3",
@@ -203,7 +206,7 @@ describe("completed effects of a restarted folder pull", () => {
     ).toHaveLength(1);
   });
 
-  it("ends the placement of a missing file already trashed on another device", async () => {
+  it("keeps the placement of a missing file already trashed on another device", async () => {
     const row = item(1);
     const { folder, frames } = await setup([row]);
     rmSync(join(folder.dir, "Note1.md"));
@@ -221,12 +224,7 @@ describe("completed effects of a restarted folder pull", () => {
     const queue = await folder.folder.device().queue();
     expect(
       queue.ok &&
-        queue.value
-          .filter((write) => write.kind === "delete_edge")
-          .map((write) => write.to_id),
-    ).toEqual([folder.settings.id]);
-    expect(
-      queue.ok && queue.value.filter((write) => write.kind === "delete_item"),
+        queue.value.filter((write) => write.kind.startsWith("delete_")),
     ).toEqual([]);
     const status = await folder.folder.status();
     expect(status.ok && status.value.files).toEqual([]);

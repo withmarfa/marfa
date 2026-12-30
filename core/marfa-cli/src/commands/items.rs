@@ -8,7 +8,9 @@ use serde_json::{Map, Value, json};
 
 use super::duplicate::{self, Added, IfDuplicate};
 use super::transfer;
-use super::{PageArgs, PropertyArgs, StateFilter, TierFilter, insert_opt, object, state_list};
+use super::{
+    PageArgs, PropertyArgs, StateFilter, TierFilter, filter_zone, insert_opt, object, state_list,
+};
 use crate::error::CliError;
 use crate::output::{self, Printer, printable};
 use crate::remote::Remote;
@@ -41,8 +43,9 @@ pub enum ItemsCommand {
     Get {
         /// The item id.
         id: String,
-        /// Extra to add to the item: `backrefs`, `neighbors`, `reading` (what
-        /// became of a file item's file), `versions` or `writer`; repeatable.
+        /// Extra to add to the item: `backrefs`, `display` (its name and
+        /// preview, and each neighbor's), `neighbors`, `reading` (what became
+        /// of a file item's file), `versions` or `writer`; repeatable.
         #[arg(long, value_name = "NAME")]
         include: Vec<String>,
     },
@@ -175,6 +178,9 @@ pub enum ItemsCommand {
         /// A type identifier to narrow to.
         #[arg(long = "type", value_name = "TYPE")]
         type_: Option<String>,
+        /// Extra to add to each item: `display`, its name and preview.
+        #[arg(long, value_name = "NAME")]
+        include: Vec<String>,
     },
     /// Upsert many items in one request.
     Bulk(BulkArgs),
@@ -183,7 +189,9 @@ pub enum ItemsCommand {
         /// The item ids.
         #[arg(required = true, value_name = "ID")]
         ids: Vec<String>,
-        /// Extra to hydrate onto each item: `edges`, `metadata`.
+        /// Extra to add to each item: `display` (its name and preview),
+        /// `edges`, `extensions`, `metadata` or `writer`; `hidden` also returns
+        /// `system.*` and `app.*` items. Repeatable.
         #[arg(long, value_name = "NAME")]
         include: Vec<String>,
     },
@@ -262,7 +270,8 @@ pub enum ItemsCommand {
         /// An item id; repeat for more.
         #[arg(long = "id", value_name = "ID")]
         ids: Vec<String>,
-        /// Extra to hydrate onto each item: `edges`.
+        /// Extra to add to each item: `display` (its name and preview) or
+        /// `edges`; repeatable.
         #[arg(long, value_name = "NAME")]
         include: Vec<String>,
     },
@@ -519,6 +528,13 @@ pub struct ListArgs {
     /// A property filter in the server's filter grammar.
     #[arg(long)]
     pub filter: Option<String>,
+    /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
+    /// in the filter, such as `today-7`. This computer's own zone if not
+    /// given, not UTC, so a script that needs the same day everywhere names
+    /// one, such as `--time-zone UTC`. With `--cursor`, name the zone the first
+    /// page was read in if this computer's zone has changed since.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
     /// The field to order by: `created-at` (the server's default),
     /// `updated-at`, `occurred-at`, `last-activity-at` or `properties.<name>`.
     #[arg(long, value_parser = parse_sort_field)]
@@ -538,7 +554,9 @@ pub struct ListArgs {
     /// Exclusive upper bound on the modification time.
     #[arg(long, value_name = "TIME")]
     pub updated_before: Option<String>,
-    /// Extra to hydrate onto each item: `edges`, `metadata`.
+    /// Extra to add to each item: `display` (its name and preview), `edges`,
+    /// `extensions` or `metadata`; `hidden` also returns `system.*` and `app.*`
+    /// items. Repeatable.
     #[arg(long, value_name = "NAME")]
     pub include: Vec<String>,
     #[command(flatten)]
@@ -745,6 +763,12 @@ pub struct BulkFilterArgs {
     /// A property filter in the server's filter grammar.
     #[arg(long)]
     pub filter: Option<String>,
+    /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
+    /// in the filter, such as `today-7`. This computer's own zone if not
+    /// given, not UTC, so a script that needs the same day everywhere names
+    /// one, such as `--time-zone UTC`.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
     /// Report what the action would touch and touch nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -842,6 +866,10 @@ pub fn list_request(args: &ListArgs) -> Result<Request, CliError> {
         .query_opt("tier", args.tier.map(TierFilter::as_str))
         .query_list("tags", &args.tags)
         .query_opt("filter", args.filter.clone())
+        .query_opt(
+            "time_zone",
+            filter_zone(args.time_zone.as_deref(), args.filter.as_deref())?,
+        )
         .query_opt("sort", args.sort.as_ref().map(ToString::to_string))
         .query_opt("direction", args.direction.map(SortDirection::as_str))
         .query_opt("occurred_after", args.occurred_after.clone())
@@ -1047,11 +1075,17 @@ pub fn stats_request(by: Option<StatsBy>) -> Request {
     )
 }
 
-pub fn occurrences_request(from: &str, to: &str, type_: Option<&str>) -> Request {
+pub fn occurrences_request(
+    from: &str,
+    to: &str,
+    type_: Option<&str>,
+    include: &[String],
+) -> Request {
     Request::get(&["occurrences"])
         .query("from", from)
         .query("to", to)
         .query_opt("type", type_.map(str::to_string))
+        .query_list("include", include)
 }
 
 pub fn bulk_request(args: &BulkArgs) -> Result<Request, CliError> {
@@ -1188,7 +1222,7 @@ pub fn tombstones_request(
     Request::post(&["items", "tombstones"]).json(Value::Object(body))
 }
 
-fn bulk_filter(args: &BulkFilterArgs) -> Map<String, Value> {
+fn bulk_filter(args: &BulkFilterArgs) -> Result<Map<String, Value>, CliError> {
     let mut filter = Map::new();
     insert_opt(&mut filter, "type", args.type_.clone());
     insert_opt(&mut filter, "state", args.state.map(ItemState::as_str));
@@ -1200,13 +1234,19 @@ fn bulk_filter(args: &BulkFilterArgs) -> Map<String, Value> {
     insert_opt(&mut filter, "occurred_after", args.occurred_after.clone());
     insert_opt(&mut filter, "occurred_before", args.occurred_before.clone());
     insert_opt(&mut filter, "filter", args.filter.clone());
-    filter
+    let zone = filter_zone(args.time_zone.as_deref(), args.filter.as_deref())?;
+    insert_opt(&mut filter, "time_zone", zone);
+    Ok(filter)
 }
 
-fn bulk_action_body(action: &str, filter: &BulkFilterArgs, extra: Map<String, Value>) -> Value {
+fn bulk_action_body(
+    action: &str,
+    filter: &BulkFilterArgs,
+    extra: Map<String, Value>,
+) -> Result<Value, CliError> {
     let mut body = Map::new();
     body.insert("action".into(), Value::String(action.into()));
-    let selected = bulk_filter(filter);
+    let selected = bulk_filter(filter)?;
     if !selected.is_empty() {
         body.insert("filter".into(), Value::Object(selected));
     }
@@ -1218,7 +1258,7 @@ fn bulk_action_body(action: &str, filter: &BulkFilterArgs, extra: Map<String, Va
         body.insert("enable_fanout".into(), Value::Bool(false));
     }
     body.extend(extra);
-    Value::Object(body)
+    Ok(Value::Object(body))
 }
 
 pub fn bulk_action_request(command: &BulkActionCommand) -> Result<Request, CliError> {
@@ -1277,7 +1317,7 @@ pub fn bulk_action_request(command: &BulkActionCommand) -> Result<Request, CliEr
                 "cancel",
             ]));
         }
-    };
+    }?;
     let dry_run = body.get("dry_run") == Some(&Value::Bool(true));
     let request = Request::post(&["items", "bulk-actions"]).json(body);
     Ok(if dry_run { request.reading() } else { request })
@@ -1473,9 +1513,12 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
         ItemsCommand::Add(args) => return add(args, remote, out),
         ItemsCommand::Attach(args) => return attach(args, remote, out),
         ItemsCommand::Stats { by } => stats_request(*by),
-        ItemsCommand::Occurrences { from, to, type_ } => {
-            occurrences_request(from, to, type_.as_deref())
-        }
+        ItemsCommand::Occurrences {
+            from,
+            to,
+            type_,
+            include,
+        } => occurrences_request(from, to, type_.as_deref(), include),
         ItemsCommand::Bulk(args) => args.idempotency.apply(bulk_request(args)?),
         ItemsCommand::BulkGet { ids, include } => bulk_get_request(ids, include),
         ItemsCommand::Counts {
@@ -1543,7 +1586,7 @@ fn link(id: &str, app: bool, open: bool, remote: &Remote, out: &Printer) -> Resu
     })?;
     let answer = remote.json(&get_request(id, &[]))?;
     let item = answer.get("item").unwrap_or(&Value::Null);
-    let web_url = || item_link(item, "web_url", &["http", "https"]);
+    let web_url = || item_link(item, "web_url", super::WEB);
     let app_url = || item_link(item, "app_url", &["marfa"]);
     let wanted = if app { app_url()? } else { web_url()? };
     let shown = if out.json {
@@ -1569,19 +1612,13 @@ fn link(id: &str, app: bool, open: bool, remote: &Remote, out: &Printer) -> Resu
     Ok(())
 }
 
-/// A link the server put on an item, kept only if it is one address in a scheme
-/// it may hand over: the opener and the terminal take what it says.
 fn item_link(item: &Value, name: &str, schemes: &[&str]) -> Result<String, CliError> {
     let link = item.get(name).and_then(Value::as_str).ok_or_else(|| {
         CliError::Invalid(
             "the server gives no item links: it needs a newer release of Marfa".into(),
         )
     })?;
-    let plain = url::Url::parse(link).is_ok_and(|parsed| schemes.contains(&parsed.scheme()))
-        && !link
-            .chars()
-            .any(|c| c.is_whitespace() || output::needs_escape(c));
-    if plain {
+    if super::is_link(link, schemes) {
         Ok(link.to_string())
     } else {
         let expected = match schemes {

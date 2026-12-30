@@ -3,6 +3,7 @@
 
 use crate::MarfaError;
 use crate::guard::guarded;
+use crate::tables::DateBucket;
 
 /// One level of a filter: its conditions and groups, and the one word that joins them.
 /// The grammar joins every one with `AND` or every one with `OR`, never both.
@@ -106,10 +107,22 @@ pub enum FilterValue {
     Bool {
         value: bool,
     },
-    /// The values of an `in` condition, each text, number or boolean.
+    /// A whole day, week, month or year counted from the reader's today, `offset` units on, from -9999 to 9999.
+    Relative {
+        unit: DateBucket,
+        offset: i32,
+    },
+    /// The values of an `in` condition, none of them a list.
     List {
         values: Vec<FilterValue>,
     },
+}
+
+/// The IANA name of the zone a local read counts its days in, for a request to a server to carry. None where the zone has no IANA name.
+// unguarded: reads the device's zone, with no error in its answer to carry a fault.
+#[uniffi::export]
+pub fn device_zone_name() -> Option<String> {
+    marfa_core::device_zone_name()
 }
 
 guarded! {
@@ -161,6 +174,12 @@ macro_rules! same_enum {
 }
 
 same_enum!(FilterJoin { All, Any });
+same_enum!(DateBucket {
+    Day,
+    Week,
+    Month,
+    Year,
+});
 same_enum!(EdgeDirection { Outbound, Backref });
 same_enum!(SystemField {
     State,
@@ -298,6 +317,12 @@ impl From<FilterValue> for marfa_core::FilterValue {
             FilterValue::Text { value } => marfa_core::FilterValue::Text(value),
             FilterValue::Number { value } => marfa_core::FilterValue::Number(value),
             FilterValue::Bool { value } => marfa_core::FilterValue::Bool(value),
+            FilterValue::Relative { unit, offset } => {
+                marfa_core::FilterValue::Relative(marfa_core::RelativeDate {
+                    unit: unit.into(),
+                    offset,
+                })
+            }
             FilterValue::List { values } => {
                 marfa_core::FilterValue::List(values.into_iter().map(Into::into).collect())
             }
@@ -311,6 +336,10 @@ impl From<marfa_core::FilterValue> for FilterValue {
             marfa_core::FilterValue::Text(value) => FilterValue::Text { value },
             marfa_core::FilterValue::Number(value) => FilterValue::Number { value },
             marfa_core::FilterValue::Bool(value) => FilterValue::Bool { value },
+            marfa_core::FilterValue::Relative(relative) => FilterValue::Relative {
+                unit: relative.unit.into(),
+                offset: relative.offset,
+            },
             marfa_core::FilterValue::List(values) => FilterValue::List {
                 values: values.into_iter().map(Into::into).collect(),
             },
@@ -390,6 +419,19 @@ mod tests {
     }
 
     #[test]
+    fn names_the_device_zone_only_where_it_has_an_iana_name() {
+        for (rule, name) in [
+            ("Asia/Kathmandu", Some("Asia/Kathmandu")),
+            ("UTC0", Some("UTC")),
+            ("EST5", None),
+        ] {
+            // SAFETY: One process for each test, so nothing else reads the environment.
+            unsafe { std::env::set_var("TZ", rule) };
+            assert_eq!(device_zone_name().as_deref(), name, "{rule}");
+        }
+    }
+
+    #[test]
     fn refuses_a_group_inside_a_group() {
         let inner = FilterNode::Group {
             group: FilterExpression {
@@ -442,12 +484,22 @@ mod tests {
                     FilterOperator::Gte,
                     Some(FilterValue::Number { value: 2.5 }),
                 ),
+                condition(
+                    FilterField::System {
+                        name: SystemField::UpdatedAt,
+                    },
+                    FilterOperator::Gt,
+                    Some(FilterValue::Relative {
+                        unit: DateBucket::Week,
+                        offset: -1,
+                    }),
+                ),
             ],
         };
         let text = encode_filter(expression.clone()).unwrap();
         assert_eq!(
             text,
-            "properties.emails.address eq \"say \\\"hi\\\", \u{1F389}\" OR backref[in-folder] not_exists OR version gte 2.5"
+            "properties.emails.address eq \"say \\\"hi\\\", \u{1F389}\" OR backref[in-folder] not_exists OR version gte 2.5 OR updated_at gt this_week-1"
         );
         assert_eq!(decode_filter(text).unwrap(), expression);
         assert_eq!(

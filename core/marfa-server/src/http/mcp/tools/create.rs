@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
+use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value, json};
 use url::Url;
 
 use super::{Definition, item_id, parsed, text};
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::blobs::fetch::{self, Failed, Reason};
 use crate::app::edges::write::{Create, Op};
 use crate::app::items::write::{self, Change};
 use crate::app::items::{Door, captions, file_fields};
-use crate::app::mcp::fetch::{self, Failed, Reason};
 use crate::app::refusal::{Code, Refusal};
 use crate::http::items::put_from;
 use crate::http::mcp::results::{Outcome, Stop};
@@ -48,7 +49,7 @@ pub fn definition() -> Definition {
                 "version": { "type": "integer",
                     "description": "With source_id: the item's version as you read it, so a change made since is not overwritten." },
                 "url": { "type": "string", "minLength": 1,
-                    "description": "A public http or https address of a file to save. Redirects are not followed." },
+                    "description": "A public http or https address of a file to save. Up to 5 redirects are followed." },
                 "file": {
                     "type": "object",
                     "properties": {
@@ -126,37 +127,14 @@ fn file_type_for(mime_type: &str) -> &'static str {
 fn name_from_url(raw: &str) -> Option<String> {
     let url = Url::parse(raw).ok()?;
     let segment = url.path_segments()?.next_back()?;
-    let decoded = percent_decode(segment);
+    let decoded = percent_decode_str(segment).decode_utf8_lossy();
     let name = decoded.trim();
     (!name.is_empty()).then(|| name.to_string())
 }
 
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        let escaped = (byte == b'%')
-            .then(|| bytes.get(at + 1..at + 3))
-            .flatten()
-            .and_then(|pair| std::str::from_utf8(pair).ok())
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
-        match escaped {
-            Some(decoded) => {
-                out.push(decoded);
-                at += 3;
-            }
-            None => {
-                out.push(byte);
-                at += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 fn not_fetched(reason: &Reason, from_chat: bool) -> Stop {
-    let mut stop = Stop::coded("file_not_fetched", reason.message()).with("reason", reason.word());
+    let mut stop =
+        Stop::coded(Code::FileNotFetched.wire(), reason.message()).with("reason", reason.word());
     match reason {
         Reason::Status(status) => {
             stop = stop.with("status", *status);
@@ -168,6 +146,12 @@ fn not_fetched(reason: &Reason, from_chat: bool) -> Stop {
             }
         }
         Reason::RateLimited(seconds) => stop = stop.with("retry_after_seconds", *seconds),
+        Reason::Disabled => {
+            stop = stop.with(
+                "hint",
+                "Save the item without the file, or ask the owner to turn fetching on.",
+            );
+        }
         _ => {}
     }
     stop

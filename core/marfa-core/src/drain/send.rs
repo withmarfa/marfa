@@ -295,6 +295,9 @@ pub(super) fn unavailable_by(error: &CoreError) -> Option<String> {
     }
     match error {
         CoreError::RenewalFailed(cause) => unavailable_by(cause),
+        CoreError::RenewalUnsure { message, .. } if error.is_environmental() => {
+            Some(message.clone())
+        }
         CoreError::Io(_) | CoreError::StorageFull(_) => Some(error.to_string()),
         CoreError::Network(_) | CoreError::ConnectionRefused { .. } => {
             Some(format!("the server could not be reached: {error}"))

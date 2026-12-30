@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::catalog::STATUS_GROUPS;
@@ -10,7 +11,8 @@ use crate::recurrence::{DAY, Zone, week_start};
 use crate::time::{self, civil_from_days, days_from_civil};
 
 /// A calendar bucket a date groups by, each named by the first date it holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DateBucket {
     Day,
     /// Weeks begin on Monday.
@@ -27,6 +29,20 @@ impl DateBucket {
             "month" => Some(DateBucket::Month),
             "year" => Some(DateBucket::Year),
             _ => None,
+        }
+    }
+
+    /// The first day of the bucket `away` buckets on from the one that holds `day`.
+    pub fn first_day(self, day: i64, away: i64) -> i64 {
+        let (year, month, _) = civil_from_days(day);
+        match self {
+            DateBucket::Day => day + away,
+            DateBucket::Week => week_start(day, 0) + 7 * away,
+            DateBucket::Month => {
+                let months = year * 12 + month - 1 + away;
+                days_from_civil(months.div_euclid(12), months.rem_euclid(12) + 1, 1)
+            }
+            DateBucket::Year => days_from_civil(year + away, 1, 1),
         }
     }
 }
@@ -174,20 +190,8 @@ pub fn day_of_text(text: &str, zone: &Zone) -> Option<i64> {
 }
 
 pub fn bucket_start(text: &str, bucket: DateBucket, zone: &Zone) -> Option<String> {
-    let day = day_of_text(text, zone)?;
-    let (year, month, day_of_month) = civil_from_days(match bucket {
-        DateBucket::Week => week_start(day, 0),
-        DateBucket::Month => {
-            let (year, month, _) = civil_from_days(day);
-            days_from_civil(year, month, 1)
-        }
-        DateBucket::Year => days_from_civil(civil_from_days(day).0, 1, 1),
-        DateBucket::Day => day,
-    });
-    Some(format!(
-        "{}-{month:02}-{day_of_month:02}",
-        time::year_text(year)
-    ))
+    let day = bucket.first_day(day_of_text(text, zone)?, 0);
+    Some(time::date_text(day * DAY * 1000))
 }
 
 pub fn date_key(value: &Value, bucket: DateBucket, zone: &Zone) -> Value {

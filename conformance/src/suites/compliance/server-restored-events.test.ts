@@ -388,6 +388,38 @@ describe("events a restored server writes again at the same ids", () => {
     TIMEOUT,
   );
 
+  // The restored server's clock moves on and its log loses events, which a second run against the same image could not undo.
+  it(
+    "answers 409 log_went_back to a stream resumed after an event the restored server lost, where retention took the event it wrote at that cursor last",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("events-live-retired");
+      const key = w.original.workingKey;
+      const opened = (options: OpenEventStreamOptions) =>
+        open(w.upstream(), key, options, "stream_cursor", signal);
+      const image = await w.image();
+      await note(w.client(), `lost ${randomUUID()}`);
+      const lost = marker(await opened({ headers: ASK }), "stream_cursor");
+
+      await w.restore(image);
+      await note(w.client(), `kept ${randomUUID()}`);
+      const kept = marker(await opened({ headers: ASK }), "stream_cursor");
+      // The witness: the restored server wrote another event at the lost one's id.
+      expect(kept.cursor).toBe(lost.cursor);
+      await agedTo(
+        w.upstream(),
+        w.original,
+        (ms) => advanceClock(image, ms),
+        kept.cursor,
+        signal,
+      );
+
+      const compared = marker(await opened(resumed(kept)), "stream_cursor");
+      expect(compared.resume_checked).toBe(true);
+      wentBack(await opened(resumed(lost)), compared.cursor);
+    },
+  );
+
   it(
     "tells a copy stream resumed under a stale reach that the log went back, once the restored server has written past its cursor",
     async ({ signal }) => {
@@ -446,6 +478,48 @@ describe("events a restored server writes again at the same ids", () => {
     TIMEOUT,
   );
 });
+
+/** Moves the server's clock past the log's retention, writes two notes and runs the cleanup until the log begins right after `cursor`. */
+async function agedTo(
+  url: string,
+  server: FreshServer,
+  advance: (ms: number) => Promise<unknown>,
+  cursor: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const client = (apiKey: string) => new MarfaClient({ baseUrl: url, apiKey });
+  const operator = client(server.managementKey);
+  const set = await operator.patchConfig({ event_log_retention_days: 1 });
+  expect(set.status, JSON.stringify(set.error)).toBe(200);
+  await advance(2 * DAY_MS);
+  for (const title of ["after the retention", "and again"])
+    await note(client(server.workingKey), `${title} ${randomUUID()}`);
+  // The cleanup keeps an event until the webhook sender has passed it.
+  await pollUntil(
+    `the log to begin right after ${cursor}`,
+    async () => {
+      const run = await operator.runHousekeeping("event-log-cleanup");
+      expect([200, 409], JSON.stringify(run.error)).toContain(run.status);
+      const behind = await withStream(
+        url,
+        server.workingKey,
+        { lastEventId: "0" },
+        (stream) =>
+          collectUntil(
+            stream,
+            (seen) => seen.length > 1,
+            "the oldest event the log holds",
+            signal,
+          ),
+      );
+      const oldest = (
+        behind.events[1]?.data as { min_retained_id?: string } | undefined
+      )?.min_retained_id;
+      return oldest === String(BigInt(cursor) + 1n) || undefined;
+    },
+    signal,
+  );
+}
 
 describe("a server that was not restored", () => {
   let server: FreshServer;
@@ -672,59 +746,37 @@ describe("a server that was not restored", () => {
     }
   });
 
+  // The server's clock moves on and its log loses events, which a second run could not undo.
   it(
-    "says it compared nothing when the log no longer holds the event at the cursor",
+    "compares a resume with the newest event retention took, and nothing with the one before it",
+    { retry: 0, timeout: FRESH_SERVER_TIMEOUT_MS },
     async ({ signal }) => {
-      const operator = new MarfaClient({
-        baseUrl: server.apiUrl,
-        apiKey: server.managementKey,
-      });
-      const config = (await operator.getConfig()).data as Record<
-        string,
-        unknown
-      >;
-      const set = await operator.updateConfig({
-        ...config,
-        event_log_retention_days: 1,
-      });
-      expect(set.status, JSON.stringify(set.error)).toBe(200);
-      await note(client(), `retired ${randomUUID()}`);
-      const retired = marker(
-        await open(
-          server.apiUrl,
-          server.workingKey,
-          { headers: ASK },
-          "stream_cursor",
-          signal,
-        ),
-        "stream_cursor",
-      );
-      // The retention is 1 day, so 2 days later the first event is old enough for cleanup to take.
-      await advanceClock(server.stateDir, 2 * DAY_MS);
-      await note(client(), `after the retention ${randomUUID()}`);
-      await note(client(), `and again ${randomUUID()}`);
-      // Cleanup runs in the background and may be busy (409), so run it again until the log has dropped the event.
-      await pollUntil(
-        "the log to drop the event at the cursor",
-        async () => {
-          const run = await operator.runHousekeeping("event-log-cleanup");
-          expect([200, 409], JSON.stringify(run.error)).toContain(run.status);
-          const answered = await open(
-            server.apiUrl,
-            server.workingKey,
-            resumed(retired),
-            "stream_cursor",
-            signal,
-          );
-          expect(answered.status, JSON.stringify(answered.body)).toBe(200);
-          const checked = marker(answered, "stream_cursor").resume_checked;
-          if (checked === false) return true;
-          expect(checked).toBe(true);
-          return undefined;
-        },
+      const marked = async (title: string): Promise<Marker> => {
+        await note(client(), `${title} ${randomUUID()}`);
+        return marker(await opened({ headers: ASK }), "stream_cursor");
+      };
+      const opened = (options: OpenEventStreamOptions, until = "stream_live") =>
+        open(server.apiUrl, server.workingKey, options, until, signal);
+      const older = await marked("retired");
+      const newest = await marked("retired last");
+      expect(BigInt(newest.cursor)).toBe(BigInt(older.cursor) + 1n);
+      await agedTo(
+        server.apiUrl,
+        server,
+        (ms) => advanceClock(server.stateDir, ms),
+        newest.cursor,
         signal,
       );
+
+      const compared = await opened(resumed(newest));
+      expect(marker(compared, "stream_cursor").resume_checked).toBe(true);
+      expect(compared.events[1]?.id).toBe(String(BigInt(newest.cursor) + 1n));
+      wentBack(
+        await opened(resumed({ ...older, cursor: newest.cursor })),
+        marker(compared, "stream_cursor").cursor,
+      );
+      const tooOld = await opened(resumed(older), "catchup_too_old");
+      expect(marker(tooOld, "stream_cursor").resume_checked).toBe(false);
     },
-    FRESH_SERVER_TIMEOUT_MS,
   );
 });

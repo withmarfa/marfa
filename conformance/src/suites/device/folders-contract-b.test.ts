@@ -27,6 +27,7 @@ import {
 } from "../../utils/temp-folder.js";
 const execute = promisify(execFile);
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FolderDoor } from "../../device/folder-door.js";
 import {
   copyItemEvent,
   refusal,
@@ -39,6 +40,7 @@ import {
 } from "../../device/marfa-answers.js";
 import {
   folderHarness,
+  folderItem,
   scriptWrites,
   scriptBlob,
   hashOf,
@@ -53,6 +55,7 @@ import {
   type BindingFolderHarness,
 } from "./binding-folders.shared.js";
 import {
+  checkedThenCaught,
   EdgeDoor,
   idIn,
   onCaseSensitiveVolume,
@@ -452,6 +455,180 @@ it("pauses nothing where two passes each remove files under the default threshol
   const decided = await lookPastTheGrace(made);
   expect(decided.paused).toBe(11);
   expect(deletesSent(made), "a removal past both thresholds was sent").toBe(20);
+});
+
+it("keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them", async () => {
+  let raised: Record<string, unknown> = {};
+  const made = await bindingFolderHarness("contract-b-pause-stands", {
+    items: { "core.note": Array.from({ length: 40 }, (_, n) => row(n)) },
+    events: checkedThenCaught(() =>
+      copyReplay("2", [copyItemEvent("2", "item.updated", raised)]),
+    ),
+  });
+  harness = made;
+  scriptFolderWrites(made, { edges: new EdgeDoor() });
+  expect((await made.bound.testOpen()).ok).toBe(true);
+  expect((await made.bound.testPull()).ok).toBe(true);
+  const away = tempFolder("contract-b-away");
+  const move = (from: string, to: string, first: number, end: number) => {
+    for (let n = first; n < end; n += 1) {
+      const name = `Note ${String(n)}.md`;
+      renameSync(join(from, name), join(to, name));
+    }
+  };
+  const looked = async () => {
+    expect((await made.bound.testScan()).ok).toBe(true);
+    return lookPastTheGrace(made);
+  };
+  move(made.dir, away, 0, 20);
+  expect((await looked()).paused).toBe(20);
+  made.settings.settings = {
+    query: { types: ["core.note"] },
+    removal_threshold: { files: 1000, ceiling: 1000 },
+  };
+  made.settings.version = 2;
+  raised = folderItem(made.settings);
+  expect((await made.bound.testCatchUp()).ok).toBe(true);
+
+  move(away, made.dir, 0, 14);
+  expect((await looked()).paused, "what was left was let go").toBe(6);
+  move(made.dir, away, 30, 32);
+  expect((await looked()).paused, "a later deletion did not join").toBe(8);
+  expect(deletesSent(made)).toBe(0);
+
+  move(away, made.dir, 14, 20);
+  move(away, made.dir, 30, 32);
+  const back = await looked();
+  expect([back.paused, back.created]).toEqual([0, 0]);
+  // The witness: once the pause has ended, as few files go.
+  move(made.dir, away, 0, 6);
+  expect((await looked()).paused).toBe(0);
+  expect(deletesSent(made)).toBe(6);
+});
+
+it("judges what a confirm could not decide anew, and holds no later deletion for it", async () => {
+  const made = await bindingFolderHarness("contract-b-confirm-left", {
+    items: { "core.note": Array.from({ length: 40 }, (_, n) => row(n)) },
+  });
+  harness = made;
+  scriptFolderWrites(made, { edges: new EdgeDoor() });
+  expect((await made.bound.testOpen()).ok).toBe(true);
+  expect((await made.bound.testPull()).ok).toBe(true);
+  const remove = (from: number, end: number) => {
+    for (let n = from; n < end; n += 1)
+      rmSync(join(made.dir, `Note ${String(n)}.md`));
+  };
+  remove(0, 20);
+  expect((await made.bound.testScan()).ok).toBe(true);
+  expect((await lookPastTheGrace(made)).paused).toBe(20);
+  remove(20, 23);
+  expect((await made.bound.testScan()).ok).toBe(true);
+  expect((await made.bound.testClose()).ok).toBe(true);
+  const confirmed = await made.bound.confirm();
+  expect(
+    confirmed.ok && [confirmed.value.deleted, confirmed.value.unsure.length],
+    JSON.stringify(confirmed),
+  ).toEqual([20, 3]);
+  const status = await made.bound.status();
+  expect(status.ok && status.value.paused.disk).toBe(3);
+  expect((await made.bound.testOpen()).ok).toBe(true);
+
+  remove(30, 31);
+  expect((await made.bound.testScan()).ok).toBe(true);
+  expect((await lookPastTheGrace(made)).paused).toBe(0);
+  expect(deletesSent(made), "a confirmed deletion still waits").toBe(24);
+});
+
+it("lets go of a file edited here that a paused pull removal holds, once its edit is sent", async () => {
+  const rows = Array.from({ length: 6 }, (_, n) => row(n));
+  const changed = (n: number, at: number, state: "active" | "archived") =>
+    copyItemEvent(
+      String(at),
+      "item.state_changed",
+      wireItem({ ...rows[n]!.item, version: at, state }),
+    );
+  harness = await folderHarness("contract-b-pull-pause-edited", {
+    items: { "core.note": rows },
+    settings: { ...tight, query: { types: ["core.note"], state: ["active"] } },
+    events: [
+      copyReplay(
+        "4",
+        [0, 1, 2].map((n) => changed(n, n + 2, "archived")),
+      ),
+      copyReplay("6", [changed(1, 5, "active"), changed(2, 6, "active")]),
+      copyReplay("7", [changed(3, 7, "archived")]),
+    ],
+  });
+  let door: FolderDoor | undefined;
+  scriptFolderWrites(harness, {
+    door: (made) => {
+      door = made;
+    },
+  });
+  const caughtUp = async () => {
+    expect((await harness!.folder.device().catchUp()).ok).toBe(true);
+    const pulled = await harness!.folder.pull();
+    if (!pulled.ok) throw new Error(JSON.stringify(pulled));
+    return pulled.value;
+  };
+  expect((await harness.folder.pull()).ok).toBe(true);
+  expect((await caughtUp()).paused).toBe(3);
+  const edited = join(harness.dir, "Note 0.md");
+  writeFileSync(edited, `${readFileSync(edited, "utf8")}more words\n`);
+  expect((await harness.folder.scan()).ok).toBe(true);
+  expect((await caughtUp()).paused, "an unsent edit let the file go").toBe(1);
+
+  Object.assign(door!.rows.get(rows[0]!.item.id)!, {
+    state: "archived",
+    version: 2,
+  });
+  expect((await harness.folder.device().drain()).ok).toBe(true);
+  // Item 3 left too, and nothing waits any more to hold its file.
+  const sent = await caughtUp();
+  expect([sent.paused, sent.kept, sent.removed]).toEqual([0, 1, 1]);
+  expect(existsSync(edited)).toBe(true);
+});
+
+it("keeps what is left of a paused pull removal paused while its items come back", async () => {
+  const rows = Array.from({ length: 6 }, (_, n) => row(n));
+  const changed = (n: number, at: number, state: "active" | "archived") =>
+    copyItemEvent(
+      String(at),
+      "item.state_changed",
+      wireItem({ ...rows[n]!.item, version: at, state }),
+    );
+  harness = await folderHarness("contract-b-pull-pause-stands", {
+    items: { "core.note": rows },
+    settings: { ...tight, query: { types: ["core.note"], state: ["active"] } },
+    events: [
+      copyReplay(
+        "4",
+        [0, 1, 2].map((n) => changed(n, n + 2, "archived")),
+      ),
+      copyReplay("7", [
+        changed(0, 5, "active"),
+        changed(1, 6, "active"),
+        changed(3, 7, "archived"),
+      ]),
+    ],
+  });
+  scriptFolderWrites(harness);
+  const caughtUp = async () => {
+    expect((await harness!.folder.device().catchUp()).ok).toBe(true);
+    return harness!.folder.pull();
+  };
+  expect((await harness.folder.pull()).ok).toBe(true);
+  const paused = await caughtUp();
+  expect(paused.ok && paused.value.paused).toBe(3);
+
+  // Item 2 is still away, and item 3 left meanwhile.
+  const later = await caughtUp();
+  expect(later.ok && [later.value.removed, later.value.paused]).toEqual([0, 2]);
+  expect(
+    readdirSync(harness.dir).filter((name) => name.endsWith(".md")),
+  ).toHaveLength(6);
+  const confirmed = await harness.folder.confirm();
+  expect(confirmed.ok && confirmed.value.removed).toBe(2);
 });
 
 it("reads status from disk and the held copy without contacting the server", async () => {

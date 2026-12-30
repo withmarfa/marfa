@@ -1,3 +1,4 @@
+pub mod renewal;
 pub mod request;
 
 use std::fs::File;
@@ -247,7 +248,7 @@ fn renewal(remote: &Remote) -> Option<Renew> {
     }))
 }
 
-fn renewal_error(error: CliError) -> CoreError {
+pub fn renewal_error(error: CliError) -> CoreError {
     match error {
         CliError::Core(core) => core,
         CliError::SignedOut { origin } => CoreError::SignedOut { origin },
@@ -1309,6 +1310,14 @@ mod tests {
             CliError::Invalid("unsafe credential lock".into()),
             CliError::Io(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
             CliError::Core(CoreError::Decoding("malformed token".into())),
+            CliError::Core(CoreError::RenewalUnsure {
+                cause: Box::new(CoreError::Unnamed {
+                    origin: "https://marfa.example".into(),
+                    status: 502,
+                    retry_after_seconds: None,
+                }),
+                message: "the sign-in may have ended".into(),
+            }),
             CliError::Refused {
                 status: 400,
                 code: "invalid_scope".into(),

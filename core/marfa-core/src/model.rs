@@ -322,6 +322,8 @@ pub struct ListFilters {
     pub updated_before: Option<String>,
     /// A `backref` condition is refused `Invalid` unless the copy holds its edge type whole.
     pub filter: Option<String>,
+    /// The IANA time zone in which the filter's relative dates count from today, or the device's where it is `None`; an unknown one is refused `Invalid`.
+    pub time_zone: Option<String>,
     /// An item id: that item and everything it reaches along `parent-of` edges the copy holds.
     pub beneath: Option<String>,
     pub limit: Option<u32>,
@@ -356,6 +358,8 @@ pub struct SearchFilters {
     /// Only items changed before this time, exclusive.
     pub updated_before: Option<String>,
     pub filter: Option<String>,
+    /// As [`ListFilters::time_zone`].
+    pub time_zone: Option<String>,
     pub beneath: Option<String>,
 }
 

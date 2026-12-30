@@ -5,8 +5,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Compare, Condition, Expression, Field, Literal, Membership, Node, Op, Term, membership_op,
-    parse, refused, system_literal, term,
+    Compare, Condition, Expression, Field, Literal, MAX_AWAY, Membership, Node, Op, RelativeDate,
+    Term, membership_op, parse, refused, term,
 };
 use crate::error::Result;
 
@@ -112,6 +112,8 @@ pub enum FilterValue {
     Text(String),
     Number(f64),
     Bool(bool),
+    /// Compared as a whole day, week, month or year, where a date as text is its midnight in UTC.
+    Relative(RelativeDate),
     List(Vec<FilterValue>),
 }
 
@@ -219,44 +221,29 @@ impl FilterCondition {
     }
 
     fn read(term: &Term, value: &Literal) -> Result<FilterCondition> {
-        let (field, operator) = Self::named(term, value)?;
-        let value = match value {
-            Literal::Text(text) => Some(FilterValue::Text(text.clone())),
-            Literal::Number(number) => Some(FilterValue::Number(*number)),
-            Literal::Bool(flag) => Some(FilterValue::Bool(*flag)),
-            Literal::Null => None,
-        };
+        let (field, operator) = Self::named(term)?;
         Ok(FilterCondition {
             field,
             operator,
-            value,
+            value: FilterValue::read(value),
         })
     }
 
     fn read_members(term: &Term, values: &[Literal]) -> Result<FilterCondition> {
-        let mut field = None;
-        let mut list = Vec::with_capacity(values.len());
-        for value in values {
-            field = Some(Self::named(term, value)?.0);
-            list.push(match value {
-                Literal::Text(text) => FilterValue::Text(text.clone()),
-                Literal::Number(number) => FilterValue::Number(*number),
-                Literal::Bool(flag) => FilterValue::Bool(*flag),
-                Literal::Null => return Err(refused("A list holds no null")),
-            });
-        }
+        let list = values
+            .iter()
+            .map(|value| FilterValue::read(value).ok_or_else(|| refused("A list holds no null")))
+            .collect::<Result<Vec<_>>>()?;
         Ok(FilterCondition {
-            field: field.ok_or_else(|| refused("A list needs at least one value"))?,
+            field: Self::named(term)?.0,
             operator: FilterOperator::In,
             value: Some(FilterValue::List(list)),
         })
     }
 
-    /// The field a term reads and the operator it applies, after the checks that name the value's kind.
-    fn named(term: &Term, value: &Literal) -> Result<(FilterField, FilterOperator)> {
+    fn named(term: &Term) -> Result<(FilterField, FilterOperator)> {
         Ok(match term {
             Term::System { column, compare } => {
-                system_literal(column, *compare, value)?;
                 let name = SystemField::named(column)
                     .ok_or_else(|| refused(format!("Unknown field \"{column}\"")))?;
                 (
@@ -455,6 +442,16 @@ impl FilterOperator {
 }
 
 impl FilterValue {
+    fn read(literal: &Literal) -> Option<FilterValue> {
+        Some(match literal {
+            Literal::Text(text) => FilterValue::Text(text.clone()),
+            Literal::Number(number) => FilterValue::Number(*number),
+            Literal::Bool(flag) => FilterValue::Bool(*flag),
+            Literal::Relative(relative) => FilterValue::Relative(*relative),
+            Literal::Null => return None,
+        })
+    }
+
     fn encode(&self) -> Result<String> {
         match self {
             FilterValue::Text(text) => Ok(format!(
@@ -469,12 +466,21 @@ impl FilterValue {
                 Ok(number.to_string())
             }
             FilterValue::Bool(flag) => Ok(flag.to_string()),
+            FilterValue::Relative(relative) => {
+                if !(-MAX_AWAY..=MAX_AWAY).contains(&relative.offset) {
+                    return Err(refused(format!(
+                        "A date relative to today is at most {MAX_AWAY} days, weeks, months or years away, not {}",
+                        relative.offset
+                    )));
+                }
+                Ok(relative.to_string())
+            }
             FilterValue::List(values) => {
                 let mut written = Vec::with_capacity(values.len());
                 for value in values {
                     if matches!(value, FilterValue::List(_)) {
                         return Err(refused(
-                            "A list holds text, numbers and booleans, not a list",
+                            "A list holds text, numbers, booleans and dates relative to today, not a list",
                         ));
                     }
                     written.push(value.encode()?);

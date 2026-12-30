@@ -30,11 +30,11 @@ The server MUST take as a sort `by` and a `group.by` an own field (`title`, `cre
 
 ### `views/filter-terms`
 
-The server MUST take as a view's `query.filter` any expression the listing grammar takes, including an `edge` term, a `backref` term and a `source` term.
+The server MUST take as a view's `query.filter` any expression the listing grammar takes, including an `edge` term, a `backref` term, a `source` term and a relative date (`search-and-filters/relative-form`).
 
-**Reason:** a view of one folder's items is a `filter` of `edge[in-folder] eq "<folder id>"`, the same expression a listing takes.
+**Reason:** a view of one folder's items is a `filter` of `edge[in-folder] eq "<folder id>"`, the same expression a listing takes. A view saved with `properties.due_at lte today` lists what is due each day it is read.
 
-**Tests:** `compliance/views.test.ts › takes a view of one folder's items, of one source and of items nothing points at`.
+**Tests:** `compliance/views.test.ts › takes a view of one folder's items, of one source and of items nothing points at`, `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`.
 
 ### `views/announced`
 
@@ -117,6 +117,12 @@ If a request to `POST /views` or `PATCH /views/{id}` carries a key that its body
 When `PATCH /views/{id}` names the `version` an active view holds and one or more settings, the server MUST replace each setting named whole and advance the version.
 
 **Tests:** `compliance/views.test.ts › changes a view at its version, merges a stale change to another setting, and refuses one to the same`.
+
+### `views/change-filter-kept`
+
+When `PATCH /views/{id}` names no `query`, the server MUST take the change whether or not the listing grammar refuses the `query.filter` the view holds.
+
+**Tests:** `compliance/stored-filter-refused.test.ts › changes a view and a folder that keep a stored filter it refuses, and refuses that filter when it is sent`.
 
 ### `views/group-clear`
 
@@ -334,6 +340,30 @@ If a key sends a `cursor` that another view, an earlier version of the view, ano
 
 **Tests:** `compliance/views-items.test.ts › refuses a cursor from another view, another ordering or no listing at all`, `› refuses a cursor an earlier version of the view issued`.
 
+### `views/items-include-unknown`
+
+If `GET /views/{id}/items` names in `include` a value other than `display` (`items/display-operations`), then the server MUST answer `400 validation_error` naming `include`.
+
+**Reason:** a misspelled value would otherwise be dropped, and the answer would leave out what the caller asked for without saying so.
+
+**Tests:** `compliance/item-display.test.ts › refuses an include value an operation does not take beside display, naming include`.
+
+### `views/items-time-zone`
+
+When `GET /views/{id}/items` reads a view whose `query.filter` holds a relative date, the server MUST count it from today in the `time_zone` the request names, or in UTC where it names none.
+
+**Reason:** a view belongs to no place, so a reader in each zone lists their own today.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`.
+
+### `views/items-filter-refused`
+
+If the `query.filter` a view holds is one the listing grammar refuses, then the server MUST answer `GET /views/{id}/items` and `GET /views/{id}/groups` with `400 validation_error` and a message that holds the one `GET /items` answers for that `filter`.
+
+**Reason:** a release can refuse a filter that an earlier one saved, such as a relative date in quotes (`search-and-filters/relative-quoted`), and the person who opens the view learns what to write instead.
+
+**Tests:** `compliance/stored-filter-refused.test.ts › says why it refuses a stored filter, for a view's items, its groups and an export of it`.
+
 ### `views/items-readable`
 
 The server MUST NOT list in a view an item of a type the key cannot read, other than one that `plugins/reach-list-own` or `plugins/reach-owner-read` opens to a plugin's connector key.
@@ -439,6 +469,14 @@ If `GET /views/{id}/groups` names no `time_zone`, then the server MUST bucket a 
 **Reason:** the server has no zone of the caller's own, and UTC answers the same groups to every caller.
 
 **Tests:** `compliance/views-groups.test.ts › buckets by %s in the named zone across a clock change, and in UTC with no zone named`.
+
+### `views/groups-relative-date`
+
+When `GET /views/{id}/groups` reads a view whose `query.filter` holds a relative date, the server MUST count it from today in the time zone it buckets dates in.
+
+**Reason:** the groups then hold the items `GET /views/{id}/items` lists for that zone (`views/groups-items`).
+
+**Tests:** `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`.
 
 ### `views/groups-time-zone-unknown`
 

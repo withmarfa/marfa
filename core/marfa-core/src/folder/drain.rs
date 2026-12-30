@@ -732,7 +732,7 @@ impl Folder {
         report: &mut crate::DrainReport,
     ) -> Result<()> {
         loop {
-            match self.core.drain_held(one) {
+            match self.hearing_drain(|| self.core.drain_held(one)) {
                 Ok(later) => report.absorb(later),
                 Err(cut) => {
                     report.absorb(*cut.settled);

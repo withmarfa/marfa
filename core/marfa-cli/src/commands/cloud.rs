@@ -307,7 +307,7 @@ fn open_approval(link: &Value) {
     let page = link
         .get("linking")
         .map_or("", |linking| text(linking, "approval_url"));
-    if url::Url::parse(page).is_ok_and(|page| matches!(page.scheme(), "http" | "https")) {
+    if super::is_link(page, super::WEB) {
         open_browser(page);
     }
 }

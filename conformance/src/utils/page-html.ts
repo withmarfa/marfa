@@ -21,6 +21,24 @@ export function visibleText(html: string): string {
     .trim();
 }
 
+/** The page's text, one entry for each block element's own words. */
+export function visibleLines(html: string): string[] {
+  return html
+    .replace(/<(script|style|noscript|head)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/\s+/g, " ")
+    .replace(/<\/?(?:a|b|i|bdi|em|strong|code|span|kbd|small)\b[^>]*>/gi, "")
+    .split(/<[^>]*>/)
+    .map((line) => decode(line).trim())
+    .filter((line) => line !== "");
+}
+
+/** The lines of the page that mark an app, the ones that hold its name left out. */
+export function appMarks(html: string, name: string): string[] {
+  return visibleLines(html).filter(
+    (line) => /verified/i.test(line) && !line.includes(name),
+  );
+}
+
 export interface PageField {
   tag: string;
   name: string;

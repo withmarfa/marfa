@@ -14,16 +14,16 @@ use crate::app::auth::claim;
 use crate::app::auth::owner;
 use crate::app::auth::passkeys;
 use crate::app::auth::return_to::{HOME, encoded, kept};
-use crate::app::oauth::authorize::app_named;
+use crate::app::oauth::authorize::{app_named, request_at};
 use crate::app::oauth::device::CHECK_PATH;
-use crate::app::oauth::redirect::shown_destination;
+use crate::app::oauth::naming::AppNamed;
 use crate::app::oauth::reprompt::Prompt;
-use crate::app::oauth::signed_link::{self, Verified};
+use crate::app::oauth::signed_link::Verified;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::http::answer::{Answer, Page as RefusalMark, asks_for_html, refusal_answer};
 use crate::http::caller::browser_owner;
 use crate::http::pages::{
-    self, AskingApp, AuthError, AuthErrorCode, DeviceEntry, DeviceProblem, Notice, RecoverPassword,
+    self, AuthError, AuthErrorCode, DeviceEntry, DeviceProblem, Notice, RecoverPassword,
     RecoveryCode, SetupCode, SetupCodeProblem, SetupDetails, SetupFieldErrors, SignIn,
     SignInProblem, SignedIn, Wait,
 };
@@ -50,21 +50,23 @@ pub fn wants_page(headers: &HeaderMap) -> bool {
     asks_for_html(headers.get(ACCEPT).and_then(|value| value.to_str().ok()))
 }
 
-fn authorization(app: &App, link: &str) -> Option<Verified> {
-    let now = app.clock.now_ms().div_euclid(1000);
-    signed_link::verify(link, now, &app.settings.start.auth_secret).ok()
+async fn asking_app(app: &App, sent: Option<&Verified>) -> Result<Option<AppNamed>> {
+    match sent {
+        Some(link) => app_named(app, link).await,
+        None => Ok(None),
+    }
 }
 
-async fn asking_app(app: &App, sent: Option<&Verified>) -> Result<Option<AskingApp>> {
-    let Some(link) = sent else {
-        return Ok(None);
-    };
-    let Some(host) = link.get("redirect_uri").and_then(shown_destination) else {
-        return Ok(None);
-    };
-    Ok(app_named(app, link)
-        .await?
-        .map(|name| AskingApp { name, host }))
+async fn setup_code_page(
+    app: &App,
+    problem: Option<SetupCodeProblem>,
+    return_to: String,
+) -> Result<pages::Page> {
+    pages::setup_code(&SetupCode {
+        problem,
+        app: asking_app(app, request_at(app, &return_to).as_ref()).await?,
+        return_to,
+    })
 }
 
 fn return_to_in(app: &App, pairs: &[(String, String)]) -> String {
@@ -93,20 +95,12 @@ async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: Option<u64>) -> 
     let pairs = query::pairs(&parts.uri)?;
     let field = |name: &str| first(&pairs, name);
     let return_to = return_to_in(app, &pairs);
-    let link = field("authorization")
-        .or(parts.uri.query())
-        .unwrap_or_default()
-        .to_string();
-    let sent = authorization(app, &link);
     if !claim::is_claimed(app).await? {
-        let view = SetupCode {
-            problem: None,
-            app: asking_app(app, sent.as_ref()).await?,
-            return_to,
-        };
-        return Ok(pages::setup_code(&view)?.into_response());
+        return Ok(setup_code_page(app, None, return_to).await?.into_response());
     }
-    if !Prompt::parse(field("prompt")).asks_login() && sent.is_none() {
+    let sent = request_at(app, &return_to);
+    let asks_login = Prompt::parse(field("prompt")).asks_login();
+    if !asks_login && sent.is_none() {
         let caller = browser_owner(parts, app).await?;
         if caller.as_ref().and_then(Caller::session).is_some()
             && let Some(found) = owner::find(app).await?
@@ -118,19 +112,12 @@ async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: Option<u64>) -> 
             return Ok(pages::signed_in(&view)?.into_response());
         }
     }
-    let (app_name, app_address) = match &sent {
-        Some(link) => (
-            app_named(app, link).await?,
-            link.get("redirect_uri").and_then(shown_destination),
-        ),
-        None => (None, None),
-    };
+    let named = asking_app(app, sent.as_ref()).await?;
     let view = SignIn {
         username: shown(field("username")),
         return_to,
-        authorization: sent.map(|_| link),
-        app: app_name,
-        app_address,
+        asks_login,
+        app: named,
         recovered: recovered.is_some(),
         passkeys: recovered.unwrap_or(0),
         problem: SignInProblem::from_query(
@@ -171,11 +158,7 @@ pub async fn setup(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) ->
             return_to,
         })?
     } else {
-        pages::setup_code(&SetupCode {
-            problem: None,
-            return_to,
-            app: None,
-        })?
+        setup_code_page(&app, None, return_to).await?
     };
     Ok(page.into_response())
 }
@@ -277,11 +260,7 @@ async fn exchange_page(
     let page = if matches!(form, CodeForm::Recovery) && claim::is_claimed(app).await? {
         pages::recovery_code(&RecoveryCode { problem })?
     } else {
-        pages::setup_code(&SetupCode {
-            problem,
-            return_to: return_to.to_owned(),
-            app: None,
-        })?
+        setup_code_page(app, problem, return_to.to_owned()).await?
     };
     Ok(Some(page))
 }
@@ -325,19 +304,20 @@ fn field_errors(refusal: &Refusal) -> Option<SetupFieldErrors> {
     Some(found)
 }
 
-fn details_page(refusal: &Refusal, typed: Typed, return_to: String) -> Result<Option<pages::Page>> {
+async fn details_page(
+    app: &App,
+    refusal: &Refusal,
+    typed: Typed,
+    return_to: String,
+) -> Result<Option<pages::Page>> {
     let (errors, notice) = match refusal.code {
         Code::OwnerExists => {
             let notice = Notice::already_claimed(&return_to);
             return Ok(Some(pages::notice(&notice)?));
         }
         Code::SetupProofInvalid => {
-            let view = SetupCode {
-                problem: Some(SetupCodeProblem::SessionEnded),
-                return_to,
-                app: None,
-            };
-            return Ok(Some(pages::setup_code(&view)?));
+            let ended = Some(SetupCodeProblem::SessionEnded);
+            return Ok(Some(setup_code_page(app, ended, return_to).await?));
         }
         Code::ValidationError => match field_errors(refusal) {
             Some(errors) => (errors, None),
@@ -359,8 +339,13 @@ fn details_page(refusal: &Refusal, typed: Typed, return_to: String) -> Result<Op
     Ok(Some(pages::setup_details(&view)?))
 }
 
-pub fn claim_refused(refusal: &Refusal, typed: Typed, return_to: String) -> Result<Response> {
-    Ok(match details_page(refusal, typed, return_to)? {
+pub async fn claim_refused(
+    app: &App,
+    refusal: &Refusal,
+    typed: Typed,
+    return_to: String,
+) -> Result<Response> {
+    Ok(match details_page(app, refusal, typed, return_to).await? {
         Some(page) => refused_with(refusal, page),
         None => refusal_answer(refusal),
     })

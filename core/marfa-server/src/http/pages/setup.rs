@@ -1,11 +1,12 @@
 use askama::Template;
 
+use super::mark::MarkShown;
 use super::messages::{self, too_many_attempts_for};
-use super::sign_in::unverified;
 use super::wait::Wait;
 use super::{Needs, Page, document, render_body};
 use crate::app::oauth::authorize::REQUEST_PATH;
 use crate::app::oauth::device::CHECK_PATH;
+use crate::app::oauth::naming::AppNamed;
 use crate::app::refusal::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,12 +51,6 @@ impl SetupCodeProblem {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct AskingApp {
-    pub name: String,
-    pub host: String,
-}
-
 fn connects_an_app(return_to: &str) -> bool {
     let path = return_to.split(['?', '#']).next().unwrap_or_default();
     path == REQUEST_PATH || path == CHECK_PATH
@@ -65,7 +60,7 @@ fn connects_an_app(return_to: &str) -> bool {
 pub struct SetupCode {
     pub problem: Option<SetupCodeProblem>,
     pub return_to: String,
-    pub app: Option<AskingApp>,
+    pub app: Option<AppNamed>,
 }
 
 #[derive(Debug, Clone)]
@@ -78,9 +73,9 @@ pub struct RecoveryCode {
 struct SetupCodeBody<'a> {
     problem_message: Option<String>,
     code_invalid: bool,
-    unverified: String,
+    mark: Option<MarkShown>,
     return_to: &'a str,
-    app: Option<&'a AskingApp>,
+    app: Option<&'a AppNamed>,
     connecting: bool,
 }
 
@@ -97,7 +92,7 @@ pub fn setup_code(view: &SetupCode) -> Result<Page> {
     let body = render_body(&SetupCodeBody {
         problem_message: view.problem.map(|problem| problem.message(false)),
         code_invalid: view.problem.is_some_and(SetupCodeProblem::marks_the_code),
-        unverified: unverified(view.app.as_ref().map(|app| app.host.as_str())),
+        mark: view.app.as_ref().map(|app| MarkShown::of(&app.mark)),
         return_to: &view.return_to,
         app: view.app.as_ref(),
         connecting: connects_an_app(&view.return_to),

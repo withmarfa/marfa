@@ -21,7 +21,7 @@ fn credential_process_child() {
             .unwrap_or_else(|error| panic!("{operation} readiness at {ready:?}: {error}"));
     }
     match operation.as_str() {
-        "seed" | "seed-no-revoke" | "seed-fresh" => credentials::keep(
+        "seed" | "seed-no-revoke" | "seed-fresh" | "seed-closed-door" => credentials::keep(
             &origin,
             &Kept::Token {
                 access_token: "marfa_at_old".into(),
@@ -29,7 +29,11 @@ fn credential_process_child() {
                 expires_at: (operation != "seed-fresh").then_some(0),
                 client_id: "fixture-client".into(),
                 scope: None,
-                token_endpoint: format!("{origin}/token"),
+                token_endpoint: if operation == "seed-closed-door" {
+                    "http://127.0.0.1:9/token".into()
+                } else {
+                    format!("{origin}/token")
+                },
                 revocation_endpoint: (operation == "seed").then(|| format!("{origin}/revoke")),
             },
         )
@@ -65,6 +69,18 @@ fn credential_process_child() {
             let refreshed = refresh(&origin, None).unwrap();
             assert!(!is_stale(&refreshed));
             assert_ne!(refreshed.bearer(), "marfa_at_old");
+        }
+        "refresh-until-2" | "refresh-until-15" | "refresh-until-1" => {
+            let signal = operation.rsplit('-').next().unwrap().parse().unwrap();
+            signal_this_thread_when_asked(signal);
+            let _ = refresh(&origin, None);
+            panic!("the renewal outlived the signal");
+        }
+        "refresh-fails" => {
+            let error = refresh(&origin, None).unwrap_err();
+            let kept = credentials::read(&origin).unwrap().unwrap();
+            assert_eq!(kept.bearer(), "marfa_at_old");
+            crate::errln!("{}: {error}", error.code());
         }
         "refused" => {
             assert_eq!(
@@ -128,6 +144,21 @@ fn credential_process_child() {
         }
         other => panic!("unknown fixture operation: {other}"),
     }
+}
+
+// A signal sent to the process goes to any thread, and only one that reaches the thread in the read can fail that read with `EINTR`.
+fn signal_this_thread_when_asked(signal: libc::c_int) {
+    let folder = PathBuf::from(std::env::var_os("MARFA_TEST_CREDENTIAL_STORE").unwrap());
+    // SAFETY: `pthread_self` takes no arguments and cannot fail.
+    let reading = unsafe { libc::pthread_self() };
+    std::thread::spawn(move || {
+        while !folder.join("send").exists() {
+            sleep(Duration::from_millis(5));
+        }
+        // SAFETY: the thread runs until the signal ends the process.
+        assert_eq!(unsafe { libc::pthread_kill(reading, signal) }, 0);
+        std::fs::write(folder.join("sent"), "").unwrap();
+    });
 }
 
 struct Process(Option<Child>);
@@ -244,6 +275,11 @@ struct Server {
 
 impl Server {
     fn new(held_path: &'static str) -> Self {
+        Self::answering(held_path, None)
+    }
+
+    /// `renewal` is every byte sent back for a renewal, where it is not a new pair.
+    fn answering(held_path: &'static str, renewal: Option<String>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -259,8 +295,9 @@ impl Server {
                     Ok((stream, _)) => {
                         let sent = sent.clone();
                         let held = held.clone();
+                        let renewal = renewal.clone();
                         workers.push(std::thread::spawn(move || {
-                            respond(stream, held_path, held, sent)
+                            respond(stream, held_path, held, sent, renewal)
                         }));
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -314,6 +351,7 @@ fn respond(
     held_path: &str,
     gate: Arc<(Mutex<bool>, Condvar)>,
     sent: mpsc::Sender<(String, String)>,
+    renewal: Option<String>,
 ) {
     // On macOS, accepted sockets inherit the listener's nonblocking mode.
     stream.set_nonblocking(false).unwrap();
@@ -347,6 +385,10 @@ fn respond(
             *released && !timed.timed_out(),
             "HTTP response was not released"
         );
+    }
+    if let Some(answer) = renewal.filter(|_| path == "/token") {
+        let _ = stream.write_all(answer.as_bytes());
+        return;
     }
     let body = match path {
         "/" => format!(r#"{{"name":"marfa","contract":{}}}"#, marfa_core::contract::CONTRACT_VERSION),
@@ -393,6 +435,82 @@ fn refresh_processes_with_different_environments_rotate_once() {
         );
         fixture.spawn("present", "read").finish();
     }
+}
+
+#[test]
+fn a_signal_during_a_renewal_ends_the_process_only_once_the_new_pair_is_kept() {
+    use std::os::unix::process::ExitStatusExt;
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        let server = Server::new("/token");
+        let fixture = Fixture::new(&server.origin);
+        let mut refresh = fixture.spawn(&format!("refresh-until-{signal}"), "one");
+        server.entered("/token");
+        let store = fixture.folder.join("store");
+        std::fs::write(store.join("send"), "").unwrap();
+        let started = Instant::now();
+        while !store.join("sent").exists() {
+            assert!(started.elapsed() < BUDGET, "signal {signal} was not held");
+            sleep(Duration::from_millis(5));
+        }
+        server.release();
+        let output = refresh.0.take().unwrap().wait_with_output().unwrap();
+        assert_eq!(
+            output.status.signal(),
+            Some(signal),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        fixture.spawn("present", "read").finish();
+    }
+}
+
+#[test]
+fn a_renewal_says_the_sign_in_may_have_ended_only_where_the_server_may_have_spent_it() {
+    let answer = |status: &str, named: bool, body: &str| {
+        let contract = if named {
+            format!(
+                "X-Marfa-Contract: {}\r\n",
+                marfa_core::contract::CONTRACT_VERSION
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "HTTP/1.1 {status}\r\n{contract}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let page = "<html>Bad gateway</html>";
+    let own = r#"{"error":{"code":"internal","message":"the server's own words"}}"#;
+    let failed = |server: &Server, seed: Option<&str>| {
+        let fixture = Fixture::new(&server.origin);
+        if let Some(seed) = seed {
+            fixture.spawn(seed, "again").finish();
+        }
+        let output = fixture.spawn("refresh-fails", "one").finish();
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for (sent_back, code) in [
+        (String::new(), "network"),
+        (answer("200 OK", true, page), "decoding"),
+        (answer("200 OK", true, "{}"), "invalid"),
+        (answer("200 OK", false, page), "contract_mismatch"),
+        (answer("502 Bad Gateway", false, page), "unnamed_answer"),
+        (answer("502 Bad Gateway", true, page), "server"),
+    ] {
+        let said = failed(&Server::answering("", Some(sent_back)), None);
+        assert!(said.contains(&format!("{code}: ")), "{said}");
+        assert!(said.contains("your sign-in may have ended"), "{said}");
+        assert!(said.contains("run marfa login"), "{said}");
+    }
+    let refused = Server::answering("", Some(answer("500 Internal Server Error", true, own)));
+    let said = failed(&refused, None);
+    assert!(said.contains("the server's own words"), "{said}");
+    assert!(!said.contains("may have ended"), "{said}");
+    let said = failed(&Server::new(""), Some("seed-closed-door"));
+    assert!(said.contains("network: "), "{said}");
+    assert!(!said.contains("may have ended"), "{said}");
 }
 
 #[test]

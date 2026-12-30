@@ -91,7 +91,8 @@ pub(super) fn held_back(conn: &rusqlite::Connection, row: &QueuedWrite) -> Resul
     Ok(super::create_edges::waits(conn, row)?
         || crate::restored_rows::holds_back(conn, row)?
         || store::restored::behind_refused_copy(conn, row)?
-        || store::restored::behind_kept(conn, &row.id)?)
+        || store::restored::behind_kept(conn, &row.id)?
+        || crate::restored::rows_behind_restore(conn, row)?)
 }
 
 pub(super) fn readiness(

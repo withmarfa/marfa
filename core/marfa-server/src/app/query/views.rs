@@ -1,4 +1,4 @@
-use marfa_rules::filter;
+use marfa_rules::filter::Today;
 use serde_json::{Map, Value as Json, json};
 
 use super::compile::{Ask, Filter, Sql, States, judge_terms, selection_shown};
@@ -11,6 +11,7 @@ use crate::app::access::Caller;
 use crate::app::catalog::Catalog;
 use crate::app::items::{self, Many, Reader, reading};
 use crate::app::refusal::{Code, Refusal, Result};
+use crate::app::views;
 
 pub const VIEW_TYPE: &str = "system.view";
 
@@ -19,6 +20,8 @@ pub struct ViewPage {
     pub id: String,
     pub limit: i64,
     pub cursor: Option<String>,
+    pub include: Many,
+    pub today: Today,
 }
 
 pub(super) fn unlistable(id: &str) -> Refusal {
@@ -35,15 +38,17 @@ fn strings(value: Option<&Json>) -> Vec<String> {
 }
 
 /// A type deleted since the view was saved stays named, and selects what rows of it are left.
-pub(super) fn ask_of(id: &str, settings: &Map<String, Json>) -> Result<Ask> {
+pub(super) fn ask_of(id: &str, settings: &Map<String, Json>, today: &Today) -> Result<Ask> {
     let query = settings.get("query").and_then(Json::as_object);
     let member = |name: &str| query.and_then(|query| query.get(name));
     let text = |name: &str| member(name).and_then(Json::as_str).map(str::to_string);
     let states = strings(member("state"));
     let filter = text("filter")
         .map(|text| {
-            let expression = filter::parse(&text).map_err(|_| unlistable(id))?;
-            Ok::<_, Refusal>(Filter { text, expression })
+            Filter::read(text, today).map_err(|error| {
+                let message = format!("The filter of view {id} doesn't read. {}", error.message);
+                views::at("/query/filter", message)
+            })
         })
         .transpose()?;
     Ok(Ask {
@@ -162,15 +167,18 @@ pub(super) fn held(read: &Reader<'_, '_>, id: &str) -> Result<(i64, Map<String, 
 fn page(read: &Reader<'_, '_>, secret: &super::Secret, view: &ViewPage) -> Result<String> {
     let reach = Reach::of_own(read)?;
     let (version, settings) = held(read, &view.id)?;
-    let ask = ask_of(&view.id, &settings)?;
+    let mut ask = ask_of(&view.id, &settings, &view.today)?;
     judge_terms(read, &ask)?;
     let order = order_of(&view.id, &settings, &read.catalog)?;
-    let scope = json!(["view", read.caller.credential_handle(), view.id, version]).to_string();
+    let handle = read.caller.credential_handle();
+    let mut scope = vec![json!("view"), json!(handle), json!(view.id), json!(version)];
+    scope.extend(ask.zone().map(Json::from));
+    let scope = Json::Array(scope).to_string();
     let position = view
         .cursor
         .as_deref()
         .map(|cursor| {
-            let payload = secret.open(&scope, cursor)?;
+            let payload = ask.resume(secret.open(&scope, cursor)?)?;
             Position::from_payload(&payload, order.width())
         })
         .transpose()?;
@@ -187,8 +195,8 @@ fn page(read: &Reader<'_, '_>, secret: &super::Secret, view: &ViewPage) -> Resul
         read,
         &rows,
         view.limit,
-        |last| secret.issue(&scope, &last.payload()),
-        |seq| items::listed(read, seq, &Many::default()),
+        |last| secret.issue(&scope, &ask.carried(last.payload())),
+        |seq| items::listed(read, seq, &view.include),
     )
 }
 

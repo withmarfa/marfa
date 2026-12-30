@@ -47,6 +47,12 @@ pub fn run(command: PasskeysCommand, remote: &Remote, out: &Printer) -> Result<(
             let link = answer.get("url").and_then(Value::as_str).ok_or_else(|| {
                 CliError::Invalid("server returned no passkey sign-in URL".into())
             })?;
+            if !super::is_link(link, super::WEB) {
+                return Err(CliError::Invalid(format!(
+                    "the server gave {} as the passkey sign-in address, which is not one plain http or https address; refusing to open it",
+                    printable(link)
+                )));
+            }
             if !no_browser && !super::open_link(link) {
                 crate::errln!("Could not open a browser; use the sign-in URL below.");
             }

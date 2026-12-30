@@ -556,7 +556,7 @@ mod tests {
     use super::*;
     use crate::app::refusal::Code;
     use crate::settings::registry::{
-        ENTRIES, MCP_FETCH_TIMEOUT_SECONDS, RATE_LIMIT_ENABLED, VERSION_MAX_VERSIONS, Value,
+        ENTRIES, FILE_FETCH_TIMEOUT_SECONDS, RATE_LIMIT_ENABLED, VERSION_MAX_VERSIONS, Value,
     };
 
     const AT: &str = "2026-01-01T00:00:00.000Z";
@@ -572,13 +572,22 @@ mod tests {
         let mut conn = table();
         let tx = conn.transaction().unwrap();
         let none = Seeds::new();
-        let seeded = Seeds::from([(MCP_FETCH_TIMEOUT_SECONDS.entry.key, Value::Whole(5))]);
-        assert_eq!(setting(&tx, &none, MCP_FETCH_TIMEOUT_SECONDS).unwrap(), 60);
-        assert_eq!(setting(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(), 5);
-        write_row(&tx, "mcp_fetch_timeout_seconds", Some("9"), AT).unwrap();
-        assert_eq!(setting(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(), 9);
-        write_row(&tx, "mcp_fetch_timeout_seconds", Some(""), AT).unwrap();
-        assert_eq!(setting(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(), 5);
+        let seeded = Seeds::from([(FILE_FETCH_TIMEOUT_SECONDS.entry.key, Value::Whole(5))]);
+        assert_eq!(setting(&tx, &none, FILE_FETCH_TIMEOUT_SECONDS).unwrap(), 60);
+        assert_eq!(
+            setting(&tx, &seeded, FILE_FETCH_TIMEOUT_SECONDS).unwrap(),
+            5
+        );
+        write_row(&tx, "file_fetch_timeout_seconds", Some("9"), AT).unwrap();
+        assert_eq!(
+            setting(&tx, &seeded, FILE_FETCH_TIMEOUT_SECONDS).unwrap(),
+            9
+        );
+        write_row(&tx, "file_fetch_timeout_seconds", Some(""), AT).unwrap();
+        assert_eq!(
+            setting(&tx, &seeded, FILE_FETCH_TIMEOUT_SECONDS).unwrap(),
+            5
+        );
         assert!(setting(&tx, &seeded, RATE_LIMIT_ENABLED).unwrap());
     }
 
@@ -586,18 +595,22 @@ mod tests {
     fn a_row_that_does_not_read_falls_back_as_the_live_settings_do() {
         let mut conn = table();
         let tx = conn.transaction().unwrap();
-        let seeded = Seeds::from([(MCP_FETCH_TIMEOUT_SECONDS.entry.key, Value::Whole(5))]);
+        let seeded = Seeds::from([(FILE_FETCH_TIMEOUT_SECONDS.entry.key, Value::Whole(5))]);
         for broken in ["soon", "-1", "0", "3601"] {
-            write_row(&tx, "mcp_fetch_timeout_seconds", Some(broken), AT).unwrap();
+            write_row(&tx, "file_fetch_timeout_seconds", Some(broken), AT).unwrap();
             let rows = rows(&tx).unwrap();
             let live = registry::Snapshot::resolve(&seeded, None, &rows, 0);
-            assert_eq!(live.unreadable(), ["mcp_fetch_timeout_seconds"], "{broken}");
             assert_eq!(
-                setting(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(),
-                live.get(MCP_FETCH_TIMEOUT_SECONDS),
+                live.unreadable(),
+                ["file_fetch_timeout_seconds"],
                 "{broken}"
             );
-            assert_eq!(live.get(MCP_FETCH_TIMEOUT_SECONDS), 5);
+            assert_eq!(
+                setting(&tx, &seeded, FILE_FETCH_TIMEOUT_SECONDS).unwrap(),
+                live.get(FILE_FETCH_TIMEOUT_SECONDS),
+                "{broken}"
+            );
+            assert_eq!(live.get(FILE_FETCH_TIMEOUT_SECONDS), 5);
         }
     }
 
@@ -615,7 +628,7 @@ mod tests {
             let refused = deciding(&tx, &seeded, VERSION_MAX_VERSIONS).unwrap_err();
             assert_eq!(refused.code, Code::InternalError, "{broken}");
         }
-        let undeclared = deciding(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap_err();
+        let undeclared = deciding(&tx, &seeded, FILE_FETCH_TIMEOUT_SECONDS).unwrap_err();
         assert_eq!(undeclared.code, Code::InternalError);
     }
 

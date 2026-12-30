@@ -1,22 +1,15 @@
 //! The `trust:<host>` test fault: a connection to that host accepts one certificate, byte for byte.
 
-use std::io::{Read, Write};
 use std::sync::Arc;
 
+use marfa_tls::Handshake;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::verify_server_name;
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::ParsedCertificate;
-use rustls::{
-    CertificateError, ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme,
-    StreamOwned,
-};
-use ureq::unversioned::transport::time::{Duration, Instant};
-use ureq::unversioned::transport::{
-    Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, TcpConnector, Transport,
-    TransportAdapter,
-};
+use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
+use ureq::unversioned::transport::{Connector, TcpConnector};
 use x509_parser::certificate::X509Certificate;
 use x509_parser::prelude::FromDer;
 
@@ -44,7 +37,7 @@ fn handshake(certificate: CertificateDer<'static>) -> Result<Handshake, ureq::Er
             algorithms,
         }))
         .with_no_client_auth();
-    Ok(Handshake(Arc::new(config)))
+    Ok(Handshake::with(config))
 }
 
 /// The certificate pin replaces the chain to a trusted root.
@@ -133,102 +126,10 @@ fn serves_now(end_entity: &CertificateDer<'_>, now: UnixTime) -> Result<(), Cert
     Ok(())
 }
 
-fn remaining(mut timeout: NextTimeout, started: Instant, now: Instant) -> NextTimeout {
-    if let (Duration::Exact(limit), Instant::Exact(started), Instant::Exact(now)) =
-        (timeout.after, started, now)
-    {
-        timeout.after =
-            Duration::Exact(limit.saturating_sub(now.saturating_duration_since(started)));
-    }
-    timeout
-}
-
-#[derive(Debug)]
-struct Handshake(Arc<ClientConfig>);
-
-impl<In: Transport> Connector<In> for Handshake {
-    type Out = Tls;
-
-    fn connect(
-        &self,
-        details: &ConnectionDetails,
-        chained: Option<In>,
-    ) -> Result<Option<Tls>, ureq::Error> {
-        let Some(transport) = chained else {
-            return Ok(None);
-        };
-        let host = details
-            .uri
-            .host()
-            .ok_or(ureq::Error::Tls("no host to connect to"))?;
-        let name = ServerName::try_from(host.to_string())
-            .map_err(|_| ureq::Error::Tls("not a host name"))?;
-        let mut connection = ClientConnection::new(self.0.clone(), name)?;
-        let mut socket = TransportAdapter::new(transport.boxed(), details.current_time.clone());
-        socket.set_timeout(remaining(
-            details.timeout,
-            details.now,
-            (details.current_time)(),
-        ));
-        connection.complete_io(&mut socket)?;
-        Ok(Some(Tls {
-            buffers: LazyBuffers::new(
-                details.config.input_buffer_size(),
-                details.config.output_buffer_size(),
-            ),
-            stream: StreamOwned::new(connection, socket),
-        }))
-    }
-}
-
-struct Tls {
-    buffers: LazyBuffers,
-    stream: StreamOwned<ClientConnection, TransportAdapter>,
-}
-
-impl std::fmt::Debug for Tls {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Tls").finish_non_exhaustive()
-    }
-}
-
-impl Transport for Tls {
-    fn buffers(&mut self) -> &mut dyn Buffers {
-        &mut self.buffers
-    }
-
-    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
-        self.stream.get_mut().set_timeout(timeout);
-        let output = &self.buffers.output()[..amount];
-        self.stream.write_all(output)?;
-        Ok(())
-    }
-
-    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
-        self.stream.get_mut().set_timeout(timeout);
-        let input = self.buffers.input_append_buf();
-        let amount = self.stream.read(input)?;
-        self.buffers.input_appended(amount);
-        Ok(amount > 0)
-    }
-
-    fn is_open(&mut self) -> bool {
-        self.stream.get_mut().get_mut().is_open()
-    }
-
-    fn is_tls(&self) -> bool {
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    use ureq::Agent;
-
-    use super::super::agent::Pinned;
     use super::*;
 
     #[test]
@@ -250,48 +151,5 @@ mod tests {
             let outcome = serves_now(certificate.der(), now);
             assert_eq!(outcome.is_ok(), serves, "{outcome:?}");
         }
-    }
-
-    #[derive(Debug)]
-    struct Slow(Duration);
-
-    impl<In: Transport> Connector<In> for Slow {
-        type Out = In;
-
-        fn connect(
-            &self,
-            _details: &ConnectionDetails,
-            chained: Option<In>,
-        ) -> Result<Option<In>, ureq::Error> {
-            std::thread::sleep(self.0);
-            Ok(chained)
-        }
-    }
-
-    #[test]
-    fn the_handshake_ends_within_the_connections_deadline() {
-        let limit = Duration::from_millis(1000);
-        // The kernel completes TCP connects to a listener that never answers TLS.
-        let silent = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let address = silent.local_addr().expect("an address");
-        let certificate = rcgen::generate_simple_self_signed(vec!["a.test".to_string()])
-            .expect("a certificate")
-            .cert
-            .der()
-            .clone();
-        let config = Agent::config_builder().timeout_global(Some(limit)).build();
-        let connector =
-            ().chain(TcpConnector::default())
-                .chain(Slow(Duration::from_millis(600)))
-                .chain(handshake(certificate).expect("a handshake"));
-        let agent = Agent::with_parts(config, connector, Pinned(vec![address]));
-        let started = Instant::now();
-        let outcome = agent
-            .get(&format!("https://a.test:{}/", address.port()))
-            .call();
-        let elapsed = started.elapsed();
-        assert!(outcome.is_err());
-        assert!(elapsed < limit + Duration::from_millis(300), "{elapsed:?}");
-        drop(silent);
     }
 }

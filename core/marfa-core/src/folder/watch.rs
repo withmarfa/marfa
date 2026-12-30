@@ -286,11 +286,6 @@ impl FollowHealth {
         }
     }
 
-    fn failing(&self, error: &CoreError) -> Option<CoreError> {
-        (self.hydration_failing && matches!(error, CoreError::HydrationIncomplete))
-            .then(|| CoreError::Network("unavailable".into()))
-    }
-
     fn available(&self) -> bool {
         self.live && self.generation > self.consumed
     }
@@ -382,7 +377,12 @@ impl Folder {
             let followed = follower
                 .join()
                 .map_err(|_| faulted("the follow of the server's changes ended in a fault"))?;
-            watched.and_then(|end| followed.map(|()| end).map_err(WatchError::Core))
+            let ended = watched.and_then(|end| followed.map(|()| end).map_err(WatchError::Core));
+            // The reporter has ended, and what ended the watch can be what the report has to say.
+            if ended.is_err() {
+                self.health_send();
+            }
+            ended
         })
     }
 
@@ -629,14 +629,7 @@ impl Folder {
                 touched.taken();
             }
             if let Err(WatchError::Core(error) | WatchError::CredentialRefused(error)) = &passed {
-                let failing = health.lock().expect("follow health lock").failing(error);
-                self.health_observe(
-                    false,
-                    full,
-                    None,
-                    Some(failing.as_ref().unwrap_or(error)),
-                    false,
-                );
+                self.health_observe(false, full, None, Some(error), false);
             }
             let failed = match passed {
                 Err(WatchError::Core(error)) if AddAgain::of(&error).is_some() => {
@@ -798,8 +791,7 @@ impl Folder {
     ) -> Result<Option<Duration>, WatchError<E>> {
         self.forget_inventory();
         telling.failing = true;
-        let unavailable = CoreError::Network("unavailable".into());
-        self.health_observe(false, full, None, Some(&unavailable), false);
+        self.health_observe(false, full, None, None, false);
         let Some(drain) = telling.unread.as_ref().filter(|_| drained) else {
             return Ok(None);
         };
@@ -877,10 +869,7 @@ impl Folder {
             telling.kept_look = None;
             telling.writer_look = None;
             telling.writer_wait = Duration::ZERO;
-            let problem = telling
-                .unreachable
-                .then(|| CoreError::Network("unavailable".into()));
-            self.health_observe(false, full, None, problem.as_ref(), false);
+            self.health_observe(false, full, None, None, false);
             if telling.unreachable {
                 let mut drain = Drained {
                     report: crate::DrainReport::empty(),
@@ -914,7 +903,7 @@ impl Folder {
             self.forget_inventory();
         }
         let reached = match &drain.report.unavailable {
-            Some(_) if drain.report.limited => None,
+            Some(_) if drain.report.limited || !self.server_fails() => None,
             Some(why) => telling.reach(Some(why.clone())),
             None if drain.report.answered > 0 => telling.reach(None),
             None => None,
@@ -979,25 +968,14 @@ impl Folder {
                 pull
             }
         };
-        let problem = drain
-            .report
-            .unavailable
-            .as_ref()
-            .map(|_| CoreError::Network("unavailable".into()))
-            .or_else(|| credential_refused(&drain))
-            .or_else(|| {
-                telling
-                    .unreachable
-                    .then(|| CoreError::Network("unavailable".into()))
-            });
+        let refused = credential_refused(&drain);
         let mut progress = health.lock().expect("follow health lock");
-        let problem = problem.or_else(|| {
-            progress
-                .hydration_failing
-                .then(|| CoreError::Network("unavailable".into()))
-        });
+        let failing = drain.report.unavailable.is_some()
+            || refused.is_some()
+            || telling.unreachable
+            || progress.hydration_failing;
         let judging_cut = drain.judging.cut;
-        telling.failing = problem.is_some()
+        telling.failing = failing
             || judging_cut
             || pull.unasked
             || pull
@@ -1008,9 +986,8 @@ impl Folder {
             && pulls
             && progress.available()
             && progress.generation == generation
-            && problem.is_none()
+            && !failing
             && pull.limited.is_none()
-            && drain.report.unavailable.is_none()
             && drain.report.stopped.is_none()
             && drain.report.undelivered == 0
             && drain.report.unsent == 0
@@ -1032,7 +1009,7 @@ impl Folder {
                 complete,
                 full,
                 Some(&pull),
-                problem.as_ref(),
+                refused.as_ref(),
                 settings.flagged.is_some()
                     || settings.unwritten.is_some()
                     || pull.settings.flagged.is_some()
@@ -1044,7 +1021,6 @@ impl Folder {
             progress.consumed = generation;
         }
         drop(progress);
-        let refused = credential_refused(&drain);
         // The pull came last, so its wait is the one still running.
         let wait = pull
             .limited
@@ -1379,8 +1355,11 @@ fn follow(
                     |change| {
                         let _ = wakes.send(match &change.event {
                             crate::ChangeEvent::ServerUnreachable(error) => {
-                                unreachable = true;
-                                if error.is_rate_limited() {
+                                let server_fails = folder.heard_failing(error);
+                                unreachable |= server_fails;
+                                if !server_fails {
+                                    Wake::Retrying(error.clone(), retry)
+                                } else if error.is_rate_limited() {
                                     Wake::Limited(error.retry_after())
                                 } else {
                                     Wake::Reach(Some(error.to_string()))
@@ -1395,13 +1374,19 @@ fn follow(
                     },
                     |stream| {
                         recovered |= stream.live();
+                        if matches!(stream, crate::catch_up::Stream::Checked { .. }) {
+                            folder.heard_well();
+                        }
                         if health.lock().expect("follow health lock").observe(stream) {
                             let _ = wakes.send(Wake::Checked);
                         }
                     },
                 )
             })
-            .map_err(|error| folder.stopped_if_rolled_back(error));
+            .map_err(|error| folder.stopped_if_rolled_back(error))
+            .inspect_err(|error| {
+                folder.heard_failing(error);
+            });
         if recovered {
             retry = RETRY_FIRST;
             said = None;
@@ -1475,17 +1460,22 @@ impl Folder {
             if super::state::stat_of(&conn, &key)?.as_deref() != Some(stat.as_str()) {
                 return Ok(false);
             }
-            super::state::bound_at(&conn, &key)?
+            let Some(bound) = super::state::bound_at(&conn, &key)? else {
+                return Ok(false);
+            };
+            // The last pass found it missing, so its return is news.
+            if super::state::journaled_at(&conn, &key, &bound.item_id)?.is_some() {
+                return Ok(false);
+            }
+            bound
         };
-        Ok(bound.is_some_and(|bound| {
-            bound.identity.as_deref() == Some(identity.as_str())
-                && bound.held.is_none()
-                && !bound.holds_refusal()
-                && !bound.untaken()
-                && self
-                    .read(path)
-                    .is_ok_and(|bytes| super::state::hash(&bytes) == bound.content_hash)
-        }))
+        Ok(bound.identity.as_deref() == Some(identity.as_str())
+            && bound.held.is_none()
+            && !bound.holds_refusal()
+            && !bound.untaken()
+            && self
+                .read(path)
+                .is_ok_and(|bytes| super::state::hash(&bytes) == bound.content_hash))
     }
 
     /// Bound items are excluded to avoid another pass for the echo of an edit this pass sent.
@@ -2089,30 +2079,14 @@ mod tests {
     }
 
     #[test]
-    fn a_hydration_that_fails_is_a_problem_and_one_that_is_slow_is_not() {
+    fn a_failed_hydration_is_told_to_the_next_attempt_and_a_local_fault_is_not() {
         let mut health = super::FollowHealth::default();
-        let slow = crate::CoreError::HydrationIncomplete;
-        assert!(health.failing(&slow).is_none(), "a slow hydration");
-        health.hydration_failing = true;
-        assert!(matches!(
-            health.failing(&slow),
-            Some(crate::CoreError::Network(_))
-        ));
-        assert!(health.failing(&crate::CoreError::NoCursor).is_none());
-    }
-
-    #[test]
-    fn a_retry_that_is_filling_is_not_unavailable_and_a_local_fault_never_is() {
-        let mut health = super::FollowHealth::default();
-        let slow = crate::CoreError::HydrationIncomplete;
         health.attempt_failed(&crate::CoreError::Network("down".into()));
-        assert!(health.failing(&slow).is_some(), "the attempt that failed");
         assert!(health.begin_attempt(), "the failure is told to the next");
-        assert!(health.failing(&slow).is_none(), "the retry filling");
+        assert!(!health.hydration_failing, "the retry filling");
         health.attempt_failed(&crate::CoreError::StorageFull("full".into()));
         health.attempt_failed(&crate::CoreError::Io("read".into()));
-        assert!(health.failing(&slow).is_none(), "a local fault");
-        assert!(!health.begin_attempt());
+        assert!(!health.begin_attempt(), "a local fault");
     }
 
     #[test]

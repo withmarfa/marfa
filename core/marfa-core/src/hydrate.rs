@@ -48,6 +48,7 @@ use pins::{read_pins, take_pins};
 pub(crate) use queue::lay_queue_over;
 pub(crate) use reached::listing;
 use reached::{Phase, Reached};
+use replay::Shown;
 pub(crate) use rows::{
     drawn_edges, fetch_overflow, hold_row, read_binned_with_edges, read_with_edges,
     read_with_edges_answered, walk_listing,
@@ -266,7 +267,8 @@ fn attempt(
     let restart = checked.went.or(restart).or(ended);
     let mut log = LogSince {
         proven: checked.proven,
-        shown: (checked.replayed && !store::restored::in_folder(&*core.conn()?)?).then(Vec::new),
+        shown: (checked.replayed && !store::restored::in_folder(&*core.conn()?)?)
+            .then(Shown::default),
         whole: checked.proven,
     };
     let refused = match restart {
@@ -331,7 +333,7 @@ fn attempt(
                     && checks_another_reach(&conn, &instance, &fence)?
             };
             let other_reach = if asks {
-                Some(readable_now(core, http, &catalog_rows)?)
+                Some(readable_now(core, http)?)
             } else {
                 None
             };
@@ -379,8 +381,8 @@ fn attempt(
                 }
                 crate::reach::owe_refill(&tx)?;
             }
-            for row in shown.into_iter().flatten() {
-                store::restored::logged_seen(&tx, row)?;
+            if let Some(shown) = shown {
+                shown.record(&tx)?;
             }
             if moved {
                 store::restored::release_held_back(&tx)?;
@@ -458,6 +460,8 @@ fn attempt(
             }
             store::owe_whole_settle(&tx)?;
             store::replace_catalog(&tx, &catalog_rows)?;
+            // What the copy held is set aside by now.
+            crate::tables::reconcile_all(&tx)?;
             take_pins(&tx, &pinned)?;
             lay_queue_over(
                 &tx,
@@ -786,6 +790,7 @@ fn attempt(
                 edge_types,
                 Some(&store::credential_digest(&http.authorization())),
             )?;
+            crate::restored_rows::keep_undeclared(&tx, &catalog, None)?;
             store::restored::take_filled_edges(&tx)?;
             store::meta_delete(&tx, store::META_HYDRATE_STATE)?;
             store::meta_delete(&tx, store::META_ITEMS_EXPECTED)?;

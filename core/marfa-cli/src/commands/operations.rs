@@ -114,6 +114,7 @@ pub const OPERATIONS: &[Operation] = &[
     reached("listOccurrences", "items occurrences"),
     reached("listTags", "tags"),
     reached("uploadBlob", "blobs upload"),
+    reached("fetchBlob", "blobs upload"),
     reached("downloadBlob", "blobs download"),
     reached("getBlobUrl", "blobs url"),
     reached("createKey", "keys create"),

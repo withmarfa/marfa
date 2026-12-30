@@ -606,7 +606,7 @@ impl Core {
             http,
             hash,
             stated,
-            || self.kept_blobs(),
+            || self.kept_uploads(),
             || self.attachments_held(),
         );
         if let Some(mark) = cache.staged_mark() {
@@ -649,7 +649,7 @@ impl Core {
         };
     }
 
-    /// Takes bytes larger than the budget, then the longest unread, until the cache fits. Never bytes an upload still names or a caller is reading.
+    /// Takes bytes larger than the budget, then the longest unread, until the cache fits. Never bytes the queue needs or a caller is reading.
     fn trim_blobs(&self) -> u64 {
         if self.handle() != Handle::Writer {
             return 0;
@@ -740,7 +740,8 @@ impl Core {
             return;
         }
         let _held = cache.hold();
-        if let Some(kept) = self.kept_blobs() {
+        // The folder holds these on its own disk, so a write that only names them needs no second copy.
+        if let Some(kept) = self.kept_uploads() {
             for hash in held {
                 cache.let_go(hash, &kept);
             }
@@ -751,18 +752,28 @@ impl Core {
         write_down_renewals(conn, &self.renewals)
     }
 
-    fn kept_blobs(&self) -> Option<HashSet<String>> {
-        self.queue_keeps(&*self.conn().ok()?).ok()
+    fn kept_uploads(&self) -> Option<HashSet<String>> {
+        let conn = self.conn().ok()?;
+        let uploads = store::uploads_queue_needs(&conn).ok()?;
+        self.with_set_asides(&conn, uploads).ok()
     }
 
     fn queue_keeps(&self, conn: &Connection) -> Result<HashSet<String>> {
+        self.with_set_asides(conn, store::bytes_queue_needs(conn)?)
+    }
+
+    fn with_set_asides(
+        &self,
+        conn: &Connection,
+        mut kept: HashSet<String>,
+    ) -> Result<HashSet<String>> {
         #[cfg(test)]
         QUEUE_READ.with(|read| read.set(read.get() + 1));
-        let mut kept: HashSet<String> = store::kept_uploads(conn)?
-            .iter()
-            .chain(&store::restored::held_bytes(conn)?)
-            .filter_map(|hash| blob::hex_of(hash).ok().map(str::to_string))
-            .collect();
+        kept.extend(
+            store::restored::held_bytes(conn)?
+                .iter()
+                .filter_map(|hash| blob::hex_of(hash).ok().map(str::to_string)),
+        );
         if let Some(cache) = &self.cache {
             kept.extend(damage::kept_bytes(conn, |name| cache.beside_store(name))?);
         }
@@ -989,7 +1000,7 @@ impl Core {
         Ok(self.trim_blobs())
     }
 
-    /// Takes every cached file a device can fetch again, keeping attachments, queued uploads, a set-aside's unread writes, reads in progress and partial files. An attachment made meanwhile can lose its bytes, which the next fetch of kept files brings back. Answers how many bytes it took; where the store or the cache cannot be read, takes nothing and answers the error. Refused to a reading handle.
+    /// Takes every cached file a device can fetch again, keeping attachments, the bytes the queue needs, a set-aside's unread writes, reads in progress and partial files. An attachment made meanwhile can lose its bytes, which the next fetch of kept files brings back. A write queued meanwhile finds bytes it only names gone, as one queued after. Answers how many bytes it took; where the store or the cache cannot be read, takes nothing and answers the error. Refused to a reading handle.
     pub fn remove_fetched_files(&self) -> Result<u64> {
         self.lock.refuse_unless_writer()?;
         let Some(cache) = &self.cache else {
@@ -998,7 +1009,7 @@ impl Core {
         let _held = cache.hold();
         // The connection goes before the files do, so other calls are not
         // held up for every unlink. An upload is queued only under `hold`,
-        // so the queue names no new bytes until this returns.
+        // so no bytes this takes are of an upload queued meanwhile.
         let (kept, attachments) = self.keep_sets(&*self.conn()?)?;
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("keep-sets-read:{:p}", self));

@@ -85,7 +85,7 @@ impl From<marfa_core::CoreError> for MarfaError {
         let message = error.to_string();
         let server = error.answer().map(ServerAnswer::from);
         match error {
-            E::RenewalFailed(cause) => Self::from(*cause),
+            E::RenewalFailed(cause) | E::RenewalUnsure { cause, .. } => Self::from(*cause),
             E::NotFound { code, .. } => MarfaError::NotFound {
                 code,
                 message,

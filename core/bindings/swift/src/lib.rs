@@ -231,6 +231,9 @@ pub struct SearchFilters {
     /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     #[uniffi(default = None)]
     pub filter: Option<String>,
+    /// The IANA time zone in which the filter's relative dates count from today; none is the device's own, and an unknown one is refused `invalid`.
+    #[uniffi(default = None)]
+    pub time_zone: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     #[uniffi(default = None)]
     pub beneath: Option<String>,
@@ -268,6 +271,9 @@ pub struct ListFilters {
     /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     #[uniffi(default = None)]
     pub filter: Option<String>,
+    /// The IANA time zone in which the filter's relative dates count from today; none is the device's own, and an unknown one is refused `invalid`.
+    #[uniffi(default = None)]
+    pub time_zone: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     #[uniffi(default = None)]
     pub beneath: Option<String>,
@@ -2358,7 +2364,7 @@ guarded! {
         }
 
         /// Removes every file the cache holds that can be fetched again and answers the bytes it took, leaving the budget as it was.
-        /// Keeps the files of attachments, queued uploads and reads in progress, and the part of a file a fetch is writing. Takes nothing and fails where the cache, the queue or the attachments cannot be read; refused to a reading handle.
+        /// Keeps the files of attachments and reads in progress, the files that queued writes upload or name, and the part of a file a fetch is writing. Takes nothing and fails where the cache, the queue or the attachments cannot be read; refused to a reading handle.
         pub fn remove_fetched_files(&self) -> Result<u64, MarfaError> {
             Ok(self.inner.remove_fetched_files()?)
         }

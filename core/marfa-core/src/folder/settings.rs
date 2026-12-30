@@ -8,6 +8,7 @@ use crate::Result;
 use crate::error::CoreError;
 use crate::model::{Item, ItemState, SliceTier, Tier};
 use marfa_rules::catalog::Catalog;
+use marfa_rules::recurrence::Zone;
 
 pub const FOLDER_TYPE: &str = "system.folder";
 
@@ -298,6 +299,7 @@ impl Settings {
     /// The one evaluation a folder's pass and a list or full-text search in a folder share, so the two cannot hold different items.
     pub(crate) fn narrow(
         &self,
+        zone: Option<&Zone>,
         catalog: &Catalog,
         whole_edges: &[String],
         clauses: &mut Vec<String>,
@@ -305,7 +307,7 @@ impl Settings {
     ) -> Result<()> {
         self.narrow_types(catalog, clauses, values)?;
         self.held_query()
-            .narrow(catalog, whole_edges, clauses, values)
+            .narrow(zone, catalog, whole_edges, clauses, values)
     }
 
     pub(crate) fn narrow_types(
@@ -860,7 +862,7 @@ mod tests {
         let clauses = |settings: &Settings| {
             let (mut clauses, mut values) = (Vec::new(), Vec::new());
             settings
-                .narrow(&catalog, &[], &mut clauses, &mut values)
+                .narrow(None, &catalog, &[], &mut clauses, &mut values)
                 .unwrap();
             (clauses, values)
         };

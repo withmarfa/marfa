@@ -2942,6 +2942,7 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "httparse",
  "httpdate",
  "hyper",
  "hyper-util",
@@ -2959,12 +2960,14 @@ dependencies = [
  "marfa-tls",
  "marfa-transfer",
  "matchit",
+ "nix",
  "object_store",
  "opentelemetry",
  "opentelemetry-http",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "p256",
+ "percent-encoding",
  "proptest",
  "quick-xml 0.41.0",
  "rcgen",
@@ -3007,6 +3010,7 @@ dependencies = [
 name = "marfa-tls"
 version = "0.0.0"
 dependencies = [
+ "rcgen",
  "rustls",
  "rustls-platform-verifier",
  "ureq",
@@ -3218,6 +3222,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -5834,7 +5839,6 @@ dependencies = [
  "percent-encoding",
  "rustls",
  "rustls-pki-types",
- "rustls-platform-verifier",
  "serde",
  "serde_json",
  "ureq-proto",

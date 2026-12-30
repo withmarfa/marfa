@@ -1577,7 +1577,7 @@ describe("a folder round trip", () => {
     );
   });
 
-  it("ends a folder's placement of an item put in the bin, and places it again on restore", async () => {
+  it("keeps a folder's placement of an item put in the bin, and writes its file there again on restore", async () => {
     const bin = await follow("placed-bin", { types: ["core.note"] });
     const title = unique("placed-bin");
     writeFileSync(
@@ -1593,17 +1593,14 @@ describe("a folder round trip", () => {
 
     await c.cli.json(["items", "trash", id]);
     const trashed = await sync(bin.folder);
+    expect(trashed.pull).toMatchObject({ removed: 1 });
     expect(existsSync(join(bin.folder, "kept.md"))).toBe(false);
-    expect(
-      await placedIn(id),
-      "the server went on listing the folder as placing an item in the bin",
-    ).toEqual({});
-    expect(trashed.pull).toMatchObject({ removed: 1, ended: 1 });
+    expect(await placedIn(id)).toEqual({ [bin.id]: "kept.md" });
 
     await c.cli.json(["items", "restore", id]);
     await sync(bin.folder);
-    expect(existsSync(join(bin.folder, `${title}.md`))).toBe(true);
-    expect(await placedIn(id)).toEqual({ [bin.id]: `${title}.md` });
+    expect(existsSync(join(bin.folder, "kept.md"))).toBe(true);
+    expect(await placedIn(id)).toEqual({ [bin.id]: "kept.md" });
   });
 
   // On a registry of its own: the folders other scenarios made have no directory left, and a folder it cannot read holds a missing file as possibly moved.

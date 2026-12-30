@@ -374,6 +374,42 @@ If the server refuses an upload before it reads the file, then the CLI MUST repo
 
 **Tests:** `cli/attach.test.ts › reports the server's refusal of an upload it made before reading the file, not a broken connection`, `cli/archive-blobs.test.ts › reports the refusal of a large archive the server refuses before or while it arrives`.
 
+### `cli/upload-address`
+
+When `marfa blobs upload` is given an argument that starts with `http://` or `https://`, in any case, the CLI MUST send it as the `url` of `POST /blobs/fetch` and print the answer as it prints an upload's.
+
+**Tests:** `cli/upload-address.test.ts › has the server fetch a web address, and prints the answer an upload prints`.
+
+### `cli/upload-address-file`
+
+When `marfa blobs upload` is given an argument that starts with `./`, the CLI MUST upload the file at that path, whatever follows.
+
+**Reason:** a file whose name starts like a web address stays within reach.
+
+**Tests:** `cli/upload-address.test.ts › uploads a file whose name starts like a web address when its path starts with ./`.
+
+### `cli/upload-address-mime-type`
+
+If `marfa blobs upload` is given `--mime-type` with a web address, then the CLI MUST exit 2 with `usage` and send no request.
+
+**Reason:** the host says what its file is (`blobs/fetch-type`), so the flag would be ignored.
+
+**Tests:** `cli/upload-address.test.ts › refuses --mime-type beside a web address with usage, and sends nothing`.
+
+### `cli/upload-address-refused`
+
+If the server answers `409 file_not_fetched` to `marfa blobs upload`, then the CLI MUST exit 1 with the server's code and `details.reason`.
+
+**Tests:** `cli/upload-address.test.ts › reports the reason a file was not fetched`.
+
+### `cli/upload-address-wait`
+
+While the server has not answered `POST /blobs/fetch` and the connection holds, the CLI MUST wait for the answer.
+
+**Reason:** an owner may allow a fetch up to an hour (`blobs/fetch-settings`), so a fixed time limit would report as failed a file the server goes on to store.
+
+**Tests:** `cli/upload-address.test.ts › waits past its usual answer budget for a host the server is still waiting on`.
+
 ### `cli/command-upload-refusal-not-network`
 
 If the server refuses an upload before it reads the file, then the CLI MUST NOT report a network failure.
@@ -747,6 +783,38 @@ While another process changes the credential kept for a server, as a refresh, `l
 **Reason:** a credential written beside a refresh in another process would be overwritten by the refreshed one, or brought back after a logout.
 
 **Tests:** `device/credential-locks.test.ts › keeps a key only once another process has finished changing the kept credential`, `› keeps a sign-in's token only once another process has finished changing the kept credential`.
+
+### `cli/credential-refresh-signal`
+
+If a `SIGINT`, `SIGTERM` or `SIGHUP` that would end the CLI arrives after the CLI sent a kept sign-in's refresh token and before it kept what the server answers, then the CLI MUST keep the new tokens before it ends by that signal.
+
+**Reason:** the server spends the refresh token when it answers, so a CLI that ended there would leave a spent token, and the next command that sent it would end the sign-in (`keys-and-oauth/refresh-replay-chain`).
+
+**Tests:** `cli/renewal-signals.test.ts › keeps the renewed sign-in before it ends by SIGINT, SIGTERM or SIGHUP, so the next command works and no refresh token is replayed`.
+
+### `cli/credential-refresh-signal-said`
+
+When the CLI first holds a signal back under `cli/credential-refresh-signal`, the CLI MUST print one line on standard error, with `--json` too, that says it is saving the sign-in, that this can take up to 90 seconds, and that a second signal ends it at once and may mean running `marfa login`.
+
+**Reason:** a command that waits in silence looks stuck, and a person who then asks it to stop again can lose the sign-in the wait protects.
+
+**Tests:** `cli/renewal-signals.test.ts › says why it waits once a signal is held for a renewal, and nothing without one`.
+
+### `cli/credential-refresh-second-signal`
+
+While the CLI holds a signal back under `cli/credential-refresh-signal`, if another `SIGINT`, `SIGTERM` or `SIGHUP` arrives a tenth of a second or more after the first, then the CLI MUST end at once by the later signal.
+
+**Reason:** a person is not held to a server that is slow to answer. A terminal, a shell or a program that starts the CLI can deliver one request to stop twice within moments, which is not a second request.
+
+**Tests:** `cli/renewal-signals.test.ts › ends at once on a second signal while the server has not answered the renewal`.
+
+### `cli/credential-refresh-cut`
+
+If the refresh of a kept sign-in fails, then the CLI MUST say that the sign-in may have ended and name `marfa login` when it had begun to send the refresh and got back no answer, a success it cannot read or a `5xx` that is not in Marfa's error form, and only then.
+
+**Reason:** once the refresh was sent, the server may have spent the refresh token without the CLI reading the new one, as when a proxy loses the server's answer. A connection that was never made spent nothing, and a refusal of the server's own says what became of the refresh.
+
+**Tests:** `cli/renewal-signals.test.ts › says the sign-in may have ended and names marfa login when a renewal that was sent brings back no answer, one it cannot read or a gateway's 5xx, and not when no connection was made`.
 
 ### `cli/credential-refresh-then-logout`
 
@@ -1549,6 +1617,60 @@ When the CLI prints a file name or an item title without `--json`, if that name 
 If the file cannot be read, then the CLI MUST fail with an error naming the file and send no upload.
 
 **Tests:** `cli/duplicate-file.test.ts › fails on a file it cannot read, naming the file, before any upload`.
+
+## Reading in a time zone
+
+### `cli/time-zone-sent`
+
+When `marfa items list`, `marfa items bulk-action`, `marfa search`, `marfa views items`, `marfa views groups` or `marfa rows groups` is given `--time-zone`, the CLI MUST send it as the operation's `time_zone`.
+
+**Reason:** a script that needs the same day wherever it runs names one, such as `--time-zone UTC`.
+
+**Tests:** `cli/time-zone.test.ts › reads a relative date in the zone each command names`, `› groups rows by the day in the machine's own zone, and in the zone the command names`.
+
+### `cli/time-zone-own`
+
+When `marfa views groups` or `marfa rows groups` is given no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, and not leave the operation to its default of UTC.
+
+**Reason:** today is the reader's (`search-and-filters/relative-time-zone`), and the reader is at this terminal. `TZ` sets the machine's zone for one command, and `marfa device` reads in the same zone (`device/relative-date-zone`).
+
+**Tests:** `cli/time-zone.test.ts › counts from today in the machine's own zone where no command names one`, `› groups rows by the day in the machine's own zone, and in the zone the command names`.
+
+### `cli/time-zone-own-filter`
+
+When `marfa items list`, `marfa items bulk-action`, `marfa items export` or `marfa search` is given a `--filter` that holds a relative date (`search-and-filters/relative-form`), or `marfa views items` or `marfa items export --view` a view whose `query.filter` holds one, and no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, and not leave the operation to its default of UTC.
+
+**Reason:** at 20:00 in New York it is already tomorrow in UTC, so a bulk action on what is due before today would take what is due today.
+
+**Tests:** `cli/time-zone.test.ts › counts from today in the machine's own zone where no command names one`, `› reads a view before its items or an export of them, and sends a time zone only where its filter counts from today`.
+
+### `cli/time-zone-left-out`
+
+When `marfa items list`, `marfa items bulk-action`, `marfa items export`, `marfa search` or `marfa views items` is given no `--time-zone`, and neither its `--filter` nor the `query.filter` of the view it names holds a relative date, the CLI MUST send no `time_zone`.
+
+**Reason:** the command then works with a server that does not know `time_zone`.
+
+**Tests:** `cli/time-zone.test.ts › sends no time zone where nothing it sends counts from today`, `› reads a view before its items or an export of them, and sends a time zone only where its filter counts from today`.
+
+### `cli/time-zone-view-refused`
+
+If the server refuses the read of a view that `marfa views items` or `marfa items export --view` makes to learn whether its filter holds a relative date, then the CLI MUST fail with that refusal.
+
+**Tests:** `cli/time-zone.test.ts › reads a view before its items or an export of them, and sends a time zone only where its filter counts from today`.
+
+### `cli/time-zone-rule-utc`
+
+Where `TZ` holds a rule that stays at UTC, such as `UTC0`, when a command sends the machine's time zone, the CLI MUST send `UTC`.
+
+**Tests:** `cli/time-zone.test.ts › sends UTC for a rule in TZ that stays there, and refuses any other rule where it would send a zone`.
+
+### `cli/time-zone-unnamed`
+
+If a command would send the machine's time zone and that zone has no IANA name, as with a rule in `TZ` such as `EST5`, then the CLI MUST exit 2 with `usage` and an error that names `--time-zone`, and not send the operation.
+
+**Reason:** the server takes a zone by its name. The zone the platform names is another one than the rule sets, so a bulk action would count from another day than the person at the terminal meant. A command that sends no zone still runs (`cli/time-zone-left-out`).
+
+**Tests:** `cli/time-zone.test.ts › sends UTC for a rule in TZ that stays there, and refuses any other rule where it would send a zone`.
 
 ## Terminal output
 
@@ -2756,6 +2878,16 @@ When `config settings` prints without `--json`, the CLI MUST list each setting t
 
 **Tests:** `cli/owner-commands.test.ts › lists in plain output every setting only the environment sets, and whether it is set`.
 
+## The owner's passkeys
+
+### `cli/passkey-add-link`
+
+If the server answers `marfa owner passkeys add` with anything but one `http` or `https` address free of white space, control characters and bidirectional formatting characters, then the CLI MUST refuse it `invalid`, showing it with its control and bidirectional formatting characters escaped, and open nothing.
+
+**Reason:** the system's opener also starts programs, opens files and mounts shares, and what it is handed comes from the server. The host is not checked, because the owner signs in at the instance's configured address (`authentication/passkey-add-url`), which can differ from the one the CLI was given.
+
+**Tests:** `cli/passkey-link.test.ts › opens only an http or https address for a passkey, on any host, and refuses anything else with the address escaped`.
+
 ## Checking for a new release
 
 `marfa update check` has the server check for a new release now, and `marfa update status` reads what the last check found.
@@ -3926,9 +4058,9 @@ Where `--output` is not given, the CLI MUST write the export to standard output 
 
 ### `cli/transfer-export-options`
 
-When `marfa items export` starts an export, the CLI MUST send `--type`, `--filter`, `--view` and `--guard-formulas` as the export's `type`, `filter`, `view` and `guard_formulas`.
+When `marfa items export` starts an export, the CLI MUST send `--type`, `--filter`, `--time-zone`, `--view` and `--guard-formulas` as the export's `type`, `filter`, `time_zone`, `view` and `guard_formulas`.
 
-**Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
+**Tests:** `cli/time-zone.test.ts › reads a relative date in the zone each command names`, `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
 
 ### `cli/transfer-formula-count`
 

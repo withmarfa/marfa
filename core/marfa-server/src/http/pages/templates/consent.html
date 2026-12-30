@@ -1,4 +1,5 @@
-{% import "partials/rows.html" as rows %}{% import "partials/parts.html" as parts %}{% call parts::head_with(heading, name=heading_name, after=heading_after) %}<bdi>{{ view.offer.app.name }}</bdi> {{ app_bracket }} {% if view.offer.returning %}is already connected.{% else %}wants to connect to your Marfa.{% endif %}{% endcall %}
+{% import "partials/rows.html" as rows %}{% import "partials/parts.html" as parts %}{% call parts::head_with(heading, name=heading_name, after=heading_after) %}<bdi>{{ view.offer.app.name }}</bdi> {% if view.offer.returning %}is already connected.{% else %}wants to connect to your Marfa.{% endif %}{% endcall %}
+{% call parts::app_mark(mark) %}{% endcall %}
 {% if view.again.is_some() %}<p class="err sec" role="status">{{ access_changed }}</p>
 {% endif %}<form class="consent" method="post" action="{{ action }}" data-change>
 <input type="hidden" name="{{ link_field }}" value="{{ link_value }}">
@@ -8,8 +9,11 @@
 {% endfor %}{% endcall %}{% endcall %}
 {% endif %}{% if !held.is_empty() %}{% call parts::section("allowed-title", allowed_heading) %}{% call parts::box_of_rows(true) %}{% for line in held %}<li class="quiet">{% call parts::icon(line.symbol) %}{% endcall %}<span class="t">{% if line.verb.is_empty() %}{{ line.object }}{% else %}{{ line.verb }} <bdi>{{ line.object }}</bdi>{% endif %}</span></li>
 {% endfor %}{% endcall %}{% endcall %}
-{% endif %}{% if let Some(line) = app_line %}<p class="note">{{ line }}</p>
-{% endif %}{% if let Some(line) = vendors_line %}<p class="note">{{ line }}</p>
+{% endif %}{% if let Some(line) = app_line %}<p class="note">{{ line.text }}</p>
+{% if !line.listed.is_empty() %}<ul class="holders">
+{% for place in line.listed %}<li>{{ place }}</li>
+{% endfor %}</ul>
+{% endif %}{% endif %}{% if let Some(line) = vendors_line %}<p class="note">{{ line }}</p>
 {% if !holders.is_empty() %}<p class="note">{{ holders_line }}</p>
 <ul class="holders">
 {% for holder in holders %}<li><bdi>{{ holder.name }}</bdi> ({{ holder.place }})</li>

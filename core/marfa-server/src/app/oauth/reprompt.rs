@@ -46,9 +46,13 @@ impl Prompt {
         self.asks_none() && self.0.len() > 1
     }
 
+    pub(super) fn to_text(&self) -> String {
+        self.0.join(" ")
+    }
+
     pub(super) fn with_login(&self) -> String {
         if self.asks_login() {
-            return self.0.join(" ");
+            return self.to_text();
         }
         self.0
             .iter()

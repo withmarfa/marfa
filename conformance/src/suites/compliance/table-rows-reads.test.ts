@@ -422,6 +422,11 @@ describe("reading rows", () => {
       'state eq "active"',
       "values.amount eq",
       "tags exists",
+      "values.memo eq today",
+      "values.memo gt today-07",
+      "(updated_at gt today-7 OR values.memo exists)",
+      'values.memo lt "today"',
+      'updated_at eq "today"',
     ]) {
       for (const res of [
         await client.listRows(item, "spend", { filter }),
@@ -430,6 +435,10 @@ describe("reading rows", () => {
         expect(res.status, filter).toBe(400);
         expect(res.error?.error.code).toBe("validation_error");
         expect(res.error?.error.details).toMatchObject({ field: "filter" });
+        if (filter.includes("today"))
+          expect(res.error?.error.message, filter).toContain(
+            "takes no date relative to today",
+          );
       }
     }
   });

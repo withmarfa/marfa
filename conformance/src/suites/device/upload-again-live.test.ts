@@ -180,3 +180,61 @@ it(
   },
   FRESH_SERVER_TIMEOUT_MS,
 );
+
+it(
+  "keeps the bytes an item names when their upload was cleared before it was queued, waiting and refused, until the item is discarded",
+  async () => {
+    const type = `user.cleared-${String(Date.now())}`;
+    const fields = {
+      blob_ref: { type: "string" },
+      mime_type: { type: "string" },
+      title: { type: "string" },
+    } as const;
+    const registered = await local.registerType({ id: type, fields });
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    const store = newStore("cleared-upload");
+    stores.push(store);
+    const device = new CliDevice({
+      binary: requireBinary(),
+      store,
+      url: server.apiUrl,
+      key: server.workingKey,
+    });
+    value(await device.hydrate(["core.note", type], "library"));
+    const bytes = `the only copy, sent early ${String(Date.now())}\n`;
+    const upload = value(await device.putBlob(fileOf("scan.txt", bytes)));
+    const hash = upload.blob!;
+    const held = `${store}.blobs/${hash.slice("sha256:".length)}`;
+    value(await device.drain());
+    expect(value(await device.forget())).toBe(1);
+
+    const create = value(
+      await device.create({
+        type,
+        properties: { title: "Scan", blob_ref: hash, mime_type: "text/plain" },
+      }),
+    );
+    value(await device.fileBudget("0"));
+    expect(existsSync(held), "a trim took a waiting item's bytes").toBe(true);
+
+    const replaced = await local.replaceType(type, {
+      id: type,
+      fields: { ...fields, room: { type: "string", required: true } },
+    });
+    expect(replaced.ok, JSON.stringify(replaced.error)).toBe(true);
+    value(await device.drain());
+    expect(
+      value(await device.queue()).map((write) => [write.id, write.verdict]),
+    ).toEqual([[create.id, "refused"]]);
+    value(await device.forget());
+    value(await device.fileBudget("0"));
+    expect(existsSync(held), "a trim took a refused item's bytes").toBe(true);
+    expect(readFileSync(held, "utf8")).toBe(bytes);
+
+    // The witness: with the refused item gone, the same trim takes them.
+    value(await device.discard(create.id));
+    value(await device.fileBudget("0"));
+    expect(existsSync(held)).toBe(false);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);

@@ -344,7 +344,9 @@ fn hold_pinned(
 /// server's 5xx fails only its own page, so later pages are still read.
 pub(crate) fn pin_pass_ends(error: &CoreError) -> bool {
     match error {
-        CoreError::RenewalFailed(cause) => pin_pass_ends(cause),
+        CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
+            pin_pass_ends(cause)
+        }
         CoreError::Server { status, .. } if (500..=599).contains(status) => false,
         _ => {
             drain::ends_the_drain(error)

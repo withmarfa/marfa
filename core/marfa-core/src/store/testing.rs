@@ -75,7 +75,19 @@ pub fn folder_shown_from_21(conn: &Connection, owns: &[(&str, &str)]) {
     crate::folder::shown::upgrade(conn).unwrap();
 }
 
+pub fn as_schema_33(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE queue DROP COLUMN known_at_send;
+             ALTER TABLE answer_receipts DROP COLUMN known_at_send;
+             PRAGMA user_version = 33;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_32(path: &std::path::Path) {
+    as_schema_33(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

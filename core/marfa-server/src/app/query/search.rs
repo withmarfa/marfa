@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use marfa_rules::search::{MARK_CLOSE, MARK_OPEN, TITLE_WEIGHT, fts_phrases, snippet_html};
 use rusqlite::types::Value;
@@ -28,7 +28,7 @@ pub struct Search {
     pub sort: Sort,
     pub limit: i64,
     pub cursor: Option<String>,
-    pub include: Vec<String>,
+    pub include: BTreeSet<String>,
 }
 
 struct Source {
@@ -445,26 +445,13 @@ fn row_fields(read: &Reader<'_, '_>, expression: &str, row: &RowHit) -> Result<S
     ))
 }
 
-fn offset_of(secret: &Secret, scope: &str, cursor: Option<&str>) -> Result<i64> {
-    let Some(cursor) = cursor else {
-        return Ok(0);
-    };
-    secret
-        .open(scope, cursor)?
-        .as_i64()
-        .filter(|offset| (0..DEPTH).contains(offset))
-        .ok_or_else(refused)
-}
-
-fn seek_of(
-    secret: &Secret,
-    scope: &str,
-    cursor: Option<&str>,
-    width: usize,
-) -> Result<Option<Seek>> {
-    cursor
-        .map(|cursor| Seek::from_payload(&secret.open(scope, cursor)?, width))
-        .transpose()
+fn offset_of(payload: Option<&Json>) -> Result<i64> {
+    payload.map_or(Ok(0), |payload| {
+        payload
+            .as_i64()
+            .filter(|offset| (0..DEPTH).contains(offset))
+            .ok_or_else(refused)
+    })
 }
 
 /// The hits a page answers, chosen by what their items take where they are stored, so that no
@@ -484,7 +471,7 @@ fn fitting(read: &Reader<'_, '_>, ranked: Vec<Hit>, limit: i64) -> Result<Page<H
     Ok(page)
 }
 
-fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<String> {
+fn page(read: &Reader<'_, '_>, secret: &Secret, search: &mut Search) -> Result<String> {
     let reach = Reach::of(read)?;
     judge(read, &search.ask)?;
     let order = Order::search(&search.sort);
@@ -500,12 +487,19 @@ fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<Strin
     // Relevance scores move with every write, so it can only continue from a count.
     let keyed = search.sort.field.is_some();
     let width = order.keys.iter().filter(|key| !key.relevance).count();
+    let payload = search
+        .cursor
+        .as_deref()
+        .map(|cursor| search.ask.resume(secret.open(&scope, cursor)?))
+        .transpose()?;
     let (seek, offset) = if keyed {
-        let seek = seek_of(secret, &scope, search.cursor.as_deref(), width)?;
+        let seek = payload
+            .map(|payload| Seek::from_payload(&payload, width))
+            .transpose()?;
         let taken = seek.as_ref().map_or(0, |seek| seek.taken);
         (seek, taken)
     } else {
-        (None, offset_of(secret, &scope, search.cursor.as_deref())?)
+        (None, offset_of(payload.as_ref())?)
     };
     let Some(phrases) = fts_phrases(&search.q) else {
         return Ok("{\"data\":[],\"next_cursor\":null}".to_string());
@@ -547,6 +541,7 @@ fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<Strin
     let excerpts = snippets(read, &expression, &own)?;
     let include = Many {
         metadata: true,
+        display: search.include.contains("display"),
         ..Many::default()
     };
     let mut data = Vec::with_capacity(shown.len());
@@ -576,9 +571,9 @@ fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<Strin
                 row,
                 taken: next,
             };
-            Json::from(secret.issue(&scope, &seek.payload())?).to_string()
+            Json::from(secret.issue(&scope, &search.ask.carried(seek.payload()))?).to_string()
         }
-        Some(_) => Json::from(secret.issue(&scope, &json!(next))?).to_string(),
+        Some(_) => Json::from(secret.issue(&scope, &search.ask.carried(json!(next)))?).to_string(),
     };
     Ok(format!(
         "{{\"data\":[{}],\"next_cursor\":{next_cursor}}}",
@@ -586,7 +581,7 @@ fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<Strin
     ))
 }
 
-pub async fn search(app: &App, caller: &Caller, search: Search) -> Result<String> {
+pub async fn search(app: &App, caller: &Caller, mut search: Search) -> Result<String> {
     let secret = app.cursor_secret.clone();
-    reading(app, caller, move |read| page(read, &secret, &search)).await
+    reading(app, caller, move |read| page(read, &secret, &mut search)).await
 }

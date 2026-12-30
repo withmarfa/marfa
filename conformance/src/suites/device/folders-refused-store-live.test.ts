@@ -384,15 +384,9 @@ it("leaves a folder's store another build made while it holds a delete the serve
   expect(value(await folder.scan()).missing).toBe(1);
   await pastRenameGrace();
   value(await folder.scan());
-  // A delete the server gave up on, as the build that made the store leaves one: its file is gone, so no file records it. The end of the note's placement, queued with it, was taken.
+  // A delete the server gave up on, as the build that made the store leaves one: its file is gone, so no file records it.
   const db = new DatabaseSync(folder.store);
   try {
-    const ended = db
-      .prepare(
-        "UPDATE queue SET verdict = 'accepted', answered_at = '2026-01-01T00:00:00.000Z' WHERE kind = 'delete_edge' AND verdict IS NULL",
-      )
-      .run();
-    expect(Number(ended.changes)).toBe(1);
     const marked = db
       .prepare(
         "UPDATE queue SET verdict = 'dead', reason = 'key_spent', answered_at = '2026-01-01T00:00:00.000Z' WHERE kind = 'delete_item' AND verdict IS NULL",

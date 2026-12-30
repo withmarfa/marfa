@@ -142,6 +142,7 @@ pub fn export_definition() -> Definition {
                     "description": "The file's format." },
                 "type": string("The ID of the type whose items to write. Alone or with filter it selects items; with view it names the view's type."),
                 "filter": string("A filter expression, as marfa_find takes. Only the items it matches are written. Send it with type, or alone when every item it matches is of one type; a filter that reaches several types ends the export as failed."),
+                "time_zone": string("The person's IANA time zone, such as Europe/Paris, for dates relative to today in filter or in the view's filter. UTC when left out. Not for the rows of a table."),
                 "view": string("The ID of a saved view, whose items are written in its order."),
                 "item": string("The ID of an item that holds a table. Send it with table."),
                 "table": string("The name of the table whose rows to write."),

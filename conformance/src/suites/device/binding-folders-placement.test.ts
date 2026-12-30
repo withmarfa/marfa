@@ -432,7 +432,7 @@ describe("give-way snapshots", () => {
 });
 
 describe("placement identity across a rename", () => {
-  it("keeps the existing placement edge when its file moves, and ends it only when the file is deleted", async () => {
+  it("keeps the existing placement edge when its file moves, and when the file is deleted", async () => {
     const moved = await movedApart("binding-folder-placement-lifetime", false);
     harness = moved.own;
     const original = [...moved.edges.edges.values()][0]!;
@@ -458,16 +458,12 @@ describe("placement identity across a rename", () => {
     await harness.device.clock.advance(5_000);
     expect((await harness.bound.testScan()).ok).toBe(true);
     expect((await harness.bound.testDrain()).ok).toBe(true);
-    expect(
-      moved.edges.edges.has(original.id),
-      "the final file deletion did not end its placement",
-    ).toBe(false);
-    expect(
-      harness.server.requests.some(
-        (request) =>
-          request.method === "DELETE" &&
-          request.pathname === `/edges/${original.id}`,
-      ),
-    ).toBe(true);
+    const deletes = harness.server.requests
+      .filter((request) => request.method === "DELETE")
+      .map((request) => request.pathname);
+    expect(deletes).toEqual([`/items/${moved.id}`]);
+    expect(moved.edges.edges.get(original.id)?.properties?.path).toBe(
+      "Local/Plan.md",
+    );
   });
 });

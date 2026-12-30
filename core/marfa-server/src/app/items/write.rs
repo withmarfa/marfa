@@ -27,8 +27,8 @@ use super::plan::{
 };
 use super::rows::{self, Landed, Moved, NewRow};
 use super::{
-    Item, Keys, Selected, Snapshot, Writer, check_keys, link_in, metadata_for, metadata_text,
-    not_found, parsed, summary_of, title_key,
+    HostNames, Item, Keys, Selected, Snapshot, Writer, check_keys, link_in, metadata_for,
+    metadata_text, not_found, parsed, summary_of, title_key,
 };
 use crate::app::App;
 use crate::app::access::{Caller, Level, Permission};
@@ -1970,7 +1970,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             .unwrap_or_else(|| row.type_id.clone());
         let mut settled = self.settled(row, &resulting, writing)?;
         if resulting == FOLDER_TYPE && writing.judged() {
-            folders::judge(&settled.properties, &self.catalog)?;
+            let held = parsed(&row.properties)?;
+            let judged = views::without_kept_filter(settled.properties.clone(), &held);
+            folders::judge(&judged, &self.catalog)?;
         }
         if resulting != row.type_id {
             let replaced = writing
@@ -3069,9 +3071,10 @@ impl<'t, 'c> Job<'_, 't, 'c> {
 
     fn retarget(&self, id: &str, settings: Map<String, Value>) -> Result<Done> {
         let row = rows::by_id(self.unit.tx(), id)?.ok_or_else(not_found)?;
+        let judged = views::without_kept_filter(settings.clone(), &parsed(&row.properties)?);
         match row.type_id.as_str() {
-            VIEW_TYPE => views::check(&settings, &self.catalog)?,
-            FOLDER_TYPE => folders::check_stored(&settings, &self.catalog)?,
+            VIEW_TYPE => views::check(&judged, &self.catalog)?,
+            FOLDER_TYPE => folders::check_stored(&judged, &self.catalog)?,
             _ => {}
         }
         let (item, _) = self.landed(
@@ -3187,6 +3190,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             &row,
             &self.unit.links,
             self.caller(),
+            &HostNames::default(),
         )?;
         if row.version != version {
             let conflict = Done {

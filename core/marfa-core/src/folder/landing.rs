@@ -256,6 +256,7 @@ fn land_flushed(
             }
             file.set_permissions(read.metadata.permissions())?;
             keep_attributes(&read.file, &file);
+            keep_creation_date(&read.metadata, &file);
         }
         fill(&mut file, &beside)?;
         refuse_sync(target).map_err(Unlanded::Failed)?;
@@ -1414,6 +1415,20 @@ fn keep_attributes(from: &File, to: &File) {
 #[cfg(not(target_os = "macos"))]
 fn keep_attributes(_from: &File, _to: &File) {}
 
+#[cfg(target_os = "macos")]
+fn keep_creation_date(from: &Metadata, to: &File) {
+    use std::os::macos::fs::FileTimesExt;
+    // A date `identity::born` gives none for would leave the new file unread by every scan.
+    if super::identity::born(from).is_some()
+        && let Ok(created) = from.created()
+    {
+        let _ = to.set_times(std::fs::FileTimes::new().set_created(created));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keep_creation_date(_from: &Metadata, _to: &File) {}
+
 pub(crate) fn left_behind(path: &Path) -> bool {
     let Some(pid) = path
         .file_name()
@@ -1603,6 +1618,8 @@ fn remove(target: &Path, still: impl FnOnce(&[u8]) -> bool) -> io::Result<bool> 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    use super::super::test_support::{created_years_ago, set_created};
     use super::*;
 
     fn leftovers(dir: &Path) -> Vec<String> {
@@ -1878,6 +1895,42 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_written_anew_keeps_its_creation_date_and_a_new_file_gets_the_current_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let target = root.join("note.md");
+        let began = std::time::SystemTime::now();
+        write(&target, b"old", |_| true).unwrap();
+        assert!(std::fs::metadata(&target).unwrap().created().unwrap() >= began);
+        let created = created_years_ago(&target);
+        write(&target, b"new", |_| true).unwrap();
+        let after = std::fs::metadata(&target).unwrap();
+        assert_eq!(after.created().unwrap(), created);
+        assert!(after.modified().unwrap() >= began);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_creation_date_that_tells_no_file_apart_is_not_kept() {
+        for created in [
+            std::time::UNIX_EPOCH,
+            std::time::UNIX_EPOCH - std::time::Duration::from_secs(86_400),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let target = root.join("note.md");
+            std::fs::write(&target, b"old").unwrap();
+            set_created(&target, created);
+            let before = std::fs::metadata(&target).unwrap();
+            assert_eq!(before.created().unwrap(), created);
+            write(&target, b"new", |_| true).unwrap();
+            let after = std::fs::metadata(&target).unwrap();
+            assert!(super::super::identity::born(&after).is_some());
+        }
+    }
+
     #[test]
     fn removes_only_what_is_still_the_callers() {
         let dir = tempfile::tempdir().unwrap();
@@ -1973,6 +2026,8 @@ mod tests {
             let root = temp.path().canonicalize().unwrap();
             if let Some(text) = text {
                 std::fs::write(root.join("note.md"), text).unwrap();
+                #[cfg(target_os = "macos")]
+                created_years_ago(&root.join("note.md"));
             }
             let dir = Directory::open(&root).unwrap();
             Place {

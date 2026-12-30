@@ -2,6 +2,7 @@ import { TEST_OWNER as OWNER } from "../../utils/target.js";
 import {
   markedInvalid,
   pageField,
+  pageFields,
   visibleText,
 } from "../../utils/page-html.js";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -435,9 +436,6 @@ function consentLink(signInUrl: URL): URL {
     signInUrl.searchParams.get("return_to") ?? "",
     server!.apiUrl,
   );
-  const signed = new URLSearchParams(signInUrl.search);
-  signed.delete("return_to");
-  authorize.search = signed.toString();
   authorize.pathname = "/auth/consent";
   return authorize;
 }
@@ -501,6 +499,36 @@ describe("the pages a person reads at sign-in", () => {
     expect(pageField(page, "username")?.value).toBe(OWNER.username);
     expect(pageField(page, "password")?.value).toBeUndefined();
     expect(page).not.toContain("not-the-password");
+  });
+
+  it("keeps asking for the password after a wrong one where a signed-in browser was asked to sign in again", async () => {
+    const cookie = await sessionCookie("192.0.2.56");
+    const asked = await fetch(
+      `${server!.apiUrl}/auth/sign-in?prompt=login&return_to=%2Fauth%2Fowner%2Fpasskeys`,
+      { headers: { cookie } },
+    );
+    const hidden = pageFields(await asked.text())
+      .filter(({ type }) => type === "hidden")
+      .map(({ name, value }) => [name, value ?? ""]);
+    const failed = await postForm(
+      "/auth/sign-in",
+      {
+        ...Object.fromEntries(hidden),
+        username: OWNER.username,
+        password: "not-the-password",
+      },
+      { origin, cookie, [CLIENT_HEADER]: "192.0.2.56" },
+    );
+    expect(failed.status).toBe(302);
+    const page = await (
+      await fetch(`${server!.apiUrl}${failed.headers.get("location")}`, {
+        headers: { cookie },
+      })
+    ).text();
+    expect(pageField(page, "password")).toBeDefined();
+    expect(visibleText(page)).toContain(
+      "That username or password isn’t right",
+    );
   });
 
   it("tells a locked-out person how long to wait, in whole minutes rounded up, and names no passkey when the owner has none", async () => {
@@ -612,18 +640,28 @@ describe("the pages a person reads at sign-in", () => {
     expect(signInUrl.pathname).toBe("/auth/sign-in");
     const named = visibleText(await (await fetch(signInUrl)).text());
     expect(named).toContain("Conformance Notes");
-    expect(named).toContain("(unverified");
+    expect(named).toContain("Unverified: any app can use this name.");
 
-    const edited = new URL(signInUrl);
-    edited.searchParams.set("scope", "core.note:write");
-    expect(visibleText(await (await fetch(edited)).text())).not.toContain(
-      "Conformance Notes",
-    );
-    const unsigned = new URL(signInUrl);
-    unsigned.searchParams.delete("sig");
-    expect(visibleText(await (await fetch(unsigned)).text())).not.toContain(
-      "Conformance Notes",
-    );
+    for (const edit of [
+      (request: URLSearchParams) => request.set("scope", "core.note:write"),
+      (request: URLSearchParams) => request.delete("sig"),
+    ]) {
+      const request = new URL(
+        signInUrl.searchParams.get("return_to") ?? "",
+        server!.apiUrl,
+      );
+      const signed = request.search;
+      edit(request.searchParams);
+      expect(request.search).not.toBe(signed);
+      const edited = new URL(signInUrl);
+      edited.searchParams.set(
+        "return_to",
+        `${request.pathname}${request.search}`,
+      );
+      expect(visibleText(await (await fetch(edited)).text())).not.toContain(
+        "Conformance Notes",
+      );
+    }
   });
 
   it("tells a person who is signed in so, and shows the form to one an authorization sent to sign in again", async () => {
