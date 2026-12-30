@@ -16,6 +16,7 @@ import {
   createTestContext,
   trackFolder,
   trackItem,
+  trackKey,
 } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { requireBinary } from "./harness.js";
@@ -78,13 +79,14 @@ function write(folder: CliFolder, path: string, text: string): void {
 async function directory(
   id: string,
   files: Record<string, string> = {},
+  key = apiKey,
 ): Promise<CliFolder> {
   const base = tempFolder("marfa-restored-");
   bases.push(base);
   const folder = new CliFolder(join(base, "folder"), {
     binary: requireBinary(),
     url: apiUrl,
-    key: apiKey,
+    key,
     registry: join(base, "folders.json"),
   });
   mkdirSync(folder.dir);
@@ -160,6 +162,91 @@ it("writes a file the person deleted at its earlier path once its item is restor
     value(await at.push());
     expect(Object.keys(filesOf(at))).toEqual([PATH]);
   }
+});
+
+it("brings back a deleted file whose item changed elsewhere before the deletion reached the server, and says so", async () => {
+  const folder = await serverFolder();
+  const first = await directory(folder, { [PATH]: PLAN, "Gone.md": "Gone.\n" });
+  const id = (await placed(folder, PATH)).from_id;
+  const gone = (await placed(folder, "Gone.md")).from_id;
+  rmSync(join(first.dir, PATH));
+  rmSync(join(first.dir, "Gone.md"));
+  value(await first.push());
+  await pastTheGrace();
+  const { item } = answered(await client.getItem(id));
+  answered(
+    await client.updateItem(id, {
+      version: item.version,
+      properties: { body: "Changed elsewhere.\n" },
+    }),
+  );
+
+  const pushed = value(await first.push());
+  // The witness: the other file's deletion stood.
+  expect(pushed.scan).toMatchObject({ deleted: 1, trashed: ["Gone.md"] });
+  expect(pushed.drain.flagged).toEqual([
+    {
+      path: PATH,
+      flag: "not_trashed",
+      item: id,
+      reason:
+        "its item changed elsewhere before the deletion reached the server, so the item was not trashed, and a pull writes the file again",
+    },
+  ]);
+  const files = filesOf(first);
+  expect(Object.keys(files)).toEqual([PATH]);
+  expect(files[PATH]).toContain("Changed elsewhere.");
+  expect(answered(await client.getItem(id)).item.state).toBe("active");
+  expect((await client.getItem(gone)).status).toBe(404);
+
+  // Nothing is left that would delete the item later.
+  const again = value(await first.push());
+  expect([again.scan.deleted, again.drain.answered]).toEqual([0, 0]);
+  expect(value(await first.device().queue())).toEqual([]);
+  expect(filesOf(first)).toEqual(files);
+});
+
+it("calls no item trashed whose deletion waits for a working credential, and trashes it once there is one", async () => {
+  const minted = answered(
+    await client.createKey({
+      label: `${ctx.source}-revoked`,
+      source: `${ctx.source}-revoked`,
+      type_permissions: { "*": "write" },
+      edge_permissions: { "*": "write" },
+      metadata_permissions: { "*": "read" },
+    }),
+  );
+  trackKey(ctx, minted.id);
+  const folder = await serverFolder();
+  const first = await directory(folder, { [PATH]: PLAN }, minted.key);
+  const id = (await placed(folder, PATH)).from_id;
+  rmSync(join(first.dir, PATH));
+  value(await first.push());
+  await pastTheGrace();
+  expect((await client.revokeKey(minted.id)).ok).toBe(true);
+
+  const pushed = value(await first.push());
+  expect(pushed.exit).toBe(3);
+  expect(pushed.scan).toMatchObject({ missing: 1, deleted: 0, trashed: [] });
+  expect(pushed.drain.flagged).toEqual([
+    {
+      path: PATH,
+      flag: "not_trashed",
+      item: id,
+      reason:
+        "the deletion of its item waits until a working credential is kept, so the item was not trashed",
+    },
+  ]);
+  expect(answered(await client.getItem(id)).item.state).toBe("active");
+
+  const again = new CliFolder(first.dir, {
+    binary: requireBinary(),
+    url: apiUrl,
+    key: apiKey,
+    registry: join(dirname(first.dir), "folders.json"),
+  });
+  value(await again.push());
+  expect((await client.getItem(id)).status).toBe(404);
 });
 
 it("writes the file of an item restored and then archived at its earlier path once the folder holds it again", async () => {

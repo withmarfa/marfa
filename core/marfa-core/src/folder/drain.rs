@@ -659,7 +659,7 @@ pub struct Drained {
     pub gave_way: usize,
     #[serde(skip)]
     pub(crate) withdrawn: HashSet<String>,
-    /// Files judging bound that keep a line their item's record shows a pull took out.
+    /// Files judging bound that keep a line their item's record shows a pull took out, and deleted files whose item the server kept.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub flagged: Vec<super::Flagged>,
     #[serde(skip)]
@@ -671,7 +671,16 @@ impl Drained {
         self.report.absorb(later.report);
         self.gave_way += later.gave_way;
         self.withdrawn.extend(later.withdrawn);
-        self.flagged.extend(later.flagged);
+        for kept in later.flagged {
+            match self
+                .flagged
+                .iter_mut()
+                .find(|told| told.same_deletion(&kept))
+            {
+                Some(told) => told.reason = kept.reason,
+                None => self.flagged.push(kept),
+            }
+        }
         let withdrawn = &self.withdrawn;
         self.report
             .verdicts
@@ -747,13 +756,14 @@ impl Folder {
         }
         let settled = (|| {
             self.make_edges_gone_before_their_move()?;
-            let gave_way = self.settle_placements(&mut report, watched)?;
+            let (gave_way, mut withdrawn) = self.settle_placements(&mut report, watched)?;
             // After the refusals and give-ways that settle a copy's placement, before the pull.
             self.place_landed_copies()?;
             self.keep_wait(&report)?;
             self.settle_answers()?;
             flagged.extend(self.conflict_flags()?);
-            Ok(gave_way)
+            flagged.extend(self.let_refused_deletes_go(&mut report, &mut withdrawn, watched)?);
+            Ok((gave_way, withdrawn))
         })();
         let drained = |report, (gave_way, withdrawn), flagged| Drained {
             report,

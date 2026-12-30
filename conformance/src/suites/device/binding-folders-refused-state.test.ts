@@ -34,23 +34,17 @@ async function open(label: string, seed: WireItemOptions) {
   return { own, events };
 }
 
-async function scanAcrossTrash(
+async function scanAcross(
   own: BindingFolderHarness,
   events: SseFrame[],
   point: string,
-  item: WireItemOptions,
+  event: SseFrame,
 ) {
   await own.device.hooks.hold(point);
   const scan = own.bound.testScan();
   try {
     await untilHeld(own.device, point);
-    events.push(
-      copyItemEvent(
-        "2",
-        "item.trashed",
-        wireItem({ ...item, state: "trashed" }),
-      ),
-    );
+    events.push(event);
     expect(await own.bound.testCatchUp()).toMatchObject({
       ok: true,
       value: { caughtUp: { applied: 1 } },
@@ -97,7 +91,16 @@ it("keeps a renamed and edited file bound to the item whose state change was ref
   const changed = original.replace("state: archived\n", "state: active\n");
   put(own, "Note.md", changed);
   expect(
-    await scanAcrossTrash(own, events, `folder-state-decided:${seed.id}`, seed),
+    await scanAcross(
+      own,
+      events,
+      `folder-state-decided:${seed.id}`,
+      copyItemEvent(
+        "2",
+        "item.trashed",
+        wireItem({ ...seed, state: "trashed" }),
+      ),
+    ),
   ).toMatchObject({ ok: true });
   await expectRefused(own, "Note.md", seed.id);
   renameSync(join(own.dir, "Note.md"), join(own.dir, "Renamed.md"));
@@ -120,4 +123,33 @@ it("keeps a renamed and edited file bound to the item whose state change was ref
   expect(
     status.ok && status.value.files.filter((f) => f.flag === "refused"),
   ).toEqual([]);
+});
+
+it("queues the new name of a renamed file where another client changes its item once the scan has read it", async () => {
+  const seed = {
+    id: "01a00000-0000-7000-8000-00000000e702",
+    properties: { title: "Note", body: "my words\n" },
+  };
+  const { own, events } = await open("renamed-while-changed", seed);
+  expect(await own.bound.testPull()).toMatchObject({ ok: true });
+  renameSync(join(own.dir, "Note.md"), join(own.dir, "Renamed.md"));
+  const changed = {
+    ...seed,
+    version: 2,
+    properties: { title: "Note", body: "their words\n" },
+  };
+  expect(
+    await scanAcross(
+      own,
+      events,
+      `folder-save-read:${seed.id}`,
+      copyItemEvent("2", "item.updated", wireItem(changed)),
+    ),
+  ).toMatchObject({ ok: true, value: { renamed: 1 } });
+  const queued = await own.folder.device().queue();
+  expect(
+    queued.ok && queued.value.filter((write) => write.kind === "update_item"),
+  ).toMatchObject([
+    { base_version: 1, body: { properties: { title: "Renamed" } } },
+  ]);
 });

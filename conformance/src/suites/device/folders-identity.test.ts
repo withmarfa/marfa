@@ -2032,6 +2032,132 @@ describe("what a pull does with a file whose item stops matching", () => {
     ).toEqual([item.id]);
   });
 
+  it.each(["alone", "behind a refused edit"])(
+    "says that the deletion of a deleted file's item was refused, and writes the file back: %s",
+    async (sent) => {
+      const item = {
+        id: "01a00000-0000-7000-8000-0000000000d6",
+        properties: { title: "Plan", body: "body\n" },
+      };
+      harness = await folderHarness("folder-delete-refused", {
+        items: { "core.note": [{ item }] },
+      });
+      const refused = () =>
+        refusal(403, "type_not_permitted", "This key cannot write core.note", {
+          grant: { kind: "type", name: "core.note", level: "write" },
+        });
+      // Before the folder's own door, which deletes.
+      harness.server.answer("DELETE", `/items/${item.id}`, refused);
+      scriptFolderWrites(harness, { updating: refused });
+      expect((await harness.folder.pull()).ok).toBe(true);
+      if (sent !== "alone") {
+        put(harness, "Plan.md", `${read(harness, "Plan.md")}mine\n`);
+        expect((await harness.folder.push()).ok).toBe(true);
+      }
+      rmSync(join(harness.dir, "Plan.md"));
+      expect((await harness.folder.scan()).ok).toBe(true);
+      await pastTheGrace();
+      const pushed = await harness.folder.pushText();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      if (!pushed.ok) return;
+      const why =
+        sent === "alone"
+          ? "the deletion of its item was refused"
+          : "an earlier change of its item was refused";
+      expect(pushed.value.split("\n")).toContain(
+        `Plan.md: ${why} (type_not_permitted), so the item was not trashed, and a pull writes the file again`,
+      );
+      expect(pushed.value).toContain("1 missing, 0 deleted");
+      expect(pushed.value).not.toContain("so its item was trashed");
+      expect(read(harness, "Plan.md")).toContain(
+        sent === "alone" ? "body" : "mine",
+      );
+      const queued = await harness.folder.device().queue();
+      expect(
+        queued.ok &&
+          queued.value.filter((write) => write.kind === "delete_item"),
+        "the deletion is left to go once the key may write again",
+      ).toEqual([]);
+    },
+  );
+
+  it("says a refused deletion once and writes the file back in the same push, where a rate limit refused the read after it", async () => {
+    const item = {
+      id: "01a00000-0000-7000-8000-0000000000d7",
+      properties: { title: "Plan", body: "body\n" },
+    };
+    harness = await folderHarness("folder-delete-refused-limited", {
+      items: { "core.note": [{ item }] },
+    });
+    let limited = 0;
+    harness.server.answer("DELETE", `/items/${item.id}`, () => {
+      limited = 1;
+      return refusal(409, "version_conflict", "The item moved on");
+    });
+    scriptFolderWrites(harness, {
+      reading: (answer) => (limited-- > 0 ? answers.rateLimited(1) : answer),
+    });
+    expect((await harness.folder.pull()).ok).toBe(true);
+    rmSync(join(harness.dir, "Plan.md"));
+    expect((await harness.folder.scan()).ok).toBe(true);
+    await pastTheGrace();
+    const pushed = await harness.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    if (!pushed.ok) return;
+    expect(limited, "the witness: the read was refused").toBeLessThan(1);
+    expect(pushed.value.scan.trashed).toEqual([]);
+    expect(pushed.value.drain.flagged).toEqual([
+      {
+        path: "Plan.md",
+        flag: "not_trashed",
+        item: item.id,
+        reason:
+          "its item changed elsewhere before the deletion reached the server, so the item was not trashed, and a pull writes the file again",
+      },
+    ]);
+    expect(read(harness, "Plan.md")).toContain("body");
+  });
+
+  it.each([
+    [
+      "for a missing grant",
+      { kind: "type", name: "core.note", level: "write" },
+    ],
+    ["for another reason", undefined],
+  ])(
+    "gives up where a rate limit goes on refusing the read after a deletion refused %s",
+    async (_, grant) => {
+      const item = {
+        id: "01a00000-0000-7000-8000-0000000000d8",
+        properties: { title: "Plan", body: "body\n" },
+      };
+      harness = await folderHarness("folder-delete-refused-idle", {
+        items: { "core.note": [{ item }] },
+      });
+      let asked = 0;
+      harness.server.answer("DELETE", `/items/${item.id}`, () => {
+        asked += 1;
+        return refusal(403, "type_not_permitted", "This key cannot write", {
+          grant,
+        });
+      });
+      scriptFolderWrites(harness, {
+        reading: (answer) => (asked > 0 ? answers.rateLimited(1) : answer),
+      });
+      expect((await harness.folder.pull()).ok).toBe(true);
+      rmSync(join(harness.dir, "Plan.md"));
+      expect((await harness.folder.scan()).ok).toBe(true);
+      await pastTheGrace();
+      const pushed = await harness.folder.push();
+      expect(pushed.ok && pushed.value.exit, JSON.stringify(pushed)).toBe(3);
+      expect(
+        asked > 1,
+        "only a missing grant has each turn send it again",
+      ).toBe(grant !== undefined);
+      expect(pushed.ok && pushed.value.scan.trashed).toEqual([]);
+    },
+  );
+
   it("takes away a file put back after its delete was journaled, once its item leaves by state, and sends no delete", async () => {
     harness = await folderHarness("folder-put-back-departed", {
       settings: { query: { types: ["core.note"], state: ["active"] } },
