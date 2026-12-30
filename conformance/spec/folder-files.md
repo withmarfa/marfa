@@ -3532,6 +3532,14 @@ Where a folder's copy has a query, when the server has answered that it shows no
 
 **Tests:** `device/folders-copy-shrink.test.ts › reads the ids a pass names together and asks again only once a file changes`.
 
+### `folder-files/arrival-looked-again`
+
+While a file waits, unbound, in a directory that a watch follows because a read that says which item it is failed, a device MUST look at the file again no later than one minute after its last look, whatever the folder's full-pass interval.
+
+**Reason:** the server's return raises no file event where the file is. The first look comes after two seconds and each later one after twice as long, so a short wait ends soon and a long one costs little.
+
+**Tests:** `device/folders-moved-unsent-live.test.ts › is taken by a watch within a minute of the server answering for its item`.
+
 ### `folder-files/narrowed-arrival-malformed-id`
 
 Where a folder's copy has a query, when a scan finds a file whose `marfa_id` is not an item ID, a device MUST judge the file as one whose `marfa_id` names no item (`folder-files/id-unknown-new`), without reading the server for that ID.

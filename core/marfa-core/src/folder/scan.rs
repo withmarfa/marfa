@@ -1120,6 +1120,7 @@ impl Folder {
     ) -> Result<(Vec<Option<Claim>>, Waiting, Vec<state::Bound>)> {
         let undecided = self.carry_before_claim(scan)?;
         let (mut claims, mut waiting, mut replaced) = self.claim(scan, peers, &undecided)?;
+        scan.report.unread = waiting.len();
         replaced.retain(|bound| !scan.stale.contains_key(&bound.path));
         for (at, file) in scan.files.iter().enumerate() {
             if let Some(reason) = scan.stale.get(&file.key) {
@@ -4097,6 +4098,8 @@ impl Folder {
         };
         let left = |row: &state::Journaled| left.contains(&row.item_id);
         let sweep = Sweep::default();
+        // One that waits for its volume is not looked for below, and the watch would wake for it at once.
+        let mut kept = journaled.iter().any(|row| waits(row) && row.looked_for());
         let (held, journaled): (Vec<state::Journaled>, Vec<state::Journaled>) =
             journaled.into_iter().partition(state::Journaled::held);
         // folder-guards/removal-pause-stands, folder-guards/removal-pause-joins
@@ -4175,7 +4178,6 @@ impl Folder {
             due.push((row.path, row.item_id));
         }
         self.decide_changed(&due, settings, &sweep)?;
-        let mut kept = false;
         for (path, item_id) in due {
             match self.let_go_missing(&path, &item_id, settings, peers, &sweep, letting)? {
                 Missing::Unwalked => return Ok(false),

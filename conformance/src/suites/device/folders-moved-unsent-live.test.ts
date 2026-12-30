@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { CliFolder } from "../../device/cli-adapter.js";
+import { CliFolder, type HeldCommand } from "../../device/cli-adapter.js";
 import { pastTheGrace } from "../../utils/core-waits.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { pollUntil, pollWithin } from "../../utils/wait.js";
 import { requireBinary } from "./harness.js";
 import { TIMEOUT, value, world, type World } from "./server-restored.shared.js";
 
@@ -14,8 +15,11 @@ beforeAll(async () => {
   w = await world("moved-unsent");
 }, TIMEOUT);
 
-afterEach(() => {
+const watches: HeldCommand[] = [];
+
+afterEach(async () => {
   w.answerInstead(() => undefined);
+  await Promise.all(watches.splice(0).map((watch) => watch.stop()));
 });
 
 const KINDS = {
@@ -176,5 +180,39 @@ describe("a file moved to another folder on the Mac", () => {
       expect(f.shown()).toBe("theirs");
       expect(await f.items()).toEqual([{ id: f.id, text: "theirs" }]);
     },
+  );
+
+  it(
+    "is taken by a watch within a minute of the server answering for its item",
+    async ({ signal }) => {
+      const f = await twoFolders("note", false);
+      let asked = false;
+      w.answerInstead((method, path) => {
+        if (method !== "POST" || path !== "/items/bulk-get") return undefined;
+        asked = true;
+        return {
+          status: 503,
+          body: { error: { code: "unavailable", message: "Not now." } },
+        };
+      });
+      f.move();
+      watches.push(f.taker.watch());
+      await pollUntil(
+        "the watch asked for the item",
+        async () => asked || undefined,
+        signal,
+      );
+      // Past the pass that asked, so that nothing but the watch's own next look takes the file.
+      await pastTheGrace();
+      expect((await f.of(f.taker))?.item_id, "the witness").toBeUndefined();
+      w.answerInstead(() => undefined);
+      await pollWithin(
+        60_000,
+        "the watch",
+        async () => (await f.of(f.taker))?.item_id === f.id || undefined,
+        signal,
+      );
+    },
+    TIMEOUT,
   );
 });

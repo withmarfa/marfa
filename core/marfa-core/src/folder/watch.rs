@@ -1060,15 +1060,16 @@ impl Folder {
         } else {
             None
         };
-        telling.writer_look =
-            if telling.at_rest && (pull.busy > 0 || self.writer_wait.load(Ordering::Relaxed)) {
-                telling.writer_wait =
-                    (telling.writer_wait * 2).clamp(WRITER_LOOK_FIRST, WRITER_LOOK_MOST);
-                Some(crate::clock::now() + telling.writer_wait)
-            } else {
-                telling.writer_wait = Duration::ZERO;
-                None
-            };
+        // folder-files/arrival-looked-again
+        let waits = pull.busy > 0 || scan.unread > 0 || self.writer_wait.load(Ordering::Relaxed);
+        telling.writer_look = if telling.at_rest && waits {
+            telling.writer_wait =
+                (telling.writer_wait * 2).clamp(WRITER_LOOK_FIRST, WRITER_LOOK_MOST);
+            Some(crate::clock::now() + telling.writer_wait)
+        } else {
+            telling.writer_wait = Duration::ZERO;
+            None
+        };
         if drain.report.limited || pull.limited.is_some() {
             tell(WatchEvent::Limited { wait }).map_err(WatchError::Told)?;
         }
