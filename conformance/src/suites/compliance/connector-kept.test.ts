@@ -144,7 +144,6 @@ const refusal = (answer: { status: number; error?: unknown }) => {
 
 const NOT_FOUND = { status: 404, code: "source_not_found", details: undefined };
 
-/** The records an archive carries for a source, by the kind of their line. */
 async function carried(source: string, by = owner): Promise<string[]> {
   const archive = await by.exportArchive();
   expect(archive.status).toBe(200);
