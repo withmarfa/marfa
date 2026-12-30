@@ -276,7 +276,7 @@ fn drop_recovery(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-async fn offer_recovery(app: &App) -> Result<Option<String>> {
+pub(super) async fn offer_recovery(app: &App) -> Result<Option<String>> {
     let offered = app.settings.start.owner_recovery;
     let code = new_code()?;
     let digest = digest_of(&app.settings.start.key_salt, &normalized(&code))?;
@@ -398,10 +398,14 @@ pub async fn recover(
     let remove_passkeys = owner::removal_asked(remove_passkeys.as_ref())?;
     let host = super::passkeys::signing_host(app)?;
     let hash = app.passwords.hash(new_password).await?;
-    let clock = app.clock.clone();
-    let passkeys = app
-        .db
-        .write(Write::caller(owner::RECOVERED), move |tx| {
+    let (clock, limiter) = (app.clock.clone(), app.limiter.clone());
+    app.db
+        .write_then(Write::caller(owner::RECOVERED), move |tx, after| {
+            after.then(move |committed| {
+                if committed {
+                    limits::clear_for_recovery(&limiter);
+                }
+            });
             let at = clock.stamp();
             proof_stands(tx, Purpose::Recovery, sought.as_ref(), clock.instant())?;
             drop_recovery(tx)?;
@@ -428,9 +432,7 @@ pub async fn recover(
             )?;
             Ok(recovered.passkeys)
         })
-        .await?;
-    limits::clear_for_recovery(&app.limiter);
-    Ok(passkeys)
+        .await
 }
 
 pub async fn issue_ticket(app: &App, caller: &Caller) -> Result<(String, Stamp)> {
