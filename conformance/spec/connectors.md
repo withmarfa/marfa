@@ -1216,7 +1216,7 @@ When the server replaces a state document, the server MUST set its `updated_at` 
 
 When the server answers a source's state document that a restore stored, the server MUST answer as `restored_at` the time of that restore, and as `restored_event_id` the ID of the newest event in the log once the restore had written everything, or `0` where the log then held none.
 
-**Reason:** a connector of a restored instance must not send its service what had waited in the archive, and must send what a person did since. It resumes the event stream from that ID, and every event the stream then sends was written after the restore, by a person, an app or the server itself, such as the `item.updated` for text it has since read from a restored file.
+**Reason:** a connector of a restored instance must not send its service what had waited in the archive, and must send what a person did since. It resumes the event stream from that ID, and every event the stream then sends was written after the restore, by a person, an app or the server itself, such as the `item.updated` for text it has since read from a restored file, or the events of a later restore that left the state as it was (`archive/restore-connector-state`).
 
 **Tests:** `compliance/connector-restored-state.test.ts › answers the restore's time and an event ID that every event of the restore is at or before and every later one after`, `› marks a restore that brings a state and no items, and a stream resumed there sends what follows`, `› carries no mark in an archive, and answers a restore of a restored instance's archive with its own`.
 
