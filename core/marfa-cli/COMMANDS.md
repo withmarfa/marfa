@@ -3811,7 +3811,7 @@ marfa connectors kept list [OPTIONS]
 
 ### marfa connectors kept clear
 
-Delete the state document, agreements and purged links of a source for good. Shows what goes and asks first, or deletes at once with `--yes`; with `--json`, or without a terminal, and without `--yes`, nothing is deleted. The source's items stay, but no longer count as a connector's: another connector whose mapping sets `owner_items` for their type then reaches them as it does your own. If the plugin is installed again, its connector starts from nothing, and may send or bring in everything again. For a source with a registered connector, use `marfa connectors state delete`.
+Delete the state document, agreements and purged links of a source for good. Shows what goes and asks first, or deletes at once with `--yes`; with `--json`, or without a terminal, and without `--yes`, nothing is deleted. The source's items stay. Unless an installed plugin or a registered connector's key still holds the source, they no longer count as a connector's: another connector whose mapping sets `owner_items` for their type then reaches them as it does your own. A connector that registers for the source afterwards starts from nothing, and may send or bring in everything again. For a source with a registered connector, use `marfa connectors state delete`.
 
 ```text
 marfa connectors kept clear [OPTIONS] <SOURCE>
