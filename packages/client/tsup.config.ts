@@ -5,5 +5,6 @@ export default defineConfig({
   format: ["esm", "cjs"],
   dts: true,
   clean: true,
-  target: "node20",
+  // The oldest Node release line that Node still supports.
+  target: "node22",
 });

@@ -38,7 +38,7 @@ const release = jobs["rust-contract-release"];
 const releaseCheck = jobs["rust-contract-release-check"];
 const shards = jobs["rust-contract-shards"];
 const score = jobs["rust-contract-score"];
-const matrix: readonly Shard[] = SHARDS;
+const matrix = SHARDS;
 const needsOf = (job: Job | undefined): string[] => [job?.needs ?? []].flat();
 const step = (job: Job | undefined, name: string): Step => {
   const found = job?.steps.find((candidate) => candidate.name === name);
