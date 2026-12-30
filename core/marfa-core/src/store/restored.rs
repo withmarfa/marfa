@@ -1642,7 +1642,7 @@ fn state_met(row: &QueuedWrite) -> Option<bool> {
 fn state_stands(conn: &Connection, refused: &QueuedWrite) -> Result<(), CoreError> {
     let restore = refused.kind == WriteKind::RestoreItem;
     let asked = params![refused.item_id, state_asked(refused), restore];
-    conn.execute_cached(
+    let forgotten = conn.execute_cached(
         "DELETE FROM answer_receipts
           WHERE subject = 'item' AND id = ?1
             AND iif(?3 OR removal = 1, removal = 1 AND ?2 <> 'trashed',
@@ -1651,21 +1651,24 @@ fn state_stands(conn: &Connection, refused: &QueuedWrite) -> Result<(), CoreErro
         asked,
     )?;
     // Later than the change taken back, which is what `trash_back` compares, and no later than any the server makes since.
-    conn.execute_cached(
+    let moved = conn.execute_cached(
         "UPDATE beneath SET row = json_set(row, '$.state', ?2, '$.updated_at',
                 strftime('%Y-%m-%dT%H:%M:%fZ', row ->> 'updated_at', '+0.001 seconds'))
           WHERE subject = 'item' AND id = ?1 AND json_valid(row)
             AND iif(?3, row ->> 'state' = 'trashed', row ->> 'state' <> ?2)",
         asked,
     )?;
-    let_go_of_kept_states(conn, refused, i64::MAX)?;
+    let let_go = let_go_of_kept_states(conn, refused, i64::MAX)?;
+    if forgotten + moved + let_go == 0 {
+        return Ok(());
+    }
     super::laying::put_back(conn, refused)
 }
 
 /// `device/restored-kept-undone`, once the server took the change of state.
 pub(super) fn state_taken(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
     match state_asked(row) {
-        Some(_) => let_go_of_kept_states(conn, row, row.seq),
+        Some(_) => let_go_of_kept_states(conn, row, row.seq).map(|_| ()),
         None => Ok(()),
     }
 }
@@ -1674,8 +1677,8 @@ fn let_go_of_kept_states(
     conn: &Connection,
     by: &QueuedWrite,
     before: i64,
-) -> Result<(), CoreError> {
-    let kept = super::queue::read_writes(
+) -> Result<usize, CoreError> {
+    let mut kept = super::queue::read_writes(
         conn,
         "WHERE seq < ?2 AND EXISTS (SELECT 1 FROM recoveries
                         WHERE write_id = queue.id AND phase <> 'unproven'
@@ -1685,10 +1688,8 @@ fn let_go_of_kept_states(
                 OR verdict = 'blocked' AND reason IN ('server_restored', 'awaiting_dependency'))",
         params![by.item_id, before],
     )?;
-    for write in kept
-        .iter()
-        .filter(|write| takes_back(by, state_asked(write)))
-    {
+    kept.retain(|write| takes_back(by, state_asked(write)));
+    for write in &kept {
         forget_recovery(conn, &write.id)?;
         super::verdicts::stop_waiting_on(conn, &write.id)?;
         super::withdraw(conn, write, &[])?;
@@ -1696,7 +1697,7 @@ fn let_go_of_kept_states(
             super::queue::refollow(conn, item, &write.id)?;
         }
     }
-    Ok(())
+    Ok(kept.len())
 }
 
 /// The source a create of the item names again: none where the server gave it one, as a create of this device that named none and a conflicted copy are.
