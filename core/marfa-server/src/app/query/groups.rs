@@ -188,8 +188,7 @@ fn groups(read: &Reader<'_, '_>, id: &str, today: &Today) -> Result<String> {
             .map_err(|_| Refusal::internal("a group key is not JSON"))?;
         if let Some(bucket) = date {
             let own: Option<String> = row.get(1)?;
-            let zone = whole_day::read_in(own.as_deref(), today.zone());
-            key = group::date_key(&key, bucket, &zone);
+            key = group::date_key(&key, bucket, own.as_deref(), today.zone());
             text = key.to_string();
         }
         let held = tally.len();

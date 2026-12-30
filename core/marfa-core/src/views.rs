@@ -261,8 +261,7 @@ impl Core {
                     CoreError::Store(format!("cannot read view group: {error}"))
                 })?;
                 if let Some(bucket) = date_bucket {
-                    let zone = whole_day::read_in(read.as_str().ok(), &zone);
-                    key = group::date_key(&key, bucket, &zone);
+                    key = group::date_key(&key, bucket, read.as_str().ok(), &zone);
                 }
                 tally
                     .add(key, 1)
@@ -1037,6 +1036,47 @@ mod tests {
         }
         assert_eq!(listed("properties.starts_at eq today", "Asia/Tokyo"), all);
         assert_eq!(grouped("Asia/Tokyo", "day"), [(json!("2026-07-01"), 4)]);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_start_beside_a_due_day_and_a_time_in_no_zone_are_on_the_readers_day() {
+        at("2026-07-01T12:00:00Z");
+        let core = copy();
+        let evening = "2026-06-30T20:00:00-04:00";
+        for (id, properties) in [
+            (
+                "planned",
+                json!({"starts_at": evening, "due_at": "2026-07-03", "precision": "day", "timezone": "UTC"}),
+            ),
+            (
+                "written_in_new_york",
+                json!({"starts_at": evening, "all_day": true}),
+            ),
+            (
+                "written_in_utc",
+                json!({"starts_at": "2026-07-01T00:00:00Z", "all_day": true}),
+            ),
+        ] {
+            put(&core, id, properties, &[]);
+        }
+        view(
+            &core,
+            json!({"group": {"by": "properties.starts_at", "bucket": "day"}}),
+        );
+        for (zone, on_the_first) in [("America/New_York", 1), ("Asia/Tokyo", 3)] {
+            let filters = crate::ListFilters {
+                filter: Some("properties.starts_at eq today".into()),
+                time_zone: Some(zone.into()),
+                ..Default::default()
+            };
+            let ids = core.list_ids(&filters, None).unwrap().rows;
+            assert_eq!(ids.len(), on_the_first, "{zone}: {ids:?}");
+            assert!(ids.contains(&"written_in_utc".to_string()), "{zone}");
+            let groups = core.view_groups("view", Some(zone)).unwrap().rows;
+            let first = groups.iter().find(|g| g.key == json!("2026-07-01"));
+            assert_eq!(first.unwrap().count, on_the_first as u64, "{zone}");
+        }
     }
 
     #[cfg(debug_assertions)]

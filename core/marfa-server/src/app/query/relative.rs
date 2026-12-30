@@ -1,5 +1,5 @@
 use marfa_rules::filter::Today;
-use marfa_rules::group::{DateBucket, bucket_start, day_of_text};
+use marfa_rules::group::{DateBucket, bucket_start, date_key, day_of_text};
 use marfa_rules::recurrence::{DAY, Zone};
 use marfa_rules::time::{FIRST_MS, LAST_MS, date_text, epoch_ms, written};
 use marfa_rules::whole_day;
@@ -92,9 +92,32 @@ fn texts() -> impl Strategy<Value = String> {
     })
 }
 
+// Midnights, in UTC or by the clock of the offset they are written with, and times beside them.
+fn midnights() -> impl Strategy<Value = String> {
+    let offsets = proptest::sample::select(vec![
+        (0, "Z"),
+        (0, "z"),
+        (0, "+00:00"),
+        (0, "-00:00"),
+        (-4, "-04:00"),
+        (14, "+14:00"),
+    ]);
+    let seconds = proptest::sample::select(vec!["", ":00", ":00.000", ":00.0000000", ":00.0004"]);
+    let beside = proptest::sample::select(vec![0, 0, 0, -60_000, 60_000]);
+    (instants(), offsets, seconds, beside, any::<bool>()).prop_map(
+        |(ms, (hours, offset), seconds, beside, in_utc)| {
+            let shift = if in_utc { hours * 3_600_000 } else { 0 };
+            let clock = ms - ms.rem_euclid(DAY * 1000) + shift + beside;
+            let text = written(clock.clamp(FIRST_MS, LAST_MS));
+            format!("{}{seconds}{offset}", &text[..16])
+        },
+    )
+}
+
 fn values() -> impl Strategy<Value = Value> {
     prop_oneof![
         12 => texts().prop_map(Value::from),
+        6 => midnights().prop_map(Value::from),
         1 => proptest::collection::vec(texts(), 0..4).prop_map(Value::from),
         1 => proptest::sample::select(vec![
             json!(null), json!(5), json!(20_260_101), json!(true), json!({"at": "2026-01-01"}),
@@ -132,15 +155,24 @@ fn said() -> impl Strategy<Value = Value> {
         Some(json!(null)),
     ]);
     let timezone = prop_oneof![
-        1 => Just(None),
+        3 => Just(None),
         8 => proptest::sample::select(&ZONES[..]).prop_map(|name| Some(json!(name))),
         2 => proptest::sample::select(vec![json!(null), json!(5), json!(""), json!("Mars/Olympus"), json!("europe/london")]).prop_map(Some),
     ];
-    (all_day, precision, timezone).prop_map(|(all_day, precision, timezone)| {
+    let due_at = proptest::sample::select(vec![
+        None,
+        None,
+        Some(json!("2026-12-31")),
+        Some(json!("2026-12-31T00:00:00Z")),
+        Some(json!("soon")),
+        Some(json!(null)),
+    ]);
+    (all_day, precision, timezone, due_at).prop_map(|(all_day, precision, timezone, due_at)| {
         let held = [
             ("all_day", all_day),
             ("precision", precision),
             ("timezone", timezone),
+            ("due_at", due_at),
         ];
         held.into_iter()
             .filter_map(|(name, value)| value.map(|value| (name.to_string(), value)))
@@ -149,19 +181,29 @@ fn said() -> impl Strategy<Value = Value> {
     })
 }
 
-// The zone whose day the date-time in `field` names, by the contract's words.
-fn read_in(field: &str, said: &Value, reader: &Zone) -> Zone {
+// The zone whose day `text` in `field` names, by the contract's words.
+fn read_in(text: &str, field: &str, said: &Value, reader: &Zone) -> Zone {
     let whole = said["all_day"] == json!(true)
         || ["day", "month", "year"]
             .iter()
-            .any(|known| said["precision"] == **known);
+            .any(|known| said["precision"] == **known)
+            && (field == "due_at" || said["due_at"].is_null());
     if !whole || field == "occurs_at" {
         return reader.clone();
     }
-    said["timezone"]
-        .as_str()
-        .and_then(Zone::named)
-        .unwrap_or(Zone::UTC)
+    let own = said["timezone"].as_str().and_then(Zone::named);
+    own.unwrap_or_else(|| {
+        let midnight = epoch_ms(text).is_some_and(|ms| ms.rem_euclid(DAY * 1000) == 0);
+        let zero_offset = ["Z", "z", "+00:00"].iter().any(|end| text.ends_with(end));
+        let below_a_millisecond = text
+            .split_once('.')
+            .is_some_and(|(_, fraction)| fraction.contains(|c| ('1'..='9').contains(&c)));
+        if midnight && zero_offset && !below_a_millisecond {
+            Zone::UTC
+        } else {
+            reader.clone()
+        }
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -170,17 +212,18 @@ struct Asked<'a> {
     away: i64,
     operator: &'a str,
     day: i64,
-    zone: &'a Zone,
+    zone_of: &'a dyn Fn(&str) -> Zone,
 }
 
 impl Asked<'_> {
     fn judges(&self, text: &str) -> bool {
-        let Some(day) = day_of_text(text, self.zone) else {
+        let zone = (self.zone_of)(text);
+        let Some(day) = day_of_text(text, &zone) else {
             return false;
         };
         let first = self.unit.first_day(self.day, self.away);
         let named = Some(date_text(first * DAY * 1000));
-        let same = bucket_start(text, self.unit, self.zone) == named;
+        let same = bucket_start(text, self.unit, &zone) == named;
         assert_eq!(
             same,
             named_days(self.unit, first).contains(&day),
@@ -295,22 +338,25 @@ proptest! {
         let zone = Zone::named(zone).unwrap();
         let today = Today::at(now, zone.clone());
         for (at, own) in own_zones(&db, field).into_iter().enumerate() {
-            let grouped_in = whole_day::read_in(own.as_deref(), &zone);
-            let own_zone = read_in(field, &values[at].1, &zone);
-            prop_assert_eq!(grouped_in.name(), own_zone.name());
+            let (value, said) = &values[at];
+            let wanted = value
+                .as_str()
+                .and_then(|text| bucket_start(text, DateBucket::Day, &read_in(text, field, said, &zone)));
+            let key = date_key(value, DateBucket::Day, own.as_deref(), &zone);
+            prop_assert_eq!(key.as_str(), wanted.as_deref(), "the group of {} with {}", value, said);
         }
         for (unit, word) in UNITS {
             for away in [near, far] {
                 let name = if away == 0 { word.to_string() } else { format!("{word}{away:+}") };
                 for operator in OPERATORS {
-                    let asked = Asked { unit, away, operator, day: today.day(), zone: &zone };
+                    let asked = Asked { unit, away, operator, day: today.day(), zone_of: &|_| zone.clone() };
                     let value = if operator == "in" { format!("[{name}]") } else { name.clone() };
                     let text = format!("properties.{field} {operator} {value}");
                     let wanted: Vec<usize> = (0..values.len())
                         .filter(|at| {
                             let (value, said) = &values[*at];
-                            let zone = read_in(field, said, &zone);
-                            Asked { zone: &zone, ..asked }.selects(value)
+                            let zone_of = |text: &str| read_in(text, field, said, &zone);
+                            Asked { zone_of: &zone_of, ..asked }.selects(value)
                         })
                         .collect();
                     prop_assert_eq!(selected(&db, &text, &today), wanted, "{} {:?}", text, zone.name());
@@ -401,4 +447,77 @@ fn the_last_instant_of_9999_is_on_its_own_day_however_it_is_written() {
         selected(&db, "properties.due_at eq today+1", &today),
         [0, 1]
     );
+}
+
+#[test]
+fn a_planned_start_stays_a_time_beside_a_due_day() {
+    let start = json!("2026-07-01T01:00:00Z");
+    let said = [
+        json!({"precision": "day", "due_at": "2026-07-03"}),
+        json!({"precision": "day", "due_at": null}),
+        json!({"precision": "day"}),
+        json!({"precision": "day", "all_day": true, "due_at": "2026-07-03"}),
+    ];
+    let items = said.map(|mut said| {
+        said["timezone"] = json!("Europe/London");
+        (start.clone(), said)
+    });
+    let db = held("starts_at", &items, &[0]);
+    let first_of_july = epoch_ms("2026-07-01").unwrap() / (DAY * 1000);
+    let today = Today::on(first_of_july, Zone::named("America/Los_Angeles").unwrap());
+    assert_eq!(selected(&db, "properties.starts_at lt today", &today), [0]);
+    assert_eq!(
+        selected(&db, "properties.starts_at eq today", &today),
+        [1, 2, 3]
+    );
+}
+
+#[test]
+fn a_time_written_two_days_from_its_own_day_is_selected_on_its_own_day() {
+    let said = |zone: &str| json!({"precision": "day", "timezone": zone});
+    let items = [
+        (
+            json!("2026-06-29T23:00:00-12:00"),
+            said("Pacific/Kiritimati"),
+        ),
+        (
+            json!("2026-07-03T00:00:00+14:00"),
+            said("Pacific/Pago_Pago"),
+        ),
+    ];
+    let db = held("due_at", &items, &[0]);
+    let first_of_july = epoch_ms("2026-07-01").unwrap() / (DAY * 1000);
+    let today = Today::on(first_of_july, Zone::UTC);
+    assert_eq!(selected(&db, "properties.due_at eq today", &today), [0, 1]);
+}
+
+#[test]
+fn with_no_zone_only_a_date_written_as_midnight_in_utc_is_on_one_day_for_every_reader() {
+    let written = [
+        "2026-07-01T00:00:00Z",
+        "2026-07-01T00:00+00:00",
+        "2026-07-01t00:00:00.000000z",
+        "2026-06-30T20:00:00-04:00",
+        "2026-06-30T23:00:00Z",
+        "2026-07-01T00:00:00.0004Z",
+    ];
+    let first_of_july = epoch_ms("2026-07-01").unwrap() / (DAY * 1000);
+    for said in [
+        json!({"precision": "day"}),
+        json!({"all_day": true, "timezone": "Mars/Olympus"}),
+    ] {
+        let items = written.map(|text| (json!(text), said.clone()));
+        let db = held("due_at", &items, &[0]);
+        for (reader, wanted) in [
+            ("America/New_York", vec![0, 1, 2]),
+            ("Europe/London", vec![0, 1, 2, 3, 4, 5]),
+        ] {
+            let today = Today::on(first_of_july, Zone::named(reader).unwrap());
+            assert_eq!(
+                selected(&db, "properties.due_at eq today", &today),
+                wanted,
+                "{said} in {reader}"
+            );
+        }
+    }
 }

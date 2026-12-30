@@ -1292,7 +1292,7 @@ pub enum DeviceViewsCommand {
         id: String,
         /// An IANA time zone for date buckets and for dates relative to today
         /// in the view's filter; otherwise use the device's zone. A whole day,
-        /// such as an all-day event, stays on its own date.
+        /// such as an all-day event, is on its date in the item's own time zone.
         #[arg(long, value_name = "ZONE")]
         time_zone: Option<String>,
     },

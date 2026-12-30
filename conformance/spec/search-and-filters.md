@@ -1100,19 +1100,35 @@ The server MUST take a date alone to be on that date in every time zone, and a d
 
 ### `search-and-filters/whole-day`
 
-Where an item holds `all_day: true`, or a `precision` of `day`, `month` or `year`, the server MUST take a date-time in its `starts_at`, `ends_at`, `original_starts_at` or `due_at` to be on the date that a clock in the item's `timezone` shows at its instant, whatever the reader's time zone.
+Where an item holds `all_day: true`, or a `precision` of `day`, `month` or `year` that speaks of the field (`search-and-filters/whole-day-precision`), the server MUST take a date-time in its `starts_at`, `ends_at`, `original_starts_at` or `due_at` to be on the date that a clock in the item's `timezone` shows at its instant, whatever the reader's time zone.
 
 **Reason:** the item says that the value is a day and not a time, and a day belongs to the zone it is lived in, so an all-day event is on the day that `GET /occurrences` places it (`occurrences/allday-instant`). Its `ends_at` is on the day it names, which is normally the day after the last one the event covers (`occurrences/allday-end`).
 
 **Tests:** `compliance/whole-days.test.ts › is on its own day in a filter for a reader in %s, beside a time on the reader's day`, `› is in the group of its own %s for every reader, beside a time in the reader's`, `device/whole-days-live.test.ts › keeps a whole day on its own day in a copy's groups and filters, as the server does`.
 
+### `search-and-filters/whole-day-precision`
+
+Where an item holds a `due_at`, the server MUST take its `precision` to speak of the `due_at` alone, and not of its `starts_at`, `ends_at` or `original_starts_at`.
+
+**Reason:** a task due on a day can have a start planned for a time, and that start stays on the reader's day. `all_day` still speaks of every one of these fields.
+
+**Tests:** `compliance/whole-days.test.ts › is on its own day in a filter for a reader in %s, beside a time on the reader's day`, `› is in the group of its own %s for every reader, beside a time in the reader's`, `device/whole-days-live.test.ts › keeps a whole day on its own day in a copy's groups and filters, as the server does`.
+
 ### `search-and-filters/whole-day-utc`
 
-If an item that `search-and-filters/whole-day` covers holds no `timezone`, or one that is not the name of an IANA time zone, then the server MUST take the date-time to be on its date in UTC.
+If an item that `search-and-filters/whole-day` covers holds no `timezone`, or one that is not the name of an IANA time zone, then the server MUST take a date-time written as midnight with an offset of zero, such as `2026-07-01T00:00:00Z` or `2026-07-01T00:00+00:00`, to be on the date it is written with, whatever the reader's time zone.
 
-**Reason:** `GET /occurrences` places an all-day event with no zone by UTC (`occurrences/allday-utc`), and a date read in the reader's zone would move from one reader to the next.
+**Reason:** a date turned into an instant is written like this, and nothing else about the item says which day was meant.
 
-**Tests:** `compliance/whole-days.test.ts › is on its own day in a filter for a reader in %s, beside a time on the reader's day`, `› is in the group of its own %s for every reader, beside a time in the reader's`.
+**Tests:** `compliance/whole-days.test.ts › is on its own day in a filter for a reader in %s, beside a time on the reader's day`, `› is in the group of its own %s for every reader, beside a time in the reader's`, `device/whole-days-live.test.ts › keeps a whole day on its own day in a copy's groups and filters, as the server does`.
+
+### `search-and-filters/whole-day-no-zone`
+
+If an item that `search-and-filters/whole-day` covers holds no `timezone`, or one that is not the name of an IANA time zone, then the server MUST take a date-time written in any other way than `search-and-filters/whole-day-utc` names to be on the date that a clock in the reader's time zone shows at its instant.
+
+**Reason:** an app that leaves the zone out often writes midnight where its reader is, which is on the right day only for a clock there. The same instant as a midnight in UTC, written with another offset, is one of these.
+
+**Tests:** `compliance/whole-days.test.ts › is on its own day in a filter for a reader in %s, beside a time on the reader's day`, `› is in the group of its own %s for every reader, beside a time in the reader's`, `device/whole-days-live.test.ts › keeps a whole day on its own day in a copy's groups and filters, as the server does`.
 
 ### `search-and-filters/relative-compare`
 
