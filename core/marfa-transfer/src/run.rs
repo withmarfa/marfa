@@ -2815,10 +2815,8 @@ impl Machine {
         if first {
             changed = (0..self.fates.len()).collect();
         } else {
-            if saved.in_flight != now {
-                changed.extend(&saved.in_flight);
-                changed.extend(&now);
-            }
+            changed.extend(&saved.in_flight);
+            changed.extend(&now);
             changed.sort_unstable();
             changed.dedup();
         }
@@ -2833,7 +2831,7 @@ impl Machine {
             }
             saved.tally.add(counted);
             // The plan settles which records are refused, and a report lists no more of them than this.
-            if first && counted.place == REFUSED && saved.tally.places[REFUSED] > LISTED {
+            if counted.place == REFUSED && saved.tally.places[REFUSED] > LISTED {
                 continue;
             }
             let record = &self.import.records[index];

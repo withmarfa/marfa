@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::server::{Fault, Item, Server, drive_on, holds};
+use super::server::{Fault, Item, Server, Sizes, drive_on, holds};
 use super::*;
 use crate::import::LISTED;
 use crate::link::{FieldNames, LinkAction, LinkBy, Name};
@@ -320,6 +320,14 @@ fn what_is_saved_in_steps_is_the_report_whatever_a_file_holds_and_whichever_writ
         (seed >> 33) as usize % below
     };
     let names = ["Acme", "Globex", "Initech", "Umbrella", "Nowhere", ""];
+    let two_links = |one_from: bool| {
+        let mut former = company(LinkBy::Title, one_from);
+        former.header = "Former".into();
+        former.edge_type = "worked-at".into();
+        let mut options = titled(one_from);
+        options.links.push(former);
+        options
+    };
     let mut seen = [0_usize; 6];
     for round in 0..400_u64 {
         let mut server = Server::new();
@@ -327,22 +335,30 @@ fn what_is_saved_in_steps_is_the_report_whatever_a_file_holds_and_whichever_writ
         let one_from = next(2) == 0;
         let count = 1 + next(12);
         let mut file = |skipped: usize| -> String {
-            let mut text = "id,Title,Company\n".to_string();
+            let mut text = "id,Title,Company,Former\n".to_string();
             for n in 0..count {
                 if next(8) >= skipped {
-                    text += &format!("{n},P{},{}\n", next(2), names[next(names.len())]);
+                    let (now, former) = (names[next(names.len())], names[next(names.len())]);
+                    text += &format!("{n},P{},{now},{former}\n", next(2));
                 }
             }
             text
         };
         let (first, second) = (file(1), file(0));
-        import(&mut server, &first, titled(one_from), 0);
-        let mut options = titled(one_from);
+        import(&mut server, &first, two_links(one_from), 0);
+        let mut options = two_links(one_from);
         options.clear = next(2) == 0;
         let import = plan(&second, contacts(), options).unwrap();
         let records = import.len();
         let mut machine = Machine::with_ids(import, false, Box::new(Counter(1_000 * (round + 1))));
         drive(&mut machine, &mut server);
+        if next(2) == 0 {
+            server.sizes = Some(Sizes {
+                bulk: 600 + next(2000),
+                plain: 300 + next(1500),
+                said: next(2) == 0,
+            });
+        }
         for _ in 0..next(5) {
             let fault = match next(8) {
                 0 => Fault::LoseBefore,
