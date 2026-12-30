@@ -311,7 +311,7 @@ fn filling(conn: &Connection) -> Result<bool, CoreError> {
     Ok(!super::hydration_complete(conn)? || super::refilling(conn)?)
 }
 
-// Notes a row the copy is about to take and does not hold as it is, until the stream is known to have passed it. A fill notes none: it ends by comparing the copy with the server.
+// Notes a row that a read or an answer gave and the copy does not hold as it is, until the stream is known to have passed it. A fill notes none: it ends by comparing the copy with the server.
 pub(super) fn note_read_ahead(
     conn: &Connection,
     subject: Subject,
@@ -1396,7 +1396,7 @@ const META_UNSHOWN: &str = "restore_check_unshown";
 /// Names each answer to a row a comparison put back: the write it queued holds what they changed, so no later comparison offers it again.
 const PUT_BACK: &str = "restore_put_back/";
 
-/// The answers a comparison judges by themselves: those no event has shown, those to a row the copy read ahead of its events, which a restored server can have given it, and, once a restore is found, those at or after the version of the row set aside, which can hold another client's content there.
+/// The answers a comparison judges by themselves: those no event has shown, those that changed a row the copy read ahead of its events, which a restored server can have given it, and, once a restore is found, those at or after the version of the row set aside, which can hold another client's content there.
 pub(crate) fn answers_judged(
     conn: &Connection,
     restored: bool,
@@ -1406,7 +1406,8 @@ pub(crate) fn answers_judged(
           WHERE removal = 0 AND fingerprint IS NOT NULL AND NOT {WAITING_FOR_ITEM}
             AND NOT EXISTS (SELECT 1 FROM meta WHERE key = '{PUT_BACK}' || write_id)
             AND (seen = 0
-                 OR EXISTS (SELECT 1 FROM meta WHERE key = '{READ_AHEAD}' || subject || '/' || id)
+                 OR (conflicted_copy_id IS NULL
+                     AND EXISTS (SELECT 1 FROM meta WHERE key = '{READ_AHEAD}' || subject || '/' || id))
                  OR (?1 AND EXISTS (SELECT 1 FROM held_back h
                                      WHERE h.subject = answer_receipts.subject
                                        AND h.id = answer_receipts.id

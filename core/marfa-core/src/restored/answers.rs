@@ -337,8 +337,8 @@ fn link(
         match &server {
             Some(server) if server.fingerprint() == print => true,
             Some(server) if server.version <= version => false,
-            // The copy took a later change over it, and nothing shows the server went back to before it.
-            Some(_) if receipt.seen && set_aside > Some(version) => true,
+            // The copy took a later change over it or let the edge go, and nothing shows the server went back to before it.
+            Some(_) if receipt.seen && set_aside.is_none_or(|at| at > version) => true,
             _ => !judged.absent(receipt),
         }
     });

@@ -1508,6 +1508,71 @@ describe("an answered write the copy never read back", () => {
     TIMEOUT,
   );
 
+  it(
+    "lays nothing of a link's edit the stream had shown over another client's later one, where the device read the link and let it go before it found the restore",
+    async () => {
+      const w = await world("answer-link-let-go");
+      const a = (await note(w.client(), "a")).id;
+      const b = (await note(w.client(), "b")).id;
+      const edge = await linked(w, a, b, "references");
+      value(await w.device.catchUp());
+      await editLink(w, edge, { properties: { weight: 2 } });
+      value(await w.device.drain());
+      const image = await w.original.image();
+      await note(w.client(), "lost");
+      value(await w.device.catchUp());
+      await w.restore(image);
+      await theirLink(w, edge, { weight: 3 });
+      const { version } = (await w.client().getItem(a)).data.item;
+      const moved = await w
+        .client()
+        .updateItem(a, { version, tier: "feed" } as never);
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      value(await w.device.pin(a));
+      expect(value(await w.device.edge(edge)).version).toBe(3);
+      value(await w.device.unpin(a));
+      expect((await w.device.edge(edge)).ok).toBe(false);
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      expect(await offered(w)).toEqual([["create_item", { title: "lost" }]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "brings back no conflicted copy another client deleted for good, where the device read the item before it found the restore",
+    async () => {
+      const w = await world("answer-copy-purged");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      await theirs(w, id, { body: "theirs" });
+      await edit(w, id, { body: "mine" });
+      w.loseAnswers((method) => method === "PATCH");
+      await w.device.drain();
+      w.loseAnswers(() => false);
+      const copies = await w
+        .client()
+        .rawRequest("/items?limit=1&tags=conflicted-copy");
+      const [copy] = (copies.data as { data: { id: string }[] }).data;
+      if (!copy) throw new Error("the edit made no conflicted copy");
+      expect((await w.client().deleteItem(copy.id)).ok).toBe(true);
+      expect((await w.client().purgeItem(copy.id)).ok).toBe(true);
+      value(await w.device.catchUp());
+      value(await w.device.drain());
+      expect((await queue(w.device))[0]?.conflicted_copy_id).toBe(copy.id);
+      await theirs(w, id, { title: "later" });
+      value(await w.device.catchUp());
+      await w.restore(image);
+      for (const title of ["one", "two", "three"]) await theirs(w, id, { title });
+      value(await w.device.pin(id));
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      expect(await offered(w)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
   it.each(["now", "in its history"])(
     "keeps nothing of an edit the stream had shown that the restored server still holds %s, where the device read the item before it found the restore",
     async (where) => {
