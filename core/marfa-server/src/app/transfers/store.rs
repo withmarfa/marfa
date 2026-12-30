@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use marfa_transfer::Progress;
+use marfa_transfer::json::report_of;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::Value;
 
@@ -56,9 +58,10 @@ impl Transfer {
     }
 }
 
-const TRANSFER: &str = "SELECT id, request, holder_kind, holder_id, phase, confirmed, records, \
-     sent, preview, report, error, created_at, touched_at, finished_at, holder_scopes, blob_hash \
-     FROM transfers";
+const TRANSFER: &str = "SELECT t.id, t.request, t.holder_kind, t.holder_id, t.phase, t.confirmed, \
+     t.records, COALESCE(p.sent, t.sent), t.preview, COALESCE(p.report, t.report), t.error, \
+     t.created_at, COALESCE(p.touched_at, t.touched_at), t.finished_at, t.holder_scopes, t.blob_hash \
+     FROM transfers t LEFT JOIN transfer_progress p ON p.transfer_id = t.id";
 
 fn unreadable(column: usize, error: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, error.into())
@@ -176,7 +179,7 @@ pub fn note_types_read(
 }
 
 pub fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Transfer>> {
-    let mut statement = tx.prepare_cached(&format!("{TRANSFER} WHERE id = ?1"))?;
+    let mut statement = tx.prepare_cached(&format!("{TRANSFER} WHERE t.id = ?1"))?;
     Ok(statement.query_row([id], transfer_of).optional()?)
 }
 
@@ -251,9 +254,10 @@ impl Summary {
 
 pub fn open_summaries(tx: &Transaction<'_>) -> Result<Vec<Summary>> {
     let mut statement = tx.prepare_cached(&format!(
-        "SELECT id, json_extract(request, '$.kind'), phase, holder_kind, holder_id, \
-         holder_scopes, created_at, touched_at FROM transfers WHERE phase IN {OPEN} \
-         ORDER BY created_at, id"
+        "SELECT t.id, json_extract(t.request, '$.kind'), t.phase, t.holder_kind, t.holder_id, \
+         t.holder_scopes, t.created_at, COALESCE(p.touched_at, t.touched_at) \
+         FROM transfers t LEFT JOIN transfer_progress p ON p.transfer_id = t.id \
+         WHERE t.phase IN {OPEN} ORDER BY t.created_at, t.id"
     ))?;
     let found = statement
         .query_map([], |row| {
@@ -428,21 +432,71 @@ pub fn mark_in_flight(
     tx: &Transaction<'_>,
     id: &str,
     sent: i64,
-    report: &Value,
+    progress: &Progress,
     at: &str,
 ) -> Result<bool> {
     let marked = tx
         .prepare_cached(
-            "UPDATE transfers SET sent = ?2, report = ?3, touched_at = ?4 \
-             WHERE id = ?1 AND cancel_asked = 0",
+            "INSERT INTO transfer_progress (transfer_id, sent, touched_at, report) \
+             SELECT id, ?2, ?3, ?4 FROM transfers WHERE id = ?1 AND cancel_asked = 0 \
+             ON CONFLICT (transfer_id) DO UPDATE SET sent = excluded.sent, \
+             touched_at = excluded.touched_at, report = excluded.report",
         )?
-        .execute(params![id, sent, report.to_string(), at])?;
-    Ok(marked > 0)
+        .execute(params![id, sent, at, progress.report.to_string()])?;
+    if marked == 0 {
+        return Ok(false);
+    }
+    let mut says = tx.prepare_cached(
+        "INSERT INTO transfer_records (transfer_id, record, said) VALUES (?1, ?2, ?3) \
+         ON CONFLICT (transfer_id, record) DO UPDATE SET said = excluded.said",
+    )?;
+    let mut says_nothing =
+        tx.prepare_cached("DELETE FROM transfer_records WHERE transfer_id = ?1 AND record = ?2")?;
+    for (record, said) in &progress.records {
+        let record = i64::try_from(*record)
+            .map_err(|_| Refusal::internal("a transfer's record is past every number"))?;
+        match said {
+            Some(said) => says.execute(params![id, record, said.to_string()])?,
+            None => says_nothing.execute(params![id, record])?,
+        };
+    }
+    Ok(true)
+}
+
+enum Reported {
+    // Nothing was saved before a write.
+    Nothing,
+    Unreadable,
+    Whole(Value),
+}
+
+// The report as it was at the last save before a write.
+fn reported(tx: &Transaction<'_>, id: &str) -> Result<Reported> {
+    let report: Option<String> = tx
+        .prepare_cached("SELECT report FROM transfer_progress WHERE transfer_id = ?1")?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    let Some(report) = report else {
+        return Ok(Reported::Nothing);
+    };
+    let mut statement = tx.prepare_cached(
+        "SELECT said FROM transfer_records WHERE transfer_id = ?1 ORDER BY record",
+    )?;
+    let records = statement
+        .query_map([id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    let records = records
+        .into_iter()
+        .map(|said| serde_json::from_str(&said).ok());
+    let whole = serde_json::from_str(&report)
+        .ok()
+        .and_then(|report| report_of(report, records));
+    Ok(whole.map_or(Reported::Unreadable, Reported::Whole))
 }
 
 pub fn unsent(tx: &Transaction<'_>, id: &str, sent: i64) -> Result<()> {
     tx.execute(
-        "UPDATE transfers SET sent = ?2 WHERE id = ?1",
+        "UPDATE transfer_progress SET sent = ?2 WHERE transfer_id = ?1",
         params![id, sent],
     )?;
     Ok(())
@@ -458,6 +512,7 @@ pub fn end(
 ) -> Result<()> {
     tx.execute(
         "UPDATE transfers SET phase = ?2, finished_at = ?3, touched_at = ?3, blob_hash = NULL, \
+         sent = COALESCE((SELECT sent FROM transfer_progress WHERE transfer_id = ?1), sent), \
          report = COALESCE(?4, report), error = ?5, \
          request = CASE WHEN json_extract(request, '$.file.kind') = 'content' \
          THEN json_set(request, '$.file.text', '') ELSE request END WHERE id = ?1",
@@ -469,6 +524,8 @@ pub fn end(
             error.map(Value::to_string)
         ],
     )?;
+    tx.execute("DELETE FROM transfer_records WHERE transfer_id = ?1", [id])?;
+    tx.execute("DELETE FROM transfer_progress WHERE transfer_id = ?1", [id])?;
     Ok(())
 }
 
@@ -490,20 +547,23 @@ pub fn end_lost(
     error: &Value,
     reason: &str,
 ) -> Result<()> {
-    let stored: Option<(Option<String>, i64)> = tx
+    let records: Option<i64> = tx
         .query_row(
-            "SELECT report, COALESCE(records, 0) FROM transfers WHERE id = ?1",
+            "SELECT COALESCE(records, 0) FROM transfers WHERE id = ?1",
             [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    let Some((stored, records)) = stored else {
+    let Some(records) = records else {
         return Ok(());
     };
-    let saved = stored
-        .map(|text| serde_json::from_str(&text))
-        .transpose()
-        .map_err(|_| Refusal::internal("a transfer's report did not read"))?;
+    let saved = match reported(tx, id)? {
+        Reported::Nothing => None,
+        Reported::Whole(report) => Some(report),
+        Reported::Unreadable => {
+            return Err(Refusal::internal("a transfer's report did not read"));
+        }
+    };
     end(
         tx,
         id,
@@ -520,12 +580,12 @@ pub fn end_lost(
 
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
-        "SELECT id, phase, report, cancel_asked, COALESCE(json_extract(request, '$.kind') = 'export', 0), \
+        "SELECT id, phase, cancel_asked, COALESCE(json_extract(request, '$.kind') = 'export', 0), \
                 COALESCE(records, 0) \
          FROM transfers \
          WHERE phase IN ('writing', 'previewed', 'reading') OR (phase = 'queued' AND confirmed = 1)",
     )?;
-    let rows: Vec<(String, String, Option<String>, bool, bool, i64)> = statement
+    let rows: Vec<(String, String, bool, bool, i64)> = statement
         .query_map([], |row| {
             Ok((
                 row.get(0)?,
@@ -533,13 +593,12 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
-                row.get(5)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     drop(statement);
     let mut ended = Vec::new();
-    for (id, phase, report, canceled, export, records) in rows {
+    for (id, phase, canceled, export, records) in rows {
         let records = usize::try_from(records).unwrap_or(0);
         match (phase.as_str(), canceled) {
             (READING, true) if export => {
@@ -572,10 +631,10 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 } else {
                     stopped
                 };
-                let report = match report.as_deref().map(serde_json::from_str::<Value>) {
-                    Some(Err(_)) => super::run::unread_report(canceled),
-                    Some(Ok(saved)) => stopped_report(Some(saved), records, reason),
-                    None => stopped_report(None, records, reason),
+                let report = match reported(tx, &id)? {
+                    Reported::Unreadable => super::run::unread_report(canceled),
+                    Reported::Whole(saved) => stopped_report(Some(saved), records, reason),
+                    Reported::Nothing => stopped_report(None, records, reason),
                 };
                 if canceled {
                     end(tx, &id, CANCELED, at, Some(&report), None)?;
@@ -644,7 +703,41 @@ mod tests {
             .unwrap();
         conn.execute_batch(include_str!("../../db/migrations/0037_transfers_rowid.sql"))
             .unwrap();
+        conn.execute_batch(PROGRESS).unwrap();
         conn
+    }
+
+    const PROGRESS: &str = include_str!("../../db/migrations/0055_transfer_progress.sql");
+
+    fn progress(report: Value, records: Vec<(usize, Option<Value>)>) -> Progress {
+        Progress { report, records }
+    }
+
+    // A report as `Progress` carries it: every list there, and none with an entry.
+    fn counts(created: usize) -> Value {
+        serde_json::json!({
+            "created": created, "complete": false, "stopped": null,
+            "refused": [], "changed_since_preview": [], "failed": [], "unsettled": [],
+            "links_not_written": [], "undo": { "moved_links": [] },
+        })
+    }
+
+    fn damage(tx: &Transaction<'_>, id: &str) {
+        assert!(mark_in_flight(tx, id, 1, &progress(counts(0), vec![]), "t1").unwrap());
+        tx.execute(
+            "UPDATE transfer_progress SET report = '1e999' WHERE transfer_id = ?1",
+            [id],
+        )
+        .unwrap();
+    }
+
+    fn left_over(tx: &Transaction<'_>) -> i64 {
+        tx.query_row(
+            "SELECT (SELECT COUNT(*) FROM transfer_progress) + (SELECT COUNT(*) FROM transfer_records)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
     }
 
     fn row(conn: &Connection, id: &str, phase: &str, request: &str) {
@@ -696,16 +789,79 @@ mod tests {
         let mut conn = database();
         row(&conn, "w", "writing", REQUEST);
         let tx = conn.transaction().unwrap();
-        let report = serde_json::json!({"created": 1});
-        assert!(mark_in_flight(&tx, "w", 1, &report, "t1").unwrap());
+        assert!(mark_in_flight(&tx, "w", 1, &progress(counts(1), vec![]), "t1").unwrap());
         assert!(ask_cancel(&tx, "w").unwrap());
-        assert!(!mark_in_flight(&tx, "w", 2, &serde_json::json!({"created": 2}), "t2").unwrap());
-        let sent: i64 = tx
-            .query_row("SELECT sent FROM transfers WHERE id = 'w'", [], |row| {
-                row.get(0)
-            })
+        assert!(!mark_in_flight(&tx, "w", 2, &progress(counts(2), vec![]), "t2").unwrap());
+        let held = by_id(&tx, "w").unwrap().unwrap();
+        assert_eq!((held.sent, held.touched_at.as_str()), (1, "t1"));
+        assert_eq!(held.report.unwrap()["created"], 1);
+    }
+
+    #[test]
+    fn a_save_writes_only_the_records_that_changed_and_a_restart_reads_them_all() {
+        let mut conn = database();
+        row(&conn, "w", "writing", REQUEST);
+        row(&conn, "other", "writing", REQUEST);
+        let tx = conn.transaction().unwrap();
+        let link = |edge: &str| Some(serde_json::json!({ "moved_links": [{ "edge_id": edge }] }));
+        let sent = |at: usize| Some(serde_json::json!({ "unsettled": [{ "row": at }] }));
+        assert!(
+            mark_in_flight(&tx, "w", 1, &progress(counts(0), vec![(2, sent(2))]), "t").unwrap()
+        );
+        assert!(
+            mark_in_flight(
+                &tx,
+                "other",
+                1,
+                &progress(counts(0), vec![(2, sent(9))]),
+                "t"
+            )
+            .unwrap()
+        );
+        for at in 3..200 {
+            let before = tx.total_changes();
+            let changed = vec![(at - 1, link(&(at - 1).to_string())), (at, sent(at))];
+            assert!(
+                mark_in_flight(&tx, "w", at as i64, &progress(counts(0), changed), "t").unwrap()
+            );
+            assert_eq!(tx.total_changes() - before, 3, "at {at}");
+        }
+        let gone = progress(counts(0), vec![(199, None), (1, link("1"))]);
+        assert!(mark_in_flight(&tx, "w", 200, &gone, "t").unwrap());
+
+        recover(&tx, "later", "stopped").unwrap();
+        let held = by_id(&tx, "w").unwrap().unwrap();
+        assert_eq!((held.sent, held.phase.as_str()), (200, FAILED));
+        let report = held.report.unwrap();
+        let moved: Vec<Value> = (1..199)
+            .map(|at| serde_json::json!({ "edge_id": at.to_string() }))
+            .collect();
+        assert_eq!(report["undo"]["moved_links"], Value::Array(moved));
+        assert_eq!(report["unsettled"], serde_json::json!([]));
+        assert_eq!(report["stopped"], "stopped");
+        assert_eq!(left_over(&tx), 0);
+    }
+
+    #[test]
+    fn an_import_an_earlier_release_left_writing_keeps_its_whole_report() {
+        let mut conn = database();
+        conn.execute_batch("DROP TABLE transfer_records; DROP TABLE transfer_progress;")
             .unwrap();
-        assert_eq!(sent, 1);
+        row(&conn, "w", "writing", REQUEST);
+        let mut whole = counts(2);
+        whole["undo"]["moved_links"] = serde_json::json!([{ "edge_id": "a" }]);
+        whole["unsettled"] = serde_json::json!([{ "row": 3 }]);
+        conn.execute(
+            "UPDATE transfers SET report = ?1, sent = 4 WHERE id = 'w'",
+            [whole.to_string()],
+        )
+        .unwrap();
+        conn.execute_batch(PROGRESS).unwrap();
+        let tx = conn.transaction().unwrap();
+        recover(&tx, "later", "stopped").unwrap();
+        let held = by_id(&tx, "w").unwrap().unwrap();
+        whole["stopped"] = "stopped".into();
+        assert_eq!((held.sent, held.report), (4, Some(whole)));
     }
 
     #[test]
@@ -893,7 +1049,7 @@ mod tests {
         let mut conn = database();
         row(&conn, "w", "writing", REQUEST);
         let tx = conn.transaction().unwrap();
-        assert!(mark_in_flight(&tx, "w", 3, &serde_json::json!({}), "t1").unwrap());
+        assert!(mark_in_flight(&tx, "w", 3, &progress(counts(0), vec![]), "t1").unwrap());
         unsent(&tx, "w", 2).unwrap();
         end(&tx, "w", CANCELED, "t2", None, None).unwrap();
         let sent: i64 = tx
@@ -912,11 +1068,9 @@ mod tests {
         row(&conn, "write-canceled", "writing", REQUEST);
         row(&conn, "write-plain", "writing", REQUEST);
         let tx = conn.transaction().unwrap();
-        tx.execute(
-            "UPDATE transfers SET report = '{\"created\":3}' WHERE id LIKE 'write-%'",
-            [],
-        )
-        .unwrap();
+        for id in ["write-canceled", "write-plain"] {
+            assert!(mark_in_flight(&tx, id, 1, &progress(counts(3), vec![]), "t1").unwrap());
+        }
         ask_cancel(&tx, "read-canceled").unwrap();
         ask_cancel(&tx, "write-canceled").unwrap();
 
@@ -1020,19 +1174,12 @@ mod tests {
         row(&conn, "damaged", "writing", REQUEST);
         row(&conn, "blank", "writing", REQUEST);
         let tx = conn.transaction().unwrap();
-        tx.execute(
-            "UPDATE transfers SET report = ?2 WHERE id = ?1",
-            params![
-                "saved",
-                r#"{"created":5000,"complete":false,"stopped":null,"unsettled":[{"row":5001}]}"#
-            ],
-        )
-        .unwrap();
-        tx.execute(
-            "UPDATE transfers SET report = '1e999' WHERE id = 'damaged'",
-            [],
-        )
-        .unwrap();
+        let in_flight = vec![(
+            5000,
+            Some(serde_json::json!({"unsettled": [{"row": 5001}]})),
+        )];
+        assert!(mark_in_flight(&tx, "saved", 2, &progress(counts(5000), in_flight), "t1").unwrap());
+        damage(&tx, "damaged");
         let error = serde_json::json!({"code": "transfer_stopped", "message": "why"});
 
         end_lost(&tx, "saved", "later", &error, "why").unwrap();
@@ -1045,10 +1192,10 @@ mod tests {
         assert_eq!(report["unsettled"][0]["row"], 5001);
 
         assert!(end_lost(&tx, "damaged", "later", &error, "why").is_err());
-        let (phase, report, stored) = phase_of(&tx, "damaged");
+        let (phase, _, stored) = phase_of(&tx, "damaged");
         assert_eq!(phase, WRITING);
-        assert_eq!(report.as_deref(), Some("1e999"));
         assert!(stored.is_none());
+        assert_eq!(left_over(&tx), 1, "what does not read is kept");
 
         end_lost(&tx, "blank", "later", &error, "why").unwrap();
         let (phase, report, _) = phase_of(&tx, "blank");
@@ -1063,8 +1210,14 @@ mod tests {
         row(&conn, "damaged", "writing", REQUEST);
         row(&conn, "canceled", "writing", REQUEST);
         let tx = conn.transaction().unwrap();
-        tx.execute("UPDATE transfers SET report = '1e999', records = 7", [])
-            .unwrap();
+        tx.execute("UPDATE transfers SET records = 7", []).unwrap();
+        damage(&tx, "damaged");
+        assert!(mark_in_flight(&tx, "canceled", 1, &progress(counts(0), vec![]), "t1").unwrap());
+        tx.execute(
+            "INSERT INTO transfer_records (transfer_id, record, said) VALUES ('canceled', 4, '1e999')",
+            [],
+        )
+        .unwrap();
         ask_cancel(&tx, "canceled").unwrap();
 
         let mut ended = recover(&tx, "later", "stopped").unwrap();

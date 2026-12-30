@@ -907,6 +907,7 @@ fn an_entry_skipped_is_not_reported_unknown_with_the_written_ones() {
         delay_secs: 0,
         most_values: None,
         outline_keeps: None,
+        among: None,
     };
     let crate::Answer::Reply { body, .. } = server.handle(&request) else {
         panic!("no answer");

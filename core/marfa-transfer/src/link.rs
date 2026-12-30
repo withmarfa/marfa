@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use marfa_rules::filter::{
     FilterCondition, FilterExpression, FilterField, FilterJoin, FilterNode, FilterOperator,
-    FilterValue,
+    FilterValue, Literal,
 };
 use marfa_rules::number;
 use serde_json::Value;
@@ -14,8 +14,8 @@ use crate::sheet::{shown, written};
 // The property of an edge that names the import source that wrote it. A later import changes or removes only the edges that name its own.
 pub(crate) const LINK_MARK: &str = "import_source";
 
-const MAX_FILTER_CONDITIONS: usize = 10;
-const MAX_FILTER_CHARS: usize = 1500;
+// Each name is bound twice in one statement, which SQLite lets bind 32,766 values.
+const MAX_FIELD_NAMES: usize = 5000;
 const MAX_TITLE_NAMES: usize = 200;
 const MAX_TITLE_CHARS: usize = 1000;
 const MAX_LOOKUP_KEYS: usize = 500;
@@ -179,58 +179,115 @@ pub(crate) type Resolved = Vec<HashMap<Arc<str>, Found>>;
 #[derive(Debug, Clone)]
 pub(crate) enum Ask {
     Titles(Vec<Arc<str>>),
-    Filter {
-        filter: String,
-        names: Vec<(Arc<str>, Value)>,
-    },
+    Field(FieldNames),
     Keys(Vec<Arc<str>>),
 }
 
-fn literal(value: &Value) -> Option<FilterValue> {
+// The names one read of a field asks for. An item is given to its names by what each means, which costs the same however many are asked for.
+#[derive(Debug, Clone)]
+pub(crate) struct FieldNames {
+    texts: Vec<Arc<str>>,
+    pub(crate) values: Arc<[Literal]>,
+    by_meaning: HashMap<Meaning, Vec<usize>>,
+    datetime: bool,
+}
+
+// Two values mean the same where equality in a filter holds, and where `same_value` or, for a datetime, `same_time` does.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Meaning {
+    Text(String),
+    Instant(i64),
+    Number(String),
+    Bool(bool),
+}
+
+impl Meaning {
+    fn of(value: &Value, datetime: bool) -> Option<Meaning> {
+        Some(match value {
+            Value::String(text) => match marfa_rules::time::epoch_ms(text).filter(|_| datetime) {
+                Some(ms) => Meaning::Instant(ms),
+                None => Meaning::Text(text.clone()),
+            },
+            Value::Number(_) => Meaning::Number(number::json(value)),
+            Value::Bool(flag) => Meaning::Bool(*flag),
+            _ => return None,
+        })
+    }
+}
+
+impl FieldNames {
+    pub(crate) fn of(names: Vec<Name>, datetime: bool) -> FieldNames {
+        let mut asked = FieldNames {
+            texts: Vec::with_capacity(names.len()),
+            values: names
+                .iter()
+                .filter_map(|name| literal(&name.value()))
+                .collect(),
+            by_meaning: HashMap::new(),
+            datetime,
+        };
+        for (at, name) in names.into_iter().enumerate() {
+            if let Some(meaning) = Meaning::of(&name.value(), datetime) {
+                asked.by_meaning.entry(meaning).or_default().push(at);
+            }
+            asked.texts.push(name.text);
+        }
+        asked
+    }
+
+    // The names that a property finds its item by, each once.
+    pub(crate) fn held_by(&self, property: &Value) -> impl Iterator<Item = &Arc<str>> {
+        let members = match property {
+            Value::Array(members) => members.as_slice(),
+            one => std::slice::from_ref(one),
+        };
+        let found: BTreeSet<usize> = members
+            .iter()
+            .filter_map(|member| self.by_meaning.get(&Meaning::of(member, self.datetime)?))
+            .flatten()
+            .copied()
+            .collect();
+        found.into_iter().map(|at| &self.texts[at])
+    }
+}
+
+fn literal(value: &Value) -> Option<Literal> {
     match value {
-        Value::String(text) => Some(FilterValue::Text(text.clone())),
-        Value::Bool(flag) => Some(FilterValue::Bool(*flag)),
-        Value::Number(_) => value.as_f64().map(FilterValue::Number),
+        Value::String(text) => Some(Literal::Text(text.clone())),
+        Value::Bool(flag) => Some(Literal::Bool(*flag)),
+        Value::Number(_) => value.as_f64().map(Literal::Number),
         _ => None,
     }
 }
 
-fn filter_of(field: &str, values: &[(Arc<str>, Value)]) -> Option<String> {
-    let conditions = values
-        .iter()
-        .map(|(_, value)| {
-            Some(FilterNode::Condition(FilterCondition {
-                field: FilterField::Property {
-                    name: field.to_string(),
-                },
-                operator: FilterOperator::Eq,
-                value: Some(literal(value)?),
-            }))
-        })
-        .collect::<Option<Vec<_>>>()?;
+fn fits_a_filter(field: &str, value: &Value) -> bool {
+    let value = match literal(value) {
+        Some(Literal::Text(text)) => FilterValue::Text(text),
+        Some(Literal::Number(number)) => FilterValue::Number(number),
+        Some(Literal::Bool(flag)) => FilterValue::Bool(flag),
+        _ => return false,
+    };
+    let condition = FilterNode::Condition(FilterCondition {
+        field: FilterField::Property {
+            name: field.to_string(),
+        },
+        operator: FilterOperator::Eq,
+        value: Some(value),
+    });
     FilterExpression {
         join: FilterJoin::Any,
-        conditions,
+        conditions: vec![condition],
     }
     .encode()
-    .ok()
+    .is_ok()
 }
 
 impl Name {
-    // A name as `of` gave it.
-    pub(crate) fn asked(text: &Arc<str>, value: &Value) -> Name {
-        Name {
-            text: text.clone(),
-            value: (!value.is_string()).then(|| Box::new(value.clone())),
-        }
-    }
-
-    fn of(&self) -> (Arc<str>, Value) {
-        let value = match &self.value {
+    pub(crate) fn value(&self) -> Value {
+        match &self.value {
             Some(value) => (**value).clone(),
             None => Value::String(self.text.to_string()),
-        };
-        (self.text.clone(), value)
+        }
     }
 
     // Why no request can ask for it.
@@ -241,8 +298,7 @@ impl Name {
             }),
             LinkBy::Source { .. } => (written(&self.text) > MAX_ASK_BYTES)
                 .then(|| "is too long to look an item up by.".into()),
-            LinkBy::Field { name, .. } => filter_of(name, &[self.of()])
-                .is_none()
+            LinkBy::Field { name, .. } => (!fits_a_filter(name, &self.value()))
                 .then(|| "cannot be written in a filter, so no item can be found by it.".into()),
         }
     }
@@ -265,13 +321,15 @@ pub(crate) fn fitting<'a>(
 }
 
 // The next names to look up, as many as a request of `most_bytes` takes, or the next one alone.
-pub(crate) fn next_ask(
-    link: &Link,
-    names: &mut VecDeque<Name>,
-    alone: bool,
-    most_bytes: usize,
-) -> Option<Ask> {
+pub(crate) fn next_ask(link: &Link, names: &mut VecDeque<Name>, most_bytes: usize) -> Option<Ask> {
     names.front()?;
+    if let LinkBy::Field { definition, .. } = &link.by {
+        let texts = names.iter().take(MAX_FIELD_NAMES).map(|name| &name.text);
+        let count = fitting(texts, 0, MAX_ASK_BYTES);
+        let datetime = definition.get("type").and_then(Value::as_str) == Some("datetime");
+        let asked = names.drain(..count).collect();
+        return Some(Ask::Field(FieldNames::of(asked, datetime)));
+    }
     let mut fitting = |most: usize| {
         let source = match &link.by {
             LinkBy::Source { source } => source.len(),
@@ -285,46 +343,10 @@ pub(crate) fn next_ask(
             .map(|name| name.text)
             .collect::<Vec<_>>()
     };
-    match &link.by {
-        LinkBy::Title => Some(Ask::Titles(fitting(MAX_TITLE_NAMES))),
-        LinkBy::Source { .. } => Some(Ask::Keys(fitting(MAX_LOOKUP_KEYS))),
-        LinkBy::Field { name: field, .. } => {
-            let most = if alone { 1 } else { MAX_FILTER_CONDITIONS };
-            let mut held = Vec::new();
-            let mut filter = String::new();
-            while let Some(name) = names.front() {
-                held.push(name.of());
-                let wider = filter_of(field, &held).filter(|wider| {
-                    held.len() == 1
-                        || held.len() <= most && wider.chars().count() <= MAX_FILTER_CHARS
-                });
-                let Some(wider) = wider else {
-                    held.pop();
-                    break;
-                };
-                filter = wider;
-                names.pop_front();
-            }
-            Some(Ask::Filter {
-                filter,
-                names: held,
-            })
-        }
-    }
-}
-
-pub(crate) fn holds(property: &Value, wanted: &Value, datetime: bool) -> bool {
-    match property {
-        Value::Array(members) => members
-            .iter()
-            .any(|member| !member.is_array() && holds(member, wanted, datetime)),
-        _ => {
-            if datetime && let (Some(a), Some(b)) = (property.as_str(), wanted.as_str()) {
-                return crate::import::same_time(a, b);
-            }
-            number::same_value(property, wanted)
-        }
-    }
+    Some(match &link.by {
+        LinkBy::Source { .. } => Ask::Keys(fitting(MAX_LOOKUP_KEYS)),
+        _ => Ask::Titles(fitting(MAX_TITLE_NAMES)),
+    })
 }
 
 impl Link {

@@ -22,6 +22,7 @@ use super::taken::Taken;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::write::Done;
+use crate::app::query::Among;
 use crate::app::refusal::{Refusal, Result};
 use crate::app::transfers::{self, Ask, Door, File, Job, Place, Pull, Replying, Selection};
 use crate::app::types::missing_field;
@@ -441,6 +442,12 @@ fn request_of(asked: Asked, caller: Caller, taken_ms: i64) -> Option<Request<Bod
         && let Ok(value) = HeaderValue::from_str(key)
     {
         request.headers_mut().insert("idempotency-key", value);
+    }
+    if let Some(among) = asked.among {
+        request.extensions_mut().insert(Among {
+            name: among.field,
+            values: among.values,
+        });
     }
     caller::vouch(request.extensions_mut(), caller);
     Taken::carry(taken_ms, request.extensions_mut());

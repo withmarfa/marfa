@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::server::{Fault, Item, Server};
+use super::server::{Fault, Item, Server, drive_on, holds};
 use super::*;
 use crate::import::LISTED;
-use crate::link::{LinkAction, LinkBy};
+use crate::link::{FieldNames, LinkAction, LinkBy, Name};
 use crate::{Answer, Link, Method, Registry, Report, Step, link_specs, resolve_links};
 
 const MARK: &str = "import:contact/crm";
@@ -175,32 +176,220 @@ fn a_cell_can_name_a_field_or_a_source_id() {
     }
 }
 
+fn by_domain() -> Link {
+    let by = LinkBy::Field {
+        name: "domain".into(),
+        definition: json!({ "type": "string" }),
+    };
+    company(by, false)
+}
+
 #[test]
-fn a_field_lookup_joins_names_ten_to_a_read() {
+fn a_field_lookup_asks_for_thousands_of_names_in_one_read_of_their_type() {
     let mut server = Server::new();
-    let titles: Vec<String> = (0..25).map(|n| format!("C{n}")).collect();
+    let titles: Vec<String> = (0..1500).map(|n| format!("C{n}")).collect();
     let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
     companies(&mut server, &titles);
     server.page = 500;
     let text: String = std::iter::once("id,Title,Company\n".to_string())
-        .chain((0..25).map(|n| format!("{n},P{n},c{n}.example\n")))
+        .chain((0..1500).map(|n| format!("{n},P{n},c{n}.example\n")))
         .collect();
-    let link = company(
-        LinkBy::Field {
-            name: "domain".into(),
-            definition: json!({ "type": "string" }),
-        },
-        false,
-    );
-    let report = import(&mut server, &text, linking(link), 0);
+    let report = import(&mut server, &text, linking(by_domain()), 0);
     assert!(report.complete(), "{report:?}");
-    assert_eq!(server.edges.len(), 25);
-    let filtered = server
-        .requests
-        .iter()
-        .filter(|r| r.query.iter().any(|(name, _)| name == "filter"))
-        .count();
-    assert_eq!(filtered, 3);
+    assert_eq!(server.edges.len(), 1500);
+    let asked = server.requests.iter().filter(|r| r.among.is_some());
+    let begun = asked.filter(|r| r.query.iter().all(|(name, _)| name != "cursor"));
+    assert_eq!(begun.count(), 1, "each read of a type starts one pass");
+}
+
+#[test]
+fn a_page_of_names_finds_what_each_name_finds_alone() {
+    let values = [
+        json!("a"),
+        json!("A"),
+        json!("5"),
+        json!(5),
+        json!(5.0),
+        json!(-0.0),
+        json!(0),
+        json!(1e21),
+        json!(9_007_199_254_740_993_i64),
+        json!(9_007_199_254_740_992.0),
+        json!(u64::MAX),
+        json!(true),
+        json!(1),
+        json!("true"),
+        json!("2026-05-05"),
+        json!("2026-05-05T00:00:00Z"),
+        json!("2026-05-05T01:00:00+01:00"),
+        json!("2026-05-05T00:00Z"),
+        json!("2026-02-31T00:00:00Z"),
+    ];
+    let mut held = values.to_vec();
+    held.push(json!(values));
+    held.extend([
+        json!(["a", "a", 5]),
+        json!([["a"], { "a": 1 }]),
+        json!({ "a": 1 }),
+        json!(null),
+    ]);
+    let name = |value: &Value| Name {
+        text: value.to_string().into(),
+        value: (!value.is_string()).then(|| Box::new(value.clone())),
+    };
+    // A text is its own name, so each is told from a number that reads the same.
+    let named = |value: &Value| match value {
+        Value::String(text) => Name {
+            text: text.as_str().into(),
+            value: None,
+        },
+        _ => name(value),
+    };
+    let mut found_any = 0;
+    for datetime in [false, true] {
+        let names = FieldNames::of(values.iter().map(named).collect(), datetime);
+        for property in &held {
+            let found: Vec<&str> = names.held_by(property).map(|text| &**text).collect();
+            let alone: Vec<Arc<str>> = values
+                .iter()
+                .filter(|value| holds(property, value, datetime))
+                .map(|value| named(value).text)
+                .collect();
+            found_any += alone.len();
+            assert_eq!(
+                found,
+                alone.iter().map(|text| &**text).collect::<Vec<_>>(),
+                "{property} with datetime {datetime}"
+            );
+        }
+    }
+    assert!(found_any > 2 * values.len());
+}
+
+fn moved(server: &mut Server, count: usize, options: fn(bool) -> Options) -> Vec<usize> {
+    companies(server, &["Acme", "Globex"]);
+    server.page = 500;
+    let file = |name: &str| -> String {
+        std::iter::once("id,Title,Company\n".to_string())
+            .chain((0..count).map(|n| format!("{n:04},P,{name}\n")))
+            .collect()
+    };
+    import(server, &file("Acme"), options(true), 0);
+    let again = plan(&file("Globex"), contacts(), options(true)).unwrap();
+    let mut machine = Machine::with_ids(again, true, Box::new(Counter(10_000)));
+    let mut step = machine.start();
+    let mut saves = Vec::new();
+    loop {
+        match step {
+            Step::Done(report) => {
+                assert_eq!(report.undo.moved_links.len(), count, "{report:?}");
+                return saves;
+            }
+            Step::Send(request) => {
+                if !request.reads() {
+                    let progress = machine.progress();
+                    let said: usize = progress
+                        .records
+                        .iter()
+                        .map(|(_, said)| said.as_ref().map_or(0, |said| said.to_string().len()))
+                        .sum();
+                    saves.push(progress.report.to_string().len() + said);
+                }
+                step = machine.feed(server.handle(&request));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_changed_link_is_saved_in_as_many_bytes_however_many_went_before_it() {
+    let saves = moved(&mut Server::new(), 600, titled);
+    assert_eq!(saves.len(), 600);
+    // The second save is the first that holds a link that was written, and the counts have a digit more or two.
+    assert!(saves[599] <= saves[1] + 8, "{} to {}", saves[1], saves[599]);
+}
+
+// Every write is held to what is saved before it, in `drive_on`.
+#[test]
+fn what_is_saved_in_steps_is_the_report_whatever_a_file_holds_and_whichever_writes_fail() {
+    let mut seed = 7_u64;
+    let mut next = |below: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % below
+    };
+    let names = ["Acme", "Globex", "Initech", "Umbrella", "Nowhere", ""];
+    let mut seen = [0_usize; 6];
+    for round in 0..400_u64 {
+        let mut server = Server::new();
+        companies(&mut server, &["Acme", "Globex", "Initech", "Umbrella"]);
+        let one_from = next(2) == 0;
+        let count = 1 + next(12);
+        let mut file = |skipped: usize| -> String {
+            let mut text = "id,Title,Company\n".to_string();
+            for n in 0..count {
+                if next(8) >= skipped {
+                    text += &format!("{n},P{},{}\n", next(2), names[next(names.len())]);
+                }
+            }
+            text
+        };
+        let (first, second) = (file(1), file(0));
+        import(&mut server, &first, titled(one_from), 0);
+        let mut options = titled(one_from);
+        options.clear = next(2) == 0;
+        let import = plan(&second, contacts(), options).unwrap();
+        let records = import.len();
+        let mut machine = Machine::with_ids(import, false, Box::new(Counter(1_000 * (round + 1))));
+        drive(&mut machine, &mut server);
+        for _ in 0..next(5) {
+            let fault = match next(8) {
+                0 => Fault::LoseBefore,
+                1 => Fault::LoseAfter,
+                2 => Fault::Status(409, "version_conflict"),
+                3 => Fault::Status(404, "edge_not_found"),
+                4 => Fault::Status(400, "validation_error"),
+                5 => Fault::UnknownWritten,
+                6 => Fault::Wait(429, 1),
+                _ => Fault::Meddle(|server| {
+                    server
+                        .items
+                        .retain(|_, item| item.properties.get("title") != Some(&json!("Globex")));
+                    for edge in server.edges.values_mut().take(1) {
+                        edge.version += 1;
+                    }
+                }),
+            };
+            server
+                .faults
+                .insert(server.requests.len() + 1 + next(8), fault);
+        }
+        if next(4) == 0 {
+            // More lost answers than the import sends a write again for.
+            let from = server.requests.len() + 1 + next(8);
+            let lost = (from..from + 6).map(|at| (at, Fault::LoseBefore));
+            server.faults.extend(lost);
+        }
+        let step = machine.confirm();
+        let report = drive_on(&mut machine, &mut server, step);
+        assert_eq!(total(&report), records, "round {round}: {report:?}");
+        for link in &report.undo.moved_links {
+            let held = &server.edges[&*link.edge];
+            assert_eq!(*held.to, *link.to, "round {round}");
+        }
+        for (seen, count) in seen.iter_mut().zip([
+            report.undo.added_links.len(),
+            report.undo.moved_links.len(),
+            report.undo.removed_links.len(),
+            report.links_not_written.len(),
+            report.unsettled.len(),
+            report.failed.len() + report.changed_since_preview.len(),
+        ]) {
+            *seen += count;
+        }
+    }
+    assert!(seen.iter().all(|count| *count > 20), "{seen:?}");
 }
 
 #[test]
