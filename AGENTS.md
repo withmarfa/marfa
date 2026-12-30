@@ -2,6 +2,27 @@
 
 Marfa's server, the Rust core every native client embeds and the `marfa` command line, all under `core/`, and the contract they are held to, under `conformance/`. `packages/` holds the TypeScript client. The Swift SDK lives in `withmarfa/marfa-swift`.
 
+## Where an area's rules are
+
+Read the file for an area before you work there. Your tool may not load it for you.
+
+- **`core/`:** `core/AGENTS.md`. Under `core/marfa-server/`, also `core/marfa-server/AGENTS.md`.
+- **`conformance/`:** `conformance/AGENTS.md`. Before you write a contract statement, `conformance/spec/README.md`.
+- **`.github/`, `ci/` or `scripts/ci-required.ts`:** `.github/AGENTS.md`.
+- **Text in `openapi.json`:** `API-STYLE.md`.
+- **A shipped type:** `core/marfa-rules/types/README.md`.
+- **Procedures are skills** in `.agents/skills/`: `land-a-pull-request`, `local-server`, `move-pdfium`, `release` and `run-the-contract`.
+
+## Commands
+
+Use Node 22.18 or later.
+
+- `pnpm install`, `pnpm build`, `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`.
+- `pnpm test:changed` is the quick check before a push: the tests your diff against `origin/main` selects, plus the tests that read files by path, which a diff cannot select. A new test whose verdict depends on a file it does not import goes on the list in `scripts/whole-tree-tests.ts`.
+- `pnpm test` does not run the contract's offline checks. Run `pnpm test:offline-lane` after a change to a contract chapter, a fixture's title or a statement.
+- The core's commands are in `core/AGENTS.md`.
+- Run the `marfa` command line in a test or a script with `MARFA_NO_KEYCHAIN=1`, or with both `MARFA_API_URL` and `MARFA_API_KEY` set.
+
 ## What Marfa promises its owner
 
 These hold for every change to what an owner, an app or a key can do.
@@ -18,32 +39,20 @@ Product code (server, command line, connectors, Swift package) carries no vendor
 
 1. **The server's PostHog exception report.** It sends nothing until the owner sets the host and the token.
 2. **`cloudflared`,** Cloudflare's tunnel connector, which every release carries, pinned in `scripts/release/cloudflared.txt`. It runs only once the owner links the instance to Marfa Cloud.
-3. **A connector's sign-in providers.** Their addresses are held in the one table in `core/marfa-server/src/app/connector_sign_in.rs` and repeated in the API document's example. The server calls a provider only to finish a sign-in started through `POST /plugins/{name}/connector/sign-in`, and to refresh the access token of a sign-in an owner finished, when that connector's own key asks through `POST /connectors/{id}/access-token` (`plugins/sign-in-only-request`).
-4. **The release check,** on by default (`update_check_enabled`) so that owners learn about fixes. It asks GitHub for the latest release with the user agent `marfa-server` and no instance-specific data. An update the owner starts downloads the release's files and GitHub's proof of who made them (`updates/swap-proof-host`, `updates/swap-redirect-host`). `core/marfa-server/src/app/updates/feed.rs` holds the address and every host either may reach, and a release build does not compile with another feed.
-5. **The connector host's daily update check,** on by default and turned off with `marfa-connector-host updates off`. It asks GitHub for the newest withmarfa/plugins release and downloads that release's build attestation and archive, sending no instance-specific data (withmarfa/plugins `host/README.md`, Updates).
+3. **A connector's sign-in providers.** One table in `core/marfa-server/src/app/connector_sign_in.rs` holds their addresses, and the API document's example repeats them. The server calls a provider only to finish a sign-in that the owner started, or to refresh its access token when that connector asks (`plugins/sign-in-only-request`).
+4. **The release check,** on by default (`update_check_enabled`) so that owners learn about fixes. It asks GitHub for the latest release, with the user agent `marfa-server` and no instance-specific data. An update that the owner starts downloads the release's files and the proof of who made them (`updates/swap-proof-host`, `updates/swap-redirect-host`). `core/marfa-server/src/app/updates/feed.rs` holds the address and every host that the check or an update may reach, and a release build does not compile with another feed.
+5. **The connector host's daily update check,** on by default and turned off with `marfa-connector-host updates off`. It asks GitHub for the newest withmarfa/plugins release and downloads that release's build attestation and archive, and sends no instance-specific data. The updates section of withmarfa/plugins' `host/README.md` describes it.
 
 `ci/no-vendor-in-product.test.ts` and the no-send tests (`core/marfa-server/tests/telemetry.rs`, `core/marfa-cli/tests/telemetry.rs`) enforce this for what this repository ships. withmarfa/plugins and withmarfa/marfa-swift run their own vendor checks.
 
-## Where an area's rules are
-
-Read the file for an area before you work there. Your tool may not load it for you.
-
-- **`core/`:** `core/AGENTS.md`. Under `core/marfa-server/`, also `core/marfa-server/AGENTS.md`.
-- **`conformance/`:** `conformance/AGENTS.md`. Before you write a contract statement, `conformance/spec/README.md`.
-- **`.github/`, `ci/` or `scripts/ci-required.ts`:** `.github/AGENTS.md`.
-- **Text in `openapi.json`:** `API-STYLE.md`.
-- **A shipped type:** `core/marfa-rules/types/README.md`.
-- **Procedures are skills** in `.agents/skills/`: `release`, `land-a-pull-request`, `local-server`, `run-the-contract`, `move-pdfium`.
-
-## The contract and evidence
+## The contract
 
 - `conformance/spec/` states the contract, the fixtures under `conformance/src/suites/` assert it, and the committed `openapi.json` is the interface. The server is held to both. Where they disagree, fix whichever is wrong. The docs site is not a source of truth.
 - A change to what Marfa does and the change to the contract that states it go in the same pull request.
-- A test that asserts absence needs a witness: show the thing was producible before asserting it is not produced.
-- Check a count, a list or a claim that nothing calls something by running the query, never by trusting a comment.
 
 ## Working here
 
+- Read Code Review Rules, at the end of this file, before you build: a finished change is held to them.
 - American English in code, comments, commits and prose.
 - SQLite is the only database.
 - Removed means gone: no shims, aliases or compatibility flags.
@@ -63,20 +72,12 @@ Read the file for an area before you work there. Your tool may not load it for y
 - Getting finished work to `main` comes first. Run the least CI a change needs. A branch need not be up to date with `main` to merge.
 - When `main` fails, fix it first, in one small pull request: a failing `main` fails the checks of every open pull request.
 - A session merges its own pull request once the review its risk calls for is done, with that depth stated on the pull request: squash, branch deleted, in stack order. It waits for the required checks, except in the five admin-merge cases the `land-a-pull-request` skill lists. A change to data, access, the contract, a migration or the release waits for `Full CI`, except for a clean update from `main` of a head that already passed it.
-- After the merge, remove the worktree and its local branch, as that skill says. If git refuses a removal, report it rather than forcing it.
+- After the merge, remove the worktree and its local branch, as that skill says.
 
 ## Versions
 
 - A version exists only as a git tag. Every manifest carries `0.0.0`, and the release stamps the tag in its own checkout.
 - Releases are frequent. The session that finishes a logical set of merged work tags it with the `release` skill, unless its brief says not to.
-
-## Commands
-
-- `pnpm install`, `pnpm build`, `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`.
-- `pnpm test:changed` is the quick check before a push: the tests your diff against `origin/main` selects, plus the tests that read files by path, which a diff cannot select. A new test whose verdict depends on a file it does not import goes on the list in `scripts/whole-tree-tests.ts`.
-- `pnpm test` does not run the contract's offline checks. Run `pnpm test:offline-lane` after a change to a contract chapter, a fixture's title or a statement.
-- The core's commands are in `core/AGENTS.md`.
-- Run the `marfa` command line in a test or a script with `MARFA_NO_KEYCHAIN=1`, or with both `MARFA_API_URL` and `MARFA_API_KEY` set.
 
 ## Speed
 
