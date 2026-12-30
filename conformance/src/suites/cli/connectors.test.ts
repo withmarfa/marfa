@@ -484,7 +484,13 @@ describe("connectors from the terminal", () => {
     await c.operator.json(["connectors", "state", "delete", registered.id]);
     expect(
       await connector.json(["connectors", "state", "get", registered.id]),
-    ).toEqual({ state: {}, problems: {}, updated_at: null });
+    ).toEqual({
+      state: {},
+      problems: {},
+      updated_at: null,
+      restored_at: null,
+      restored_event_id: null,
+    });
     const none = await connector.json<{ data: unknown[] }>([
       "connectors",
       "agreements",

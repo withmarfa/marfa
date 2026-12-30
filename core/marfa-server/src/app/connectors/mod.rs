@@ -24,7 +24,7 @@ pub use purged_links::PurgedLink;
 pub use read_only::{ReadOnly, Registry};
 pub use request::{Batch, Lookup, Register, Replace, Run, Take, link, released};
 pub(crate) use request::{Fields, Stray, invalid, missing, required, text};
-pub(crate) use store::{Registration, agreements_on};
+pub(crate) use store::{Registration, RestoreEnd, agreements_on};
 
 const RUNS_KEPT: usize = 100;
 
@@ -495,8 +495,16 @@ fn document_json(held: Option<store::Document>) -> Value {
             "problems": held.problems,
             "state": held.state,
             "updated_at": held.updated_at,
+            "restored_at": held.restored.as_ref().map(|end| &end.at),
+            "restored_event_id": held.restored.as_ref().map(|end| end.event_id.to_string()),
         }),
-        None => json!({ "problems": {}, "state": {}, "updated_at": null }),
+        None => json!({
+            "problems": {},
+            "state": {},
+            "updated_at": null,
+            "restored_at": null,
+            "restored_event_id": null,
+        }),
     }
 }
 
@@ -545,18 +553,19 @@ pub async fn replace_state(
             Some(problems) => problems,
             None => store::problems(tx, &registration.source)?,
         };
-        store::put_document(
+        let restored = store::put_document(
             tx,
             &registration.source,
             &printed(&request.state)?,
             &printed(&problems)?,
             &unit.at,
         )?;
-        Ok(json!({
-            "problems": problems,
-            "state": request.state,
-            "updated_at": unit.at,
-        }))
+        Ok(document_json(Some(store::Document {
+            problems,
+            state: request.state,
+            updated_at: unit.at.clone(),
+            restored,
+        })))
     })
     .await
 }
@@ -862,14 +871,9 @@ pub fn restore_state(
     tx: &rusqlite::Transaction<'_>,
     source: &str,
     state: &serde_json::Map<String, serde_json::Value>,
-    at: &str,
+    end: &RestoreEnd,
 ) -> super::refusal::Result<bool> {
-    if holds_state(tx, source)? {
-        return Ok(false);
-    }
-    let state = serde_json::Value::Object(state.clone()).to_string();
-    store::put_document(tx, source, &state, "{}", at)?;
-    Ok(true)
+    store::restore_document(tx, source, &printed(state)?, end)
 }
 
 pub fn restore_agreement(

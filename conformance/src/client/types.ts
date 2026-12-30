@@ -463,12 +463,16 @@ export interface ConnectorStateRow {
   problems: Record<string, string>;
   state: Record<string, unknown>;
   updated_at: string | null;
+  restored_at: string | null;
+  restored_event_id: string | null;
 }
 
 export interface ConnectorStateWritten {
   problems: Record<string, string>;
   state: Record<string, unknown>;
   updated_at: string;
+  restored_at: string | null;
+  restored_event_id: string | null;
 }
 
 export interface ConnectorAgreementRow {

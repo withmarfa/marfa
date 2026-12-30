@@ -3828,6 +3828,45 @@ async fn a_schema_52_database_upgrades_through_53_keeping_the_fetch_settings_it_
 }
 
 #[tokio::test]
+async fn a_schema_53_database_upgrades_through_54_saying_no_restore_brought_a_state_it_held() {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..53]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    Connection::open(&place.file)
+        .unwrap()
+        .execute(
+            "INSERT INTO connector_states (source, state, problems, updated_at) \
+             VALUES ('github', '{\"cursor\":1}', '{}', 'then')",
+            [],
+        )
+        .unwrap();
+
+    db_open(&options(&place.file, &MIGRATIONS[..54]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 54);
+    let conn = Connection::open(&place.file).unwrap();
+    let held: (String, String, Option<String>, Option<i64>) = conn
+        .query_row(
+            "SELECT state, updated_at, restored_at, restored_event_id FROM connector_states",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(held, (r#"{"cursor":1}"#.into(), "then".into(), None, None));
+    let marks = |set: &str| conn.execute(&format!("UPDATE connector_states SET {set}"), []);
+    assert!(marks("restored_at = 'then'").is_err());
+    assert!(marks("restored_event_id = 0").is_err());
+    assert_eq!(marks("restored_at = 'then', restored_event_id = 0"), Ok(1));
+}
+
+#[tokio::test]
 async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_grants_scopes() {
     let place = folder();
     db_open(&options(&place.file, &MIGRATIONS[..47]), Arc::default())

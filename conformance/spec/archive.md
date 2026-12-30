@@ -508,6 +508,14 @@ When the credential requesting `GET /export?format=archive` holds `connectors.ma
 
 **Tests:** `compliance/export-instance-lines.test.ts › carries the instance's settings, connector state and agreements to a credential that manages them, and none to one that does not`.
 
+### `archive/archive-no-state-mark`
+
+The server MUST NOT carry a state document's `restored_at` or `restored_event_id` in an archive.
+
+**Reason:** both name a place in the log of the instance that was restored, and an archive carries no log.
+
+**Tests:** `compliance/connector-restored-state.test.ts › carries no mark in an archive, and answers a restore of a restored instance's archive with its own`.
+
 ### `archive/archive-app-vendors`
 
 When a credential sends `GET /export?format=archive`, the server MUST write an `app_vendor` line in `instance.ndjson.gz` for each vendor an app or the owner holds where the credential reads the vendor's wildcard `app.<vendor>.*` or a type then registered under it, both when the export selects the line and when it sends it, with its `vendor`, `client_id` (`null` while the owner holds it), `software_id` (`null` where it is bound to none) and `claimed_at`, and count them in the manifest's `app_vendor_count`.
@@ -648,9 +656,23 @@ If a restore needs `connectors.manage` under more than one of `plugins/restore-c
 
 ### `archive/restore-connector-state`
 
-When `POST /restore` reads a `connector_state` line, the server MUST store that state document only where the instance holds none for the source, and replace none it holds.
+When `POST /restore` reads a `connector_state` line, the server MUST store that state document only where the instance holds none for the source, and leave one it holds as it was, its `restored_at` and `restored_event_id` included.
 
-**Tests:** `compliance/export-instance-lines.test.ts › restores the settings, connector state and agreements the instance lacks, and replaces none it holds or cleared since`.
+**Tests:** `compliance/export-instance-lines.test.ts › restores the settings, connector state and agreements the instance lacks, and replaces none it holds or cleared since`, `compliance/connector-restored-state.test.ts › keeps the mark through a write of the state, a restart and a restore that skips the source, and ends it with a clear`.
+
+### `archive/restore-state-events-before`
+
+When a restore stores a connector's state document, the server MUST give every event the restore writes an ID at or before the document's `restored_event_id` (`connectors/state-restored`).
+
+**Tests:** `compliance/connector-restored-state.test.ts › answers the restore's time and an event ID that every event of the restore is at or before and every later one after`.
+
+### `archive/restore-state-events-after`
+
+When the server writes an event after a restore that stored a connector's state document, the server MUST give it an ID after the document's `restored_event_id`.
+
+**Reason:** an item a person makes right after a restore is announced as one the archive brought is, so only its event's place in the log tells the two apart.
+
+**Tests:** `compliance/connector-restored-state.test.ts › answers the restore's time and an event ID that every event of the restore is at or before and every later one after`, `› marks a restore that brings a state and no items, and a stream resumed there sends what follows`.
 
 ### `archive/restore-connector-state-permission`
 
