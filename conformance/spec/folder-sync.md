@@ -1024,6 +1024,14 @@ When a folder push's catch-up fails environmentally, the CLI MUST exit 3.
 
 **Tests:** `device/folders.test.ts › pulls at a push that cannot reach the server, and says the catch-up failed`.
 
+### `folder-sync/scan-item-changed-meanwhile`
+
+When another client's change of an item reaches a folder's copy after a scan has read the item and before the scan queues an edit of it, a device MUST queue the edit on the version the scan read.
+
+**Reason:** The server then brings the two edits together as it does any edit made on an earlier version. An edit refused here instead would end the watch.
+
+**Tests:** `device/binding-folders-refused-state.test.ts › queues the new name of a renamed file where another client changes its item once the scan has read it`.
+
 ### `folder-sync/scan-waiting`
 
 When a folder scan finds a file whose bytes are as they were bound and whose write the server has not answered, a device MUST count it in the report's `waiting` and not in `unchanged`.
