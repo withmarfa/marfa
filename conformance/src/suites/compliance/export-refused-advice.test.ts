@@ -23,7 +23,8 @@ const SETTING = "max_bulk_request_bytes";
 const DEFAULT_LIMIT = 16_777_216;
 const LARGEST_LIMIT = 33_554_432;
 const LOWERED = 2048;
-const PURGE = "purge this one from the bin";
+const PURGE = "purge it from the bin";
+const HISTORY = "removes the item with its whole history";
 const folder = tempFolder("marfa-export-advice-");
 let server: FreshServer;
 let working: MarfaClient;
@@ -128,7 +129,7 @@ describe("the advice of a refused archive export", () => {
       expect(refused?.details).toMatchObject({ entry, setting: SETTING });
       const least = refused!.details.least_value!;
       expect(refused!.message).toContain(
-        `Set ${SETTING} to at least ${String(least)}.`,
+        `Set ${SETTING} to at least ${String(least)}, here and on any instance that restores the archive.`,
       );
       await limitedTo(least - 1);
       expect((await exported())?.details.entry).toMatchObject(entry);
@@ -152,6 +153,7 @@ describe("the advice of a refused archive export", () => {
     const version = await exported();
     expect(version?.message).not.toMatch(/correct/i);
     expect(version?.message).toContain("doesn't help");
+    expect(version?.message).not.toContain("version_max_versions");
     await purged(item.id);
     await follow({ kind: "edge", id: about.id, field: "properties" }, 3000);
     expect(await exported()).toBeNull();
@@ -168,7 +170,7 @@ describe("the advice of a refused archive export", () => {
     expect(await exported()).toBeNull();
   });
 
-  it("says that only a purge helps where an item or an earlier version is past the largest value the setting takes, and it does", async () => {
+  it("says what a purge costs where an item or an earlier version is past the largest value the setting takes, and that it lets the archive through", async () => {
     const current = await note({ body: "current" });
     const edited = await note({ body: "edited" });
     ok(
@@ -195,6 +197,14 @@ describe("the advice of a refused archive export", () => {
       const refused = await exported();
       expect(refused?.details.entry).toMatchObject({ id, field });
       expect(refused?.message).toContain(PURGE);
+      expect(refused?.message).toContain(HISTORY);
+      expect(refused?.message).toContain(
+        id === edited.id
+          ? "The version policy can remove it as it ages"
+          : "No change to the item helps",
+      );
+      expect(refused?.message).toContain(`no value of ${SETTING}`);
+      expect(refused?.message).not.toContain("version_max_versions");
       expect(refused?.message).not.toMatch(/correct/i);
       expect(refused?.details).not.toHaveProperty("setting");
       expect(refused?.details).not.toHaveProperty("least_value");
@@ -297,6 +307,45 @@ describe("the advice of a refused archive export", () => {
       id: edge.id,
     });
     expect(refusedEdge?.message).toContain("Delete the edge");
+    expect(refusedEdge?.message).toContain("constraints");
+    ok(
+      await owner.registerEdgeType({
+        ...registered,
+        to_type_constraints: ["core.note", type],
+        evolve_constraints: true,
+      }),
+    );
+    expect(await exported()).toBeNull();
+    ok(await working.deleteEdge(edge.id));
+  });
+
+  it("says only to delete an edge of a shipped edge type whose items it no longer takes, and that does", async () => {
+    const shelf = `conformance.shelf-${randomUUID().slice(0, 8)}`;
+    const fields = { title: { type: "string" as const, required: true } };
+    ok(
+      await working.registerType({
+        id: shelf,
+        version: 1,
+        fields,
+        roles: ["container"],
+      }),
+    );
+    const member = await note({ body: "member" });
+    const held = await created(shelf, { title: "shelf" });
+    const edge = ok(
+      await working.createEdge({
+        from_id: member.id,
+        to_id: held.id,
+        edge_type: "in-collection",
+      }),
+    ).edge;
+    expect(await exported()).toBeNull();
+    ok(await working.replaceType(shelf, { version: 2, fields, roles: [] }));
+
+    const refused = await exported();
+    expect(refused?.details.entry).toMatchObject({ kind: "edge", id: edge.id });
+    expect(refused?.message).toContain("Delete the edge.");
+    expect(refused?.message).not.toMatch(/constraints/);
     ok(await working.deleteEdge(edge.id));
     expect(await exported()).toBeNull();
   });

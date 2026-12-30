@@ -41,8 +41,7 @@ enum Remedy {
     Raise(usize),
     ShortenExtensions,
     ShortenProperties,
-    // Nothing changes an earlier version, or a field the server keeps, but the item's purge.
-    Replace,
+    Purge,
     Unlink,
     ChangeEnds,
 }
@@ -77,6 +76,12 @@ impl Refused {
         }
     }
 
+    fn of_version(&self) -> bool {
+        self.field
+            .as_deref()
+            .is_some_and(|field| field.starts_with("versions."))
+    }
+
     pub fn advice(&self) -> String {
         let setting = MAX_BULK_REQUEST_BYTES.entry.key;
         let on_item = |what: &str| match self.binned {
@@ -96,7 +101,10 @@ impl Refused {
                          its earlier versions as they were."
                     }
                 };
-                format!("Set {setting} to at least {bytes}. {also}")
+                format!(
+                    "Set {setting} to at least {bytes}, here and on any instance that restores \
+                     the archive. {also}"
+                )
             }
             Remedy::ShortenExtensions => on_item("shorten or remove its extensions"),
             Remedy::ShortenProperties => {
@@ -104,14 +112,27 @@ impl Refused {
                     "Shorten the edge's properties, because no value of {setting} lets it through."
                 )
             }
-            Remedy::Replace => "No change to the item or to a setting helps. Make a new item with \
-                                what you want to keep of this one, then purge this one from the \
-                                bin, which removes its earlier versions too."
-                .to_string(),
+            Remedy::Purge => {
+                let past = match self.refusal.code {
+                    Code::RequestTooLarge => format!(", and no value of {setting} lets it through"),
+                    _ => String::new(),
+                };
+                let what = match self.of_version() {
+                    true => format!(
+                        "Nothing changes what an earlier version holds{past}. The version policy \
+                         can remove it as it ages. To remove it now, purge the item:"
+                    ),
+                    false => format!("No change to the item helps{past}. Purge the item:"),
+                };
+                format!(
+                    "{what} make a new item with what you want to keep of this one, then delete \
+                     this one and purge it from the bin, which removes the item with its whole \
+                     history."
+                )
+            }
             Remedy::Unlink => "Delete the edge.".to_string(),
             Remedy::ChangeEnds => {
-                "Delete the edge, or register its edge type again with constraints that take \
-                 these items."
+                "Delete the edge, or widen the constraints of its edge type to take these items."
                     .to_string()
             }
         }
@@ -144,7 +165,7 @@ impl At<'_> {
             skip: None,
             remedy: match self.kind {
                 Kind::Edge => Remedy::Unlink,
-                Kind::Item | Kind::Row => Remedy::Replace,
+                Kind::Item | Kind::Row => Remedy::Purge,
             },
             binned: self.binned,
         })
@@ -282,7 +303,7 @@ fn oversized(at: &At<'_>, cap: usize, field: &str, properties: &Value) -> Option
         refused.remedy = match at.kind {
             _ if bytes <= LARGEST_BULK => Remedy::Raise(bytes),
             Kind::Edge => Remedy::ShortenProperties,
-            Kind::Item | Kind::Row => Remedy::Replace,
+            Kind::Item | Kind::Row => Remedy::Purge,
         };
         refused
     })
@@ -593,7 +614,7 @@ pub fn too_long(
             (Kind::Edge, _) => Remedy::ShortenProperties,
             // `oversized` holds the properties to half a line, so the rest is extensions.
             (_, None) => Remedy::ShortenExtensions,
-            (_, Some(_)) => Remedy::Replace,
+            (_, Some(_)) => Remedy::Purge,
         },
         binned,
     }
@@ -773,7 +794,10 @@ pub fn edge<'a>(
     };
     judge_restored_ends(catalog, kind, (from_id, from.type_id), to.type_id).map_err(|refusal| {
         let mut refused = at.skipping(refusal);
-        refused.remedy = Remedy::ChangeEnds;
+        // No constraint lets through what `flat` refuses, and a shipped edge type takes no change.
+        if !kind.shipped && !kind.flat {
+            refused.remedy = Remedy::ChangeEnds;
+        }
         refused
     })
 }
