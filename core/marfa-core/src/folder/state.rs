@@ -60,7 +60,7 @@ pub struct Writes {
     pub refused_lookups: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unattached: Vec<String>,
-    /// The path the file left while a hold kept its rename back.
+    /// The path a renamed file left, until the scan that sends the rename binds the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renamed_from: Option<String>,
     /// The item bound at the path until this held file replaced it, given a file beside once judging takes the file as its own item's.
