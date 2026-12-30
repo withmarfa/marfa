@@ -226,7 +226,7 @@ When an answer to a request of a folder watch's pass expires the folder's copy, 
 
 **Reason:** the stream of changes that the watch holds says nothing of it, so a watch that waited for the stream would send nothing more until another client changed something. Where the next pass meets the same answer, `folder-sync/watch-failing-passes-back-off` spaces the fills. A fill that meets an answer no retry can change ends the watch (`folder-sync/watch-unretryable-failure`).
 
-**Tests:** `device/folders-read-refused-live.test.ts › fills the copy again and goes on watching where the read of its own write is refused %s the write's event`.
+**Tests:** `device/folders-read-refused-live.test.ts › fills the copy again and goes on watching where the read of its own write is refused %s the write's event`, `› goes on watching where its key's access changes as its own write is answered`.
 
 ### `folder-sync/watch-expired-copy-said`
 
