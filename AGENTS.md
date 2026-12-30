@@ -62,7 +62,7 @@ Read the file for an area before you work there. Your tool may not load it for y
 - `scripts/ci-required.ts` decides which jobs a change runs, and **a job it skips counts as passed**. When a job starts reading a file, change that file's rule in the same pull request.
 - Getting finished work to `main` comes first. Run the least CI a change needs. A branch need not be up to date with `main` to merge.
 - When `main` fails, fix it first, in one small pull request: a failing `main` fails the checks of every open pull request.
-- A session merges its own pull request once the review its risk calls for is done, with that depth stated on the pull request: squash, branch deleted, in stack order. It waits for the required checks, except in the five admin-merge cases the `land-a-pull-request` skill lists. A change to data, access, the contract, a migration or the release always waits for `Full CI`.
+- A session merges its own pull request once the review its risk calls for is done, with that depth stated on the pull request: squash, branch deleted, in stack order. It waits for the required checks, except in the five admin-merge cases the `land-a-pull-request` skill lists. A change to data, access, the contract, a migration or the release waits for `Full CI`, except for a clean update from `main` of a head that already passed it.
 - After the merge, remove the worktree and its local branch, as that skill says. If git refuses a removal, report it rather than forcing it.
 
 ## Versions
