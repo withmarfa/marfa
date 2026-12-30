@@ -3068,6 +3068,12 @@ When a bulk-action job runs, the server MUST apply its `transition`, `purge`, `u
 
 **Tests:** `compliance/bulk.test.ts › transition archives every match (async job path)`, `› purge deletes matching items (with confirm)`, `› update_tags adds and removes`, `› update_tier and update_properties both land`, `› update_occurred_at overrides the item's own time`.
 
+### `items/bulk-action-caller-gone`
+
+When a bulk-action job is saved and the connection that asked for it closes before the server answers, the server MUST run the job as it would have for an answered request.
+
+**Tests:** `compliance/caller-gone.test.ts › runs a bulk action`.
+
 ### `items/bulk-action-relative-date`
 
 When the filter of a `POST /items/bulk-actions` request holds a relative date, the server MUST count it from today, in the filter's `time_zone` or in UTC, when it takes the request.

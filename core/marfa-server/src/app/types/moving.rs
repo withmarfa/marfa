@@ -472,7 +472,6 @@ pub async fn move_type(
     asked: Move,
     claim: Option<Claim>,
 ) -> Result<(u16, String)> {
-    let cache = app.catalog_handle();
     if asked.dry_run {
         let named = [from.clone(), asked.to.clone()];
         // `properties` is the caller's own to choose, so a dry run's `confirm` does not cover it.
@@ -498,14 +497,12 @@ pub async fn move_type(
             .await?;
         return Ok((200, kept));
     }
-    let (door, who) = (app.clone(), caller.clone());
-    let queued = jobs::written(app, async move {
-        door.write(&who, "items.bulk_action", move |unit| {
-            queue(unit, &cache, from, asked, claim.as_ref(), None)
+    let door = app.clone();
+    let queued = app
+        .write(caller, "items.bulk_action", move |unit| {
+            queue(&door, unit, from, asked, claim.as_ref(), None)
         })
-        .await
-    })
-    .await?;
+        .await?;
     let body = queued.ok_or_else(|| Refusal::internal("a move without a guard did not start"))?;
     Ok((202, body))
 }
@@ -526,20 +523,16 @@ pub(crate) async fn start_guarded(
     asked: Move,
     guard: Guard<'static>,
 ) -> Result<Option<String>> {
-    let cache = app.catalog_handle();
-    let (door, who) = (app.clone(), caller.clone());
-    jobs::written(app, async move {
-        door.write(&who, "items.bulk_action", move |unit| {
-            queue(unit, &cache, from, asked, None, Some(guard))
-        })
-        .await
+    let door = app.clone();
+    app.write(caller, "items.bulk_action", move |unit| {
+        queue(&door, unit, from, asked, None, Some(guard))
     })
     .await
 }
 
 fn queue(
+    app: &Arc<App>,
     unit: &Unit<'_, '_>,
-    cache: &ArcSwap<Catalog>,
     from: String,
     asked: Move,
     claim: Option<&Claim>,
@@ -547,7 +540,7 @@ fn queue(
 ) -> Result<Option<String>> {
     let tx = unit.tx();
     let guarded = guard.is_some();
-    let catalog = catalog::current(cache, tx, Snapshot::Pending)?;
+    let catalog = app.catalog(tx, Snapshot::Pending)?;
     judge(&unit.caller, &catalog, &from, &asked.to)?;
     crate::app::tables::refuse_moving_type(tx, &catalog, &from, &asked.to)?;
     let plan = plan(tx, &unit.caller, &from, &asked.to, None)?;
@@ -596,7 +589,7 @@ fn queue(
         },
         fanout: false,
     };
-    let body = jobs::enqueue(unit, &queued, &selected)?;
+    let body = jobs::enqueue(app, unit, &queued, &selected)?;
     if let Some(claim) = claim {
         idempotency::complete(unit, claim, 202, body.as_bytes())?;
     }

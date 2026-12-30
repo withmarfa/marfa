@@ -26,6 +26,14 @@ When a start sets `confirm` to true, the server MUST write the records as soon a
 
 **Tests:** `compliance/transfers.test.ts › writes at once when the import says confirm and never waits at previewed`.
 
+### `transfers/caller-gone`
+
+When a start or a confirm of a transfer is saved and its connection closes before the server answers, the server MUST run the transfer as it would have for an answered request.
+
+**Reason:** a second confirm is refused, so a transfer nothing ran would stand still until the owner canceled it.
+
+**Tests:** `compliance/caller-gone.test.ts › reads an import to its preview`, `› writes a confirmed import`.
+
 ### `transfers/start-invalid`
 
 If a start names no file, more than one file, or no target, then the server MUST answer `400` and start no transfer.

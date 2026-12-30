@@ -131,12 +131,6 @@ struct Held {
     machine: Machine,
 }
 
-type HeldMachines = Arc<Mutex<HashMap<String, Held>>>;
-
-fn holds(held: &HeldMachines, id: &str) -> bool {
-    held.lock().is_ok_and(|held| held.contains_key(id))
-}
-
 fn cancel_message(phase: &str, confirmed: bool, machine_held: bool) -> &'static str {
     match (phase, confirmed) {
         (store::QUEUED, true) => "Canceled before it started writing. Nothing was saved.",
@@ -145,22 +139,13 @@ fn cancel_message(phase: &str, confirmed: bool, machine_held: bool) -> &'static 
     }
 }
 
-fn unsent_report(held: &HeldMachines, id: &str, records: usize, message: &str) -> Value {
-    let mut held = held.lock().ok();
-    let machine = held
-        .as_mut()
-        .and_then(|held| held.get_mut(id))
-        .map(|held| &mut held.machine);
-    run::unsent_report(machine, records, message)
-}
-
 pub struct Transfers {
     wake: Notify,
     expiry: Notify,
     stopping: AtomicBool,
     running: watch::Sender<bool>,
     changed: watch::Sender<u64>,
-    held: Arc<Mutex<HashMap<String, Held>>>,
+    held: Mutex<HashMap<String, Held>>,
     unsaved: Mutex<Option<run::Unsaved>>,
     door: RwLock<Option<Arc<dyn Door>>>,
 }
@@ -179,7 +164,7 @@ impl Default for Transfers {
             stopping: AtomicBool::new(false),
             running: watch::Sender::new(false),
             changed: watch::Sender::new(0),
-            held: Arc::new(Mutex::new(HashMap::new())),
+            held: Mutex::new(HashMap::new()),
             unsaved: Mutex::new(None),
             door: RwLock::new(None),
         }
@@ -244,6 +229,11 @@ impl Transfers {
             .map(|held| held.machine)
     }
 
+    #[cfg(feature = "test-hooks")]
+    pub fn machines_held(&self) -> usize {
+        self.held.lock().map_or(0, |held| held.len())
+    }
+
     // What the previews that are open hold of an import's `MAX_KEPT_BYTES`.
     fn kept(&self) -> u64 {
         self.held.lock().map_or(0, |held| {
@@ -265,14 +255,6 @@ impl Transfers {
     fn keep_unsaved(&self, unsaved: run::Unsaved) {
         if let Ok(mut held) = self.unsaved.lock() {
             *held = Some(unsaved);
-        }
-    }
-
-    fn forget_held(&self, ids: &[String]) {
-        if let Ok(mut held) = self.held.lock() {
-            for id in ids {
-                held.remove(id);
-            }
         }
     }
 
@@ -612,7 +594,7 @@ fn not_previewed(phase: &str) -> Refusal {
     .with_detail("phase", phase.to_string())
 }
 
-async fn expire_idle(app: &App) -> Result<usize> {
+async fn expire_idle(app: &Arc<App>) -> Result<usize> {
     let Some(before) = super::housekeeping::ago(app, IDLE_MINUTES, MINUTE_MS) else {
         return Ok(0);
     };
@@ -621,19 +603,30 @@ async fn expire_idle(app: &App) -> Result<usize> {
         return Ok(0);
     }
     let at = app.clock.stamp();
-    let ended = app
-        .db
-        .write(Write::own(), move |tx| store::expire_idle(tx, &before, &at))
-        .await?;
-    app.transfers.forget_held(&ended);
-    if !ended.is_empty() {
-        app.transfers.announce();
-    }
-    Ok(ended.len())
+    let (door, runtime) = (app.clone(), tokio::runtime::Handle::current());
+    app.db
+        .write_then(Write::own(), move |tx, after| {
+            let ended = store::expire_idle(tx, &before, &at)?;
+            let count = ended.len();
+            after.then(move |committed| {
+                if !committed || ended.is_empty() {
+                    return;
+                }
+                let gone: Vec<Option<Machine>> = ended
+                    .iter()
+                    .map(|id| door.transfers.take_held(id))
+                    .collect();
+                // They can be too large to free on the writer.
+                runtime.spawn_blocking(move || drop(gone));
+                door.transfers.announce();
+            });
+            Ok(count)
+        })
+        .await
 }
 
 pub async fn queue(
-    app: &App,
+    app: &Arc<App>,
     caller: &Caller,
     job: Job,
     claim: Option<Claim>,
@@ -646,6 +639,7 @@ pub async fn queue(
     };
     expire_idle(app).await?;
     let id = Uuid::now_v7().to_string();
+    let door = app.clone();
     let answered = app
         .write(caller, "transfers.start", move |unit| {
             let tx = unit.tx();
@@ -690,6 +684,7 @@ pub async fn queue(
                 file_bytes,
                 &unit.at,
             )?;
+            unit.after.then(move |_| door.transfers.wake());
             if !through.is_empty() {
                 let types: Vec<String> = through.keys().cloned().collect();
                 store::note_types_read(tx, &id, &types, &through)?;
@@ -707,7 +702,6 @@ pub async fn queue(
             Ok(body)
         })
         .await?;
-    app.transfers.wake();
     Ok((202, answered))
 }
 
@@ -782,7 +776,7 @@ fn read_through(caller: &Caller, job: &Job) -> BTreeMap<String, String> {
         .collect()
 }
 
-pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
+pub async fn list(app: &Arc<App>, caller: &Caller) -> Result<Value> {
     expire_idle(app).await?;
     let (caller, clock) = (caller.clone(), app.clock.clone());
     app.db
@@ -932,7 +926,7 @@ fn touch_due(held: &store::Transfer, not_after: Option<&str>) -> bool {
         })
 }
 
-pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
+pub async fn read(app: &Arc<App>, caller: &Caller, id: String) -> Result<Value> {
     expire_idle(app).await?;
     let not_after = super::housekeeping::ago(app, TOUCH_MINUTES, MINUTE_MS);
     let (viewer, clock) = (caller.clone(), app.clock.clone());
@@ -967,43 +961,43 @@ pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
         .await
 }
 
-pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
+pub async fn confirm(app: &Arc<App>, caller: &Caller, id: String) -> Result<Value> {
     expire_idle(app).await?;
-    let confirmed = app
-        .write(caller, "transfers.confirm", move |unit| {
-            let tx = unit.tx();
-            let held = claim(tx, &unit.caller, &id, false)?;
-            if held.phase != store::PREVIEWED || !store::confirm(tx, &id, &unit.at)? {
-                return Err(not_previewed(&held.phase));
-            }
-            unit.audit("transfer", &id, Some(json!({ "transfer_id": id })))?;
-            let mut confirmed = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            seen(tx, &unit.caller, &mut confirmed, &unit.at)
-        })
-        .await?;
-    app.transfers.wake();
-    Ok(confirmed)
+    let door = app.clone();
+    app.write(caller, "transfers.confirm", move |unit| {
+        let tx = unit.tx();
+        let held = claim(tx, &unit.caller, &id, false)?;
+        if held.phase != store::PREVIEWED || !store::confirm(tx, &id, &unit.at)? {
+            return Err(not_previewed(&held.phase));
+        }
+        unit.after.then(move |_| door.transfers.wake());
+        unit.audit("transfer", &id, Some(json!({ "transfer_id": id })))?;
+        let mut confirmed = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+        seen(tx, &unit.caller, &mut confirmed, &unit.at)
+    })
+    .await
 }
 
-pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
-    let asked = id.clone();
-    let machines = app.transfers.held.clone();
-    let interrupted = Arc::new(AtomicBool::new(false));
-    let marked = interrupted.clone();
-    let decided = app
+pub async fn cancel(app: &Arc<App>, caller: &Caller, id: String) -> Result<Value> {
+    let (door, asked) = (app.clone(), id.clone());
+    // The machine a cancel stopped comes back to be let go of here, for it can be too large to free on the writer.
+    let (decided, shown, _stopped) = app
         .write(caller, "transfers.cancel", move |unit| {
             let tx = unit.tx();
             let held = claim(tx, &unit.caller, &asked, true)?;
+            let telling = door.clone();
+            unit.after.then(move |_| telling.transfers.announce());
             unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
+            let mut stopped = None;
             match held.phase.as_str() {
                 store::QUEUED | store::PREVIEWED => {
-                    let message =
-                        cancel_message(&held.phase, held.confirmed, holds(&machines, &asked));
-                    marked.store(true, Ordering::Release);
+                    // Taken before the save that can fail: once told to stop, it can no longer write.
+                    stopped = door.transfers.take_held(&asked);
+                    let message = cancel_message(&held.phase, held.confirmed, stopped.is_some());
                     let report = match held.job {
                         Job::Export(_) => export::unwritten_report(message),
                         Job::Import(_) => {
-                            unsent_report(&machines, &asked, held.record_count(), message)
+                            run::unsent_report(stopped.as_mut(), held.record_count(), message)
                         }
                     };
                     store::end(tx, &asked, store::CANCELED, &unit.at, Some(&report), None)?;
@@ -1015,24 +1009,9 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
             }
             let mut decided = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
             let shown = seen(tx, &unit.caller, &mut decided, &unit.at)?;
-            Ok((decided, shown))
+            Ok((decided, shown, stopped))
         })
-        .await;
-    let (decided, shown) = match decided {
-        Ok(decided) => decided,
-        Err(refusal) => {
-            // The held machine was told to stop before the save failed, so it can no longer write.
-            if interrupted.load(Ordering::Acquire) {
-                app.transfers.take_held(&id);
-            }
-            return Err(refusal);
-        }
-    };
-    app.transfers.announce();
-    if !decided.is_open() {
-        app.transfers.take_held(&id);
-        return Ok(shown);
-    }
+        .await?;
     if !matches!(decided.phase.as_str(), store::READING | store::WRITING) {
         return Ok(shown);
     }

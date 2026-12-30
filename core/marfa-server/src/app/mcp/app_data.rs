@@ -62,8 +62,5 @@ pub async fn remove_confirmed(
         },
     )
     .await?;
-    if matches!(confirmed, Confirmed::Done { total } if total.types > 0) {
-        app.publish_catalog().await;
-    }
     Ok(confirmed)
 }

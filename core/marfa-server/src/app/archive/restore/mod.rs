@@ -476,7 +476,6 @@ impl App {
         if let Some(staged) = staged {
             staged.publish(self);
         }
-        self.publish_catalog().await;
         answer["not_restored"] = NOT_RESTORED
             .iter()
             .chain(

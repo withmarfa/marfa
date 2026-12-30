@@ -7,8 +7,8 @@ use rusqlite::ffi;
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::Write;
 use super::hold::Hold;
+use super::{After, Write};
 use crate::app::faults::{
     FAIL_AUDIT, FAIL_COMMIT, FAIL_COMMIT_ACK, FAIL_COMMIT_FULL, FAIL_COMMIT_LANDED, Faults,
 };
@@ -203,6 +203,22 @@ fn run_transaction<T>(
     faults: &Faults,
     count: &Count,
     unsynced: &Unsynced,
+    job: impl FnOnce(&Transaction<'_>, &After) -> Result<T>,
+) -> Result<T> {
+    let after = After::default();
+    let job = |tx: &Transaction<'_>| job(tx, &after);
+    let done = transact(conn, write, deadline, faults, count, unsynced, job);
+    after.run(done.is_ok());
+    done
+}
+
+fn transact<T>(
+    conn: &mut Connection,
+    write: Write,
+    deadline: Instant,
+    faults: &Faults,
+    count: &Count,
+    unsynced: &Unsynced,
     job: impl FnOnce(&Transaction<'_>) -> Result<T>,
 ) -> Result<T> {
     conn.busy_timeout(deadline.saturating_duration_since(Instant::now()))?;
@@ -307,7 +323,7 @@ impl Writer {
     ) -> std::result::Result<T, Turned>
     where
         T: Send + 'static,
-        F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+        F: FnOnce(&Transaction<'_>, &After) -> Result<T> + Send + 'static,
     {
         let started = Instant::now();
         let deadline = started + budget;

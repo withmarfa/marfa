@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use marfa_rules::server_log::{
@@ -12,7 +14,7 @@ use rusqlite::{Connection, Transaction, ffi};
 use tempfile::TempDir;
 
 use super::migrate::{MIGRATIONS, Migration};
-use super::{Db, Lock, Options, Write};
+use super::{After, Db, Lock, Options, Write};
 use crate::app::clock::{self, Clock};
 use crate::app::faults::Faults;
 use crate::app::items::bulk::each;
@@ -345,6 +347,82 @@ async fn a_write_withdrawn_from_the_queue_never_runs() {
     db.write(WRITE, |tx| add(tx, 3)).await.unwrap();
     assert!(!ran.load(Ordering::SeqCst));
     assert_eq!(ids(&db).await, [1, 3]);
+}
+
+/// Holds the writer while `request` queues a write of `action`, drops `request`, and returns once
+/// that write has ended.
+pub(crate) async fn dropped_while_queued(db: &Db, action: &str, request: impl Future) {
+    let (release, released) = mpsc::channel::<()>();
+    let (started, running) = tokio::sync::oneshot::channel();
+    let busy = db.write(Write::own(), move |_| {
+        let _ = started.send(());
+        let _ = released.recv();
+        Ok(())
+    });
+    let leaving = async {
+        running.await.unwrap();
+        let mut request = Box::pin(request);
+        std::future::poll_fn(|context| {
+            assert!(request.as_mut().poll(context).is_pending());
+            if db.faults().queued_writes().contains(&Some(action)) {
+                return Poll::Ready(());
+            }
+            context.waker().wake_by_ref();
+            Poll::Pending
+        })
+        .await;
+        drop(request);
+        release.send(()).unwrap();
+    };
+    let (held, ()) = tokio::join!(busy, leaving);
+    held.unwrap();
+    db.write(Write::own(), |_| Ok(())).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_follows_a_write_runs_before_its_answer_and_is_told_how_it_ended() {
+    let place = folder();
+    let faults = Arc::new(Faults::default());
+    let db = Arc::new(open_patiently(&place.file, faults.clone()));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = |ending: fn(&Transaction<'_>) -> Result<()>| {
+        let told = told.clone();
+        move |tx: &Transaction<'_>, after: &After| {
+            after.then(move |committed| told.lock().unwrap().push(committed));
+            ending(tx)
+        }
+    };
+    let ended = || std::mem::take(&mut *told.lock().unwrap());
+
+    db.write_then(WRITE, telling(|tx| add(tx, 1)))
+        .await
+        .unwrap();
+    assert_eq!(ended(), [true]);
+
+    let refuse = telling(|_| Err(Refusal::validation("no")));
+    db.write_then(WRITE, refuse).await.unwrap_err();
+    assert_eq!(ended(), [false]);
+
+    let panicking = telling(|_| panic!("a bug"));
+    db.write_then(WRITE, panicking).await.unwrap_err();
+    assert_eq!(ended(), [false]);
+
+    let after = |tx: &Transaction<'_>, after: &After| {
+        after.then(|_| panic!("a bug"));
+        add(tx, 4)
+    };
+    db.write_then(WRITE, after).await.unwrap();
+
+    faults.set("fail:commit", None).unwrap();
+    let failing = telling(|tx| add(tx, 2));
+    db.write_then(WRITE, failing).await.unwrap_err();
+    assert_eq!(ended(), [false]);
+    faults.clear(Some("fail:commit"));
+
+    let left = db.write_then(WRITE, telling(|tx| add(tx, 3)));
+    dropped_while_queued(&db, "key.create", left).await;
+    assert_eq!(ended(), [true]);
+    assert_eq!(ids(&db).await, [1, 3, 4]);
 }
 
 #[tokio::test]

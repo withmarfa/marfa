@@ -1134,6 +1134,14 @@ When a field declares `searchable: false`, the server MUST leave its value out o
 
 **Tests:** `compliance/fts-searchable.test.ts › field with searchable:false is excluded from full-text matches`, `› content remains retrievable on the item even when not searchable`.
 
+### `types/searchable-caller-gone`
+
+When a change that makes a field searchable is saved and its connection closes before the server answers, the server MUST find every item of the type by that field, as it would after an answered request.
+
+**Reason:** a change to a type with many items indexes them after it is saved.
+
+**Tests:** `compliance/caller-gone.test.ts › makes every item of a type searchable by a field a change made searchable`.
+
 ## Status fields
 
 A status field is a field of the `status` kind, whatever its name: `core.task` calls it `status`, and `core.media` calls it `progress`. It holds one word from a list the type declares in `status_values`, and each word belongs to one of four fixed groups, so an app can tell what is open, active or finished on any type without knowing its words.

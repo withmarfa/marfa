@@ -152,7 +152,6 @@ pub async fn register(app: &App, caller: &Caller, mut body: Obj) -> Result<Value
             ))
         })
         .await?;
-    app.publish_catalog().await;
     Ok(created)
 }
 
@@ -410,7 +409,6 @@ async fn replacing(
             Ok(completed(shown, &after, &unit.read_only()?, &id))
         })
         .await?;
-    app.publish_catalog().await;
     Ok(replaced)
 }
 
@@ -556,7 +554,6 @@ pub async fn delete(
         Ok(())
     })
     .await?;
-    app.publish_catalog().await;
     Ok(())
 }
 
@@ -757,7 +754,6 @@ async fn change_icon(
             ))
         })
         .await?;
-    app.publish_catalog().await;
     Ok(answered)
 }
 
