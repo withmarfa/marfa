@@ -114,7 +114,8 @@ impl Patience {
     // Why the wait ended although the server still runs.
     pub fn still_running(&self, last: &str, dir: &Path, log_at: &str) -> String {
         let seconds = self.seconds();
-        let status = format!("`marfa server status --dir {}`", shell_word(dir));
+        let dir = shell_word(dir);
+        let status = format!("`marfa server status --dir {dir}`");
         let Some(progress) = &self.upgrading else {
             return format!(
                 "the server did not become healthy in {seconds} seconds ({last}), and it is still running. {status} shows whether it answers."
@@ -125,7 +126,7 @@ impl Patience {
             format!("this command stopped waiting, and the server is still running: it is {doing}");
         match self.again {
             0 => format!(
-                "{stopped}, and its log has shown no progress for {seconds} seconds. Leave it running, because the upgrade begins again if it is stopped or restarted. {status} shows how far it is."
+                "{stopped}, and its log has shown no progress for {seconds} seconds. Leave it running, because the upgrade begins again if it is stopped or restarted. {status} shows how far it is. If it gets no further, stop it with `marfa server stop --dir {dir}`, and the next start begins the upgrade again."
             ),
             again => format!(
                 "{stopped}. While this command waited, the server stopped and began its upgrade again {}, and for {seconds} seconds it has got no further than it had before. An upgrade that is cut short each time never ends, so look in the log for why the server stopped: {log_at}. {status} shows how far it is.",
@@ -317,10 +318,10 @@ mod tests {
             panic!("{log}");
         };
         let mut patience = Patience::joining(progress, 20, start);
+        let words = patience.still_running("no answer yet", Path::new("/i"), "/l");
         assert!(
-            patience
-                .still_running("no answer yet", Path::new("/i"), "/l")
-                .contains("Leave it running")
+            words.contains("Leave it running") && words.contains("`marfa server stop --dir "),
+            "{words}"
         );
         patience.read(&log, at(10, start));
         assert!(patience.ended(at(20, start)));
