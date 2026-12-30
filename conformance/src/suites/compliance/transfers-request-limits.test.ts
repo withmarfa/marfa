@@ -260,4 +260,46 @@ describe("an import larger than one request may be", () => {
       }),
     ]);
   });
+
+  it("holds a record to the lowest limit its import met, though the limit is raised before the import ends", async ({
+    signal,
+  }) => {
+    const content = `${notes(300)}\nLast,Long,${words(8_000)}`;
+    const preview = await previewed({ ...asNotes(), content }, signal);
+    await sizes({ max_bulk_request_bytes: 5_000 });
+    await server.setFault(`${HOLD.betweenWrites}=5`);
+    expect((await client.confirmTransfer(preview.id)).status).toBe(202);
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    await sizes(DEFAULTS);
+    await server.clearFault(HOLD.betweenWrites);
+    const ended = await settled(client, preview.id, ENDED, signal);
+    expect(ended.phase).toBe("completed");
+    expect(ended.report).toMatchObject({ created: 300, complete: false });
+    expect(ended.report?.failed).toEqual([
+      expect.objectContaining({
+        key: "Last",
+        note: expect.stringMatching(/5000 bytes.*max_bulk_request_bytes/),
+      }),
+    ]);
+  });
+
+  it("says to import again only where a second import finds what the first saved", async ({
+    signal,
+  }) => {
+    const content = `Ref,Title,Body\n1,A,short\n2,B,${words(5_000)}`;
+    const note = async (input: TransferImport) => {
+      const ended = await importedUnder(
+        { max_request_bytes: 3_000, max_bulk_request_bytes: 3_000 },
+        content,
+        input,
+        signal,
+      );
+      expect(ended.report).toMatchObject({ created: 1, complete: false });
+      return ended.report?.failed?.[0]?.note;
+    };
+    expect(await note(asNotes())).toContain("import the file again");
+    const table = await note({ format: "csv", new_table: name() });
+    expect(table).toMatch(/3000 bytes.*max_request_bytes/);
+    expect(table).not.toContain("again");
+  });
 });

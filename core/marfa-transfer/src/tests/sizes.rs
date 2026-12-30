@@ -114,6 +114,28 @@ fn a_record_that_fills_a_request_is_written_and_one_byte_more_refuses_it_alone()
     };
     assert!(why.contains(&format!("{} bytes", whole - 1)), "{why}");
     assert!(why.contains("`max_bulk_request_bytes`"), "{why}");
+    assert!(why.ends_with("then import the file again."), "{why}");
+}
+
+#[test]
+fn a_record_too_large_says_to_import_again_only_where_that_finds_what_is_there() {
+    let text = format!("Name,Note\nA,short\nB,{}\n", "w".repeat(3 * WORDS));
+    let made = || Target::NewTable {
+        title: "Cellar".into(),
+    };
+    for (target, options, again) in [
+        (cellar(), super::keyed("Name"), true),
+        (cellar(), Options::default(), false),
+        (made(), super::keyed("Name"), false),
+        (made(), Options::default(), false),
+    ] {
+        let mut server = sized(Sizes::of(usize::MAX, 2_000));
+        let report = run(plan(&text, target, options).unwrap(), &mut server, 0);
+        assert_eq!((report.created, report.failed.len()), (1, 1), "{report:?}");
+        let why = failures(&report)[0].1;
+        assert!(why.contains("2000 bytes") && why.contains("`max_request_bytes`"));
+        assert_eq!(why.contains("again"), again, "{why}");
+    }
 }
 
 #[test]
@@ -133,6 +155,25 @@ fn a_limit_lowered_while_an_import_runs_fails_no_record_that_fits() {
     let report = notes_of(600, &mut server);
     assert!(report.complete(), "{report:?}");
     assert_eq!((report.created, server.items.len()), (600, 600));
+}
+
+#[test]
+fn a_record_is_held_to_the_lowest_limit_met_though_the_limit_is_raised_again() {
+    let text = file(60, |at| if at == 59 { 6 * WORDS } else { WORDS });
+    let mut server = sized(Sizes::of(100_000, usize::MAX));
+    let sizes: [fn(&mut Server); 2] = [
+        |server| server.sizes = Some(Sizes::of(5_000, usize::MAX)),
+        |server| server.sizes = None,
+    ];
+    for (request, set) in [2, 6].into_iter().zip(sizes) {
+        server.faults.insert(request, Fault::Meddle(set));
+    }
+    let report = run(plan(&text, notes(), keyed()).unwrap(), &mut server, 0);
+    assert_eq!(report.created, 59);
+    let [(Some("K59"), why)] = failures(&report)[..] else {
+        panic!("{report:?}");
+    };
+    assert!(why.contains("5000 bytes"), "{why}");
 }
 
 #[test]

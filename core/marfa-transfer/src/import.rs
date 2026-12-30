@@ -865,6 +865,11 @@ impl Import {
         }
     }
 
+    // Whether a second import of the file finds what the first one saved.
+    pub(crate) fn finds_again(&self) -> bool {
+        self.key.is_some() && !matches!(self.target, Target::NewTable { .. })
+    }
+
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.records.len()

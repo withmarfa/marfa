@@ -1,6 +1,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::import::Import;
+
 pub(crate) const TOO_LARGE: &str = "request_too_large";
 
 // The bytes a value takes in the body of a request, which `serde_json` writes.
@@ -17,11 +19,16 @@ struct Limit {
 pub(crate) struct Cap {
     pub(crate) most: usize,
     limit: Option<Limit>,
+    finds_again: bool,
 }
 
 impl Cap {
-    pub(crate) fn new(most: usize) -> Cap {
-        Cap { most, limit: None }
+    pub(crate) fn new(most: usize, import: &Import) -> Cap {
+        Cap {
+            most,
+            limit: None,
+            finds_again: import.finds_again(),
+        }
     }
 
     // After a refusal of a request of `sent` bytes. `most` always falls, so a page is never cut the same way twice.
@@ -48,11 +55,14 @@ impl Cap {
     pub(crate) fn refuses(&self, bytes: usize) -> Option<String> {
         let limit = self.limit.as_ref().filter(|limit| bytes > limit.bytes)?;
         let held = format!("larger than the {} bytes a request may hold", limit.bytes);
-        Some(match &limit.setting {
-            Some(setting) => format!(
-                "{held}, which `{setting}` sets. Raise the setting, then import the file again."
-            ),
-            None => format!("{held}."),
-        })
+        let Some(setting) = &limit.setting else {
+            return Some(format!("{held}."));
+        };
+        let then = if self.finds_again {
+            " Raise the setting, then import the file again."
+        } else {
+            ""
+        };
+        Some(format!("{held}, which `{setting}` sets.{then}"))
     }
 }

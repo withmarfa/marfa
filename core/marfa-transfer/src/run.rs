@@ -1132,6 +1132,8 @@ impl Machine {
 
     pub(crate) fn with_ids(import: Import, apply: bool, ids: Box<dyn IdSource>) -> Machine {
         let count = import.len();
+        let bulk = Cap::new(MAX_ITEM_PAGE_BYTES, &import);
+        let plain = Cap::new(MAX_ROW_BATCH_BYTES, &import);
         Machine {
             fresh: matches!(import.target, Target::NewTable { .. }),
             import,
@@ -1148,8 +1150,8 @@ impl Machine {
             links: Vec::new(),
             removals_read: false,
             planned: false,
-            bulk: Cap::new(MAX_ITEM_PAGE_BYTES),
-            plain: Cap::new(MAX_ROW_BATCH_BYTES),
+            bulk,
+            plain,
             preview: None,
             table: None,
             maybe_table: None,
@@ -1192,8 +1194,8 @@ impl Machine {
         }
         self.apply = true;
         // The settings may have been raised since the preview.
-        self.bulk = Cap::new(MAX_ITEM_PAGE_BYTES);
-        self.plain = Cap::new(MAX_ROW_BATCH_BYTES);
+        self.bulk = Cap::new(MAX_ITEM_PAGE_BYTES, &self.import);
+        self.plain = Cap::new(MAX_ROW_BATCH_BYTES, &self.import);
         if self.fresh {
             self.start()
         } else {

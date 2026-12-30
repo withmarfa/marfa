@@ -578,7 +578,7 @@ When the caller confirms a previewed transfer, the server MUST write the records
 
 ### `transfers/request-limit-fitted`
 
-When a confirmed import takes more bytes than `max_request_bytes` or `max_bulk_request_bytes` lets one request hold, the server MUST write each record and each link that fits a request alone.
+When a confirmed import takes more bytes than `max_request_bytes` or `max_bulk_request_bytes` lets one request hold, the server MUST write each record and each link that is no larger, sent alone, than the lowest limit the import has met for that kind of request since its confirm.
 
 **Reason:** the import's writes are held to both settings as any other writer's are, and the preview said that every record is good.
 
@@ -586,19 +586,29 @@ When a confirmed import takes more bytes than `max_request_bytes` or `max_bulk_r
 
 ### `transfers/request-limit-lowered`
 
-When the owner lowers `max_request_bytes` or `max_bulk_request_bytes` while an import is writing, the server MUST write each record that still fits a request alone.
+When the owner lowers `max_request_bytes` or `max_bulk_request_bytes` while an import is writing, the server MUST write each record that fits a request alone under the lower setting.
 
 **Tests:** `compliance/transfers-request-limits.test.ts › saves every record that fits when a limit is lowered between its writes`.
 
 ### `transfers/request-limit-record`
 
-If a record of a confirmed import is larger than one request may be, then the server MUST list it as failed with the limit and its setting in its `note`.
+If a record of a confirmed import is larger, sent alone, than the lowest limit the import has met for that kind of request since its confirm, then the server MUST list it as failed with that limit and its setting in its `note`.
 
-**Tests:** `compliance/transfers-request-limits.test.ts › fails a record larger than a request may be alone, naming the limit and its setting`.
+**Reason:** an import meets a limit when it sends a larger request, and keeps to it until it ends, so a setting raised meanwhile holds from the next import on.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › fails a record larger than a request may be alone, naming the limit and its setting`, `› holds a record to the lowest limit its import met, though the limit is raised before the import ends`.
+
+### `transfers/request-limit-no-repeat`
+
+If an import that names neither a `match_key` nor a `match_id`, or that makes a new table, lists a record as failed for a request limit, then the server MUST NOT say in its `note` to import the file again.
+
+**Reason:** a second import would not find the records the first saved, and would save each of them again.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › says to import again only where a second import finds what the first saved`.
 
 ### `transfers/request-limit-link`
 
-If a link of a saved record is larger than one request may be, then the server MUST list the record under `links_not_written` with the limit and its setting in its `note`.
+If a link of a saved record is larger, sent alone, than the lowest limit the import has met for that kind of request since its confirm, then the server MUST list the record under `links_not_written` with that limit and its setting in its `note`.
 
 **Reason:** a report that called the record complete would hide that its link is missing.
 
