@@ -681,6 +681,7 @@ export interface BulkActionFilter {
   occurred_after?: string;
   occurred_before?: string;
   filter?: string;
+  time_zone?: string;
 }
 
 interface BulkActionBase {
@@ -831,6 +832,7 @@ export interface TransferExport {
   format: "csv" | "tsv" | "json" | "jsonl" | string;
   type?: string;
   filter?: string;
+  time_zone?: string;
   view?: string;
   item?: string;
   table?: string;

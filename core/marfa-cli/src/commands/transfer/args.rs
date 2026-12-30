@@ -216,6 +216,12 @@ pub struct ItemsExportArgs {
     /// selects.
     #[arg(long, value_name = "FILTER")]
     pub filter: Option<String>,
+    /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
+    /// in the filter or the view's filter, such as `today-7`. This computer's
+    /// own zone if not given, not UTC, so a script that needs the same day
+    /// everywhere names one, such as `--time-zone UTC`.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
     /// Only the items a saved view lists, in its order.
     #[arg(long, value_name = "ID", conflicts_with_all = ["type_id", "filter"])]
     pub view: Option<String>,

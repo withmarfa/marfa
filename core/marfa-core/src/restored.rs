@@ -23,6 +23,7 @@ mod answers;
 mod order;
 
 use order::LostRow;
+pub(crate) use order::rows_behind_restore;
 
 pub(crate) struct Opening {
     cursor: u64,
@@ -1766,6 +1767,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
     let mut edge_created: HashMap<String, String> = HashMap::new();
     for at in order {
         let from = kept.len();
+        let mut rows_ahead = Vec::new();
         match &steps[at].row {
             LostRow::Item(LostItem::Create(held)) => {
                 let create = keep_create(tx, catalog, held, &bytes_of(held), &mut kept)?;
@@ -1789,8 +1791,11 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             }
             LostRow::Item(LostItem::Remove(_)) if steps[at].back == TrashBack::Nothing => {}
             LostRow::Item(LostItem::Remove(server)) => {
-                show_item(tx, catalog, server)?;
                 let alone = steps[at].back != TrashBack::Whole;
+                let taken = &steps[at].takes;
+                crate::restored_rows::keep_undeclared(tx, catalog, Some(taken))?;
+                rows_ahead = store::restored::kept_rows_of(tx, taken)?;
+                show_item(tx, catalog, server)?;
                 kept.extend(queue_state(tx, server, ItemState::Trashed, alone)?);
                 for held in &steps[at].named {
                     kept.extend(queue_state(tx, held, ItemState::Trashed, true)?);
@@ -1815,7 +1820,8 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             }
         }
         writes[at] = kept[from..].to_vec();
-        let ahead: Vec<&String> = waits[at].iter().flat_map(|at| &writes[*at]).collect();
+        let writes_ahead = waits[at].iter().flat_map(|at| &writes[*at]);
+        let ahead: Vec<&String> = writes_ahead.chain(&rows_ahead).collect();
         for write in writes[at].iter().filter(|_| !ahead.is_empty()) {
             store::restored::go_after(tx, write, &ahead)?;
         }

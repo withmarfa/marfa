@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
 use crate::Seen;
@@ -235,6 +236,8 @@ pub(super) enum Letting {
     Sweep,
     // Read only the files events named, so lets no item go.
     Quick,
+    // A removal waits for the person, so only a file whose item is in the bin or gone already is let go.
+    Waiting,
     Confirmed,
     Trash,
 }
@@ -2206,7 +2209,26 @@ impl Folder {
         Ok(())
     }
 
+    // A file renamed while its removal waits goes on waiting at its new path.
+    fn follow_paused(&self, snapshot: &[state::Bound]) -> Result<()> {
+        let conn = self.core.conn()?;
+        let mut paused = state::unanswered(&conn, state::Removal::Pull)?;
+        if paused.is_empty() {
+            return Ok(());
+        }
+        let before = bound_by_path(snapshot);
+        for path in &mut paused {
+            if let Some(was) = before.get(path.as_str())
+                && let Some(now) = state::bound_to_item(&conn, &was.item_id)?
+            {
+                *path = now.path;
+            }
+        }
+        state::set_paused(&conn, state::Removal::Pull, &paused)
+    }
+
     fn sweep(&self, scan: &mut ScanState, peers: &Peers<'_>) -> Result<ControlFlow<()>> {
+        self.follow_paused(&scan.snapshot)?;
         let removing = std::mem::take(&mut scan.removing);
         let quick = scan.scope.is_some();
         let mut incomplete = scan.incomplete;
@@ -2386,19 +2408,7 @@ impl Folder {
         if !incomplete && self.root_gone().is_none() {
             scan.report.swept = true;
             if scan.journal == Journal::Sweep {
-                let letting = if quick {
-                    Letting::Quick
-                } else {
-                    Letting::Sweep
-                };
-                scan.walk_again = !self.sweep_journal(
-                    &scan.settings,
-                    peers,
-                    scan.full,
-                    letting,
-                    &scan.waits,
-                    &mut scan.report,
-                )?;
+                scan.walk_again = !self.sweep_journal(scan, peers)?;
             }
         } else {
             self.note_kept_look_passed()?;
@@ -4070,25 +4080,54 @@ impl Folder {
         Ok(())
     }
 
-    fn sweep_journal(
-        &self,
-        settings: &Settings,
-        peers: &Peers<'_>,
-        full: bool,
-        letting: Letting,
-        waits: &HashSet<(String, String)>,
-        report: &mut ScanReport,
-    ) -> Result<bool> {
-        let waits =
-            |row: &state::Journaled| waits.contains(&(row.path.clone(), row.item_id.clone()));
-        let (journaled, of) = {
-            let conn = self.core.conn()?;
-            (state::journaled(&conn)?, state::bound_count(&conn)?)
+    fn sweep_journal(&self, scan: &mut ScanState, peers: &Peers<'_>) -> Result<bool> {
+        let (settings, full, report) = (&scan.settings, scan.full, &mut scan.report);
+        let waits = |row: &state::Journaled| {
+            scan.waits
+                .contains(&(row.path.clone(), row.item_id.clone()))
         };
+        let (journaled, left, standing, of) = {
+            let conn = self.core.conn()?;
+            (
+                state::journaled(&conn)?,
+                state::items_binned_or_gone_while_missing(&conn)?,
+                state::unanswered(&conn, state::Removal::Disk)?,
+                state::bound_count(&conn)?,
+            )
+        };
+        let left = |row: &state::Journaled| left.contains(&row.item_id);
         let sweep = Sweep::default();
-        let (held, mut journaled): (Vec<state::Journaled>, Vec<state::Journaled>) =
+        let (held, journaled): (Vec<state::Journaled>, Vec<state::Journaled>) =
             journaled.into_iter().partition(state::Journaled::held);
-        journaled.retain(|row| !waits(row));
+        // folder-guards/removal-pause-stands, folder-guards/removal-pause-joins
+        let paused = {
+            let missing: BTreeSet<&str> = journaled
+                .iter()
+                .filter(|row| !left(row))
+                .map(|row| row.path.as_str())
+                .collect();
+            let mut paths: BTreeSet<&str> = standing
+                .iter()
+                .map(String::as_str)
+                .filter(|path| missing.contains(path))
+                .collect();
+            let removed = journaled
+                .iter()
+                .filter(|row| !waits(row) && !left(row))
+                .count();
+            if !paths.is_empty() || settings.removal_threshold.exceeded(removed, of) {
+                paths.extend(missing);
+            }
+            let paths: Vec<String> = paths.into_iter().map(str::to_string).collect();
+            state::set_paused(&*self.core.conn()?, state::Removal::Disk, &paths)?;
+            report.paused = paths.len();
+            !paths.is_empty()
+        };
+        let letting = match (scan.scope.is_some(), paused) {
+            (true, _) => Letting::Quick,
+            (false, true) => Letting::Waiting,
+            (false, false) => Letting::Sweep,
+        };
         let (away, held): (Vec<state::Journaled>, Vec<state::Journaled>) =
             held.into_iter().partition(|row| row.away().is_some());
         let mut unread = Vec::new();
@@ -4107,42 +4146,31 @@ impl Folder {
             }
         }
         report.directories.extend(detached::directories(unread));
-        if settings.removal_threshold.exceeded(journaled.len(), of) {
-            let mut paths: Vec<String> = journaled.into_iter().map(|row| row.path).collect();
-            paths.dedup();
-            state::set_paused(&*self.core.conn()?, state::Removal::Disk, &paths)?;
-            report.paused = paths.len();
-            self.note_kept_look_passed()?;
-            return Ok(true);
-        }
-        state::set_paused(&*self.core.conn()?, state::Removal::Disk, &[])?;
         let look = full || self.kept_look_due()?;
+        if paused {
+            self.note_kept_look_passed()?;
+        }
         let now = crate::store::millis_at(crate::clock::system_time());
         let mut due = Vec::new();
         for row in held {
             let waits = waits(&row);
+            let left = left(&row);
             let Some(state::Kept::Unsure(unsure)) = row.kept else {
                 continue;
             };
-            let left = crate::store::items_by_ids(
-                &*self.core.conn()?,
-                std::slice::from_ref(&row.item_id),
-            )?
-            .pop()
-            .is_none_or(|item| item.state == ItemState::Trashed);
-            if !waits && (left || unsure.unanswered && look) {
+            if !waits && (left || unsure.unanswered && look && !paused) {
                 due.push((row.path, row.item_id));
             } else {
                 report.unsure.push(Unsure::why(row.path, unsure.reason));
             }
         }
         for row in journaled {
-            if !elapsed_past(&row.missing_since, now, RENAME_GRACE) {
+            if waits(&row)
+                || paused && !left(&row)
+                || !elapsed_past(&row.missing_since, now, RENAME_GRACE)
+                || matches!(row.kept, Some(state::Kept::Arriving)) && !look
+            {
                 continue;
-            }
-            match row.kept {
-                Some(state::Kept::Arriving) if !look => continue,
-                _ => {}
             }
             due.push((row.path, row.item_id));
         }
@@ -4333,6 +4361,10 @@ impl Folder {
         }
         let mut leaves = true;
         let missing = if let Some(item) = held.filter(|item| item.state != ItemState::Trashed) {
+            // It can leave the bin after the sweep found it there.
+            if letting == Letting::Waiting && away.is_none() {
+                return Ok(Missing::Changed("its removal waits"));
+            }
             let holds = self.holds(item_id, settings, &sweep.members);
             let catalog = crate::catalog::load(&*self.core.conn()?)?;
             let file_item = bytes_of(&item, &catalog).is_some();

@@ -265,15 +265,6 @@ pub(super) fn groups_from_copy(
     Ok(row_groups::answer(&keys, row_count, totals, &outer, &inner))
 }
 
-fn device_zone_name() -> Option<String> {
-    jiff::tz::reset_system_time_zone_cache();
-    jiff::tz::TimeZone::try_system()
-        .ok()
-        .and_then(|zone| zone.iana_name().map(str::to_string))
-        .or_else(|| iana_time_zone::get_timezone().ok())
-        .filter(|name| marfa_rules::recurrence::Zone::named(name).is_some())
-}
-
 pub(crate) fn groups(
     core: &Core,
     item: &str,
@@ -282,7 +273,7 @@ pub(crate) fn groups(
 ) -> Result<Value> {
     let mut body = body.clone();
     if !body.contains_key("time_zone")
-        && let Some(name) = device_zone_name()
+        && let Some(name) = crate::zone::nearest_zone_name()
     {
         body.insert("time_zone".into(), Value::String(name));
     }

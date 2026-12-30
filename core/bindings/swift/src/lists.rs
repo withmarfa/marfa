@@ -61,6 +61,7 @@ impl From<ListFilters> for marfa_core::ListFilters {
             updated_after: filters.updated_after,
             updated_before: filters.updated_before,
             filter: filters.filter,
+            time_zone: filters.time_zone,
             beneath: filters.beneath,
             limit: filters.limit,
             offset: filters.offset,
@@ -103,6 +104,7 @@ impl From<SearchFilters> for marfa_core::SearchFilters {
             updated_after: filters.updated_after,
             updated_before: filters.updated_before,
             filter: filters.filter,
+            time_zone: filters.time_zone,
             beneath: filters.beneath,
         }
     }

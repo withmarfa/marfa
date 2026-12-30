@@ -3068,6 +3068,14 @@ When a bulk-action job runs, the server MUST apply its `transition`, `purge`, `u
 
 **Tests:** `compliance/bulk.test.ts › transition archives every match (async job path)`, `› purge deletes matching items (with confirm)`, `› update_tags adds and removes`, `› update_tier and update_properties both land`, `› update_occurred_at overrides the item's own time`.
 
+### `items/bulk-action-relative-date`
+
+When the filter of a `POST /items/bulk-actions` request holds a relative date, the server MUST count it from today, in the filter's `time_zone` or in UTC, when it takes the request.
+
+**Reason:** a job that waits past midnight then changes the items its `matched` counted.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › settles the date of a bulk action when it is asked for, not when its job runs`.
+
 ### `items/bulk-action-dry-run`
 
 When `POST /items/bulk-actions` names `dry_run: true`, the server MUST answer `200` with `matched` and the matched `ids`.
@@ -3630,6 +3638,14 @@ When `PATCH /folders/{id}` accepts a settings change, the server MUST preserve e
 
 **Tests:** `compliance/folders.test.ts › changes a folder at its version, merges a stale change to another setting, and refuses one to the same, and refuses a conflict parameter as undeclared`.
 
+### `items/folder-change-filter-kept`
+
+When a change leaves a folder's `query.filter` as it was, the server MUST take the change whether or not `items/folder-setting-invalid` would refuse that filter now.
+
+**Reason:** a release can refuse a filter that an earlier one saved, and a person can still rename the folder that holds it.
+
+**Tests:** `compliance/stored-filter-refused.test.ts › changes a view and a folder that keep a stored filter it refuses, and refuses that filter when it is sent`, `compliance/stored-filter-refused.test.ts › rewrites every setting a type move names beside a stored filter it refuses, and leaves that filter`.
+
 ### `items/folder-change-stale`
 
 When `PATCH /folders/{id}` names a version the folder no longer holds and changes only settings nobody changed since, the server MUST apply it.
@@ -3700,9 +3716,9 @@ If a request to `POST /folders` or `PATCH /folders/{id}` carries a key that its 
 
 ### `items/folder-setting-followable`
 
-If a `first_placement` directory holds a `..` name, wherever it climbs back, or a folder's `query.filter` holds a `backref` condition, then the server MUST answer `400 validation_error`, naming the setting in `details.errors[0].path`, before it writes anything.
+If a `first_placement` directory holds a `..` name, wherever it climbs back, or a folder's `query.filter` holds a `backref` condition or a relative date (`search-and-filters/relative-form`), then the server MUST answer `400 validation_error`, naming the setting in `details.errors[0].path`, before it writes anything.
 
-**Reason:** a device treats a placement with a `..` name as outside the folder and writes no file there (`folder-files/placement-outside`), and a folder on disk cannot follow a `backref` condition (`folder-setup/search-refuse-unsupported`), so a folder made with either would be stuck on every device.
+**Reason:** a device treats a placement with a `..` name as outside the folder and writes no file there (`folder-files/placement-outside`), and a folder on disk cannot follow a `backref` condition (`folder-setup/search-refuse-unsupported`), so a folder made with either would be stuck on every device. With a relative date, files would leave the disk by time passing alone, and two computers in two time zones would hold different files.
 
 **Tests:** `compliance/folders.test.ts › refuses a malformed setting %j with %s naming %s, on a create and on a change`, `› takes the settings a device can follow, on a create and on a change`.
 

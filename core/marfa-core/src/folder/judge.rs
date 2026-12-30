@@ -155,7 +155,7 @@ impl Folder {
         }
         // Judged on what the server holds now, so a copy another directory or device made is found; a watch's stream keeps the copy current itself.
         if !watched {
-            match self.core.catch_up() {
+            match self.hearing_read(|| self.core.catch_up()) {
                 Ok(_) => {}
                 Err(error) if error.is_environmental() => {
                     judging.limited = super::Limited::by(&error);

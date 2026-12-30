@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use marfa_rules::catalog::{Catalog, STATUS_GROUPS};
-use marfa_rules::filter::parse;
+use marfa_rules::filter::parse_fixed;
 use rusqlite::{Connection, params_from_iter};
 use serde_json::Value;
 
@@ -138,7 +138,7 @@ fn linked(
     let mut values: Vec<Value> = Vec::new();
     let mut groups = String::new();
     for group in STATUS_GROUPS {
-        let expression = parse(&format!("status_group eq \"{group}\""))?;
+        let expression = parse_fixed(&format!("status_group eq \"{group}\""))?;
         groups.push_str(", SUM(CASE WHEN ");
         groups.push_str(&filter::expression_clause(
             &expression,

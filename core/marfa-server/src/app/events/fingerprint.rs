@@ -5,6 +5,8 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 
 use super::Markers;
+use super::page::{Bounds, bounds};
+use crate::app::instance;
 use crate::app::query::{Scoped, Secret};
 use crate::app::refusal::{Code, Refusal, Result};
 
@@ -19,6 +21,13 @@ fn text<'r>(row: &'r Row<'_>, index: usize) -> rusqlite::Result<&'r str> {
     row.get_ref(index)?
         .as_str()
         .map_err(|error| rusqlite::Error::FromSqlConversionFailure(index, Type::Text, error.into()))
+}
+
+pub(crate) fn well_formed(text: &str) -> bool {
+    text.len() == 32
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// The keyed state of the event scope, made once for as many rows as a page reads.
@@ -88,13 +97,20 @@ fn went_back(head: i64) -> Refusal {
     .with_detail("head", head.to_string())
 }
 
-/// Whether the resume was compared: `false` where the log holds no event at the cursor.
+/// Whether the resume was compared: `false` where the event at the cursor is gone, and is not the
+/// newest that retention took.
 fn resume(tx: &Transaction<'_>, secret: &Secret, cursor: i64, sent: &str) -> Result<bool> {
-    let head = super::page::bounds(tx)?.head;
+    let Bounds { head, oldest } = bounds(tx)?;
     if cursor > head {
         return Err(went_back(head));
     }
-    match at(tx, secret, cursor)? {
+    // The record is of an earlier clean-up unless the log begins right after it.
+    let known = if oldest == cursor.checked_add(1) {
+        instance::retired_event(tx).and_then(|(id, print)| (id == cursor).then_some(print))
+    } else {
+        at(tx, secret, cursor)?
+    };
+    match known {
         None => Ok(false),
         Some(held) if held == sent => Ok(true),
         Some(_) => Err(went_back(head)),
@@ -228,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn a_resume_at_an_event_retention_took_compares_nothing() {
+    fn a_resume_at_an_event_that_left_no_record_compares_nothing() {
         let mut conn = log();
         write(&conn, 1, "2026-01-01T00:00:00.000Z", "{}");
         write(&conn, 2, "2026-01-01T00:00:01.000Z", "{}");
@@ -237,5 +253,67 @@ mod tests {
         tx.execute("DELETE FROM event_log WHERE id = 1", [])
             .unwrap();
         assert!(!resume(&tx, &secret(), 1, &held).unwrap());
+    }
+
+    /// Three events of which retention may take the first two, and the fingerprint of each.
+    fn aged() -> (Connection, Vec<String>) {
+        let conn = log();
+        conn.execute(
+            "INSERT INTO instance (key, value) VALUES ('cursor_secret', 'a cursor secret')",
+            [],
+        )
+        .unwrap();
+        for id in 1..=3 {
+            write(&conn, id, "2026-01-01T00:00:00.000Z", "{}");
+        }
+        let prints = (1..=3)
+            .map(|id| at(&conn, &secret(), id).unwrap().unwrap())
+            .collect();
+        (conn, prints)
+    }
+
+    fn clean_up(tx: &Transaction<'_>, limit: i64) {
+        let before = "2026-02-01T00:00:00.000Z";
+        assert_eq!(
+            crate::app::events::expire(tx, before, limit, Some(3)).unwrap(),
+            limit
+        );
+    }
+
+    #[test]
+    fn a_record_that_does_not_read_compares_nothing() {
+        let (mut conn, prints) = aged();
+        let tx = conn.transaction().unwrap();
+        clean_up(&tx, 2);
+        assert!(resume(&tx, &secret(), 2, &prints[1]).unwrap());
+        let short = format!("'2 {}'", &prints[1][1..]);
+        for held in ["''", "'2'", "'two words'", &short, "CAST(x'ff' AS TEXT)"] {
+            let changed = tx
+                .execute(
+                    &format!("UPDATE instance SET value = {held} WHERE key = 'retired_event'"),
+                    [],
+                )
+                .unwrap();
+            assert_eq!(changed, 1);
+            assert!(!resume(&tx, &secret(), 2, &prints[1]).unwrap(), "{held}");
+        }
+    }
+
+    #[test]
+    fn an_event_that_does_not_read_is_cleaned_up_and_compares_nothing() {
+        let (mut conn, prints) = aged();
+        let tx = conn.transaction().unwrap();
+        clean_up(&tx, 1);
+        assert!(resume(&tx, &secret(), 1, &prints[0]).unwrap());
+        tx.execute(
+            "UPDATE event_log SET payload = CAST(x'ff' AS TEXT) WHERE id = 2",
+            [],
+        )
+        .unwrap();
+        assert!(at(&tx, &secret(), 2).is_err());
+        clean_up(&tx, 1);
+        for (cursor, sent) in [(1, &prints[0]), (2, &prints[1])] {
+            assert!(!resume(&tx, &secret(), cursor, sent).unwrap(), "{cursor}");
+        }
     }
 }

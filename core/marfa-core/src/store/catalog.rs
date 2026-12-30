@@ -48,7 +48,7 @@ pub fn replace_catalog(
         let next = held.map_or(1, |version| version + 1);
         meta_set(conn, META_CATALOG_VERSION, &next.to_string())?;
         reconcile_attachments(conn)?;
-        crate::tables::reconcile_all(conn)?;
+        crate::tables::owe_declared(conn)?;
         Ok(
             if types == CatalogChange::UnindexedOnly && !edge_types && !local {
                 CatalogChange::UnindexedOnly

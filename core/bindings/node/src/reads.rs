@@ -117,6 +117,8 @@ pub struct SearchFilters {
     /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
     /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     pub filter: Option<String>,
+    /// The IANA time zone in which the filter's relative dates count from today, or the device's where none is named; an unknown one is refused `invalid`.
+    pub time_zone: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     pub beneath: Option<String>,
 }
@@ -143,6 +145,8 @@ pub struct ListFilters {
     /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
     /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     pub filter: Option<String>,
+    /// The IANA time zone in which the filter's relative dates count from today, or the device's where none is named; an unknown one is refused `invalid`.
+    pub time_zone: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     pub beneath: Option<String>,
     pub limit: Option<u32>,
@@ -317,6 +321,7 @@ impl From<SearchFilters> for marfa_core::SearchFilters {
             updated_after: filters.updated_after,
             updated_before: filters.updated_before,
             filter: filters.filter,
+            time_zone: filters.time_zone,
             beneath: filters.beneath,
         }
     }
@@ -376,6 +381,7 @@ pub(crate) fn filters(filters: Option<ListFilters>) -> marfa_core::ListFilters {
         updated_after: filters.updated_after,
         updated_before: filters.updated_before,
         filter: filters.filter,
+        time_zone: filters.time_zone,
         beneath: filters.beneath,
         limit: filters.limit,
         offset: filters.offset,

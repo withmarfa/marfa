@@ -536,11 +536,23 @@ When a `marfa_find` call names a `filter`, the server MUST select the items that
 
 **Tests:** `compliance/mcp.test.ts › selects the items that GET /items selects by the same filter, with a query or none`.
 
+### `mcp/find-time-zone`
+
+When a `marfa_find` call names a `time_zone`, the server MUST count a relative date in its `filter` from today in that time zone, as `GET /items` and `GET /search` do.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`.
+
+### `mcp/export-time-zone`
+
+When a `marfa_export` call names a `time_zone`, the server MUST count a relative date in its `filter`, or in the filter of the `view` it names, from today in that time zone, as an export through `POST /transfers` does (`transfers/export-relative-date`).
+
+**Tests:** `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`.
+
 ### `mcp/find-filter-refused`
 
-If a `marfa_find` call names a `filter` that `GET /items` refuses, then the server MUST answer the call with a tool error carrying `validation_error`.
+If a `marfa_find` call names a `filter` or a `time_zone` that `GET /items` refuses, then the server MUST answer the call with a tool error carrying `validation_error`.
 
-**Tests:** `compliance/mcp.test.ts › refuses a filter that GET /items refuses, with validation_error`.
+**Tests:** `compliance/mcp.test.ts › refuses a filter that GET /items refuses, with validation_error`, `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`.
 
 ### `mcp/find-url`
 

@@ -671,7 +671,7 @@ fn a_person_settles_every_file_held_beneath_a_directory() {
     let keep = Settle::Keep { write_back: false };
     let settled = synced.settle(".", keep);
     assert_eq!(settled.left_in_place, ["Archive/b.bin"], "{settled:?}");
-    assert_eq!(queued_kinds(&synced.folder, WriteKind::DeleteEdge), 2);
+    assert_eq!(queued_kinds(&synced.folder, WriteKind::DeleteEdge), 0);
     assert_eq!(deletes_queued(&synced.folder).len(), 2);
 
     synced.unlink();
@@ -767,6 +767,33 @@ fn a_confirm_leaves_a_removal_paused_while_the_volume_is_unmounted() {
     synced.mount("A");
     assert_eq!(synced.folder.scan().unwrap().paused, AWAY.len());
     assert_eq!(synced.folder.confirm().unwrap().deleted, AWAY.len());
+}
+
+#[test]
+fn a_paused_removal_goes_on_waiting_over_the_time_its_volume_is_away() {
+    let settings = serde_json::json!({
+        "query": { "types": ["core.note"] },
+        "removal_threshold": { "files": 2 },
+    });
+    let mut synced = Synced::with(settings, 4, Some("A"));
+    let before = synced.items();
+    for name in AWAY {
+        synced.remove(name);
+    }
+    assert_eq!(synced.swept().paused, AWAY.len());
+    synced.eject_leaving_the_mount_point();
+    assert_eq!(synced.swept().deleted, 0);
+    synced.mount("A");
+    synced.write(AWAY[0]);
+    let report = synced.swept();
+    assert_eq!((report.deleted, report.paused), (0, 2), "{report:?}");
+
+    synced.eject_leaving_the_mount_point();
+    assert_eq!(synced.folder.restore().unwrap().put_back, 2);
+    assert_eq!(synced.swept().deleted, 0);
+    synced.mount("A");
+    assert_eq!(synced.swept().deleted, 0);
+    assert_eq!(synced.items(), before);
 }
 
 #[test]

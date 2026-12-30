@@ -1942,6 +1942,17 @@ pub fn journal_keep(
     Ok(())
 }
 
+pub fn items_binned_or_gone_while_missing(
+    conn: &Connection,
+) -> Result<std::collections::HashSet<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT item_id FROM folder_journal WHERE NOT EXISTS
+           (SELECT 1 FROM items WHERE items.id = item_id AND items.state != 'trashed')",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 pub fn journaled_at(
     conn: &Connection,
     path: &str,
@@ -2037,12 +2048,13 @@ pub fn record_digest(conn: &Connection) -> Result<[u8; 32], CoreError> {
         &[],
     )?;
     take(
-        "SELECT key, value FROM meta WHERE key >= ?1 AND key < ?2 AND key NOT IN (?3, ?4) ORDER BY key",
+        "SELECT key, value FROM meta WHERE key >= ?1 AND key < ?2 AND key NOT IN (?3, ?4, ?5) ORDER BY key",
         &[
             &"folder_",
             &crate::store::prefix_end("folder_"),
             &super::health::META,
             &super::watch::SEND_AGAIN_AT,
+            &super::heard::META_UNAVAILABLE,
         ],
     )?;
     Ok(digest.finalize().into())
@@ -2067,9 +2079,17 @@ impl Removal {
             Removal::Pull => "folder_paused_pull",
         }
     }
+
+    fn undecided_key(self) -> &'static str {
+        match self {
+            Removal::Disk => "folder_undecided_disk",
+            Removal::Pull => "folder_undecided_pull",
+        }
+    }
 }
 
-pub fn paused(conn: &Connection, removal: Removal) -> Result<Vec<String>, CoreError> {
+/// The files whose removal waits for the person's answer.
+pub fn unanswered(conn: &Connection, removal: Removal) -> Result<Vec<String>, CoreError> {
     list(conn, removal.key())
 }
 
@@ -2285,8 +2305,28 @@ pub fn prune_unheld(
     Ok(())
 }
 
+/// The unanswered files, and those a confirm could not decide.
+pub fn paused(conn: &Connection, removal: Removal) -> Result<Vec<String>, CoreError> {
+    let mut paths = unanswered(conn, removal)?;
+    paths.extend(list(conn, removal.undecided_key())?);
+    paths.sort_unstable();
+    paths.dedup();
+    Ok(paths)
+}
+
 pub fn set_paused(conn: &Connection, removal: Removal, paths: &[String]) -> Result<(), CoreError> {
-    set_list(conn, removal.key(), paths)
+    set_list(conn, removal.key(), paths)?;
+    set_list(conn, removal.undecided_key(), &[])
+}
+
+/// folder-guards/confirm-left-judged-anew
+pub fn set_undecided(
+    conn: &Connection,
+    removal: Removal,
+    paths: &[String],
+) -> Result<(), CoreError> {
+    set_list(conn, removal.undecided_key(), paths)?;
+    set_list(conn, removal.key(), &[])
 }
 
 /// Written only where it changed, since a watch sets it on every pass.

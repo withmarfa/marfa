@@ -328,9 +328,10 @@ describe("a row write the server's change log lists", () => {
         value(await w.device.hydrate(slice, "library"));
         await held.theirs(put(row, 9));
         value(await w.device.fillTables());
+        // The log of a server never restored shows the write, so nothing is left to ask of the list.
         expect(
           w.sent.slice(from).filter((sent) => sent === batches),
-        ).toHaveLength(1);
+        ).toHaveLength(restored ? 1 : 0);
         // The witness: the restored server lists no batch of the write.
         expect(
           (await queue(w.device)).map((write) => [write.reason, write.body]),

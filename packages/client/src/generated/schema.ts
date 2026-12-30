@@ -5303,8 +5303,14 @@ export interface components {
             occurred_after?: string;
             /** @description Upper bound on the same expression, strictly before this. Exclusive, matching its lower twin. */
             occurred_before?: string;
-            /** @description A filter expression, in the grammar `filter` takes on `GET /items`. */
+            /** @description A filter expression, in the grammar `filter` takes on `GET /items`. A date relative to today, such as `today-7`, counts from the day you send the request. */
             filter?: string;
+            /**
+             * @description The IANA time zone that sets which day is today for a date relative to today in `filter`.
+             * @default UTC
+             * @example Europe/Paris
+             */
+            time_zone?: string;
         };
         /** @description An error response. */
         BulkJobNotFoundRefusal: {
@@ -7257,7 +7263,7 @@ export interface components {
             tier?: "library" | "feed" | "all";
             /** @description The states the folder holds. Absent means both. */
             state?: ("active" | "archived")[];
-            /** @description A filter expression, as on `GET /items`, that narrows what the folder holds. */
+            /** @description A filter expression, as on `GET /items`, that narrows what the folder holds. It takes no `backref` term and no date relative to today. */
             filter?: string;
             /** @description An item ID, or the path of one of the folder's own files, relative to its root, with `/`. The folder holds that item and everything beneath it by `parent-of`. A device replaces a path with its file's item ID once it has sent the file. */
             beneath?: string;
@@ -7288,7 +7294,7 @@ export interface components {
                 [key: string]: string[];
             };
         };
-        /** @description A removal waits to be confirmed when it takes more than `files` files and more than `fraction` of the folder's files, or more than `ceiling` files. Each scan or pull is judged on the files it removes. */
+        /** @description A removal waits to be confirmed when it takes more than `files` files and more than `fraction` of the folder's files, or more than `ceiling` files. Each scan or pull is judged on the files it removes. While a removal waits, each later one waits with it, and raising the threshold doesn't release it. */
         FolderRemovalThreshold: {
             /** @description A removal exceeding both this count and `fraction` waits for confirmation. The independent `ceiling` also applies. Absent means 10. */
             files?: number;
@@ -8925,7 +8931,7 @@ export interface components {
              * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
              */
             cursor_fingerprint?: string | null;
-            /** @description Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if you sent `none` or the log no longer holds that event, so Marfa compared nothing. */
+            /** @description Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if Marfa compared nothing, because you sent `none` or it no longer has that event's fingerprint. */
             resume_checked?: boolean;
             /**
              * @description Only on a copy stream: the instance's ID, as `GET /` returns it.
@@ -12748,6 +12754,11 @@ export interface components {
             type?: string;
             /** @description A filter expression, as `GET /items` takes. Only the items it matches are written. Archived items are written and items in the bin are left out. Send it with `type` or alone, when every item it matches is of one type, and not with `view`. */
             filter?: string;
+            /**
+             * @description The IANA time zone that sets which day is today for a date relative to today in `filter` or in the view's filter, counted when you send the request. Defaults to UTC. Not for a selection of rows.
+             * @example Europe/Paris
+             */
+            time_zone?: string;
             /** @description The ID of a saved view. Its items are written in the view's order, and they must all be of one type unless `type` names it. */
             view?: string;
             /** @description The ID of an item that holds a table. Send it with `table`, and with no other selection. */
@@ -12903,6 +12914,8 @@ export interface operations {
                 tags?: string;
                 /** @description A filter expression. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, needs read on it; `edge[<type>]=<id>` also works as a query parameter. `status_group` matches by status group; `properties.<field>.<member>`, by a list entry. */
                 filter?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`. */
+                time_zone?: string;
                 /** @description An item ID. Only return that item and the items under it by `parent-of` edges, at any depth, walking only through items you can read. Needs read on `parent-of` edges. */
                 beneath?: string;
                 /** @description Field to sort by: `created_at`, `updated_at`, `occurred_at`, `last_activity_at` or `properties.<field>`. Properties sort by stored value: an enum sorts alphabetically. Defaults to `created_at`, or the trash time for `state=trashed` alone. */
@@ -13007,7 +13020,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: a query parameter is unknown or invalid, `updated_after` comes with a different `sort` or `direction`, `cursor` came from another ordering or listing, or `X-Marfa-Reach` comes without `include=metadata`.
+             * @description - `validation_error`: a query parameter is unknown or invalid, `updated_after` comes with a different `sort` or `direction`, `cursor` came from another ordering, listing or time zone, or `X-Marfa-Reach` comes without `include=metadata`.
              *     - `unknown_type`: `type` is a concrete type that nothing registers.
              */
             400: {
@@ -17462,6 +17475,8 @@ export interface operations {
                 tags?: string;
                 /** @description A filter expression. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, needs read on it; `edge[<type>]=<id>` also works as a query parameter. `status_group` matches by status group; `properties.<field>.<member>`, by a list entry. */
                 filter?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`. */
+                time_zone?: string;
                 /** @description An item ID. Only return that item and the items under it by `parent-of` edges, at any depth, walking only through items you can read. Needs read on `parent-of` edges. */
                 beneath?: string;
                 /** @description Only return items whose own time (`occurred_at`, else `created_at`) is after this time. For the modification time, use `updated_after`. */
@@ -21934,7 +21949,7 @@ export interface operations {
                 limit?: number;
                 /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
                 cursor?: string;
-                /** @description Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. */
+                /** @description Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today. */
                 filter?: string;
                 /** @description What to sort by: `id`, `updated_at` or `values.<column>`. Defaults to the table's `order` column, or `id` when it names none. Sorting by the `order` column reads only the rows a page answers; another column reads every row. */
                 sort?: string;
@@ -22725,7 +22740,7 @@ export interface operations {
     getTableTotals: {
         parameters: {
             query?: {
-                /** @description Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. */
+                /** @description Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today. */
                 filter?: string;
             };
             header?: never;
@@ -22923,7 +22938,7 @@ export interface operations {
                          */
                         bucket?: "day" | "week" | "month" | "year";
                     }[];
-                    /** @description Only group rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. */
+                    /** @description Only group rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today. */
                     filter?: string;
                     /**
                      * @description The IANA time zone in which a `datetime` falls on a date, for a `bucket`. Defaults to UTC.
@@ -25269,6 +25284,8 @@ export interface operations {
                 cursor?: string;
                 /** @description A filter expression, as on `GET /items`. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, matches by relationship and needs read on that edge type. */
                 filter?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`. */
+                time_zone?: string;
                 /** @description How to order the results: `relevance` (the default), `created_at`, `updated_at`, `occurred_at`, `last_activity_at` or `properties.<field>`, such as `properties.due_at`. Items without a value for a property come last. */
                 sort?: string;
                 /** @description Sort direction. Defaults to `desc`: best match first under `relevance`, newest or largest first otherwise. Under `relevance`, `asc` puts the worst match first. */
@@ -35341,7 +35358,7 @@ export interface operations {
                 "X-Marfa-Reach"?: string;
                 /** @description The ID of the last event you received. Marfa replays every event after it that the log still holds, then goes live. Send it as the stream wrote it. Empty means none, except on a copy stream. */
                 "Last-Event-ID"?: string;
-                /** @description The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that the log still holds that event. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers. */
+                /** @description The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that Marfa wasn't put back to an earlier copy. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers. */
                 "X-Marfa-Cursor-Fingerprint"?: string;
             };
             path?: never;
@@ -35417,7 +35434,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `log_went_back`: the log holds another event at your `Last-Event-ID` than `X-Marfa-Cursor-Fingerprint` names, or none yet, as after its data directory is restored from an earlier copy. Read state again from the API. `details.head` is the latest event's ID.
+             * @description - `log_went_back`: the event at your `Last-Event-ID` isn't the one `X-Marfa-Cursor-Fingerprint` names, or the log hasn't reached that ID yet, as after its data directory is restored from an earlier copy. Read state again from the API. `details.head` is the latest event's ID.
              *     - `reach_changed`: the reach in `X-Marfa-Reach` has changed. Rebuild the working copy.
              */
             409: {
@@ -38778,6 +38795,8 @@ export interface operations {
                 cursor?: string;
                 /** @description Comma-separated extras. `display` adds each item's name and preview. */
                 include?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in the view's filter, such as `today-7`. */
+                time_zone?: string;
             };
             header?: never;
             path: {
@@ -38859,7 +38878,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: `limit` is out of range, `include` names an unknown extra, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.
+             * @description - `validation_error`: `limit` is out of range, `include` names an unknown extra, `time_zone` isn't an IANA time zone, `cursor` came from another view, time zone or version of the view, or the view holds a setting that can't be listed.
              *     - `invalid_id`: the ID is invalid.
              *     - `invalid_transition`: the view is revoked.
              */
@@ -38980,7 +38999,7 @@ export interface operations {
     listViewGroups: {
         parameters: {
             query?: {
-                /** @description The IANA time zone to bucket dates in, such as `Europe/Paris`. */
+                /** @description The IANA time zone, such as `Europe/Paris`, to bucket dates in. It also sets which day is today for a date relative to today in the view's filter. */
                 time_zone?: string;
             };
             header?: never;

@@ -2577,7 +2577,7 @@
     },
     "removal_threshold": {
      "type": "object",
-     "description": "Removals pause above both `files` and `fraction` of bound files, or above `ceiling` alone. Defaults are 10, 0.25 and 100. Each pass is judged separately."
+     "description": "Removals pause above both `files` and `fraction` of bound files, or above `ceiling` alone. Defaults are 10, 0.25 and 100. Each pass is judged separately, but while a removal waits, each later one waits with it, whatever these are then set to."
     },
     "full_pass_interval_seconds": {
      "type": "integer",

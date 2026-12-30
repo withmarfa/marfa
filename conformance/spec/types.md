@@ -1668,11 +1668,19 @@ If the key sending `POST /types/{id}/move` lacks write on the type or on `to` in
 
 ### `types/move-settings`
 
-When no item of the type remains once a type move's job has run, and none of `types/move-settings-refused`, `types/move-settings-blocked`, `types/move-confirm-listed`, `mcp/move-confirm-listed`, `types/move-confirm-refused` and `mcp/move-confirm-refused` holds a setting back, the server MUST rewrite to name `to` instead: a folder's `query.types`, `defaults.type` and `first_placement` key, a view's `query.types`, each `type eq` and `type neq` term naming the type in a folder's or view's `query.filter`, and a webhook's `type_filter` that is exactly the type.
+When no item of the type remains once a type move's job has run, and none of `types/move-filter-refused`, `types/move-settings-refused`, `types/move-settings-blocked`, `types/move-confirm-listed`, `mcp/move-confirm-listed`, `types/move-confirm-refused` and `mcp/move-confirm-refused` holds a setting back, the server MUST rewrite to name `to` instead: a folder's `query.types`, `defaults.type` and `first_placement` key, a view's `query.types`, each `type eq` and `type neq` term naming the type in a folder's or view's `query.filter`, and a webhook's `type_filter` that is exactly the type.
 
 **Reason:** a folder, view or webhook naming a type no item holds anymore would hold nothing, and the person who made it meant the items, not the identifier.
 
 **Tests:** `compliance/type-move.test.ts › rewrites the folders, views and webhooks that name the type once every item has moved`, `› writes nothing on a dry run, and the same move run for real writes`.
+
+### `types/move-filter-refused`
+
+If a folder or view holds a `query.filter` that the listing grammar refuses, then the server MUST leave that filter as it is in a type move and rewrite every other setting that names the type.
+
+**Reason:** a release can refuse a filter that an earlier one saved, and a filter that does not read names no type the server can tell. One such view must not hold back every folder, view and webhook the move would rewrite. The view says why it lists nothing (`views/items-filter-refused`).
+
+**Tests:** `compliance/stored-filter-refused.test.ts › rewrites every setting a type move names beside a stored filter it refuses, and leaves that filter`.
 
 ### `types/move-settings-atomic`
 

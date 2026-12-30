@@ -1,6 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::App;
+use super::events::fingerprint::well_formed;
 use super::query::{SECRET_KEY, Secret};
 use super::refusal::{Refusal, Result};
 use crate::db::{Db, Write};
@@ -11,6 +12,7 @@ const CLAIMED_AT: &str = "claimed_at";
 const REACH_COUNTER: &str = "reach_counter";
 const OWNER_ID: &str = "owner_id";
 const HEALTH_PROBE: &str = "health_probe";
+const RETIRED_EVENT: &str = "retired_event";
 const VACUUM_OWED: &str = "vacuum_owed";
 pub const DEFAULT_NAME: &str = "Marfa";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -29,6 +31,15 @@ fn insert(tx: &Transaction<'_>, key: &str, value: &str) -> Result<bool> {
         params![key, value],
     )?;
     Ok(added > 0)
+}
+
+fn put(tx: &Transaction<'_>, key: &str, value: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO instance (key, value) VALUES (?1, ?2) \
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
 }
 
 pub async fn identity(db: &Db) -> Result<String> {
@@ -104,12 +115,23 @@ pub fn count_type_move(tx: &Transaction<'_>, from: &str, to: &str) -> Result<()>
 
 /// Kept here because no backup trigger watches this table.
 pub fn note_health_probe(tx: &Transaction<'_>, stamp: &str) -> Result<()> {
-    tx.execute(
-        "INSERT INTO instance (key, value) VALUES (?1, ?2) \
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        params![HEALTH_PROBE, stamp],
-    )?;
-    Ok(())
+    put(tx, HEALTH_PROBE, stamp)
+}
+
+pub fn retired_event(tx: &Connection) -> Option<(i64, String)> {
+    let stored = get(tx, RETIRED_EVENT).transpose()?.ok();
+    let read = stored.as_deref().and_then(|stored| {
+        let (id, print) = stored.split_once(' ')?;
+        Some((id.parse().ok()?, well_formed(print).then(|| print.into())?))
+    });
+    if read.is_none() {
+        tracing::warn!("The record of the newest event retention took does not read");
+    }
+    read
+}
+
+pub fn note_retired_event(tx: &Transaction<'_>, id: i64, print: &str) -> Result<()> {
+    put(tx, RETIRED_EVENT, &format!("{id} {print}"))
 }
 
 pub fn owe_vacuum(conn: &Connection) -> rusqlite::Result<()> {
@@ -144,18 +166,12 @@ pub fn stored_name(tx: &Transaction<'_>) -> Result<Option<String>> {
 
 pub fn set_name(tx: &Transaction<'_>, name: Option<&str>) -> Result<()> {
     match name {
-        Some(name) => {
-            tx.execute(
-                "INSERT INTO instance (key, value) VALUES (?1, ?2) \
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                params![NAME, name],
-            )?;
-        }
+        Some(name) => put(tx, NAME, name),
         None => {
             tx.execute("DELETE FROM instance WHERE key = ?1", [NAME])?;
+            Ok(())
         }
     }
-    Ok(())
 }
 
 pub fn is_claimed(tx: &Transaction<'_>) -> Result<bool> {

@@ -1,7 +1,7 @@
 use marfa_rules::catalog::STATUS_GROUPS;
+use marfa_rules::filter::{self, Today};
 use marfa_rules::group::{self, Bucket, Grouping, Tally};
-use marfa_rules::recurrence::Zone;
-use marfa_rules::{filter, pointer};
+use marfa_rules::pointer;
 use rusqlite::types::Value;
 use serde_json::{Value as Json, json};
 
@@ -53,7 +53,7 @@ fn title_key(catalog: &Catalog) -> Sql {
 
 fn when(sql: &mut Sql, term: &str, then: &str, reach: &Reach, catalog: &Catalog) -> Result<()> {
     let parsed =
-        filter::parse(term).map_err(|_| Refusal::internal("a group term did not parse"))?;
+        filter::parse_fixed(term).map_err(|_| Refusal::internal("a group term did not parse"))?;
     sql.push(" WHEN ");
     expression(sql, &parsed, reach, catalog)?;
     sql.push(" THEN ");
@@ -117,10 +117,10 @@ fn key_of(grouping: &Grouping<'_>, reach: &Reach, catalog: &Catalog) -> Result<(
     })
 }
 
-fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
+fn groups(read: &Reader<'_, '_>, id: &str, today: &Today) -> Result<String> {
     let reach = Reach::of_own(read)?;
     let (_, settings) = held(read, id)?;
-    let ask = ask_of(id, &settings)?;
+    let ask = ask_of(id, &settings, today)?;
     judge_terms(read, &ask)?;
     order_of(id, &settings, &read.catalog)?;
     let setting = settings.get("group");
@@ -182,7 +182,7 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
         let mut key: Json = serde_json::from_str(&text)
             .map_err(|_| Refusal::internal("a group key is not JSON"))?;
         if let Some(bucket) = date {
-            key = group::date_key(&key, bucket, zone);
+            key = group::date_key(&key, bucket, today.zone());
             text = key.to_string();
         }
         let held = tally.len();
@@ -217,6 +217,6 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
     Ok(json!({ "groups": groups }).to_string())
 }
 
-pub async fn view_groups(app: &App, caller: &Caller, id: String, zone: Zone) -> Result<String> {
-    reading(app, caller, move |read| groups(read, &id, &zone)).await
+pub async fn view_groups(app: &App, caller: &Caller, id: String, today: Today) -> Result<String> {
+    reading(app, caller, move |read| groups(read, &id, &today)).await
 }

@@ -8,6 +8,7 @@ use crate::error::CoreError;
 use crate::model::ItemState;
 use marfa_rules::catalog::Catalog;
 use marfa_rules::query::{StateFault, check_states};
+use marfa_rules::recurrence::Zone;
 
 /// A slice with a query also takes the conflicted copies of its types and tier, whatever the filter says, so a conflict made by a write to a member stays in reach.
 pub(crate) const CONFLICTED_COPY_LISTING: &str = "tags=conflicted-copy";
@@ -146,6 +147,7 @@ impl SliceQuery {
 
     pub(crate) fn narrow(
         &self,
+        zone: Option<&Zone>,
         catalog: &Catalog,
         whole: &[String],
         clauses: &mut Vec<String>,
@@ -158,6 +160,7 @@ impl SliceQuery {
         crate::filter::narrow(
             self.filter.as_deref(),
             self.beneath.as_deref(),
+            zone,
             whole,
             catalog,
             clauses,
@@ -181,6 +184,7 @@ impl SliceQuery {
         let mut narrowing = Vec::new();
         crate::filter::narrow(
             self.filter.as_deref(),
+            None,
             None,
             whole,
             catalog,
@@ -260,7 +264,7 @@ pub(crate) fn judge_held(
     values.push(Value::String(id.into()));
     let whole = crate::store::whole_edge_types(conn)?;
     match reading {
-        Reading::Shows => query.narrow(catalog, &whole, &mut clauses, &mut values)?,
+        Reading::Shows => query.narrow(None, catalog, &whole, &mut clauses, &mut values)?,
         Reading::Holds => query.takes(catalog, &whole, &mut clauses, &mut values)?,
     }
     let sql = format!(
@@ -571,6 +575,10 @@ mod tests {
         assert!(query(Some(&["trashed"]), None).check().is_err());
         assert!(query(Some(&[]), None).check().is_err());
         assert!(query(None, Some("tags contains")).check().is_err());
+        for relative in ["updated_at gt today-7", "(properties.at in [this_week])"] {
+            let refused = query(None, Some(relative)).check().unwrap_err().to_string();
+            assert!(refused.contains("relative to today"), "{refused}");
+        }
         query(Some(&["active"]), Some("tags contains \"x\""))
             .check()
             .unwrap();

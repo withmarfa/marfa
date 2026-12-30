@@ -21,7 +21,7 @@ use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::access::reach::Judge;
-use crate::app::events::fingerprint::Sent;
+use crate::app::events::fingerprint::{Sent, well_formed};
 use crate::app::events::{self, Filter, Opening};
 use crate::app::faults::HOLD_STREAM_OPEN;
 use crate::app::refusal::{Code, Refusal, Result};
@@ -105,20 +105,13 @@ fn fingerprint_of(headers: &HeaderMap, cursor: Option<i64>) -> Result<Sent> {
     };
     match text {
         Some(NO_FINGERPRINT) => Ok(Sent::Nothing),
-        Some(text)
-            if text.len() == 32
-                && text
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
-        {
-            match cursor {
-                Some(_) => Ok(Sent::Fingerprint(text.to_string())),
-                None => Err(Refusal::validation(
-                    "X-Marfa-Cursor-Fingerprint names an event only with the Last-Event-ID it \
-                     belongs to.",
-                )),
-            }
-        }
+        Some(text) if well_formed(text) => match cursor {
+            Some(_) => Ok(Sent::Fingerprint(text.to_string())),
+            None => Err(Refusal::validation(
+                "X-Marfa-Cursor-Fingerprint names an event only with the Last-Event-ID it \
+                 belongs to.",
+            )),
+        },
         _ => Err(invalid_field(
             "X-Marfa-Cursor-Fingerprint",
             "X-Marfa-Cursor-Fingerprint takes one value: 32 lowercase hexadecimal characters, or \

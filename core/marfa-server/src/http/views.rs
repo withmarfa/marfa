@@ -6,18 +6,16 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, text_answer};
 use super::body::Bag;
-use super::items::{
-    Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, missing_member, version_of,
-};
-use super::listing::{Params, display_only, whole_limit};
+use super::items::{Named, Sent, check_item_id, fingerprint_of, keyed, missing_member, version_of};
+use super::listing::{Params, display_only, today_of, whole_limit};
 use super::query;
+use super::taken::Taken;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::write::{self, Change, ViewChange};
 use crate::app::query::{ViewPage, view_groups, view_items};
 use crate::app::refusal::{Refusal, Result};
 use crate::app::views::{SETTINGS, refuse_null, undeclared};
-use marfa_rules::recurrence::Zone;
 
 const VIEW_PAGE: i64 = 50;
 const MAX_VIEW_PAGE: i64 = 200;
@@ -122,16 +120,19 @@ pub async fn items(
     State(app): State<Arc<App>>,
     caller: Caller,
     Named(id): Named<String>,
+    taken: Taken,
     uri: Uri,
 ) -> Answer {
     caller.require_reach()?;
-    let params = Params::read(&uri, &["limit", "cursor", "include"], false)?;
+    let allowed = ["limit", "cursor", "include", "time_zone"];
+    let params = Params::read(&uri, &allowed, false)?;
     check_item_id(&id)?;
     let page = ViewPage {
         id,
         limit: whole_limit(&params, VIEW_PAGE, MAX_VIEW_PAGE)?,
         cursor: params.one("cursor")?.map(str::to_string),
         include: display_only(&params)?,
+        today: today_of(&params, taken)?,
     };
     let answer = view_items(&app, &caller, page).await?;
     Ok(text_answer(StatusCode::OK, answer))
@@ -141,20 +142,13 @@ pub async fn groups(
     State(app): State<Arc<App>>,
     caller: Caller,
     Named(id): Named<String>,
+    taken: Taken,
     uri: Uri,
 ) -> Answer {
     caller.require_reach()?;
     let params = Params::read(&uri, &["time_zone"], false)?;
     check_item_id(&id)?;
-    let zone = match params.one("time_zone")? {
-        None => Zone::UTC,
-        Some(name) => Zone::named(name).ok_or_else(|| {
-            invalid_field(
-                "time_zone",
-                format!("time_zone {name:?} is not an IANA time zone name, such as Europe/Paris."),
-            )
-        })?,
-    };
-    let answer = view_groups(&app, &caller, id, zone).await?;
+    let today = today_of(&params, taken)?;
+    let answer = view_groups(&app, &caller, id, today).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }

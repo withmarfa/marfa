@@ -8,7 +8,7 @@ use crate::model::HydrateRestart;
 use crate::sse::Frame;
 use crate::store::restored::CarriedRow;
 use crate::store::{self, LogPosition, LogProgress};
-use crate::wire::EventPayload;
+use crate::wire::{EventPayload, RowsEvent};
 use crate::{Core, Result};
 
 /// How many events a replay reads between two records of how far it got, where none shows a write.
@@ -63,23 +63,53 @@ pub(super) fn replayed(core: &Core, http: &Http, head: &str, stop: &AtomicBool) 
     )
 }
 
-/// Whether every event could be read, and the rows of those that name an item or an edge asked about, for a copy that holds its cursor. A catch-up can start from that cursor again, so only the transaction that replaces it may record them.
+/// What the log showed of the writes asked about, to record once the copy's cursor is replaced.
+#[derive(Default)]
+pub(super) struct Shown {
+    rows: Vec<CarriedRow>,
+    batches: Vec<RowsEvent>,
+}
+
+impl Shown {
+    pub(super) fn record(&self, conn: &rusqlite::Connection) -> Result<()> {
+        for row in &self.rows {
+            store::restored::logged_seen(conn, row)?;
+        }
+        for batch in &self.batches {
+            crate::restored_rows::seen_by(conn, batch)?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether every event could be read, and what those that name a write asked about show, for a copy that holds its cursor. A catch-up can start from that cursor again, so only the transaction that replaces it may record them.
 pub(super) fn logged_since(
     core: &Core,
     http: &Http,
     position: LogPosition,
     head: &str,
     stop: &AtomicBool,
-) -> Result<std::result::Result<(bool, Vec<CarriedRow>), HydrateRestart>> {
-    let asked = store::restored::asked_of_the_log(&*core.conn()?)?;
-    let mut rows = Vec::new();
+) -> Result<std::result::Result<(bool, Shown), HydrateRestart>> {
+    let (asked, asked_rows) = {
+        let conn = core.conn()?;
+        (
+            store::restored::asked_of_the_log(&conn)?,
+            crate::restored_rows::asked_of_the_log(&conn)?,
+        )
+    };
+    let mut shown = Shown::default();
     let read = read_on(core, http, position, head, stop, &mut |kind, payload, _| {
+        if let Some(event) = &payload.rows
+            && crate::restored_rows::names_any(&asked_rows, event)
+        {
+            shown.batches.push(event.without_values());
+        }
         if store::restored::names_any(&asked, payload) {
-            rows.extend(CarriedRow::of(kind, payload));
+            shown.rows.extend(CarriedRow::of(kind, payload));
         }
         Ok(())
     })?;
-    Ok(read.map(|whole| (whole, rows)))
+    Ok(read.map(|whole| (whole, shown)))
 }
 
 /// The items purged between the last event a folder's copy took and `head`. `None` where the log does not show every event between them.

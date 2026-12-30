@@ -1921,6 +1921,7 @@ describe("a write a restored server lost, released after another writer changed 
           ),
       );
       expect(next.events[1]?.event).toBe("item.created");
+      w.unprovenAt(cursor);
 
       value(await w.device.refill());
       expect(await keptBlocked(w.device)).toContainEqual([
