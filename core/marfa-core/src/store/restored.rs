@@ -16,89 +16,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 /// `device/receipt-shown-kept`.
 const SHOWN_KEPT_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 
-/// When a stream that compared the copy's cursor, or a fill, last reached the head of the log.
-const META_LOG_REACHED: &str = "log_reached_at";
-
-/// Set once a stream that compared nothing was taken from, until a fill: `true` until a later stream compares the cursor it left.
-const META_LOG_UNCOMPARED: &str = "log_uncompared";
-
-pub(crate) fn log_compared(conn: &Connection, proven: bool) -> Result<(), CoreError> {
-    let (held, now) = (
-        super::meta_get(conn, META_LOG_UNCOMPARED)?,
-        (!proven).to_string(),
-    );
-    match held {
-        None if proven => Ok(()),
-        Some(held) if held == now => Ok(()),
-        _ => super::meta_set(conn, META_LOG_UNCOMPARED, &now),
-    }
-}
-
-pub(crate) fn log_filled(conn: &Connection) -> Result<(), CoreError> {
-    super::meta_delete(conn, META_LOG_UNCOMPARED)
-}
-
-pub(crate) fn log_reached(conn: &Connection) -> Result<(), CoreError> {
-    if super::meta_get(conn, META_LOG_UNCOMPARED)?.as_deref() == Some("true") {
-        return Ok(());
-    }
-    super::meta_set(conn, META_LOG_REACHED, &now_millis().to_string())
-}
-
-pub(crate) fn last_reached(conn: &Connection) -> Result<Option<i64>, CoreError> {
-    Ok(super::meta_get(conn, META_LOG_REACHED)?.and_then(|at| at.parse().ok()))
-}
-
-/// The newest rows the server gave the copy before its log was found aged: each ID with its version, fingerprint and `updated_at`.
-const META_ROWS_BEFORE: &str = "aged_log_rows_before";
-
-pub(crate) type RowBefore = (String, i64, String, String);
-
-pub(crate) fn rows_before(conn: &Connection) -> Result<Vec<RowBefore>, CoreError> {
-    let noted = super::meta_get(conn, META_ROWS_BEFORE)?;
-    Ok(noted.map_or(Ok(Vec::new()), |noted| serde_json::from_str(&noted))?)
-}
-
-// The first note wins, an empty one too: a fill that began since can have brought rows of a restored server. So can a stream that compared nothing, a read ahead of the log, and the answer to a write no event has shown.
-fn note_rows_before(conn: &Connection) -> Result<(), CoreError> {
-    if in_folder(conn)? || super::meta_get(conn, META_ROWS_BEFORE)?.is_some() {
-        return Ok(());
-    }
-    let mut rows: Vec<RowBefore> = Vec::new();
-    let whole = super::hydration_complete(conn)?;
-    if whole && super::meta_get(conn, META_LOG_UNCOMPARED)?.is_none() {
-        let ids: Vec<String> = conn
-            .prepare_cached(&format!(
-                "SELECT id FROM items
-                  WHERE version > 0
-                    AND NOT EXISTS (SELECT 1 FROM queue WHERE item_id = items.id AND {WAITING})
-                    AND NOT EXISTS (SELECT 1 FROM answer_receipts AS r
-                                     WHERE r.subject = 'item' AND r.id = items.id AND r.seen = 0)
-                    AND NOT EXISTS (SELECT 1 FROM meta WHERE key = '{READ_AHEAD}item/' || items.id)
-                  ORDER BY updated_at DESC LIMIT ?1"
-            ))?
-            .query_map([crate::http::BULK_GET_LIMIT as i64], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        let mut unreadable = super::reads::Unreadable::Keep(Default::default());
-        for item in super::reads::items_by_ids_with(conn, &ids, &mut unreadable)? {
-            if let Some(print) = item.fingerprint() {
-                rows.push((item.id, item.version, print, item.updated_at));
-            }
-        }
-    }
-    super::meta_set(conn, META_ROWS_BEFORE, &serde_json::to_string(&rows)?)
-}
-
 /// The earliest `answered_at` a receipt an event or a read has shown is kept from; one none has shown is kept however old (`device/receipt-unshown-kept`).
-pub(crate) fn shown_floor(conn: &Connection) -> Result<i64, CoreError> {
-    let now = now_millis();
-    let reached = match in_folder(conn)? {
-        true => None,
-        false => last_reached(conn)?,
-    };
-    Ok(reached
-        .map_or(now, |at: i64| at.min(now))
-        .saturating_sub(SHOWN_KEPT_MILLIS))
+pub(crate) fn shown_floor(now: i64) -> i64 {
+    now.saturating_sub(SHOWN_KEPT_MILLIS)
 }
 
 /// Whether a receipt of `table` is kept, against [`shown_floor`] bound at `?{shown}`.
@@ -270,7 +190,7 @@ pub(crate) fn keep_receipt(
         }
     };
     let now = now_millis();
-    let_go_of_old(conn)?;
+    let_go_of_old(conn, now)?;
     let created_at = answered.as_ref().and_then(|answered| {
         answered
             .get(subject_name(subject))?
@@ -476,7 +396,7 @@ fn event_taken(conn: &Connection, answer: &Taken<'_>, now: i64) -> Result<bool, 
             params![
                 subject_name(answer.subject),
                 answer.id,
-                now.saturating_sub(SHOWN_KEPT_MILLIS),
+                shown_floor(now),
                 answer.created_at,
                 answer.version,
                 answer.fingerprint,
@@ -583,7 +503,7 @@ fn sent_write_waits(
 
 fn let_go_of_old_events(conn: &Connection, now: i64) -> Result<(), CoreError> {
     conn.prepare_cached("DELETE FROM events_taken WHERE taken_at < ?1")?
-        .execute([now.saturating_sub(SHOWN_KEPT_MILLIS)])?;
+        .execute([shown_floor(now)])?;
     Ok(())
 }
 
@@ -743,12 +663,12 @@ pub(crate) fn receipt_fingerprint(
         .optional()?)
 }
 
-fn let_go_of_old(conn: &Connection) -> Result<(), CoreError> {
+fn let_go_of_old(conn: &Connection, now: i64) -> Result<(), CoreError> {
     conn.prepare_cached(&format!(
         "DELETE FROM answer_receipts WHERE {}",
         not_kept("answer_receipts", 1)
     ))?
-    .execute([shown_floor(conn)?])?;
+    .execute([shown_floor(now)])?;
     Ok(())
 }
 
@@ -761,7 +681,7 @@ pub(crate) fn keep_missing(
         return Ok(false);
     }
     let now = now_millis();
-    let_go_of_old(conn)?;
+    let_go_of_old(conn, now)?;
     let write_id = format!("missing {} {id}", subject_name(subject));
     keep(
         conn,
@@ -1845,7 +1765,7 @@ pub(crate) fn item_receipts(conn: &Connection, id: &str) -> Result<Vec<Receipt>,
               ORDER BY answered_at, write_id",
             kept("answer_receipts", 2)
         ),
-        params![id, shown_floor(conn)?],
+        params![id, shown_floor(now_millis())],
     )
 }
 
@@ -1858,7 +1778,7 @@ pub(crate) fn edge_answer(conn: &Connection, id: &str) -> Result<Option<Receipt>
               ORDER BY answered_at DESC, write_id DESC LIMIT 1",
             kept("answer_receipts", 2)
         ),
-        params![id, shown_floor(conn)?],
+        params![id, shown_floor(now_millis())],
     )?
     .pop())
 }
@@ -1983,7 +1903,7 @@ fn named(
 }
 
 pub(super) fn named_kept(conn: &Connection) -> Result<HashSet<(Subject, String)>, CoreError> {
-    named(conn, &kept("r", 1), [shown_floor(conn)?])
+    named(conn, &kept("r", 1), [shown_floor(now_millis())])
 }
 
 /// The item types and edge types of the items and edges the kept receipts name, of what is set aside, and of the items whose rows an unseen receipt names.
@@ -2081,7 +2001,7 @@ pub(crate) fn removal_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreEr
             "WHERE removal = 1 AND {} ORDER BY answered_at DESC",
             kept("answer_receipts", 1)
         ),
-        [shown_floor(conn)?],
+        [shown_floor(now_millis())],
     )?
     .into_iter()
     .filter(|receipt| named.insert((receipt.subject, receipt.id.clone())))
@@ -2367,7 +2287,7 @@ fn hold_states(conn: &Connection) -> Result<(), CoreError> {
               WHERE subject = 'item' AND removal = 1 AND {} LIMIT 1",
             kept("answer_receipts", 1)
         ))?
-        .query_row([shown_floor(conn)?], |_| Ok(()))
+        .query_row([shown_floor(now_millis())], |_| Ok(()))
         .optional()?;
     if trashed.is_none() {
         return Ok(());
@@ -2468,7 +2388,7 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
               ORDER BY answered_at DESC, write_id DESC LIMIT 1",
             kept("answer_receipts", 2)
         ),
-        params![id, shown_floor(conn)?],
+        params![id, shown_floor(now_millis())],
     )?
     .pop();
     let whole = if alone {
@@ -2637,7 +2557,7 @@ pub(crate) fn written_here(conn: &Connection, id: &str) -> Result<bool, CoreErro
                                                 'write_rows', 'undo_rows'))",
             kept("answer_receipts", 2)
         ))?
-        .query_row(params![id, shown_floor(conn)?], |row| row.get(0))?)
+        .query_row(params![id, shown_floor(now_millis())], |row| row.get(0))?)
 }
 
 /// Sets aside the rows the receipts no event has shown name, before a hydration clears or fills the copy again, so the comparison after it finds what the server lost.
@@ -2705,9 +2625,8 @@ pub(super) fn before_fill(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last kept write to it, before a fill replaces it.
+/// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last kept write to it, before a fill in place replaces it.
 pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
-    note_rows_before(conn)?;
     hold_states(conn)?;
     let last: Vec<(String, i64, String)> = conn
         .prepare_cached(&format!(
@@ -2720,7 +2639,7 @@ pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
               WHERE n = 1",
             kept("answer_receipts", 1)
         ))?
-        .query_map([shown_floor(conn)?], |row| {
+        .query_map([shown_floor(now_millis())], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?
         .collect::<Result<_, _>>()?;
@@ -2985,7 +2904,6 @@ pub(crate) fn send_afresh(conn: &Connection, id: &str) -> Result<(), CoreError> 
 
 pub(crate) fn release_compared(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM held_back", [])?;
-    super::meta_delete(conn, META_ROWS_BEFORE)?;
     super::meta_delete(conn, META_CHECKING)
 }
 
@@ -3545,7 +3463,7 @@ mod tests {
         receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
         conn.execute(
             "UPDATE events_taken SET taken_at = ?1",
-            [shown_floor(&conn).unwrap() - 1],
+            [shown_floor(now_millis()) - 1],
         )
         .unwrap();
 
@@ -4053,55 +3971,6 @@ mod tests {
     }
 
     #[test]
-    fn only_rows_a_restored_server_cannot_have_given_say_what_the_server_held_before() {
-        let none = marfa_rules::catalog::Catalog::empty();
-        let row = |id: &str| {
-            let mut item = titled("held", 2).item.unwrap();
-            item.id = id.into();
-            item
-        };
-        let holding = |ids: &[&str]| {
-            let conn = testing::conn();
-            for id in ids {
-                testing::put_event_item(&conn, &row(id), None, &none).unwrap();
-            }
-            conn
-        };
-        let noted = |conn: &Connection| {
-            note_rows_before(conn).unwrap();
-            let rows = rows_before(conn).unwrap();
-            rows.into_iter().map(|(id, ..)| id).collect::<Vec<_>>()
-        };
-
-        let conn = holding(&["shown", "answered", "waiting"]);
-        let write = queued(&conn, WriteKind::UpdateItem, "answered", Some(1));
-        answer(
-            &conn,
-            &write,
-            &answered_as("held", 2).replace(r#""a""#, r#""answered""#),
-        );
-        conn.execute("DELETE FROM queue", []).unwrap();
-        queued(&conn, WriteKind::UpdateItem, "waiting", Some(2));
-        store::put_server_item(&conn, &row("read"), None, &none).unwrap();
-        assert_eq!(noted(&conn), ["shown"]);
-
-        let later = row("later");
-        testing::put_event_item(&conn, &later, None, &none).unwrap();
-        assert_eq!(noted(&conn), ["shown"], "the first note stands");
-
-        for (filling, compared) in [(true, true), (false, false)] {
-            let conn = holding(&["shown"]);
-            if filling {
-                let state = store::HYDRATE_IN_PROGRESS;
-                store::meta_set(&conn, store::META_HYDRATE_STATE, state).unwrap();
-            }
-            log_compared(&conn, compared).unwrap();
-            log_compared(&conn, true).unwrap();
-            assert!(noted(&conn).is_empty(), "{filling} {compared}");
-        }
-    }
-
-    #[test]
     fn an_unshown_receipt_is_kept_and_read_however_old() {
         let conn = testing::conn();
         aged_pair(&conn, 3_650 * DAY_MILLIS, false);
@@ -4235,7 +4104,7 @@ pub(crate) fn own_state_change(
               ORDER BY answered_at DESC, write_id DESC LIMIT 1",
             kept("answer_receipts", 2)
         ))?
-        .query_row(params![id, shown_floor(conn)?], |row| {
+        .query_row(params![id, shown_floor(now_millis())], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .optional()?;
@@ -4563,10 +4432,7 @@ const META_ROLLED_BACK: &str = "folder_server_restored";
 const META_STREAM_UNCHECKED: &str = "folder_stream_unchecked";
 
 /// `folder-setup/restored-checked-before-send`: in a folder's store, marks that the copy takes events from a stream whose restore checks have not passed.
-pub(crate) fn taking_unchecked(conn: &Connection, proven: bool) -> Result<(), CoreError> {
-    if !proven {
-        log_compared(conn, false)?;
-    }
+pub(crate) fn taking_unchecked(conn: &Connection) -> Result<(), CoreError> {
     if in_folder(conn)? && super::meta_get(conn, META_STREAM_UNCHECKED)?.is_none() {
         super::meta_set(conn, META_STREAM_UNCHECKED, "1")?;
     }

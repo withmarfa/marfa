@@ -3586,14 +3586,13 @@ describe("a write a restored server lost, answered longer ago than thirty days",
 
 describe("a write a restored server lost, where the server's log has aged past the copy's cursor", () => {
   // Makes a note after the backup and restores to before it. With `shown`, a
-  // stream shows the device the note's event before the restore, the last at
-  // `inUse`. The device then sees the restore only once its clock is `age` on.
+  // stream shows the device the note's event before the restore. The device
+  // then sees the restore only once its clock is `age` on.
   async function lostAfter(
     label: string,
     shown: boolean,
     age: number,
     signal: AbortSignal,
-    inUse = 0,
   ): Promise<{ w: World; id: string }> {
     const w = await world(label);
     let cursor = value(await w.device.catchUp()).cursor;
@@ -3602,14 +3601,10 @@ describe("a write a restored server lost, where the server's log has aged past t
     expect((await sent(w.device)).answered).toBe(1);
     if (shown) cursor = value(await w.device.catchUp()).cursor;
 
+    await w.restore(image);
+    await ageLogPast(w, image, cursor, signal);
+    process.env.MARFA_TEST_FAULT = `clock-offset=${String(age)}`;
     try {
-      if (inUse > 0) {
-        process.env.MARFA_TEST_FAULT = `clock-offset=${String(inUse)}`;
-        cursor = value(await w.device.catchUp()).cursor;
-      }
-      await w.restore(image);
-      await ageLogPast(w, image, cursor, signal);
-      process.env.MARFA_TEST_FAULT = `clock-offset=${String(age)}`;
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
       const filled = value(await w.device.hydrate(["core.note"], "library"));
       expect(
@@ -3666,7 +3661,7 @@ describe("a write a restored server lost, where the server's log has aged past t
 
   // As above.
   it(
-    "keeps a write an event showed, where the device was away and sees the restore thirty-one days after the server answered it",
+    "lets go of a write an event showed, where the device sees the restore thirty-one days after the server answered it",
     { retry: 0, timeout: TIMEOUT },
     async ({ signal }) => {
       const { w, id } = await lostAfter(
@@ -3674,22 +3669,6 @@ describe("a write a restored server lost, where the server's log has aged past t
         true,
         31 * DAY_MS,
         signal,
-      );
-      expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
-    },
-  );
-
-  // As above.
-  it(
-    "lets go of a write an event showed, where the device was last up to date thirty-one days after the server answered it",
-    { retry: 0, timeout: TIMEOUT },
-    async ({ signal }) => {
-      const { w, id } = await lostAfter(
-        "restored-shown-in-use",
-        true,
-        31 * DAY_MS,
-        signal,
-        31 * DAY_MS,
       );
       expect(await keptBlocked(w.device)).toEqual([]);
       const gone = await w.device.get(id);
