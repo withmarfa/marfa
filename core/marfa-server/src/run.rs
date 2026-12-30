@@ -222,7 +222,7 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
         transfers::start(&app);
         cloud::follow(&app);
     }
-    tracing::info!("Private control socket listening");
+    tracing::info!("{}", marfa_rules::server_log::LISTENING);
     if let Some(port) = port {
         tracing::info!("Marfa server listening on port {port}");
     }

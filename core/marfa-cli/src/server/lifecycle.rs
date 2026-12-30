@@ -1,14 +1,16 @@
 use std::path::Path;
 
 use marfa_rules::server_log::{
-    DatabaseUpgrade, RefusedUpgrade, UpgradeRefusal, last_upgrade, refused_upgrade,
+    DatabaseUpgrade, RefusedUpgrade, UpgradeProgress, UpgradeRefusal, UpgradeStanding,
+    last_upgrade, refused_upgrade, upgrade_standing, upgrading,
 };
 use marfa_rules::update_record::{release_record, served_release};
 use serde_json::{Value, json};
 
 use super::backups;
 use super::docker::{self, Docker};
-use super::install::{Watch, wait_until_healthy, write_compose};
+use super::install::{Watch, wait_for_upgrade, wait_until_healthy, write_compose};
+use super::patience::doing;
 use super::prompt::Prompter;
 use super::ran::{self, PutBack};
 use super::run::{self, OWN, RAN_PUT_BACK, REFUSED_DATABASE};
@@ -37,6 +39,40 @@ fn service_of<'a>(
         dir: &folder.dir,
         trace,
     })
+}
+
+/// The database upgrade the running server is in the middle of, which a restart would begin again.
+fn under_way(port: u16, log: impl FnOnce() -> Option<String>) -> Option<UpgradeProgress> {
+    if running_release(port).is_some() {
+        return None;
+    }
+    match upgrade_standing(&log()?) {
+        Some(UpgradeStanding::UnderWay(progress)) => Some(progress),
+        _ => None,
+    }
+}
+
+fn native_under_way(service: &Service, port: u16) -> Option<UpgradeProgress> {
+    if !service.running() {
+        return None;
+    }
+    under_way(port, || service.log_after(None, 100))
+}
+
+fn docker_under_way(docker: &Docker, name: &str, port: u16) -> Option<UpgradeProgress> {
+    let running = docker.container(name).ok().flatten()?.status == "running";
+    under_way(port, || {
+        running.then(|| docker.run_log(name, Some(100))).flatten()
+    })
+}
+
+fn in_the_way(progress: &UpgradeProgress, dir: &Path) -> CliError {
+    let dir = shell_word(dir);
+    CliError::Install(format!(
+        "{} is upgrading the database: it is {}. Nothing was changed, because the upgrade begins again if the server is stopped or restarted. `marfa server status --dir {dir}` shows how far it is. Run this again once the server answers, or give the upgrade up with `marfa server stop --dir {dir}` first.",
+        progress.release,
+        doing(progress)
+    ))
 }
 
 pub fn upgrade(args: UpgradeArgs, out: &Printer) -> Result<(), CliError> {
@@ -73,6 +109,11 @@ fn upgrade_native(
             service.describe()
         )));
     }
+    let before = service.mark();
+    let joined = native_under_way(&service, state.port);
+    if let Some(other) = joined.as_ref().filter(|joined| joined.release != target) {
+        return Err(in_the_way(other, &folder.dir));
+    }
     let server = run::locate(Some(&folder.dir))?;
     let binary = native::stable_binary_of_this()?;
     let serviced = service.release();
@@ -82,7 +123,7 @@ fn upgrade_native(
     // The server running on the database is the one release known to open it; any other start
     // is asked first.
     let moves = running.as_deref() != Some(target.as_str());
-    if moves {
+    if moves && joined.is_none() {
         let settings = folder.read(files::SETTINGS)?.unwrap_or_default();
         let environment = native::environment(&folder.dir, state.port, &settings);
         let database = native::Layout::new(&folder.dir).database();
@@ -111,14 +152,24 @@ fn upgrade_native(
         ));
         folder.forget_applied(dotenv, files::kept_for(state.manager).dotenv)?;
     }
-    let mark = service.mark();
-    // A new release may keep the same service definition.
-    let started = service.on(state.autostart, moves, &binary, &server)?;
-    let watch = Watch::Process {
+    let watch = |mark| Watch::Process {
         service: &service,
         mark,
     };
-    let healthy = wait_until_healthy(&watch, state.port, args.wait, steps);
+    let (started, watch, healthy) = match joined {
+        Some(progress) => {
+            let watch = watch(before);
+            let healthy = wait_for_upgrade(progress, &watch, state.port, args.wait, steps);
+            (None, watch, healthy)
+        }
+        None => {
+            let watch = watch(service.mark());
+            // A new release may keep the same service definition.
+            let started = service.on(state.autostart, moves, &binary, &server)?;
+            let healthy = wait_until_healthy(&watch, state.port, args.wait, steps);
+            (Some(started), watch, healthy)
+        }
+    };
     let log = watch.log(2000);
     let restored =
         moves && !on_target && log.as_deref().is_some_and(|log| log.contains(RAN_PUT_BACK));
@@ -152,7 +203,7 @@ fn upgrade_native(
         return Err(CliError::Install(format!("{error}\n\n{note}")));
     }
     if moves {
-        if !out.json {
+        if let (Some(started), false) = (&started, out.json) {
             started.say_unconfirmed(state.port);
         }
         // Earlier releases' `marfa` reads the release here, and cannot run the service without
@@ -160,7 +211,8 @@ fn upgrade_native(
         // back after a refusal finds the line as that release left it.
         dotenv.set("MARFA_RELEASE", &target)?;
         let kept = files::kept_for(state.manager).dotenv;
-        if started.confirmed() {
+        // What a server that another command started was started with is not known here.
+        if started.is_some_and(|started| started.confirmed()) {
             folder.keep_applied(dotenv, &folder.applied(state.port, &target)?, kept)?;
         } else {
             folder.forget_applied(dotenv, kept)?;
@@ -376,8 +428,12 @@ fn upgrade_docker(
     };
     let docker = Docker::new(!out.json);
     docker.check()?;
+    let joined = docker_under_way(&docker, &state.name, state.port);
+    if let Some(other) = joined.as_ref().filter(|joined| joined.release != target) {
+        return Err(in_the_way(other, &folder.dir));
+    }
     let from = state.image();
-    let unchanged = target == from;
+    let unchanged = joined.is_some() || target == from;
     if !unchanged && parse_release(&target) < parse_release(docker::FIRST_ASKED) {
         return Err(CliError::Install(format!(
             "{target} cannot say whether it opens this install's database, because only releases from {} answer that, so nothing was changed: the container and the database stay on {from}.\n\nTo move to {target}, export the data with `marfa export` while {from} runs, make a new install with `--release {target}` in another --dir, and restore the archive there with `marfa restore`.",
@@ -414,14 +470,20 @@ fn upgrade_docker(
             files::Perms::READABLE,
         )?;
     }
-    write_compose(folder, steps)?;
-    super::install::start(&docker, &folder.dir, &state.name, &target, steps)?;
     let watch = Watch::Container {
         docker: &docker,
         name: &state.name,
         dir: &folder.dir,
     };
-    if let Err(error) = wait_until_healthy(&watch, state.port, args.wait, steps) {
+    let healthy = match joined {
+        Some(progress) => wait_for_upgrade(progress, &watch, state.port, args.wait, steps),
+        None => {
+            write_compose(folder, steps)?;
+            super::install::start(&docker, &folder.dir, &state.name, &target, steps)?;
+            wait_until_healthy(&watch, state.port, args.wait, steps)
+        }
+    };
+    if let Err(error) = healthy {
         let refusal = match (unchanged, watch.log(40).as_deref().and_then(refused_update)) {
             (false, Some(refusal)) => refusal,
             _ => return Err(error),
@@ -660,6 +722,16 @@ fn started(args: StartArgs, out: &Printer) -> Result<(Value, String), CliError> 
                     service.describe()
                 )));
             }
+            let mark = service.mark();
+            if let Some(progress) = native_under_way(&service, state.port) {
+                let release = progress.release.clone();
+                let watch = Watch::Process {
+                    service: &service,
+                    mark,
+                };
+                wait_for_upgrade(progress, &watch, state.port, args.wait, &steps)?;
+                return Ok(running_report(&state, &release));
+            }
             let server = run::locate(Some(&folder.dir))?;
             let release = keeps_release(&folder, &service, &state)?;
             let binary = native::stable_binary_of_this()?;
@@ -708,10 +780,14 @@ fn started(args: StartArgs, out: &Printer) -> Result<(Value, String), CliError> 
             state.image().to_string()
         }
     };
-    Ok((
+    Ok(running_report(&state, &release))
+}
+
+fn running_report(state: &State, release: &str) -> (Value, String) {
+    (
         json!({ "name": state.name, "release": release, "running": true }),
         format!("{} {release} is running.", state.name),
-    ))
+    )
 }
 
 pub fn stop(args: DirArgs, out: &Printer) -> Result<(), CliError> {
@@ -761,6 +837,15 @@ pub(super) fn keeps_release(
     service: &Service,
     state: &State,
 ) -> Result<String, CliError> {
+    release_kept(folder, service, state).map_err(|refused| {
+        match native_under_way(service, state.port) {
+            Some(progress) => in_the_way(&progress, &folder.dir),
+            None => refused,
+        }
+    })
+}
+
+fn release_kept(folder: &Folder, service: &Service, state: &State) -> Result<String, CliError> {
     let upgrade = format!("marfa server upgrade --dir {}", shell_word(&folder.dir));
     let serviced = service.release().map_err(|why| {
         CliError::Usage(format!(
@@ -922,9 +1007,16 @@ pub fn status(args: DirArgs, out: &Printer) -> Result<(), CliError> {
         Some(_) => install_release(&folder, release.clone()),
         None => Ok(state.image().to_string()),
     };
+    let upgrade = match (&service, &docker) {
+        _ if answering => None,
+        (Some(service), _) => native_under_way(service, state.port),
+        (_, Some(docker)) => docker_under_way(docker, &state.name, state.port),
+        _ => None,
+    };
     // Programs replaced while the install was on another release wait for `upgrade`.
     let waiting = service
         .as_ref()
+        .filter(|_| upgrade.is_none())
         .and_then(|service| service.release().ok())
         .filter(|programs| {
             installed.as_ref().is_ok_and(|on| on != programs)
@@ -986,6 +1078,13 @@ pub fn status(args: DirArgs, out: &Printer) -> Result<(), CliError> {
             .as_ref()
             .and_then(|health| health.backups.as_ref())
             .map(|backups| backups.json(backups_say.as_deref())),
+        "upgrade": upgrade.as_ref().map(|progress| json!({
+            "release": progress.release,
+            "step": progress.step.name(),
+            upgrading::ELAPSED: progress.elapsed_ms,
+            upgrading::BYTES: progress.bytes,
+            upgrading::WRITTEN: progress.written,
+        })),
         "claimed": claimed,
         "address": address,
         "port": state.port,
@@ -997,6 +1096,7 @@ pub fn status(args: DirArgs, out: &Printer) -> Result<(), CliError> {
     out.report(&report, |_| {
         let word = match (running, &answered) {
             (false, _) => style::bad(Stream::Out, "not running"),
+            (true, None) if upgrade.is_some() => "running, upgrading its database".to_string(),
             (true, None) => style::bad(Stream::Out, "running, not answering"),
             (true, Some(health)) if health.is_ok() => {
                 style::good(Stream::Out, "running and healthy")
@@ -1028,6 +1128,13 @@ pub fn status(args: DirArgs, out: &Printer) -> Result<(), CliError> {
                     "\n  Recorded  {recorded} in .env, which releases up to 0.0.85 write at install only, so it may not be the release that last ran"
                 ));
             }
+        }
+        if let Some(progress) = &upgrade {
+            text.push_str(&format!(
+                "\n  Upgrade   {} is {}. The upgrade begins again if the server is stopped or restarted.",
+                progress.release,
+                doing(progress)
+            ));
         }
         if let Some(programs) = &waiting {
             text.push_str(&format!(

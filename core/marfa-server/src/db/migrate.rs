@@ -717,20 +717,12 @@ pub fn upgrade(
     migrations: &[Migration],
     from: u32,
     sealer: &Sealer,
-    applying: &dyn Fn(u32),
 ) -> Result<(), Unapplied> {
     let steps = migrations
         .iter()
         .filter(|migration| migration.version > from);
     let vacuum = vacuums(migrations, from);
-    apply(
-        conn,
-        steps.inspect(|migration| applying(migration.version)),
-        latest(migrations),
-        false,
-        vacuum,
-        sealer,
-    )
+    apply(conn, steps, latest(migrations), false, vacuum, sealer)
 }
 
 pub fn complete(

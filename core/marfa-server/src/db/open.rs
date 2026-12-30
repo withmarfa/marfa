@@ -714,14 +714,8 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
         Standing::Behind(from) => {
             let (path, reporter) = on_disk.as_ref().ok_or_else(only_on_disk)?;
             let reporting = reporter.step(UpgradeStep::Migrate, None, None);
-            migrate::upgrade(
-                &mut writer,
-                options.migrations,
-                from,
-                &options.sealer,
-                &|version| reporter.applying(version),
-            )
-            .map_err(|error| unapplied(Some(from), error))?;
+            migrate::upgrade(&mut writer, options.migrations, from, &options.sealer)
+                .map_err(|error| unapplied(Some(from), error))?;
             move_schema_into_file(&writer);
             drop(reporting);
             vacuum_if_owed(&writer, path, options, faults, &label, reporter);

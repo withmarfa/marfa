@@ -3222,13 +3222,21 @@ If the log of a server that has not answered shows its database upgrade no furth
 
 **Reason:** a server that hangs, or that dies and starts its copy over again and again, never answers.
 
-**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`, `› stops waiting for a server that begins its copy again and again, and says how often it did`.
 
 ### `cli/server-wait-says-running`
 
 If the CLI stops waiting for a server that still runs, then the CLI MUST say that the server is still running and name `marfa server status`.
 
 **Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+
+### `cli/server-wait-says-again`
+
+If the CLI stops waiting for a server whose log shows that it began its database upgrade again while the CLI waited, then the CLI MUST say how often it did and where that server's log is.
+
+**Reason:** a server that something ends each time, such as a lack of memory, never finishes its upgrade, so its owner must look for why and not only wait.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting for a server that begins its copy again and again, and says how often it did`.
 
 ### `cli/server-wait-puts-nothing-back`
 
@@ -3237,6 +3245,32 @@ If the CLI stops waiting for a server that still upgrades its database, then the
 **Reason:** an earlier release cannot open a database that the upgrade has moved on.
 
 **Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+
+### `cli/server-upgrade-joined`
+
+While the server of an install upgrades its database, when `marfa server start`, or `marfa server upgrade` to that server's release, runs for the install, the CLI MUST wait for that server without starting it again.
+
+**Reason:** a start again throws away the copy that is under way.
+
+**Tests:** `cli/upgrade-waits.test.ts › joins the wait for the upgrade that is under way, in upgrade and in start, and starts nothing again`.
+
+### `cli/server-upgrade-other-release`
+
+If `marfa server upgrade` is asked to move an install to another release than the one whose server upgrades the install's database, then the CLI MUST change nothing, exit 3, and name the release that upgrades the database and the `marfa server stop` that gives its upgrade up.
+
+**Tests:** `cli/upgrade-waits.test.ts › refuses an upgrade to another release than the one that upgrades the database, names that one, and changes nothing`.
+
+### `cli/server-status-upgrading`
+
+While the server of an install upgrades its database, when `marfa server status --json` runs for the install, the CLI MUST give in `upgrade` the `release` of that server, the `step` it is at (`copy`, `migrate` or `vacuum`), and the `elapsed_ms`, `bytes` and `written_bytes` its log last gave.
+
+**Tests:** `cli/upgrade-waits.test.ts › says in marfa server status how far the upgrade is, and advises no upgrade until the server answers`.
+
+### `cli/server-upgrading-no-advice`
+
+While the server of an install upgrades its database, the CLI MUST NOT advise `marfa server upgrade` in the output of `marfa server status` or `marfa server start`.
+
+**Tests:** `cli/upgrade-waits.test.ts › says in marfa server status how far the upgrade is, and advises no upgrade until the server answers`, `› joins the wait for the upgrade that is under way, in upgrade and in start, and starts nothing again`.
 
 ## Upgrading a native server
 

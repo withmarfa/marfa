@@ -154,7 +154,7 @@ mod tests {
         edge(&db, "other", "in-folder", r#"{"path":7}"#);
         edge(&db, "other", "references", r#"{"path":"not placed.md"}"#);
 
-        upgrade(&mut db, MIGRATIONS, 25, &Sealer::for_tests(), &|_| {}).unwrap();
+        upgrade(&mut db, MIGRATIONS, 25, &Sealer::for_tests()).unwrap();
 
         let row = |name: &str, live, whole, file| (name.to_string(), live, whole, file);
         assert_eq!(

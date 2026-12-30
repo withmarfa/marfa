@@ -805,6 +805,12 @@ async fn an_upgrade_logs_its_copy_before_it_starts_and_how_far_it_is_until_it_en
     assert!(copying.len() > 2, "{log}");
     assert!(rising(&copying, upgrading::ELAPSED), "{log}");
     assert!(rising(&copying, upgrading::WRITTEN), "{log}");
+    assert!(
+        copying
+            .iter()
+            .all(|line| line[upgrading::BEGAN] == first[upgrading::BEGAN]),
+        "{log}"
+    );
     let written = copying.last().unwrap()[upgrading::WRITTEN]
         .as_u64()
         .unwrap();
@@ -862,7 +868,6 @@ async fn an_upgrade_that_works_goes_on_saying_so_and_one_that_hangs_falls_silent
         let lines = step_lines(&log, UpgradeStep::Migrate);
         if works {
             assert!(lines.len() > 5, "{log}");
-            assert_eq!(lines.last().unwrap()[upgrading::SCHEMA], 2, "{log}");
         } else {
             let silence = lines
                 .windows(2)
@@ -2176,8 +2181,7 @@ async fn an_upgrade_whose_commit_fails_says_it_may_have_committed() {
     unsafe {
         ffi::sqlite3_commit_hook(conn.handle(), Some(refuse_commit), std::ptr::null_mut());
     }
-    let unapplied =
-        super::migrate::upgrade(&mut conn, TWO, 1, &Sealer::for_tests(), &|_| {}).unwrap_err();
+    let unapplied = super::migrate::upgrade(&mut conn, TWO, 1, &Sealer::for_tests()).unwrap_err();
     assert!(
         matches!(unapplied, super::migrate::Unapplied::CommitFailed(_)),
         "{unapplied:?}"

@@ -971,8 +971,7 @@ mod tests {
 
     fn upgraded(db: &mut rusqlite::Connection) {
         let sealer = crate::settings::sealed::Sealer::for_tests();
-        crate::db::migrate::upgrade(db, crate::db::migrate::MIGRATIONS, 14, &sealer, &|_| {})
-            .unwrap();
+        crate::db::migrate::upgrade(db, crate::db::migrate::MIGRATIONS, 14, &sealer).unwrap();
     }
 
     fn attempted(db: &rusqlite::Connection, first: i64, rows: &[(&str, &str, i64, &str)]) {

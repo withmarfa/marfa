@@ -2,14 +2,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use clap::ValueEnum;
-use marfa_rules::server_log::ends_in_failure;
+use marfa_rules::server_log::{UpgradeProgress, ends_in_failure};
 use serde_json::json;
 
 use super::backups;
 use super::docker::Docker;
 use super::envfile::{self, EnvFile};
 use super::lifecycle::{Refusal, refused_update};
-use super::patience::Patience;
+use super::patience::{Patience, doing};
 use super::prompt::Prompter;
 use super::run;
 use super::service::{Control, Manager, Mark, Service};
@@ -912,6 +912,13 @@ impl Watch<'_> {
         Ok(Look { log, failed })
     }
 
+    fn log_at(&self) -> String {
+        match self {
+            Watch::Container { name, .. } => format!("`docker logs {name}`"),
+            Watch::Process { service, .. } => service.log_at(),
+        }
+    }
+
     fn running(&self) -> bool {
         match self {
             Watch::Container { docker, name, .. } => docker
@@ -958,9 +965,38 @@ pub(super) fn wait_until_healthy(
     seconds: u64,
     steps: &Steps,
 ) -> Result<(), CliError> {
+    wait_with(Patience::new(seconds, Instant::now()), watch, port, steps)
+}
+
+/// Waits for a server that was upgrading its database before this command ran.
+pub(super) fn wait_for_upgrade(
+    progress: UpgradeProgress,
+    watch: &Watch,
+    port: u16,
+    seconds: u64,
+    steps: &Steps,
+) -> Result<(), CliError> {
+    steps.say(&format!(
+        "{} is upgrading the database already: it is {}. Waiting for it...",
+        progress.release,
+        doing(&progress)
+    ));
+    wait_with(
+        Patience::joining(progress, seconds, Instant::now()),
+        watch,
+        port,
+        steps,
+    )
+}
+
+fn wait_with(
+    mut patience: Patience,
+    watch: &Watch,
+    port: u16,
+    steps: &Steps,
+) -> Result<(), CliError> {
     let agent = http_agent(port);
     let url = health_url(port);
-    let mut patience = Patience::new(seconds, Instant::now());
     let mut last = String::from("no answer yet");
     loop {
         match agent.get(&url).call() {
@@ -979,14 +1015,19 @@ pub(super) fn wait_until_healthy(
             let log = watch.log(20);
             let failed = log.as_deref().is_some_and(ends_in_failure);
             let why = match watch.running() && !failed {
-                true => patience.still_running(&last, watch.dir()),
+                true => patience.still_running(&last, watch.dir(), &watch.log_at()),
                 false => {
-                    format!("the server did not become healthy in {seconds} seconds ({last}).")
+                    format!(
+                        "the server did not become healthy in {} seconds ({last}).",
+                        patience.seconds()
+                    )
                 }
             };
             return Err(CliError::Install(format!(
                 "{why} {}",
                 match log {
+                    Some(log) if log.is_empty() =>
+                        "It has logged nothing since this command began.".to_string(),
                     Some(log) => format!("Its log ends:\n{log}"),
                     None => "The log could not be read.".to_string(),
                 }

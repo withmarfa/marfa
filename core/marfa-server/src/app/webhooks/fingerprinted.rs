@@ -117,7 +117,7 @@ mod tests {
         delivery(&db, 1, 1, "failed", Some(PAYLOAD));
         delivery(&db, 2, 2, "pending", Some(PAYLOAD));
         delivery(&db, 3, 3, "succeeded", None);
-        upgrade(&mut db, MIGRATIONS, 43, &Sealer::for_tests(), &|_| {}).unwrap();
+        upgrade(&mut db, MIGRATIONS, 43, &Sealer::for_tests()).unwrap();
         let secret = Secret(b"the secret".to_vec());
         assert_eq!(
             held(&db, 2),

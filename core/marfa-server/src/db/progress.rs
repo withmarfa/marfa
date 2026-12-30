@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -11,12 +11,6 @@ use rusqlite::Connection;
 // SQLite counts them for each prepared statement, so a run of short ones is heard only while this
 // is below what one of them takes.
 const OPS_BETWEEN_CALLS: i32 = 10;
-
-#[derive(Default)]
-struct Counted {
-    calls: AtomicU64,
-    schema: AtomicU32,
-}
 
 #[derive(Clone)]
 struct Files {
@@ -33,10 +27,32 @@ struct Seen {
     files: [Option<(u64, SystemTime)>; 3],
 }
 
+#[derive(Clone)]
+struct Began {
+    at: String,
+    clock: Instant,
+}
+
+impl Began {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "it names a start in the log, whose lines carry the host's time"
+    )]
+    fn now() -> Began {
+        let ms = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as i64);
+        Began {
+            at: marfa_rules::time::written(ms),
+            clock: Instant::now(),
+        }
+    }
+}
+
 pub struct Reporter {
-    began: Instant,
+    began: Began,
     every: Duration,
-    counted: Arc<Counted>,
+    calls: Arc<AtomicU64>,
     files: Files,
 }
 
@@ -63,15 +79,15 @@ struct Step {
     step: UpgradeStep,
     bytes: Option<u64>,
     copy: Option<String>,
-    began: Instant,
-    counted: Arc<Counted>,
+    began: Began,
+    calls: Arc<AtomicU64>,
     files: Files,
 }
 
 impl Step {
     fn seen(&self) -> Seen {
         Seen {
-            calls: self.counted.calls.load(Ordering::Relaxed),
+            calls: self.calls.load(Ordering::Relaxed),
             files: [
                 written(&self.files.database),
                 written(&self.files.log),
@@ -80,19 +96,18 @@ impl Step {
         }
     }
 
-    fn log(&self) {
+    fn say(&self) {
         let writes = match self.step {
             UpgradeStep::Copy => &self.files.copy,
             UpgradeStep::Migrate | UpgradeStep::Vacuum => &self.files.log,
         };
-        let schema = Some(self.counted.schema.load(Ordering::Relaxed))
-            .filter(|version| *version > 0 && self.step == UpgradeStep::Migrate);
         tracing::info!(
+            { upgrading::RELEASE } = env!("CARGO_PKG_VERSION"),
+            { upgrading::BEGAN } = self.began.at,
             { upgrading::ELAPSED } =
-                u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                u64::try_from(self.began.clock.elapsed().as_millis()).unwrap_or(u64::MAX),
             { upgrading::BYTES } = self.bytes,
             { upgrading::WRITTEN } = written(writes).map_or(0, |(bytes, _)| bytes),
-            { upgrading::SCHEMA } = schema,
             { upgrading::COPY } = self.copy,
             "{}",
             self.step.message()
@@ -104,7 +119,7 @@ impl Step {
         while ended.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {
             let now = self.seen();
             if now != last {
-                self.log();
+                self.say();
                 last = now;
             }
         }
@@ -119,29 +134,25 @@ impl Reporter {
         copy: PathBuf,
         every: Duration,
     ) -> rusqlite::Result<Reporter> {
-        let counted = Arc::<Counted>::default();
-        let calls = counted.clone();
+        let calls = Arc::<AtomicU64>::default();
+        let counted = calls.clone();
         conn.progress_handler(
             OPS_BETWEEN_CALLS,
             Some(move || {
-                calls.calls.fetch_add(1, Ordering::Relaxed);
+                counted.fetch_add(1, Ordering::Relaxed);
                 false
             }),
         )?;
         Ok(Reporter {
-            began: Instant::now(),
+            began: Began::now(),
             every,
-            counted,
+            calls,
             files: Files {
                 database: database.to_path_buf(),
                 log,
                 copy,
             },
         })
-    }
-
-    pub fn applying(&self, version: u32) {
-        self.counted.schema.store(version, Ordering::Relaxed);
     }
 
     // Reports `step` until what it returns is dropped.
@@ -151,11 +162,11 @@ impl Reporter {
             step,
             bytes,
             copy: copy.map(|copy| copy.to_string_lossy().into_owned()),
-            began: self.began,
-            counted: self.counted.clone(),
+            began: self.began.clone(),
+            calls: self.calls.clone(),
             files: self.files.clone(),
         };
-        step.log();
+        step.say();
         let (ended, ending) = mpsc::channel();
         let every = self.every;
         let logs_to = tracing::dispatcher::get_default(Clone::clone);

@@ -2350,9 +2350,9 @@ When the server is about to copy a database it upgrades, the server MUST log a l
 
 ### `instance/upgrade-progress-logged`
 
-While the copy before an upgrade, the upgrade of the database or the vacuum after it gets further, the server MUST log every 10 seconds a line that gives the time since the upgrade began in `elapsed_ms`.
+While the copy before an upgrade, the upgrade of the database or the vacuum after it gets further, the server MUST log every 10 seconds a line that gives its release in `release`, the instant the upgrade began in `began_at` and the time since then in `elapsed_ms`.
 
-**Reason:** a line shows work that was done and not only time that passed, so the log tells a slow upgrade from one that hangs (`cli/server-wait-upgrade`).
+**Reason:** a line shows work that was done and not only time that passed, so the log tells a slow upgrade from one that hangs (`cli/server-wait-upgrade`). The instant tells one start's upgrade from the next one's (`cli/server-wait-says-again`).
 
 **Tests:** `compliance/upgrade-from-release.test.ts › logs the size and the path of the copy before it, and how far the upgrade is until it ends`.
 

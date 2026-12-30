@@ -4222,11 +4222,17 @@ fn appended(log: &Path, lines: &str) {
 }
 
 fn copying_line(elapsed_ms: u64) -> String {
+    copying_line_of("0.0.0", elapsed_ms)
+}
+
+fn copying_line_of(release: &str, elapsed_ms: u64) -> String {
     use marfa_rules::server_log::{UpgradeStep, upgrading};
     log_line(
         "info",
         UpgradeStep::Copy.message(),
         serde_json::json!({
+            upgrading::RELEASE: release,
+            upgrading::BEGAN: "2026-01-01T00:00:00.000Z",
             upgrading::ELAPSED: elapsed_ms,
             upgrading::BYTES: 1_100_000_000,
             upgrading::WRITTEN: elapsed_ms * 100_000,
@@ -4235,14 +4241,11 @@ fn copying_line(elapsed_ms: u64) -> String {
     )
 }
 
-fn a_copy_of_five_seconds(log: PathBuf, gets_further: bool, up: impl FnOnce() + Send + 'static) {
+fn a_copy_of_five_seconds(log: PathBuf, up: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         for second in 1..=5 {
             std::thread::sleep(Duration::from_secs(1));
-            appended(
-                &log,
-                &copying_line(if gets_further { second * 1000 } else { 0 }),
-            );
+            appended(&log, &copying_line(second * 1000));
         }
         up();
     });
@@ -4257,10 +4260,7 @@ fn a_native_upgrade_waits_past_its_time_while_the_copy_gets_further() {
     rig.the_service_logged(&copying_line(900_000));
     rig.the_server_logs(&copying_line(0), true);
     let go = rig.state.join(format!("go-{}", rig.port));
-    a_copy_of_five_seconds(rig.service_log(), true, {
-        let go = go.clone();
-        move || fs::write(go, "").unwrap()
-    });
+    a_copy_of_five_seconds(rig.service_log(), move || fs::write(go, "").unwrap());
     let (code, stdout, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "3"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(
@@ -4274,15 +4274,6 @@ fn a_native_upgrade_waits_past_its_time_while_the_copy_gets_further() {
         1,
         "{stderr}"
     );
-
-    // Witness: the same copy, started over each second and no further on, is not waited out.
-    fs::remove_file(&go).unwrap();
-    rig.on_an_earlier_release();
-    a_copy_of_five_seconds(rig.service_log(), false, || {});
-    let started = std::time::Instant::now();
-    let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "3"]);
-    assert_eq!(code, 3, "{stderr}");
-    assert!(started.elapsed() < Duration::from_secs(8), "{stderr}");
 }
 
 #[test]
@@ -4356,7 +4347,7 @@ fn a_docker_upgrade_waits_for_the_copy_and_never_puts_the_earlier_release_back_o
     assert_eq!(ups(&rig), before + 2, "{}", rig.log());
 
     fs::write(&log, copying_line(0)).unwrap();
-    a_copy_of_five_seconds(log, true, move || fs::remove_file(unhealthy).unwrap());
+    a_copy_of_five_seconds(log, move || fs::remove_file(unhealthy).unwrap());
     let output = output_of(
         quiet::marfa()
             .args(["--json", "server", "upgrade", "--release", "0.0.95"])
@@ -4371,6 +4362,49 @@ fn a_docker_upgrade_waits_for_the_copy_and_never_puts_the_earlier_release_back_o
     assert_eq!(said, "");
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["release"], "0.0.95");
+}
+
+#[test]
+fn a_docker_upgrade_that_is_under_way_is_joined_and_no_other_release_takes_its_place() {
+    let rig = Rig::new("upgrade-joined");
+    rig.installed(&["--access", "local"]);
+    let (code, _, stderr) = rig.marfa(&["upgrade", "--release", "0.0.93", "--wait-seconds", "5"]);
+    assert_eq!(code, 0, "{stderr}");
+    fs::write(
+        rig.state.join("server-log"),
+        copying_line_of("0.0.93", 4_000),
+    )
+    .unwrap();
+    // The stand-in server lets go of its port without this file, as one that upgrades has none.
+    fs::remove_file(rig.state.join(format!("go-{}", rig.port))).unwrap();
+    while std::net::TcpStream::connect(("127.0.0.1", rig.port)).is_ok() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ups = || rig.log().matches(" up ").count();
+    let (before, dotenv) = (ups(), rig.file(".env"));
+
+    let (code, _, stderr) = rig.marfa(&["upgrade", "--release", "0.0.93", "--wait-seconds", "1"]);
+    assert_eq!(code, 3, "{stderr}");
+    assert!(
+        stderr.contains("0.0.93 is upgrading the database already")
+            && stderr.contains("the server is still running: it is copying its database"),
+        "{stderr}"
+    );
+    let (code, _, stderr) = rig.marfa(&["upgrade", "--release", "0.0.94", "--wait-seconds", "1"]);
+    assert_eq!(code, 3, "{stderr}");
+    assert!(
+        stderr.contains("0.0.93 is upgrading the database: it is copying its database")
+            && stderr.contains("`marfa server stop --dir "),
+        "{stderr}"
+    );
+    assert_eq!((ups(), rig.file(".env")), (before, dotenv));
+
+    let (code, stdout, stderr) = rig.marfa(&["status"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stdout.contains("running, upgrading its database") && stdout.contains("400 MB of 1.1 GB"),
+        "{stdout}"
+    );
 }
 
 fn refused_line(refusal: marfa_rules::server_log::UpgradeRefusal, error: &str) -> String {

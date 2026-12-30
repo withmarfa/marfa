@@ -16,6 +16,8 @@ pub struct Patience {
     furthest: Option<u64>,
     done: bool,
     upgrading: Option<UpgradeProgress>,
+    began_at: Option<String>,
+    again: usize,
     said: Option<(UpgradeStep, Instant)>,
 }
 
@@ -28,8 +30,25 @@ impl Patience {
             furthest: None,
             done: false,
             upgrading: None,
+            began_at: None,
+            again: 0,
             said: None,
         }
+    }
+
+    // For a server whose upgrade was under way before this wait.
+    pub fn joining(progress: UpgradeProgress, seconds: u64, now: Instant) -> Patience {
+        Patience {
+            furthest: Some(progress.elapsed_ms),
+            began_at: Some(progress.began_at.clone()),
+            said: Some((progress.step, now)),
+            upgrading: Some(progress),
+            ..Patience::new(seconds, now)
+        }
+    }
+
+    pub fn seconds(&self) -> u64 {
+        self.wait.as_secs()
     }
 
     pub fn ended(&self, now: Instant) -> bool {
@@ -38,55 +57,82 @@ impl Patience {
 
     // Takes in the log of this start, and gives what to tell the person, if anything.
     pub fn read(&mut self, log: &str, now: Instant) -> Option<String> {
-        let standing = upgrade_standing(log);
-        self.upgrading = match standing {
-            Some(UpgradeStanding::UnderWay(progress)) => Some(progress),
-            _ => None,
-        };
-        let further = match standing {
-            Some(UpgradeStanding::UnderWay(progress)) => {
-                let further = self
-                    .furthest
-                    .is_none_or(|furthest| progress.elapsed_ms > furthest);
-                self.furthest = self.furthest.max(Some(progress.elapsed_ms));
-                further
+        let progress = match upgrade_standing(log) {
+            Some(UpgradeStanding::UnderWay(progress)) => progress,
+            Some(UpgradeStanding::Done) => {
+                self.upgrading = None;
+                if !std::mem::replace(&mut self.done, true) {
+                    self.until = now + self.wait;
+                }
+                return None;
             }
-            Some(UpgradeStanding::Done) => !std::mem::replace(&mut self.done, true),
-            None => false,
+            Some(UpgradeStanding::Over) => {
+                self.upgrading = None;
+                return None;
+            }
+            None => return None,
         };
-        if !further {
-            return None;
+        let again = self
+            .began_at
+            .replace(progress.began_at.clone())
+            .is_some_and(|began_at| began_at != progress.began_at);
+        self.again += usize::from(again);
+        let further = self
+            .furthest
+            .is_none_or(|furthest| progress.elapsed_ms > furthest);
+        self.furthest = self.furthest.max(Some(progress.elapsed_ms));
+        if further {
+            self.until = now + self.wait;
         }
-        self.until = now + self.wait;
-        let progress = self.upgrading?;
         let first = self.said.is_none_or(|(step, _)| step != progress.step);
-        if let Some((_, at)) = self.said.filter(|_| !first)
-            && now.duration_since(at) < BETWEEN_WORDS
-        {
-            return None;
-        }
-        self.said = Some((progress.step, now));
-        Some(if first {
-            begun(&progress)
+        let due = self
+            .said
+            .is_none_or(|(_, at)| now.duration_since(at) >= BETWEEN_WORDS);
+        let words = if again && (due || self.again == 1) {
+            Some(format!(
+                "The server stopped and began its upgrade again{}. {}",
+                match self.again {
+                    1 => String::new(),
+                    times => format!(", {times} times so far"),
+                },
+                begun(&progress)
+            ))
+        } else if further && first {
+            Some(begun(&progress))
+        } else if further && due {
+            Some(format!("Still {}...", doing(&progress)))
         } else {
-            format!("Still {}...", doing(&progress))
-        })
+            None
+        };
+        if words.is_some() {
+            self.said = Some((progress.step, now));
+        }
+        self.upgrading = Some(progress);
+        words
     }
 
     // Why the wait ended although the server still runs.
-    pub fn still_running(&self, last: &str, dir: &Path) -> String {
-        let seconds = self.wait.as_secs();
-        let status = format!(
-            "`marfa server status --dir {}` shows whether it answers.",
-            shell_word(dir)
-        );
-        match &self.upgrading {
-            Some(progress) => format!(
-                "this command stopped waiting, and the server is still running: it is {}, and its log has shown no progress for {seconds} seconds. Leave it running, because the upgrade begins again if it is stopped or restarted. {status}",
-                doing(progress)
+    pub fn still_running(&self, last: &str, dir: &Path, log_at: &str) -> String {
+        let seconds = self.seconds();
+        let status = format!("`marfa server status --dir {}`", shell_word(dir));
+        let Some(progress) = &self.upgrading else {
+            return format!(
+                "the server did not become healthy in {seconds} seconds ({last}), and it is still running. {status} shows whether it answers."
+            );
+        };
+        let doing = doing(progress);
+        let stopped =
+            format!("this command stopped waiting, and the server is still running: it is {doing}");
+        match self.again {
+            0 => format!(
+                "{stopped}, and its log has shown no progress for {seconds} seconds. Leave it running, because the upgrade begins again if it is stopped or restarted. {status} shows how far it is."
             ),
-            None => format!(
-                "the server did not become healthy in {seconds} seconds ({last}), and it is still running. {status}"
+            again => format!(
+                "{stopped}. While this command waited, the server stopped and began its upgrade again {}, and for {seconds} seconds it has got no further than it had before. An upgrade that is cut short each time never ends, so look in the log for why the server stopped: {log_at}. {status} shows how far it is.",
+                match again {
+                    1 => "once".to_string(),
+                    times => format!("{times} times"),
+                }
             ),
         }
     }
@@ -115,7 +161,7 @@ fn begun(progress: &UpgradeProgress) -> String {
     }
 }
 
-fn doing(progress: &UpgradeProgress) -> String {
+pub(super) fn doing(progress: &UpgradeProgress) -> String {
     let written = progress.written.filter(|bytes| *bytes > 0);
     match (progress.step, written, progress.bytes) {
         (UpgradeStep::Copy, Some(written), Some(bytes)) => format!(
@@ -136,8 +182,14 @@ mod tests {
     use super::*;
 
     fn line(step: UpgradeStep, elapsed_ms: u64) -> String {
+        line_of("the first", step, elapsed_ms)
+    }
+
+    fn line_of(began_at: &str, step: UpgradeStep, elapsed_ms: u64) -> String {
         serde_json::json!({
             "message": step.message(),
+            upgrading::RELEASE: "0.0.95",
+            upgrading::BEGAN: began_at,
             upgrading::ELAPSED: elapsed_ms,
             upgrading::BYTES: 1_100_000_000,
             upgrading::WRITTEN: 420_000_000,
@@ -167,12 +219,12 @@ mod tests {
         assert!(!patience.ended(at(49, start)));
 
         // Another start of the server has the same ground to cover again.
-        log += &line(UpgradeStep::Copy, 0);
+        log += &line_of("the second", UpgradeStep::Copy, 0);
         patience.read(&log, at(40, start));
-        log += &line(UpgradeStep::Copy, 10_000);
+        log += &line_of("the second", UpgradeStep::Copy, 10_000);
         patience.read(&log, at(45, start));
         assert!(patience.ended(at(50, start)));
-        log += &line(UpgradeStep::Migrate, 10_001);
+        log += &line_of("the second", UpgradeStep::Migrate, 10_001);
         patience.read(&log, at(49, start));
         assert!(!patience.ended(at(68, start)));
     }
@@ -189,7 +241,7 @@ mod tests {
         assert!(patience.ended(at(30, start)));
         assert!(
             patience
-                .still_running("no answer yet", Path::new("/i"))
+                .still_running("no answer yet", Path::new("/i"), "/l")
                 .contains("did not become healthy in 20 seconds (no answer yet)")
         );
     }
@@ -225,5 +277,54 @@ mod tests {
         assert_eq!(say(UpgradeStep::Copy, 70), None);
         assert!(say(UpgradeStep::Migrate, 71).is_some());
         assert!(say(UpgradeStep::Vacuum, 72).is_some());
+    }
+
+    #[test]
+    fn a_server_that_begins_again_is_counted_and_is_not_said_to_only_need_time() {
+        let start = Instant::now();
+        let mut patience = Patience::new(120, start);
+        let mut log = String::new();
+        let mut say = |began_at: &str, elapsed_ms, second| {
+            log += &line_of(began_at, UpgradeStep::Copy, elapsed_ms);
+            patience.read(&log, at(second, start))
+        };
+        say("the first", 5, 0);
+        let first = say("the second", 3, 9).unwrap();
+        assert!(
+            first.contains("began its upgrade again. Waiting"),
+            "{first}"
+        );
+        // Seen by when it began, since this line alone looks like progress.
+        assert_eq!(say("the third", 7, 18), None);
+        assert_eq!(say("the third", 8, 27), None);
+        let later = say("the fourth", 2, 80).unwrap();
+        assert!(later.contains("again, 3 times so far"), "{later}");
+
+        let words = patience.still_running("no answer yet", Path::new("/i"), "/l/marfa.log");
+        assert!(
+            words.contains("began its upgrade again 3 times") && words.contains("/l/marfa.log"),
+            "{words}"
+        );
+        assert!(!words.contains("Leave it running"), "{words}");
+        assert!(!words.contains("shown no progress"), "{words}");
+    }
+
+    #[test]
+    fn a_wait_that_joins_an_upgrade_goes_on_from_where_it_was() {
+        let start = Instant::now();
+        let log = line(UpgradeStep::Copy, 10_000);
+        let Some(UpgradeStanding::UnderWay(progress)) = upgrade_standing(&log) else {
+            panic!("{log}");
+        };
+        let mut patience = Patience::joining(progress, 20, start);
+        assert!(
+            patience
+                .still_running("no answer yet", Path::new("/i"), "/l")
+                .contains("Leave it running")
+        );
+        patience.read(&log, at(10, start));
+        assert!(patience.ended(at(20, start)));
+        patience.read(&line(UpgradeStep::Copy, 20_000), at(10, start));
+        assert!(!patience.ended(at(29, start)));
     }
 }
