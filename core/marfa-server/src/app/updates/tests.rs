@@ -978,6 +978,7 @@ async fn work_the_writer_begins_runs_after_the_request_that_asked_for_it_is_gone
         migrations: MIGRATIONS,
         reserve: 0,
         upgrade_marks: None,
+        upgrade_report: Duration::from_secs(10),
         sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
     };
     let lock = Lock::take(&options.path).map_err(|f| f.message).unwrap();
@@ -1142,6 +1143,7 @@ fn starting(
         migrations,
         reserve: 0,
         upgrade_marks: None,
+        upgrade_report: Duration::from_secs(10),
         sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
     };
     let lock = Lock::take(&options.path).map_err(|f| f.message).unwrap();

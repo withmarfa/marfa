@@ -3,6 +3,7 @@ pub mod migrate;
 mod open;
 #[cfg(test)]
 mod pinned;
+mod progress;
 pub mod rank;
 mod reader;
 mod schema;
@@ -24,6 +25,8 @@ use rusqlite::Transaction;
 use tokio::sync::watch;
 
 pub use hold::{Holding, Permit};
+#[cfg(test)]
+pub use open::register_functions;
 pub use open::{Inspection, Lock, Options, inspect};
 pub use writer::{Pulse, Watcher};
 

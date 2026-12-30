@@ -16,6 +16,7 @@ targets = [
 [advisories]
 version = 2
 yanked = "deny"
+unmaintained = "all"
 ignore = [
     { id = "RUSTSEC-2026-0374", reason = "basic-toml is read only when askama's macros run at build time" },
     { id = "RUSTSEC-2026-0370", reason = "zbus 6 replaces zvariant; keyring on Linux reaches it through secret-service, which uses zbus 5" },

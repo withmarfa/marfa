@@ -2390,6 +2390,62 @@ When `marfa plugins remove` removes a plugin with a connector, the CLI MUST prin
 
 **Tests:** `cli/connector-hosts.test.ts › assigns a connector to a host and to none, and says what removing its plugin stops and keeps`.
 
+### `cli/plugins-remove-kept-command`
+
+When `marfa plugins remove` removes a plugin whose connector's source keeps a state document, an agreement or a purged link, the CLI MUST print the `marfa connectors kept clear` command that deletes them.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`.
+
+### `cli/plugins-remove-kept-command-server`
+
+When `marfa plugins remove` prints a `marfa connectors kept clear` command, the CLI MUST print in it each `--url`, `--profile` and `--socket` that the removal was given.
+
+**Reason:** without them, the command could clear the same source on another instance.
+
+**Tests:** `cli/connectors.test.ts › prints a command that clears the same source on the same server, whatever its code holds`.
+
+### `cli/plugins-remove-kept-command-source`
+
+When `marfa plugins remove` prints a `marfa connectors kept clear` command, the CLI MUST print the source so that the command, pasted into bash or zsh, names that source.
+
+**Reason:** a source code can start with `-` or hold a space, a quote or another character that a shell reads.
+
+**Tests:** `cli/connectors.test.ts › prints a command that clears the same source on the same server, whatever its code holds`.
+
+### `cli/connectors-kept-asks`
+
+When `marfa connectors kept clear` runs at a terminal without `--yes` and without `--json`, the CLI MUST print what the source keeps and delete it only once the person answers yes.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`.
+
+### `cli/connectors-kept-says-installed`
+
+When `marfa connectors kept clear` asks about a source whose `plugin` in `GET /connectors/kept` is not `null`, the CLI MUST print that the plugin is installed, that its connector needs what the source keeps when it next runs, and that without it the connector starts from nothing and may send or bring in everything again, with older values if what the source keeps came from a restored backup.
+
+**Reason:** a restore brings no registration, so every connector with a state is listed until it registers. The clear also removes the `restored_at` by which a connector knows that its state came from a backup.
+
+**Tests:** `cli/connectors.test.ts › says that an installed plugin's connector needs what its source keeps, before it clears it`.
+
+### `cli/connectors-kept-says-items`
+
+When `marfa connectors kept clear` asks about a source whose `plugin` in `GET /connectors/kept` is `null`, the CLI MUST print that the source's items stay and count as the owner's own unless another connector claims the source, and that a connector the owner lets sync their own items can then send, change and delete them.
+
+**Reason:** `plugins/reach-owner-source` opens the items to a connector whose mapping sets `owner_items` for their type.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`.
+
+### `cli/connectors-kept-unasked`
+
+If `marfa connectors kept clear` runs without `--yes`, and with `--json` or without a terminal, and the server answers what it reads, then the CLI MUST delete nothing and exit `2`, whatever the source keeps.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`, `› exits 2 where it cannot ask, for a source that keeps nothing and for one with a registration, which it points to the command that clears it`.
+
+### `cli/connectors-kept-registered`
+
+If `marfa connectors kept clear` runs without `--json` for a source that a registration names, then the CLI MUST print the `marfa connectors state delete` command that clears it.
+
+**Tests:** `cli/connectors.test.ts › exits 2 where it cannot ask, for a source that keeps nothing and for one with a registration, which it points to the command that clears it`.
+
 ### `cli/connectors-agreements-plain`
 
 When `marfa connectors agreements list` or `lookup` prints without `--json`, the CLI MUST print each agreement's item, whether it is waiting and when it was written, and not its record.
@@ -3203,6 +3259,74 @@ Where a launchd agent runs a native install, when the CLI restarts its server, a
 **Reason:** the lock on the database refuses a second server, so the new one would fail until the last one had ended.
 
 **Tests:** `cli/server-stop.test.ts › names a server that does not end, and starts no other beside it`.
+
+## Waiting for a server that upgrades its database
+
+`marfa server install`, `start`, `restart` and `upgrade` wait for the server they start to answer, for the time `--wait-seconds` gives. A server that upgrades its database answers nothing until the upgrade has ended, and logs how far it is (`instance/upgrade-progress-logged`).
+
+### `cli/server-wait-upgrade`
+
+While the log of the server that `marfa server install`, `start`, `restart` or `upgrade` started shows its database upgrade further on than any line before it, the CLI MUST go on waiting for that server past the time `--wait-seconds` gives.
+
+**Reason:** the copy of a large database takes longer than any fixed wait, and a person told that the upgrade failed may stop it in the middle.
+
+**Tests:** `cli/upgrade-waits.test.ts › waits past --wait-seconds while the log shows the copy further on, and ends 0 once the server answers`.
+
+### `cli/server-wait-ends`
+
+If the log of a server that has not answered shows its database upgrade no further on for the time `--wait-seconds` gives, then the CLI MUST stop waiting and exit 3.
+
+**Reason:** a server that hangs, or that dies and starts its copy over again and again, never answers.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`, `› stops waiting for a server that begins its copy again and again, and says how often it did`.
+
+### `cli/server-wait-says-running`
+
+If the CLI stops waiting for a server that still runs, then the CLI MUST say that the server is still running and name `marfa server status`.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+
+### `cli/server-wait-says-again`
+
+If the time that the CLI waits for a server runs out, and the server's log shows that it began its database upgrade again meanwhile, then the CLI MUST say how often it did and where that server's log is.
+
+**Reason:** a server that something ends each time, such as a lack of memory, never finishes its upgrade, so its owner must look for why and not only wait.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting for a server that begins its copy again and again, and says how often it did`.
+
+### `cli/server-wait-puts-nothing-back`
+
+If the CLI stops waiting for a server that still upgrades its database, then the CLI MUST leave the programs that install's service runs as they are.
+
+**Reason:** an earlier release cannot open a database that the upgrade has moved on.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+
+### `cli/server-upgrade-joined`
+
+While the server of an install upgrades its database, when `marfa server start`, or `marfa server upgrade` to that server's release, runs for the install, the CLI MUST wait for that server without starting it again.
+
+**Reason:** a start again throws away the copy that is under way.
+
+**Tests:** `cli/upgrade-waits.test.ts › joins the wait for the upgrade that is under way, in upgrade and in start, and starts nothing again`.
+
+### `cli/server-upgrade-other-release`
+
+If `marfa server upgrade` is asked to move an install to another release than the one whose server upgrades the install's database, then the CLI MUST change nothing, exit 3, and name the release that upgrades the database and the `marfa server stop` that gives its upgrade up.
+
+**Tests:** `cli/upgrade-waits.test.ts › refuses an upgrade to another release than the one that upgrades the database, names that one, and changes nothing`.
+
+### `cli/server-status-upgrading`
+
+While the server of an install upgrades its database, when `marfa server status --json` runs for the install, the CLI MUST give in `upgrade` the `release` of that server, the `step` it is at (`copy`, `migrate` or `vacuum`), and the `elapsed_ms`, `bytes` and `written_bytes` its log last gave.
+
+**Tests:** `cli/upgrade-waits.test.ts › says in marfa server status how far the upgrade is, and advises no upgrade until the server answers`.
+
+### `cli/server-upgrading-no-advice`
+
+While the server of an install upgrades its database, the CLI MUST NOT advise `marfa server upgrade` in the output of `marfa server status` or `marfa server start`.
+
+**Tests:** `cli/upgrade-waits.test.ts › says in marfa server status how far the upgrade is, and advises no upgrade until the server answers`, `› joins the wait for the upgrade that is under way, in upgrade and in start, and starts nothing again`.
 
 ## Upgrading a native server
 

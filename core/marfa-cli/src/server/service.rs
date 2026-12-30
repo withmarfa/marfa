@@ -346,6 +346,20 @@ impl Service<'_> {
         self.log_after(None, lines).unwrap_or_default()
     }
 
+    /// The file that holds the log, or the command that shows it.
+    pub fn log_at(&self) -> String {
+        match (self.manager, launchd::server_log(self.name)) {
+            (Manager::Launchd, Ok(path)) => path.display().to_string(),
+            (Manager::Launchd, Err(_)) => "~/Library/Logs/Marfa".to_string(),
+            (Manager::SystemdUser, _) => {
+                format!("`journalctl --user -u {}`", systemd::service(self.name))
+            }
+            (Manager::SystemdSystem, _) => {
+                format!("`journalctl -u {}`", systemd::service(self.name))
+            }
+        }
+    }
+
     pub fn log_held(&self, lines: usize) -> Option<String> {
         match (self.manager, launchd::server_log(self.name)) {
             (Manager::Launchd, Ok(path)) => Some(tail_of_file_from(&path, 0, lines)),

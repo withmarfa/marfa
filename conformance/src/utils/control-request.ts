@@ -82,7 +82,7 @@ export function localFetch(
     agent = new Agent({ connect: { socketPath } });
     agents.set(socketPath, agent);
   }
-  // Node 22's built-in `fetch` (undici 6.x) refuses an `undici` 8 `Agent` (`invalid onRequestStart method`).
+  // An `Agent` works only with the `fetch` of its own `undici` major, and Node's built-in one is whichever Node bundles.
   return undiciFetch(url, {
     ...(init as UndiciInit),
     dispatcher: agent,

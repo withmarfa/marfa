@@ -107,6 +107,7 @@ The instance draws no owner console, so each task an owner has is a command. Eac
 | Read and change the owner's username, email, name and avatar, or clear the email or the avatar | `marfa profile show`, `marfa profile update`, `marfa profile avatar` |
 | See connectors, their runs and their problems | `marfa connectors list`, `marfa connectors get`, `marfa connectors runs` |
 | Remove a connector, or only its state | `marfa connectors delete`, `marfa connectors state delete` |
+| See and delete what a removed plugin's connector left | `marfa connectors kept list`, `marfa connectors kept clear` |
 | Manage a connector's inbound endpoints and deliveries | `marfa connectors endpoints list`, `marfa connectors endpoints create`, `marfa connectors endpoints retire`, `marfa connectors deliveries list`, `marfa connectors deliveries body`, `marfa connectors deliveries handle` |
 | List, make, update and revoke folders, read their sync reports, and list their directories | `marfa folders inventory`, `marfa folders create`, `marfa folders update`, `marfa folders revoke`, `marfa folders health`, `marfa folders directories` |
 | Manage webhooks and their deliveries | `marfa webhooks create`, `marfa webhooks list`, `marfa webhooks get`, `marfa webhooks update`, `marfa webhooks replace-secret`, `marfa webhooks delete`, `marfa webhooks deliveries`, `marfa webhooks redeliver` |
@@ -1799,7 +1800,7 @@ marfa plugins get [OPTIONS] <NAME>
 
 ### marfa plugins remove
 
-Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state, agreements and purged links. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
+Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state, agreements and purged links, which `marfa connectors kept clear` deletes. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
 
 ```text
 marfa plugins remove [OPTIONS] <NAME>
@@ -3245,7 +3246,7 @@ marfa views groups [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for date buckets and for dates relative to today in the view's filter. This computer's own zone if not given, not UTC, so a script that needs the same groups everywhere names one, such as `--time-zone UTC`. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for date buckets and for dates relative to today in the view's filter. A whole day, such as an all-day event, is on its date in the item's own time zone. This computer's own zone if not given, not UTC, so a script that needs the same groups everywhere names one, such as `--time-zone UTC`. |
 
 ## webhooks
 
@@ -3791,6 +3792,38 @@ marfa connectors state delete [OPTIONS] <ID>
 | Argument | Description |
 | --- | --- |
 | `<ID>` | The connector id. |
+
+### marfa connectors kept
+
+What the instance keeps for a source that no connector is registered for: a removed plugin's, or an installed one's whose connector has not run since a restore. Requires `connectors.manage`.
+
+```text
+marfa connectors kept [OPTIONS] <COMMAND>
+```
+
+### marfa connectors kept list
+
+Each source that no connector is registered for and that keeps a state document, agreements or purged links, with how many. A plugin is named where it is installed and its connector has not registered yet, as after a restore: that connector needs them when it next runs.
+
+```text
+marfa connectors kept list [OPTIONS]
+```
+
+### marfa connectors kept clear
+
+Delete the state document, agreements and purged links of a source. Shows what goes and asks first, or deletes at once with `--yes`; with `--json`, or without a terminal, and without `--yes`, nothing is deleted. The source's items stay. A backup made earlier still holds them, and restoring it can bring them back. A connector that registers for the source afterwards starts from nothing, and may send or bring in everything again, with older values after a restore: where `marfa connectors kept list` names a plugin, that plugin is installed, and its connector does so when it next runs. Where it names none, the items count as your own, unless another connector claims the source: a connector that you let sync your own items can then send, change and delete them. For a source with a registered connector, use `marfa connectors state delete`.
+
+```text
+marfa connectors kept clear [OPTIONS] <SOURCE>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<SOURCE>` | The source, as `marfa connectors kept list` shows it. |
+
+| Option | Description |
+| --- | --- |
+| `--yes` | Delete without asking. |
 
 ### marfa connectors agreements
 
@@ -4573,7 +4606,7 @@ marfa device views groups [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
-| `--time-zone <ZONE>` | An IANA time zone for date buckets and for dates relative to today in the view's filter; otherwise use the device's zone. |
+| `--time-zone <ZONE>` | An IANA time zone for date buckets and for dates relative to today in the view's filter; otherwise use the device's zone. A whole day, such as an all-day event, is on its date in the item's own time zone. |
 
 Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 
@@ -5976,7 +6009,7 @@ marfa server install [OPTIONS]
 | `--external-settings` | The server's settings file, `marfa.env` in `--dir`, is written by something else, such as a secrets manager. This command then never makes or changes it: it checks that it holds the secrets and the proxy setting this install needs, and says what is missing. It reads a quoted value the way Docker Compose reads it. |
 | `--autostart` | Start the server when you log in (on a Mac) or when the machine starts (on Linux). The default; a Docker install on Linux relies on Docker starting at boot. |
 | `--no-autostart` | Do not start the server at login or at boot. `marfa server start` starts it. |
-| `--wait-seconds <SECONDS>` | How long to wait for the server to answer, in seconds. Default: `120`. |
+| `--wait-seconds <SECONDS>` | How long to wait for the server to answer, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that. Default: `120`. |
 | `-y, --yes` | Ask nothing: use the flags and the defaults. |
 
 ### marfa server upgrade
@@ -5999,7 +6032,7 @@ marfa server upgrade [OPTIONS]
 | --- | --- |
 | `--dir <PATH>` | The folder the install lives in. The default is `marfa-server` in your home directory, and `/var/lib/marfa-server` for root on Linux. |
 | `--release <VERSION>` | The release to move to, newer or older, for a Docker install. The default is this binary's own version. A native server moves to the release installed beside this `marfa`. |
-| `--wait-seconds <SECONDS>` | How long to wait for the server to answer, in seconds. Default: `120`. |
+| `--wait-seconds <SECONDS>` | How long to wait for the server to answer, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that. Default: `120`. |
 
 ### marfa server status
 
@@ -6032,7 +6065,7 @@ marfa server start [OPTIONS]
 | Option | Description |
 | --- | --- |
 | `--dir <PATH>` | The folder the install lives in. The default is `marfa-server` in your home directory, and `/var/lib/marfa-server` for root on Linux. |
-| `--wait-seconds <SECONDS>` | How long to wait for Docker's engine and then the server, in seconds. Default: `120`. |
+| `--wait-seconds <SECONDS>` | How long to wait for Docker's engine and then the server, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that. Default: `120`. |
 
 ### marfa server stop
 
@@ -6061,7 +6094,7 @@ marfa server restart [OPTIONS]
 | Option | Description |
 | --- | --- |
 | `--dir <PATH>` | The folder the install lives in. The default is `marfa-server` in your home directory, and `/var/lib/marfa-server` for root on Linux. |
-| `--wait-seconds <SECONDS>` | How long to wait for Docker's engine and then the server, in seconds. Default: `120`. |
+| `--wait-seconds <SECONDS>` | How long to wait for Docker's engine and then the server, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that. Default: `120`. |
 
 ### marfa server run
 

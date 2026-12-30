@@ -12,6 +12,85 @@ pub mod upgraded {
     pub const COPY: &str = "copy";
 }
 
+/// The lines the server logs while it upgrades a database an earlier build wrote.
+pub mod upgrading {
+    /// The instant the upgrade began, which tells one start's upgrade from another's.
+    pub const BEGAN: &str = "began_at";
+    /// Milliseconds since the upgrade began, which only rises within one start.
+    pub const ELAPSED: &str = "elapsed_ms";
+    /// What the database takes without its free pages.
+    pub const BYTES: &str = "bytes";
+    /// The size of the file the step writes.
+    pub const WRITTEN: &str = "written_bytes";
+    pub const COPY: &str = super::upgraded::COPY;
+    pub const RELEASE: &str = super::upgraded::RELEASE;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpgradeStep {
+    Copy,
+    Migrate,
+    Vacuum,
+}
+
+impl UpgradeStep {
+    pub const fn message(self) -> &'static str {
+        match self {
+            UpgradeStep::Copy => "Copying the database before an upgrade",
+            UpgradeStep::Migrate => "Upgrading the database",
+            UpgradeStep::Vacuum => "Vacuuming the database after an upgrade",
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            UpgradeStep::Copy => "copy",
+            UpgradeStep::Migrate => "migrate",
+            UpgradeStep::Vacuum => "vacuum",
+        }
+    }
+
+    fn of(message: &Value) -> Option<UpgradeStep> {
+        [UpgradeStep::Copy, UpgradeStep::Migrate, UpgradeStep::Vacuum]
+            .into_iter()
+            .find(|step| message == step.message())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpgradeProgress {
+    pub release: String,
+    pub step: UpgradeStep,
+    pub began_at: String,
+    pub elapsed_ms: u64,
+    pub bytes: Option<u64>,
+    pub written: Option<u64>,
+}
+
+impl UpgradeProgress {
+    fn of(entry: &Value) -> Option<UpgradeProgress> {
+        Some(UpgradeProgress {
+            step: UpgradeStep::of(&entry["message"])?,
+            release: entry[upgrading::RELEASE].as_str()?.to_string(),
+            began_at: entry[upgrading::BEGAN].as_str()?.to_string(),
+            elapsed_ms: entry[upgrading::ELAPSED].as_u64()?,
+            bytes: entry[upgrading::BYTES].as_u64(),
+            written: entry[upgrading::WRITTEN].as_u64(),
+        })
+    }
+}
+
+/// How far the last start in a server's log has come with upgrading its database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpgradeStanding {
+    UnderWay(UpgradeProgress),
+    Done,
+    /// A failure to start, or a start that needed no upgrade, came after it.
+    Over,
+}
+
+/// The message of the line the server logs once it is past opening its database.
+pub const LISTENING: &str = "Private control socket listening";
 /// The message of the line the server logs when it stops for a failure to start.
 pub const START_FAILED: &str = "Failed to start server";
 pub const ERROR: &str = "error";
@@ -78,8 +157,38 @@ pub fn last_upgrade(log: &str, release: Option<&str>) -> Option<DatabaseUpgrade>
         .next_back()
 }
 
+/// `None` when the log holds no word of an upgrade.
+pub fn upgrade_standing(log: &str) -> Option<UpgradeStanding> {
+    let mut listened = false;
+    for entry in entries(log).rev() {
+        let message = &entry["message"];
+        if message == START_FAILED {
+            return Some(UpgradeStanding::Over);
+        }
+        if message == upgraded::MESSAGE {
+            return Some(UpgradeStanding::Done);
+        }
+        listened |= message == LISTENING;
+        if let Some(progress) = UpgradeProgress::of(&entry) {
+            return Some(match listened {
+                true => UpgradeStanding::Over,
+                false => UpgradeStanding::UnderWay(progress),
+            });
+        }
+    }
+    None
+}
+
+/// Whether the last line the server logged is that it could not start.
+pub fn ends_in_failure(log: &str) -> bool {
+    entries(log)
+        .next_back()
+        .is_some_and(|entry| entry["message"] == START_FAILED)
+}
+
 /// The refusal to upgrade that a log, read from this start, ends on: a later failure to start
-/// for another reason, or an upgrade that went through, leaves the database in another state.
+/// for another reason, an upgrade that went through, or another try under way, leaves the
+/// database in another state.
 pub fn refused_upgrade(log: &str) -> Option<RefusedUpgrade> {
     let mut refused = None;
     for entry in entries(log) {
@@ -91,7 +200,9 @@ pub fn refused_upgrade(log: &str) -> Option<RefusedUpgrade> {
                         error: entry[ERROR].as_str().unwrap_or_default().to_string(),
                     }
                 });
-        } else if entry["message"] == upgraded::MESSAGE {
+        } else if entry["message"] == upgraded::MESSAGE
+            || UpgradeStep::of(&entry["message"]).is_some()
+        {
             refused = None;
         }
     }
@@ -211,5 +322,79 @@ mod tests {
         assert!(read(&[&refused, &upgraded]).is_none());
         // And in the other order, the refusal is the later event.
         assert!(read(&[&upgraded, &refused]).is_some());
+        let trying = progress_line(UpgradeStep::Copy, 0);
+        assert!(read(&[&refused, &trying]).is_none());
+        assert!(read(&[&trying, &refused]).is_some());
+    }
+
+    fn progress_line(step: UpgradeStep, elapsed_ms: u64) -> String {
+        serde_json::json!({
+            "message": step.message(),
+            upgrading::RELEASE: "0.0.95",
+            upgrading::BEGAN: "2026-01-01T00:00:00.000Z",
+            upgrading::ELAPSED: elapsed_ms,
+            upgrading::BYTES: 900,
+            upgrading::WRITTEN: 300,
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn an_upgrade_stands_where_the_last_line_that_speaks_of_it_says() {
+        let copying = progress_line(UpgradeStep::Copy, 10_000);
+        let migrating = progress_line(UpgradeStep::Migrate, 20_000);
+        let other = r#"{"message":"Listening"}"#.to_string();
+        let read = |lines: &[&String]| {
+            upgrade_standing(
+                &lines
+                    .iter()
+                    .map(|line| line.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        };
+        let at = |standing: Option<UpgradeStanding>| match standing {
+            Some(UpgradeStanding::UnderWay(at)) => (at.step, at.elapsed_ms),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            read(&[&copying]),
+            Some(UpgradeStanding::UnderWay(UpgradeProgress {
+                release: "0.0.95".into(),
+                step: UpgradeStep::Copy,
+                began_at: "2026-01-01T00:00:00.000Z".into(),
+                elapsed_ms: 10_000,
+                bytes: Some(900),
+                written: Some(300),
+            }))
+        );
+        assert_eq!(
+            at(read(&[&copying, &migrating, &other])),
+            (UpgradeStep::Migrate, 20_000)
+        );
+        // A line cut short, or without its time, is passed over.
+        let cut = migrating[..migrating.len() - 4].to_string();
+        let untimed = serde_json::json!({ "message": UpgradeStep::Vacuum.message() }).to_string();
+        assert_eq!(
+            at(read(&[&copying, &untimed, &cut])),
+            (UpgradeStep::Copy, 10_000)
+        );
+        assert_eq!(
+            read(&[&copying, &upgraded_line(1, 2, None)]),
+            Some(UpgradeStanding::Done)
+        );
+        assert_eq!(
+            read(&[&copying, &failed_line(None, "x")]),
+            Some(UpgradeStanding::Over)
+        );
+        assert_eq!(read(&[&other]), None);
+        // An earlier release put back after an upgrade that was cut short serves without a word of it.
+        let listening = serde_json::json!({ "message": LISTENING }).to_string();
+        assert_eq!(read(&[&copying, &listening]), Some(UpgradeStanding::Over));
+        assert_eq!(at(read(&[&listening, &copying])).1, 10_000);
+        assert_eq!(
+            read(&[&copying, &upgraded_line(1, 2, None), &listening]),
+            Some(UpgradeStanding::Done)
+        );
     }
 }

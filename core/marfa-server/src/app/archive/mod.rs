@@ -33,7 +33,7 @@ use super::{
     backups, connectors, edge_types, edges, plugins, provenance, sources, stored, tables, vendors,
 };
 use crate::db::io_refusal;
-use crate::settings::registry;
+use crate::settings::registry::{self, MAX_BULK_REQUEST_BYTES};
 pub use spool::Sealed;
 use spool::{Lines, Spooled};
 
@@ -41,6 +41,7 @@ pub const VERSION: u64 = 6;
 pub const ROW_VERSIONS_SINCE: u64 = 6;
 pub const FORMAT: &str = "marfa-archive";
 pub const LINE_CAP: usize = 64 * 1024 * 1024;
+pub const LARGEST_BULK: usize = LINE_CAP / 2;
 /// The entries an archive holds, in the order it holds them, before its `blobs/` entries.
 pub const ENTRIES: [&str; 7] = [MANIFEST, FILES, INSTANCE, ITEMS, VERSIONS, EDGES, ROWS];
 pub const MANIFEST: &str = "manifest.json";
@@ -335,15 +336,22 @@ fn reads_row(read: &Reader<'_, '_>, row: &Archived) -> Result<bool> {
 }
 
 fn unrestorable(refused: &checks::Refused) -> Refusal {
-    Refusal::new(
+    let refusal = Refusal::new(
         Code::ExportEntryUnrestorable,
         format!(
-            "No archive was sent, because a restore would refuse or skip an item or edge this \
-             instance holds: {} Correct it or its type, then export again.",
-            refused.refusal.message
+            "No archive was made, because a restore would refuse or skip an item or edge this \
+             instance holds: {}. {} Then try again.",
+            refused.refusal.message.trim_end_matches('.'),
+            refused.advice()
         ),
     )
-    .with_detail("entry", refused.entry())
+    .with_detail("entry", refused.entry());
+    match refused.least_setting() {
+        Some(least) => refusal
+            .with_detail("setting", MAX_BULK_REQUEST_BYTES.entry.key)
+            .with_detail("least_value", least),
+        None => refusal,
+    }
 }
 
 fn enforcement_unreadable() -> Refusal {
@@ -639,9 +647,15 @@ fn select<W: RowSink>(
             checks::item(catalog, cap, &value, items.lines as usize + 1)
                 .map_err(|refused| unrestorable(&refused))?;
             if row.line.len() > line {
-                let bytes = row.line.len();
-                let refused =
-                    checks::too_long(checks::Kind::Item, &row.id, &row.type_id, None, bytes, line);
+                let refused = checks::too_long(
+                    checks::Kind::Item,
+                    &row.id,
+                    &row.type_id,
+                    None,
+                    checks::binned(&value),
+                    row.line.len(),
+                    line,
+                );
                 return Err(unrestorable(&refused));
             }
             items.push(&row.line, |need| {
@@ -660,6 +674,7 @@ fn select<W: RowSink>(
                         &row.id,
                         &row.type_id,
                         Some(&field),
+                        false,
                         version.line.len(),
                         line,
                     );
@@ -731,6 +746,7 @@ fn select<W: RowSink>(
                     &edge.id,
                     &edge.edge_type,
                     None,
+                    false,
                     text.len(),
                     line,
                 );

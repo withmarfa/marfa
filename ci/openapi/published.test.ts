@@ -345,9 +345,7 @@ describe("the committed OpenAPI document", () => {
       description: "no code",
       content: { "application/json": { schema: { type: "object" } } },
     };
-    expect(openRefusals(bare as unknown as Record<string, unknown>)).toEqual([
-      "GET /items 401 (no code)",
-    ]);
+    expect(openRefusals(bare)).toEqual(["GET /items 401 (no code)"]);
 
     const union = structuredClone(document) as typeof opened;
     const itemsGet = union.paths["/items"]?.get?.responses as Record<
@@ -368,7 +366,7 @@ describe("the committed OpenAPI document", () => {
       },
     };
     itemsGet["400"] = { description: "no content" };
-    expect(openRefusals(union as unknown as Record<string, unknown>)).toEqual([
+    expect(openRefusals(union)).toEqual([
       "GET /items 400 (no content)",
       "GET /items 401 (no code)",
     ]);

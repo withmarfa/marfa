@@ -469,6 +469,55 @@ describe("the new release's server settles the update", () => {
     expect(userVersion(install)).toBeGreaterThan(OLD_SCHEMA);
   });
 
+  it("marks again and again that a database upgrade gets further", async () => {
+    const install = await supervised({
+      settings: tuning(...QUIET_TUNING, "upgrade_report_ms=1"),
+    });
+    await install.swap("serve");
+    loadEarlierDatabase(install);
+    withInstanceDatabase(install.database, (db) => {
+      db.exec(
+        "UPDATE items SET properties = jsonb_set(properties, '$.body', hex(randomblob(20000000))) WHERE seq = (SELECT min(seq) FROM items)",
+      );
+    });
+    const mark = join(install.dir, "data", "update", "upgrade.json");
+    const began = new Set<number>();
+    install.run();
+    await expect
+      .poll(
+        () => {
+          const at = statSync(mark, { throwIfNoEntry: false })?.mtimeMs;
+          const word = install.record<string>("upgrade.json");
+          if (at !== undefined && word === "began") began.add(at);
+          return word;
+        },
+        { timeout: 60_000, interval: 1 },
+      )
+      .toBe("ended");
+    expect(began.size).toBeGreaterThan(2);
+  });
+
+  it("marks the vacuum a start owes to an earlier upgrade as it marks an upgrade", async () => {
+    const install = await supervised();
+    await install.swap("serve");
+    const first = install.run();
+    await install.healthy();
+    first.signal("SIGTERM");
+    await first.exited;
+    expect(install.record("upgrade.json"), "the witness").toBeNull();
+    withInstanceDatabase(install.database, (db) => {
+      db.exec("INSERT INTO instance (key, value) VALUES ('vacuum_owed', '1')");
+    });
+
+    install.run();
+    await expect
+      .poll(() => install.record("upgrade.json"), {
+        timeout: 60_000,
+        interval: 50,
+      })
+      .toBe("ended");
+  });
+
   it("puts the old release back when the server program no longer reports the new release at the settle", async () => {
     const install = await supervised();
     await install.swap("serve");
@@ -907,7 +956,7 @@ describe("marfa server run counts and times the starts of a new release", () => 
       });
       expect(Date.now() - began).toBeGreaterThanOrEqual(6_000);
       expect(upgrading.said()).toContain(
-        "did not finish upgrading the database within 6 seconds",
+        "showed no progress in upgrading the database for 6 seconds",
       );
       expect(starts(install)).toBe(1);
 
@@ -927,6 +976,27 @@ describe("marfa server run counts and times the starts of a new release", () => 
       await endsWith(install, 75);
       expect(last(install)?.outcome).toBe("rolled_back");
       expect(last(install)?.reason).toContain(why);
+    },
+  );
+
+  // The claim is an elapsed time, so a second run is not the same test.
+  it(
+    "gives a database upgrade its limit again each time the server marks that it got further",
+    { retry: 0 },
+    async () => {
+      const install = await supervised();
+      await install.swap("upgrade-gets-further 9");
+      const began = Date.now();
+      const run = await endsWith(install, 75, {
+        MARFA_TEST_TRIAL_LIMIT_MS: "3000",
+        MARFA_TEST_UPGRADE_LIMIT_MS: "5000",
+      });
+      // The last of the nine marks, a second apart, and the limit after it.
+      expect(Date.now() - began).toBeGreaterThanOrEqual(8_000 + 5_000);
+      expect(run.said()).toContain(
+        "showed no progress in upgrading the database for 5 seconds",
+      );
+      expect(starts(install)).toBe(1);
     },
   );
 

@@ -15,7 +15,7 @@ Read the file for an area before you work there. Your tool may not load it for y
 
 ## Commands
 
-Use Node 22.18 or later.
+Use Node 26 or later.
 
 - `pnpm install`, `pnpm build`, `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`.
 - `pnpm test:changed` is the quick check before a push: the tests your diff against `origin/main` selects, plus the tests that read files by path, which a diff cannot select. A new test whose verdict depends on a file it does not import goes on the list in `scripts/whole-tree-tests.ts`.

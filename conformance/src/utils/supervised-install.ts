@@ -31,6 +31,7 @@ export type Behavior =
   | "hang"
   | "upgrade-hang"
   | `upgrade-then-hang ${number}`
+  | `upgrade-gets-further ${number}`
   | `exit ${number}`;
 
 export type Held = "database" | "blobs" | "socket";
@@ -318,6 +319,14 @@ exit) exit "$2" ;;
 hang) exec sleep 600 ;;
 upgrade-hang)
   echo '"began"' > "$record/upgrade.json"
+  exec sleep 600 ;;
+upgrade-gets-further)
+  n=0
+  while [ "$n" -lt "$2" ]; do
+    echo '"began"' > "$record/upgrade.json"
+    sleep 1
+    n=$((n + 1))
+  done
   exec sleep 600 ;;
 upgrade-then-hang)
   echo '"began"' > "$record/upgrade.json"

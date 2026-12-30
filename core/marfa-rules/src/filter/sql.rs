@@ -11,6 +11,7 @@ use crate::catalog::{Catalog, StatusField, api_name};
 use crate::error::{Result, RuleError};
 use crate::query::escape_like;
 use crate::schema::{TEXT_KEY_CLOSE, text_key_open};
+use crate::whole_day;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Bind {
@@ -274,13 +275,14 @@ fn column_on_days<S: Sink>(out: &mut S, column: &str, compare: Compare, days: &D
     out.push(")");
 }
 
-// The day of a value as `group::day_of_text` reads it, which no text that names no date has.
+// The day of a value as `group::day_of_text` reads it, which no text that names no date has. `own` is the SQL of the day the text `v` names where it is a whole day of the item's own, and is asked only of a text near `days`, because it reads the item's JSON again.
 fn held_on_days<S: Sink>(
     out: &mut S,
     held: impl Fn(&mut S),
     kind: impl Fn(&mut S),
     compare: Compare,
     days: &Days,
+    own: Option<&str>,
 ) {
     if compare == Compare::Neq {
         out.push("(");
@@ -297,6 +299,14 @@ fn held_on_days<S: Sink>(
         out.bind(Bind::Text(edge.date.clone()));
     });
     out.push(" ELSE (SELECT ");
+    if own.is_some() {
+        out.push("CASE WHEN own IS NOT NULL THEN ");
+        beside_days(out, compare, days, |out, before, edge| {
+            out.push(if before { "own < " } else { "own >= " });
+            out.bind(Bind::Real(edge.day as f64));
+        });
+        out.push(" ELSE ");
+    }
     beside_days(out, compare, days, |out, before, edge| {
         beside(
             out,
@@ -306,10 +316,22 @@ fn held_on_days<S: Sink>(
             |ms| Bind::Real(ms.div_euclid(1000) as f64),
         );
     });
+    if own.is_some() {
+        out.push(" END");
+    }
     out.push(&format!(
-        " FROM (SELECT {} AS s LIMIT -1 OFFSET 0)) END FROM (SELECT ",
+        " FROM (SELECT {} AS s",
         crate::schema::utc_seconds_sql()
     ));
+    if let Some(own) = own {
+        let [from, before] = days.near();
+        out.push(", CASE WHEN v >= ");
+        out.bind(Bind::Text(from));
+        out.push(" AND v < ");
+        out.bind(Bind::Text(before));
+        out.push(&format!(" THEN {own} END AS own"));
+    }
+    out.push(" LIMIT -1 OFFSET 0)) END FROM (SELECT ");
     held(out);
     out.push(" AS v LIMIT -1 OFFSET 0)) END");
     if compare == Compare::Neq {
@@ -342,9 +364,12 @@ fn property<S: Sink>(
             json_path(out, name);
             out.push(")");
         };
+        let own = days.and_then(|_| whole_day::day_sql(&source, name, "v"));
         let judged =
             |out: &mut S, held: &dyn Fn(&mut S), kind: &dyn Fn(&mut S), op: Op| match (days, op) {
-                (Some(days), Op::Compare(compare)) => held_on_days(out, held, kind, compare, days),
+                (Some(days), Op::Compare(compare)) => {
+                    held_on_days(out, held, kind, compare, days, own.as_deref())
+                }
                 _ => held_property(out, held, kind, op, value, Texts::Instants),
             };
         let compare = match (op, value) {

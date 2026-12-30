@@ -29,7 +29,7 @@
     "timezone": {
       "type": "string",
       "label": "Time Zone",
-      "description": "The IANA time zone the task's dates are in, such as Europe/Berlin. A repeating task keeps its local hour in that zone across daylight saving changes; without one, dates are read in UTC."
+      "description": "The IANA time zone the task's dates are in, such as Europe/Berlin. A repeating task keeps its local hour in that zone across daylight saving changes; without one, it repeats in UTC."
     },
     "completed_at": {
       "type": "datetime",

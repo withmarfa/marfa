@@ -3,9 +3,9 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "packageManager": "pnpm@10.32.1",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=26"
   },
   "scripts": {
     "build": "pnpm -r --workspace-concurrency=1 run build",
@@ -25,23 +25,18 @@
     "format:check": "prettier --check .",
     "test:rust": "cd core && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo nextest run && cd bindings/swift && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo nextest run"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
-  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^26.6.11",
-    "ajv": "^8.20.0",
-    "eslint": "^10.16.0",
-    "prettier": "^3.10.1",
+    "@types/node": "^26.6.12",
+    "ajv": "^8.21.0",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
     "smol-toml": "^1.9.1",
     "tslib": "^2.9.1",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.18",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
-    "vite": "~8.4.0",
+    "typescript-eslint": "^8.79.0",
+    "vite": "~8.4.6",
     "vitest": "^5.1.2",
     "yaml": "^2.9.1"
   }

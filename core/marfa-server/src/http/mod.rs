@@ -436,6 +436,8 @@ fn connector_doors(app: Arc<App>) -> Routes {
             "/connectors/{id}",
             get(connectors::read).delete(connectors::remove),
         )
+        .route("/connectors/kept", get(connectors::list_kept))
+        .route("/connectors/kept/{source}", delete(connectors::clear_kept))
         .route("/connectors/{id}/heartbeat", post(connectors::heartbeat))
         .route(
             "/connectors/{id}/runs",

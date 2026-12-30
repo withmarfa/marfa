@@ -49,6 +49,7 @@ pub mod type_move;
 pub mod update_record;
 pub mod url_host;
 pub mod validation;
+pub mod whole_day;
 pub mod wire;
 
 pub use error::{Code, FieldError, Result, RuleError};
