@@ -918,7 +918,13 @@ impl Lost {
     }
 
     /// `device/restored-aged-removed-let-go`
-    fn let_go_removed(&mut self, core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
+    fn let_go_removed(
+        &mut self,
+        core: &Core,
+        http: &Http,
+        answers_held: Vec<String>,
+        stop: &AtomicBool,
+    ) -> Result<()> {
         let before = store::restored::rows_before(&*core.conn()?)?;
         if before.is_empty() || (self.items.is_empty() && self.edges.is_empty()) {
             return Ok(());
@@ -933,13 +939,15 @@ impl Lost {
                 && item.fingerprint() == Some(print);
             same.then_some(at)
         });
-        let Some(kept) = kept.max() else {
+        let newest = |a: String, b: String| if later(&b, &a) { b } else { a };
+        let Some(kept) = kept.chain(answers_held).reduce(newest) else {
             return Ok(());
         };
         let conn = core.conn()?;
         let earlier = |answer: &Receipt| {
             let at = answer.updated_at.as_deref();
-            at.is_some_and(|at| later(&kept, at))
+            // A row that came after an answer no event has shown came from a log without that write.
+            answer.seen && at.is_some_and(|at| later(&kept, at))
         };
         let mut let_go = HashSet::new();
         for held in self.items.iter().filter_map(LostItem::content) {
@@ -1521,6 +1529,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     };
     let mut reads = Reads::new(core, http, stop)?;
     let mut named: HashSet<(Subject, String)> = HashSet::new();
+    let mut answers_held: Vec<String> = Vec::new();
+    let reached = store::restored::last_reached(&*core.conn()?)?;
     reads.expect(
         held_items
             .iter()
@@ -1544,6 +1554,21 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             unheard(Subject::Item, &held.id)?;
             continue;
         };
+        // Answered before the device was last up to date, so not by a restored server.
+        if matches!(against, Against::Same | Against::Later)
+            && let Some(answer) = own
+                .iter()
+                .rev()
+                .find(|answer| answer.content_answered().is_some())
+            && answer.seen
+            && reached.is_some_and(|reached| answer.answered_at <= reached)
+            && answer
+                .content_answered()
+                .map(|(version, print)| (version, Some(print.to_string())))
+                == Some((held.version, held.fingerprint()))
+        {
+            answers_held.extend(answer.updated_at.clone());
+        }
         if folder && against != Against::Behind {
             let conn = core.conn()?;
             if against == Against::Unheld
@@ -1666,7 +1691,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         answers::judge(core, &mut reads, &mut lost, restored)?;
     }
     if !restored && !lost.went_back() {
-        lost.let_go_removed(core, http, stop)?;
+        lost.let_go_removed(core, http, answers_held, stop)?;
     }
     let went_back = restored || !lost.items.is_empty() || !lost.edges.is_empty();
     // A removal is judged apart from the content: keeping content queues no state (`device/restored-state-kept`).

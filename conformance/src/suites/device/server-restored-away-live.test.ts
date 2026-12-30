@@ -167,6 +167,28 @@ describe("a device whose cursor the server's log has aged past", () => {
     TIMEOUT * 2,
   );
 
+  it.each(["edited", "put in the bin"])(
+    "offers back nothing that others removed before a note of its own that they only %s since, with no restore",
+    async (since) => {
+      const w = await world("away-triaged");
+      await made(w, "unchanged");
+      const gone = await made(w, "purged since");
+      const kept = await made(w, "dealt with since");
+      const at = value(await w.device.catchUp()).cursor;
+      await purged(w, gone);
+      if (since === "edited") await theirs(w, kept, { title: "theirs" });
+      else await binned(w, kept);
+      const signal = AbortSignal.timeout(TIMEOUT);
+      await ageLogPast(w, w.original.stateDir, at, signal);
+
+      deviceClock(40);
+      await filledAgain(w, SAME);
+
+      expect(await offered(w)).toEqual([]);
+    },
+    TIMEOUT * 2,
+  );
+
   it.each([
     ["the server answered this device's own write", false],
     ["a stream that compared nothing brought another client's", true],
@@ -189,6 +211,31 @@ describe("a device whose cursor the server's log has aged past", () => {
       } else {
         await made(w, "made here after the restore");
       }
+      await ageLogPast(w, image, at, AbortSignal.timeout(TIMEOUT));
+
+      await filledAgain(w, SAME);
+
+      expect(await offered(w)).toEqual(["made here"]);
+    },
+    TIMEOUT * 2,
+  );
+
+  it(
+    "offers back a note a restore lost where a stream cut before its head brought another client's after the restore",
+    async () => {
+      const w = await world("away-cut-stream");
+      await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.image();
+      await made(w, "made here");
+      await w.restore(image);
+      await note(w.client(), "made after the restore");
+      await note(w.client(), "at the head");
+      // The copy takes the first note, and not the check at the log's head.
+      w.cutStreams(1);
+      expect((await w.device.catchUp()).ok).toBe(false);
+      w.cutStreams(undefined);
+      const at = value(await w.device.status()).event_cursor ?? "";
       await ageLogPast(w, image, at, AbortSignal.timeout(TIMEOUT));
 
       await filledAgain(w, SAME);

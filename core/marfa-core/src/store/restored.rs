@@ -44,6 +44,10 @@ pub(crate) fn log_reached(conn: &Connection) -> Result<(), CoreError> {
     super::meta_set(conn, META_LOG_REACHED, &now_millis().to_string())
 }
 
+pub(crate) fn last_reached(conn: &Connection) -> Result<Option<i64>, CoreError> {
+    Ok(super::meta_get(conn, META_LOG_REACHED)?.and_then(|at| at.parse().ok()))
+}
+
 /// The newest rows the server gave the copy before its log was found aged: each ID with its version, fingerprint and `updated_at`.
 const META_ROWS_BEFORE: &str = "aged_log_rows_before";
 
@@ -89,7 +93,7 @@ pub(crate) fn shown_floor(conn: &Connection) -> Result<i64, CoreError> {
     let now = now_millis();
     let reached = match in_folder(conn)? {
         true => None,
-        false => super::meta_get(conn, META_LOG_REACHED)?.and_then(|at| at.parse().ok()),
+        false => last_reached(conn)?,
     };
     Ok(reached
         .map_or(now, |at: i64| at.min(now))
@@ -2656,7 +2660,7 @@ pub(super) fn before_fill(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last kept write to it, before a fill in place replaces it.
+/// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last kept write to it, before a fill replaces it.
 pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
     note_rows_before(conn)?;
     hold_states(conn)?;
