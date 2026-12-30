@@ -311,7 +311,7 @@ fn filling(conn: &Connection) -> Result<bool, CoreError> {
     Ok(!super::hydration_complete(conn)? || super::refilling(conn)?)
 }
 
-// Notes a row the copy is about to take and does not hold as it is, until the stream is known to have passed it. A fill notes none: it ends by comparing the copy with the server.
+// Notes a row that a read or an answer gave and the copy does not hold as it is, until the stream is known to have passed it. A fill notes none: it ends by comparing the copy with the server.
 pub(super) fn note_read_ahead(
     conn: &Connection,
     subject: Subject,
@@ -333,6 +333,14 @@ pub(super) fn note_read_ahead(
     )
 }
 
+pub(crate) fn note_item_read(
+    conn: &Connection,
+    item: &crate::wire::WireItem,
+) -> Result<(), CoreError> {
+    let at = (item.version, item.updated_at.as_str());
+    note_read_ahead(conn, Subject::Item, &item.id, at, || item.fingerprint())
+}
+
 fn read_ahead_at(noted: &str) -> Option<(i64, i64)> {
     let (version, at) = noted.split_once(' ')?;
     Some((version.parse().ok()?, at.parse().ok()?))
@@ -348,7 +356,8 @@ fn read_ahead_reached(
     let reached = super::meta_get(conn, &key)?
         .and_then(|noted| read_ahead_at(&noted))
         .is_some_and(|(noted, _)| version >= noted);
-    if reached {
+    // The events a fill takes can be a restored server's, and the comparison that ends it asks which rows were read ahead.
+    if reached && !filling(conn)? {
         super::meta_delete(conn, &key)?;
     }
     Ok(())
@@ -1387,7 +1396,7 @@ const META_UNSHOWN: &str = "restore_check_unshown";
 /// Names each answer to a row a comparison put back: the write it queued holds what they changed, so no later comparison offers it again.
 const PUT_BACK: &str = "restore_put_back/";
 
-/// The answers a comparison judges by themselves: those no event has shown and, once a restore is found, those at or after the version of the row set aside, which can hold another client's content there.
+/// The answers a comparison judges by themselves: those no event has shown, those that changed a row the copy read ahead of its events, which a restored server can have given it, and, once a restore is found, those at or after the version of the row set aside, which can hold another client's content there.
 pub(crate) fn answers_judged(
     conn: &Connection,
     restored: bool,
@@ -1397,6 +1406,8 @@ pub(crate) fn answers_judged(
           WHERE removal = 0 AND fingerprint IS NOT NULL AND NOT {WAITING_FOR_ITEM}
             AND NOT EXISTS (SELECT 1 FROM meta WHERE key = '{PUT_BACK}' || write_id)
             AND (seen = 0
+                 OR (conflicted_copy_id IS NULL
+                     AND EXISTS (SELECT 1 FROM meta WHERE key = '{READ_AHEAD}' || subject || '/' || id))
                  OR (?1 AND EXISTS (SELECT 1 FROM held_back h
                                      WHERE h.subject = answer_receipts.subject
                                        AND h.id = answer_receipts.id
@@ -1912,6 +1923,29 @@ pub(crate) fn unseen_count(conn: &Connection) -> Result<usize, CoreError> {
         |row| row.get(0),
     )?;
     Ok(usize::try_from(count).unwrap_or_default())
+}
+
+/// A type the credential reads: of an item the fill brought, or else one the slice names.
+pub(crate) fn readable_type(conn: &Connection) -> Result<String, CoreError> {
+    let brought = conn
+        .query_row_cached(
+            "SELECT type FROM items
+              WHERE EXISTS (SELECT 1 FROM meta
+                             WHERE key = 'item_listed/' || items.id AND value = 'true')
+              LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(brought) = brought {
+        return Ok(brought);
+    }
+    let slice: Vec<String> = match super::meta_get(conn, super::META_SLICE_TYPES)? {
+        Some(types) => serde_json::from_str(&types)?,
+        None => Vec::new(),
+    };
+    let named = slice.into_iter().find(|name| !name.contains('*'));
+    Ok(named.unwrap_or_else(|| "core.note".into()))
 }
 
 pub(crate) fn removal_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreError> {
@@ -2820,12 +2854,6 @@ pub(crate) fn send_afresh(conn: &Connection, id: &str) -> Result<(), CoreError> 
         crate::row_writes::spend_key(conn, id)?;
         super::verdicts::mark_unsent(conn, id)?;
     }
-    Ok(())
-}
-
-pub(crate) fn follow_nothing(conn: &Connection, id: &str) -> Result<(), CoreError> {
-    conn.prepare_cached("UPDATE queue SET follows = NULL WHERE id = ?1")?
-        .execute([id])?;
     Ok(())
 }
 

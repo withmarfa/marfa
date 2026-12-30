@@ -21,6 +21,9 @@ fn named_item<'a>(queued: &'a QueuedWrite, key: &str) -> Result<&'a str> {
         .ok_or_else(|| CoreError::Invalid(format!("the create queued for {key} names no item")))
 }
 
+// The version read before the transaction that queues the edit, which another client's edit can pass meanwhile.
+const AS_READ: crate::Based = crate::Based::AsRead;
+
 fn queue_archive(tx: &Connection, item_id: &str) -> Result<QueuedWrite> {
     let made = crate::store::item_by_id(tx, item_id)?
         .ok_or_else(|| CoreError::Invalid(format!("{item_id} is not a row this copy holds")))?;
@@ -1088,6 +1091,8 @@ impl Folder {
                 crate::fault::hold(|| format!("folder-state-decided:{item_id}"));
             }
         }
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-save-read:{item_id}"));
         // One transaction with the record of the file: a write the record does not name is answered with nobody to learn its base.
         let taken = self.core.queueing(|tx| {
             let mut sent: Vec<Sent> = Vec::new();
@@ -1132,15 +1137,8 @@ impl Folder {
                     edit.tier = changes.tier;
                     edit.occurred_at.clone_from(&changes.occurred_at);
                 }
-                let as_read = edited.copy.is_some()
-                    || base_version != held.version
-                    || matches!(standing, Standing::Behind(_) | Standing::Lineless(_));
-                let based = match as_read {
-                    true => crate::Based::AsRead,
-                    false => crate::Based::OnHeld,
-                };
                 tx.execute_batch("SAVEPOINT folder_edit")?;
-                let id = match crate::update_in(tx, to, &edit, based, crate::Body::Folder) {
+                let id = match crate::update_in(tx, to, &edit, AS_READ, crate::Body::Folder) {
                     Err(error) if local_admission_refusal(&error) => {
                         tx.execute_batch("ROLLBACK TO folder_edit; RELEASE folder_edit")?;
                         let held_for = Hold::refused_locally(&error);
@@ -1450,6 +1448,8 @@ impl Folder {
             return Ok(None);
         }
         let shown = of_item.is_some_and(|title| names::in_step(name_of(&bound.path), title));
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-title-read:{item_id}"));
         Ok(Some(Retitle {
             r#type: held.r#type.clone(),
             field: field.to_string(),
@@ -1539,11 +1539,7 @@ impl Folder {
             base_version: Some(read_at.unwrap_or(retitle.version)),
             ..Edit::default()
         };
-        let based = match read_at {
-            Some(_) => crate::Based::AsRead,
-            None => crate::Based::OnHeld,
-        };
-        let written = crate::update_in(tx, item_id, &edit, based, crate::Body::Folder)?;
+        let written = crate::update_in(tx, item_id, &edit, AS_READ, crate::Body::Folder)?;
         Ok(Some(written.id))
     }
 
@@ -1649,11 +1645,6 @@ impl Folder {
             }
             _ => standing.base().cloned(),
         };
-        let based = if base.is_some() {
-            crate::Based::AsRead
-        } else {
-            crate::Based::OnHeld
-        };
         let base_version = base.as_ref().map_or(held.version, |base| base.version);
         let mut edit = Edit {
             properties: Map::new(),
@@ -1690,6 +1681,8 @@ impl Folder {
         } else {
             Default::default()
         };
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-save-read:{}", held.id));
         let record = |tx: &Connection, queued: Option<&QueuedWrite>| -> Result<()> {
             let sent = match queued {
                 Some(queued) => {
@@ -1744,7 +1737,7 @@ impl Folder {
                     .as_deref()
                     .ok_or_else(|| CoreError::Io("file not captured".into()))?,
                 &edit,
-                based,
+                AS_READ,
                 |tx, queued| record(tx, Some(queued)),
             )?;
             return Ok(true);
@@ -1754,7 +1747,7 @@ impl Folder {
             return Ok(false);
         }
         self.core.queueing(|tx| {
-            let queued = crate::update_in(tx, &held.id, &edit, based, crate::Body::Folder)?;
+            let queued = crate::update_in(tx, &held.id, &edit, AS_READ, crate::Body::Folder)?;
             record(tx, Some(&queued))
         })?;
         Ok(true)

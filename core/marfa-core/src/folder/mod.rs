@@ -48,6 +48,7 @@ mod scoped;
 mod seeding;
 mod selective;
 pub(crate) mod shown;
+mod undeleted;
 mod unmatched;
 mod unsent;
 mod usage;
@@ -66,6 +67,7 @@ pub use first::{FirstSync, Synced};
 pub(crate) use judge::hold_to_judge;
 pub(crate) use met::refusals_met;
 pub(crate) use paused::paused;
+use pull::unproven;
 pub use pull::{PullReport, copy_changed};
 pub use removal::{Confirmed, Restored, WrittenBack};
 pub use retained::{KeptDiscarded, KeptFile, KeptForgotten, NotForgotten};
@@ -103,6 +105,7 @@ pub use storage::StorageCause;
 pub use storage::user_home;
 pub use sync::{CaughtPull, Removal, SendReport, SyncReport, UNLISTED_REPORT_KEPT};
 pub use turns::{Limited, Progress, Turn};
+pub use undeleted::NOT_TRASHED;
 pub use unmatched::{Unmatched, UnmatchedRemoved};
 pub use unsent::{UnsentChange, UnsentChanges, UnsentFile};
 pub use watch::{
@@ -264,6 +267,9 @@ pub struct ScanReport {
     pub missing: usize,
     pub deleted: usize,
     pub trashed: Vec<String>,
+    /// The items of `trashed`, in its order.
+    #[serde(skip)]
+    pub trashed_items: Vec<String>,
     pub moved_away: usize,
     pub unsure: Vec<Unsure>,
     pub registry: Option<String>,
@@ -307,6 +313,9 @@ pub struct ScanReport {
     /// it found under no name in it.
     #[serde(skip)]
     pub swept: bool,
+    /// Files whose item could not be told yet, because something could not be read.
+    #[serde(skip)]
+    pub unread: usize,
 }
 
 impl ScanReport {
@@ -327,6 +336,7 @@ impl ScanReport {
         self.flagged = merged_flagged(&self.flagged, &later.flagged);
         self.held_outside = later.held_outside;
         self.paused_additions = later.paused_additions;
+        self.unread = later.unread;
     }
 }
 
@@ -2000,6 +2010,8 @@ mod judged_in_watch_tests;
 
 #[cfg(test)]
 mod kept_move_tests;
+#[cfg(test)]
+mod moved_refused_tests;
 #[cfg(test)]
 mod moved_save_tests;
 #[cfg(test)]

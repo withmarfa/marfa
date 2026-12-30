@@ -908,3 +908,34 @@ fn a_watch_with_only_held_files_walks_no_more_until_their_volume_is_back() {
     quick(&note);
     assert!(!held());
 }
+
+#[test]
+fn a_moved_file_whose_old_volume_is_ejected_does_not_keep_the_watch_awake() {
+    let mut synced = Synced::new(Some("A"));
+    let (other, _taker) = folder_with(
+        "01a00000-0000-7000-8000-0000000000f7",
+        serde_json::json!({ "query": {} }),
+        None,
+    );
+    let from = synced.archive().join("a.md");
+    let text = std::fs::read_to_string(&from).unwrap();
+    std::fs::write(&from, format!("{text}mine\n")).unwrap();
+    synced.folder.scan().unwrap();
+    let refused = "UPDATE queue SET verdict = 'refused', reason = 'validation_error'
+                    WHERE kind = 'update_item'";
+    let conn = synced.folder.core.conn().unwrap();
+    assert_eq!(conn.execute(refused, []).unwrap(), 1);
+    drop(conn);
+    std::fs::rename(from, other.path().join("a.md")).unwrap();
+    synced.swept();
+    let moved = Some(state::Kept::Arriving);
+    assert_eq!(kept(&synced.folder, "Archive/a.md"), moved, "the witness");
+
+    synced.eject_leaving_the_mount_point();
+    synced.folder.scan().unwrap();
+    synced.folder.age_kept_look(KEPT_LOOK * 2);
+    let quick = test_support::QUICK;
+    synced.folder.scan_watching(false, quick).unwrap();
+    let next = synced.folder.kept_look_at().unwrap();
+    assert!(next.is_some_and(|at| at > crate::clock::now()));
+}

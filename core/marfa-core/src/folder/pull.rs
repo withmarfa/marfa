@@ -50,6 +50,11 @@ pub fn copy_changed(error: &CoreError) -> bool {
     matches!(error, CoreError::StreamIncomplete { reason, .. } if reason == "local_copy_changed")
 }
 
+/// The server answered a read with no proof of what the credential may read, which a hydration can mend.
+pub(super) fn unproven(error: &CoreError) -> bool {
+    matches!(error, CoreError::CopyExpired { reason, .. } if reason == "reach_invalid")
+}
+
 fn ends_the_folder_pass(error: &CoreError) -> bool {
     crate::drain::ends_the_drain(error) || matches!(error, CoreError::Canceled)
 }

@@ -88,6 +88,7 @@ fn written_on(server: &Scripted, core: Arc<Core>) -> Arc<Core> {
     answered(&core, "edge", "link", 1, &edge.fingerprint(), "create_edge");
     let conn = core.conn().unwrap();
     store::set_cursor(&conn, "40", None).unwrap();
+    store::restored::read_ahead_passed(&conn, i64::MAX).unwrap();
     let mut payload = row("kept", 1, "kept");
     payload["event_type"] = "item.updated".into();
     let payload: crate::wire::EventPayload = serde_json::from_value(payload).unwrap();
@@ -1042,6 +1043,12 @@ fn gone(server: &Scripted, paths: &[&str]) {
             vec![scripted::certified(scripted::refusal(404, "not_found"))],
         );
     }
+    server.on(
+        "/items/lookup",
+        vec![answer(&json!({"data": [], "tombstones": []}))],
+    );
+    let none = json!({"data": [], "metadata": [], "listed": []});
+    server.on("/items/bulk-get", vec![answer(&none)]);
 }
 
 /// Finds a restore in a copy a fill left part-filled, or in the whole copy by a catch-up.
@@ -1089,6 +1096,8 @@ fn an_edge_a_create_carried_is_kept_with_the_item() {
             &format!("/items/{TARGET}"),
             vec![answer(&row(TARGET, 1, "target"))],
         );
+        let found = json!({"data": [row(TARGET, 1, "target")["item"]], "tombstones": []});
+        server.on("/items/lookup", vec![answer(&found)]);
         if case == "answered during a fill" {
             interrupted(&core, &server, SliceTier::Library);
             answer_in_flight(&core, &write, &json!({"item": made["item"]}));

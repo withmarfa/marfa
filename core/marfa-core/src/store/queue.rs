@@ -70,14 +70,29 @@ pub fn enqueue(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, C
     if let Some(item) = write.item_id {
         super::removing::refuse_removing(conn, item)?;
     }
-    insert(conn, write)
+    insert(conn, write, write_ahead(conn, write)?)
+}
+
+/// As `enqueue`, ahead of every write queued to the row.
+pub(crate) fn enqueue_first(
+    conn: &Connection,
+    write: &NewWrite<'_>,
+) -> Result<QueuedWrite, CoreError> {
+    if let Some(item) = write.item_id {
+        super::removing::refuse_removing(conn, item)?;
+    }
+    insert(conn, write, None)
 }
 
 pub fn enqueue_fresh(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreError> {
-    insert(conn, write)
+    insert(conn, write, write_ahead(conn, write)?)
 }
 
-fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreError> {
+fn insert(
+    conn: &Connection,
+    write: &NewWrite<'_>,
+    follows: Option<String>,
+) -> Result<QueuedWrite, CoreError> {
     refuse_too_deep(write.payload)?;
     let id = Uuid::now_v7().to_string();
     let key = Uuid::now_v7().to_string();
@@ -86,7 +101,6 @@ fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreEr
     } else {
         Some(serde_json::to_string(write.depends_on)?)
     };
-    let follows = write_ahead(conn, write)?;
     let base_fingerprint = match (write.base_version, write.kind.subject()) {
         (Some(version), Some(Subject::Item)) => match write.item_id {
             Some(item) => super::restored::fingerprint_at(conn, Subject::Item, item, version)?,
