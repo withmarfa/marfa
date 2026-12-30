@@ -2658,17 +2658,25 @@ While a request of a credential waits under `instance/request-bytes-wait`, the s
 
 ### `instance/request-limit-named`
 
-If a JSON body is larger than the cap its operation takes, then the server MUST give the cap in `details.limit_bytes`.
+If the body of a request is larger than the cap its operation takes, then the server MUST give the cap in `limit_bytes`, in the error's `details` or, from an MCP endpoint, in the JSON-RPC error's `data`.
 
-**Reason:** the caps are settings, so a client that cuts its request to fit has to be told the size.
+**Reason:** most caps are settings, so a client that cuts its request to fit has to be told the size.
 
-**Tests:** `compliance/request-limit.test.ts › names the cap and the setting that sets it where a body is past it, declared or not`, `compliance/bulk-limits.test.ts › refuses a bulk body over 16 MiB with request_too_large, on both bulk item operations`.
+**Tests:** `compliance/request-limit.test.ts › names the cap and the setting that sets it where a body is past it, declared or not`, `› answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request under the cap`, `› answers an MCP request past the cap that names no id early with 413 and a JSON-RPC error, as it does a batch`, `› takes a configuration up to the default cap over the private socket while the setting is lower, and names no setting past it`, `compliance/bulk-limits.test.ts › refuses a bulk body over 16 MiB with request_too_large, on both bulk item operations`, `compliance/inbound-bounds.test.ts › stores a body of exactly MARFA_INBOUND_MAX_BYTES and refuses one byte more`, `compliance/owner-avatar.test.ts › accepts an avatar of exactly 2097152 bytes and refuses one byte more`.
 
 ### `instance/request-limit-setting`
 
-If a JSON body is larger than a cap that a setting sets, then the server MUST name the setting in `details.setting`.
+If the body of a request is larger than a cap that a setting decides, then the server MUST name the setting in `setting`, in the error's `details` or, from an MCP endpoint, in the JSON-RPC error's `data`.
 
-**Tests:** `compliance/request-limit.test.ts › names the cap and the setting that sets it where a body is past it, declared or not`, `compliance/bulk-limits.test.ts › refuses a bulk body over 16 MiB with request_too_large, on both bulk item operations`.
+**Tests:** `compliance/request-limit.test.ts › names the cap and the setting that sets it where a body is past it, declared or not`, `› answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request under the cap`, `› answers an MCP request past the cap that names no id early with 413 and a JSON-RPC error, as it does a batch`, `compliance/bulk-limits.test.ts › refuses a bulk body over 16 MiB with request_too_large, on both bulk item operations`, `compliance/inbound-bounds.test.ts › stores a body of exactly MARFA_INBOUND_MAX_BYTES and refuses one byte more`.
+
+### `instance/request-limit-no-setting`
+
+If the body of a request is larger than a cap that no setting decides, then the server MUST NOT name a setting in the error's `details`.
+
+**Reason:** a person told of a setting raises it, which would change nothing.
+
+**Tests:** `compliance/request-limit.test.ts › takes a configuration up to the default cap over the private socket while the setting is lower, and names no setting past it`.
 
 ### `instance/request-values-cap`
 
@@ -3371,6 +3379,14 @@ If a key holding `config.manage` sends `PUT /config` with a body larger than the
 When the server refuses a `PUT /config` for a body larger than the request cap, the server MUST keep the stored configuration as it was.
 
 **Tests:** `compliance/instance-config.test.ts › refuses a body past the request cap with 413 request_too_large, and keeps the configuration`.
+
+### `instance/config-cap-private-socket`
+
+While `max_request_bytes` is below 1048576, the server MUST NOT answer `413` to a `PATCH /config` of at most 1048576 bytes that arrives over the private control socket.
+
+**Reason:** the cap can be set too small for the body that would raise it.
+
+**Tests:** `compliance/request-limit.test.ts › takes a configuration up to the default cap over the private socket while the setting is lower, and names no setting past it`.
 
 ### `instance/config-at-cap-accepted`
 

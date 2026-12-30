@@ -361,6 +361,8 @@ async fn a_refused_avatar_stores_nothing_and_keeps_the_previous_one() {
     let reply = instance.put_local(&over).await;
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(reply.code(), "request_too_large");
+    let details = &reply.json()["error"]["details"];
+    assert_eq!(*details, json!({ "limit_bytes": LIMIT }));
 
     assert_eq!(instance.served().await.bytes, kept);
     assert_eq!(instance.count("SELECT count(*) FROM blobs"), blobs);

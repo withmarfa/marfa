@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -69,8 +70,13 @@ async function postMcp(body: unknown): Promise<Response> {
 
 interface RpcError {
   id: unknown;
-  error: { code: number; message: string };
+  error: { code: number; message: string; data?: unknown };
 }
+
+const NAMED = {
+  limit_bytes: REQUEST_CAP_BYTES,
+  setting: "max_request_bytes",
+};
 
 describe("the request cap at an MCP endpoint", () => {
   it("answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request under the cap", async () => {
@@ -82,6 +88,7 @@ describe("the request cap at an MCP endpoint", () => {
     expect(refused.error.message).toContain(String(REQUEST_CAP_BYTES));
     expect(refused.error.message).toContain("blob");
     expect(refused.error.message).toContain("POST /blobs");
+    expect(refused.error.data).toMatchObject(NAMED);
 
     const other = await postMcp(mcpCall("marfa_create", REQUEST_CAP_BYTES));
     const otherError = (await other.json()) as RpcError;
@@ -106,6 +113,7 @@ describe("the request cap at an MCP endpoint", () => {
       const refused = (await response.json()) as RpcError;
       expect(refused.id).toBeNull();
       expect(refused.error.message).toContain(String(REQUEST_CAP_BYTES));
+      expect(refused.error.data).toMatchObject(NAMED);
     }
   });
 });
@@ -138,13 +146,29 @@ describe("the request cap at the root", () => {
       expect(await refused.json()).toMatchObject({
         error: {
           code: "request_too_large",
-          details: {
-            limit_bytes: REQUEST_CAP_BYTES,
-            setting: "max_request_bytes",
-          },
+          details: NAMED,
         },
       });
     }
+  });
+
+  it("takes a configuration up to the default cap over the private socket while the setting is lower, and names no setting past it", async () => {
+    const configured = (bytes: number) =>
+      controlRequest(server!.controlSocket, "/config", {
+        method: "PATCH",
+        body: { padding: "x".repeat(bytes) },
+      });
+    // Refused for its unknown field, so it was read.
+    const read = await configured(REQUEST_CAP_BYTES);
+    expect(read.status, JSON.stringify(read.body)).toBe(400);
+    const refused = await configured(DEFAULT_CAP_BYTES);
+    expect(refused.status).toBe(413);
+    expect(refused.body).toMatchObject({
+      error: { code: "request_too_large" },
+    });
+    expect((refused.body.error as { details: unknown }).details).toEqual({
+      limit_bytes: DEFAULT_CAP_BYTES,
+    });
   });
 
   it(

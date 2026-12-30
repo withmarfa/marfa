@@ -28,7 +28,7 @@ use crate::app::oauth::resource::MCP_PATHS;
 use crate::app::refusal::{Code, Refusal};
 use crate::app::room::{ROOM_BYTES, carrying};
 use crate::listener::Transport;
-use crate::settings::registry::{MAX_BULK_REQUEST_BYTES, MAX_REQUEST_BYTES};
+use crate::settings::registry::{MAX_BULK_REQUEST_BYTES, MAX_REQUEST_BYTES, Setting};
 
 const LINGER: Duration = Duration::from_secs(5);
 const LINGER_BYTES: usize = 64 * 1024 * 1024;
@@ -202,24 +202,40 @@ fn arrived_late(error: &axum::Error) -> bool {
     .any(|error| error.is::<Late>())
 }
 
+// The most a body may hold, and the setting that decides it.
 #[derive(Clone, Copy)]
-struct Cap {
-    bytes: usize,
+pub(super) struct Cap {
+    pub(super) bytes: usize,
     setting: Option<&'static str>,
 }
 
 impl Cap {
-    fn fixed(bytes: usize) -> Cap {
+    pub(super) fn fixed(bytes: usize) -> Cap {
         Cap {
             bytes,
             setting: None,
         }
     }
 
-    fn bulk(app: &App) -> Cap {
+    pub(super) fn set_by(app: &App, setting: Setting<u64>) -> Cap {
+        let bytes = app.settings.live().get(setting);
         Cap {
-            bytes: app.bulk_cap(),
-            setting: Some(MAX_BULK_REQUEST_BYTES.entry.key),
+            bytes: usize::try_from(bytes).unwrap_or(usize::MAX),
+            setting: Some(setting.entry.key),
+        }
+    }
+
+    pub(super) fn too_large(self) -> Refusal {
+        let Cap { bytes, setting } = self;
+        let sets = setting.map_or(String::new(), |setting| format!(", which `{setting}` sets"));
+        let refusal = Refusal::new(
+            Code::RequestTooLarge,
+            format!("The body is larger than {bytes} bytes{sets}."),
+        )
+        .with_detail("limit_bytes", bytes);
+        match setting {
+            Some(setting) => refusal.with_detail("setting", setting),
+            None => refusal,
         }
     }
 }
@@ -256,7 +272,7 @@ fn cap_on(app: &App, path: &str, extensions: &Extensions) -> Cap {
         return Cap::fixed(open_cap(path));
     }
     if BULK_PATHS.contains(&path) {
-        return Cap::bulk(app);
+        return Cap::set_by(app, MAX_BULK_REQUEST_BYTES);
     }
     if let Some(cap) = connector_cap(app, path) {
         return cap;
@@ -266,16 +282,12 @@ fn cap_on(app: &App, path: &str, extensions: &Extensions) -> Cap {
         .is_some_and(|context| context.transport == Transport::LocalSocket);
     // The stored cap can be too small for the body that would raise it, and
     // the local command is the way back from that.
-    let live = app.settings.live().get(MAX_REQUEST_BYTES);
-    let cap = if local && path == CONFIG_PATH {
-        live.max(MAX_REQUEST_BYTES.default_value())
-    } else {
-        live
-    };
-    Cap {
-        bytes: usize::try_from(cap).unwrap_or(usize::MAX),
-        setting: Some(MAX_REQUEST_BYTES.entry.key),
+    let set = Cap::set_by(app, MAX_REQUEST_BYTES);
+    let default = usize::try_from(MAX_REQUEST_BYTES.default_value()).unwrap_or(usize::MAX);
+    if local && path == CONFIG_PATH && set.bytes < default {
+        return Cap::fixed(default);
     }
+    set
 }
 
 fn under_connectors(path: &str) -> bool {
@@ -287,7 +299,7 @@ fn connector_cap(app: &App, path: &str) -> Option<Cap> {
     let mut parts = path.strip_prefix("/connectors/")?.split('/').skip(1);
     match (parts.next(), parts.next()) {
         (Some("state"), None) => Some(Cap::fixed(STATE_REQUEST_BYTES)),
-        (Some("agreements"), None) => Some(Cap::bulk(app)),
+        (Some("agreements"), None) => Some(Cap::set_by(app, MAX_BULK_REQUEST_BYTES)),
         _ => None,
     }
 }
@@ -316,20 +328,6 @@ pub(super) fn declared_length(headers: &HeaderMap) -> Option<usize> {
         .and_then(|value| value.parse().ok())
 }
 
-fn too_large(limit: Cap) -> Refusal {
-    let Cap { bytes, setting } = limit;
-    let sets = setting.map_or(String::new(), |setting| format!(", which `{setting}` sets"));
-    let refusal = Refusal::new(
-        Code::RequestTooLarge,
-        format!("The body is larger than {bytes} bytes{sets}."),
-    )
-    .with_detail("limit_bytes", bytes);
-    match setting {
-        Some(setting) => refusal.with_detail("setting", setting),
-        None => refusal,
-    }
-}
-
 fn unread(error: &axum::Error) -> Stopped {
     if arrived_late(error) {
         Refusal::new(
@@ -352,16 +350,16 @@ async fn buffered(body: Body, limit: Cap) -> Result<Bytes, Stopped> {
         .await
         .map_err(|error| {
             if is_over(&error) {
-                too_large(limit).into()
+                limit.too_large().into()
             } else {
                 unread(&error)
             }
         })
 }
 
-pub enum Arrival {
+pub(super) enum Arrival {
     Whole(ReadBody),
-    Past { limit: usize, prefix: Bytes },
+    Past { limit: Cap, prefix: Bytes },
 }
 
 // A frame is copied whole and then cut, so the buffer holds at most `limit` and one frame.
@@ -415,7 +413,7 @@ impl JsonBody {
 
     async fn bytes(self) -> Result<Bytes, Stopped> {
         if declared_length(&self.headers) > Some(self.limit.bytes) {
-            return Err(too_large(self.limit).into());
+            return Err(self.limit.too_large().into());
         }
         buffered(self.body, self.limit).await
     }
@@ -471,17 +469,17 @@ impl JsonBody {
         Ok(fields)
     }
 
-    pub async fn read_or_prefix(
+    pub(super) async fn read_or_prefix(
         self,
         keep: usize,
         room: &mut BodyRoom<'_>,
     ) -> Result<Arrival, Stopped> {
         let declared = self.declares_json();
-        let limit = self.limit.bytes;
+        let limit = self.limit;
         let length = declared_length(&self.headers);
         let mut body = self.body;
         Ok(
-            match whole_or_prefix(&mut body, limit, keep, length, room).await? {
+            match whole_or_prefix(&mut body, limit.bytes, keep, length, room).await? {
                 Ok(bytes) => Arrival::Whole(ReadBody { declared, bytes }),
                 Err(prefix) => {
                     Shared::new(body).finish();
@@ -698,7 +696,7 @@ pub async fn checked(State(checking): State<Checking>, request: Request, next: N
     let limit = cap_on(app, parts.uri.path(), &parts.extensions);
     let over = declared_length(&parts.headers) > Some(limit.bytes);
     if over && (asks == Asks::Nothing || under_connectors(parts.uri.path())) {
-        return refusal_answer(&too_large(limit));
+        return refusal_answer(&limit.too_large());
     }
     if let Err(refusal) = presents(&mut parts, app, asks, admission).await {
         return refusal_answer(&refusal);
@@ -734,7 +732,7 @@ async fn read_whole(
             let held = room.of_json(&bytes).await?;
             Ok((bytes, held))
         }
-        Err(_) => Err(too_large(limit).into()),
+        Err(_) => Err(limit.too_large().into()),
     }
 }
 

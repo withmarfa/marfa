@@ -394,6 +394,7 @@ describe("the owner's avatar", () => {
       expect(refused).toMatchObject({
         status: 413,
         code: "request_too_large",
+        body: { error: { details: { limit_bytes: MAX_BYTES } } },
       });
       await expectMatchesSchema("PUT", "/profile/avatar", 413, refused.body);
     }
