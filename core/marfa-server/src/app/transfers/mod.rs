@@ -594,6 +594,11 @@ fn not_previewed(phase: &str) -> Refusal {
     .with_detail("phase", phase.to_string())
 }
 
+// A machine can be too large to free on the writer.
+fn let_go(runtime: &tokio::runtime::Handle, machines: Vec<Machine>) {
+    runtime.spawn_blocking(move || drop(machines));
+}
+
 async fn expire_idle(app: &Arc<App>) -> Result<usize> {
     let Some(before) = super::housekeeping::ago(app, IDLE_MINUTES, MINUTE_MS) else {
         return Ok(0);
@@ -612,12 +617,8 @@ async fn expire_idle(app: &Arc<App>) -> Result<usize> {
                 if !committed || ended.is_empty() {
                     return;
                 }
-                let gone: Vec<Option<Machine>> = ended
-                    .iter()
-                    .map(|id| door.transfers.take_held(id))
-                    .collect();
-                // They can be too large to free on the writer.
-                runtime.spawn_blocking(move || drop(gone));
+                let gone = ended.iter().filter_map(|id| door.transfers.take_held(id));
+                let_go(&runtime, gone.collect());
                 door.transfers.announce();
             });
             Ok(count)
@@ -980,19 +981,18 @@ pub async fn confirm(app: &Arc<App>, caller: &Caller, id: String) -> Result<Valu
 
 pub async fn cancel(app: &Arc<App>, caller: &Caller, id: String) -> Result<Value> {
     let (door, asked) = (app.clone(), id.clone());
-    // The machine a cancel stopped comes back to be let go of here, for it can be too large to free on the writer.
-    let (decided, shown, _stopped) = app
+    let runtime = tokio::runtime::Handle::current();
+    let (decided, shown) = app
         .write(caller, "transfers.cancel", move |unit| {
             let tx = unit.tx();
             let held = claim(tx, &unit.caller, &asked, true)?;
             let telling = door.clone();
             unit.after.then(move |_| telling.transfers.announce());
             unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
-            let mut stopped = None;
             match held.phase.as_str() {
                 store::QUEUED | store::PREVIEWED => {
                     // Taken before the save that can fail: once told to stop, it can no longer write.
-                    stopped = door.transfers.take_held(&asked);
+                    let mut stopped = door.transfers.take_held(&asked);
                     let message = cancel_message(&held.phase, held.confirmed, stopped.is_some());
                     let report = match held.job {
                         Job::Export(_) => export::unwritten_report(message),
@@ -1000,6 +1000,8 @@ pub async fn cancel(app: &Arc<App>, caller: &Caller, id: String) -> Result<Value
                             run::unsent_report(stopped.as_mut(), held.record_count(), message)
                         }
                     };
+                    unit.after
+                        .then(move |_| let_go(&runtime, stopped.into_iter().collect()));
                     store::end(tx, &asked, store::CANCELED, &unit.at, Some(&report), None)?;
                 }
                 store::READING | store::WRITING => {
@@ -1009,7 +1011,7 @@ pub async fn cancel(app: &Arc<App>, caller: &Caller, id: String) -> Result<Value
             }
             let mut decided = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
             let shown = seen(tx, &unit.caller, &mut decided, &unit.at)?;
-            Ok((decided, shown, stopped))
+            Ok((decided, shown))
         })
         .await?;
     if !matches!(decided.phase.as_str(), store::READING | store::WRITING) {
