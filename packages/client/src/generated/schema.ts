@@ -2397,7 +2397,7 @@ export interface paths {
         };
         /**
          * List kept connector sources
-         * @description Returns each source that no connector is registered for and that keeps a state document, agreements or purged links, such as one a removed plugin left, ordered by source.
+         * @description Returns each source that no connector is registered for and that keeps a state document, agreements or purged links, ordered by source. A removed plugin leaves one, and so does a restore, until the plugin's connector registers again.
          */
         get: operations["listKeptConnectorSources"];
         put?: never;
@@ -2420,7 +2420,7 @@ export interface paths {
         post?: never;
         /**
          * Delete what a kept source holds
-         * @description Deletes the state document, agreements and purged links of a source, and keeps its items. Another connector you let sync your own items may then reach them. Its plugin installed again starts from nothing, and may send or bring in everything again.
+         * @description Deletes a source's records, not its items. If `plugin` is set, its connector starts from nothing and may send or bring in everything again, with older values after a restore. If not, connectors syncing your own items can send, change and delete them.
          */
         delete: operations["deleteKeptConnectorSource"];
         options?: never;
@@ -7184,7 +7184,7 @@ export interface components {
              */
             source: string;
             /**
-             * @description The installed plugin whose connector holds the source and isn't registered yet, or `null` if there is none.
+             * @description The installed plugin whose connector holds the source and isn't registered yet, or `null` if there is none. That connector needs these records when it next runs.
              * @example tickets
              */
             plugin: string | null;
@@ -10636,7 +10636,7 @@ export interface components {
                 types: string[];
                 /** @description The edge types any installed version of the plugin brought that the instance still holds, which stay with their edges. */
                 edge_types: string[];
-                /** @description What stays of the plugin's connector with its source, or `null` for a plugin with no connector. `DELETE /connectors/kept/{source}` deletes it for good. */
+                /** @description What stays of the plugin's connector with its source, or `null` for a plugin with no connector. `DELETE /connectors/kept/{source}` deletes it. */
                 connector: {
                     /** @description The source the connector held. */
                     source: string;
@@ -43053,7 +43053,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns what Marfa deleted. */
+            /** @description Returns what Marfa deleted. If `plugin` is `null`, the source's items now count as your own, unless another connector claims the source. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

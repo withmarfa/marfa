@@ -8503,7 +8503,7 @@
               "string",
               "null"
             ],
-            "description": "The installed plugin whose connector holds the source and isn't registered yet, or `null` if there is none.",
+            "description": "The installed plugin whose connector holds the source and isn't registered yet, or `null` if there is none. That connector needs these records when it next runs.",
             "example": "tickets"
           },
           "state": {
@@ -15841,7 +15841,7 @@
                   "purged_links"
                 ],
                 "additionalProperties": false,
-                "description": "What stays of the plugin's connector with its source, or `null` for a plugin with no connector. `DELETE /connectors/kept/{source}` deletes it for good."
+                "description": "What stays of the plugin's connector with its source, or `null` for a plugin with no connector. `DELETE /connectors/kept/{source}` deletes it."
               }
             },
             "required": [
@@ -72758,7 +72758,7 @@
           "Connector state"
         ],
         "summary": "List kept connector sources",
-        "description": "Returns each source that no connector is registered for and that keeps a state document, agreements or purged links, such as one a removed plugin left, ordered by source.",
+        "description": "Returns each source that no connector is registered for and that keeps a state document, agreements or purged links, ordered by source. A removed plugin leaves one, and so does a restore, until the plugin's connector registers again.",
         "security": [
           {
             "bearerAuth": []
@@ -72980,7 +72980,7 @@
           "Connector state"
         ],
         "summary": "Delete what a kept source holds",
-        "description": "Deletes the state document, agreements and purged links of a source, and keeps its items. Another connector you let sync your own items may then reach them. Its plugin installed again starts from nothing, and may send or bring in everything again.",
+        "description": "Deletes a source's records, not its items. If `plugin` is set, its connector starts from nothing and may send or bring in everything again, with older values after a restore. If not, connectors syncing your own items can send, change and delete them.",
         "security": [
           {
             "bearerAuth": []
@@ -73011,7 +73011,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns what Marfa deleted.",
+            "description": "Returns what Marfa deleted. If `plugin` is `null`, the source's items now count as your own, unless another connector claims the source.",
             "content": {
               "application/json": {
                 "schema": {

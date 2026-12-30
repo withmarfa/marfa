@@ -1404,7 +1404,7 @@ If the server refuses `DELETE /connectors/{id}/state` to an ordinary key that is
 
 ### `connectors/clear-audited`
 
-When the server clears a source's state, the server MUST record a `connector_state.delete` audit entry against the registration the request named, under the key that cleared it.
+When the server clears a registration's state, the server MUST record a `connector_state.delete` audit entry against the registration the request named, under the key that cleared it.
 
 **Tests:** `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`, `› hands the state and the agreements to the next key with the same source`.
 
@@ -1828,7 +1828,7 @@ When a key reads an item again that it could not read for a time, whether by its
 
 ## Purged links
 
-A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and carries the marks of a trash by the server or by a cascade (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice. An item removed with an app's data, and a view that is deleted, can go without having been in the bin, and its event then says `active` or `archived` and carries no such mark. The event doesn't say that the connector's own key put the item in the bin, and another item can stand for the same record by the time the connector reads the link, so a connector checks both before it deletes the record.
+A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector or the owner clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and carries the marks of a trash by the server or by a cascade (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice. An item removed with an app's data, and a view that is deleted, can go without having been in the bin, and its event then says `active` or `archived` and carries no such mark. The event doesn't say that the connector's own key put the item in the bin, and another item can stand for the same record by the time the connector reads the link, so a connector checks both before it deletes the record.
 
 ### `connectors/purged-link-kept`
 
