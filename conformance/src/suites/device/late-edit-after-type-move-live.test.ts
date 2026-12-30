@@ -1,11 +1,18 @@
-import { rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import type { MarfaItem, TestContext } from "../../client/types.js";
-import { CliDevice, newStore } from "../../device/cli-adapter.js";
+import { CliDevice, CliFolder, newStore } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
-import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
+import {
+  cleanup,
+  createTestContext,
+  trackFolder,
+  trackItem,
+} from "../../utils/setup.js";
+import { tempFolder } from "../../utils/temp-folder.js";
 import { requireBinary } from "./harness.js";
 
 let client: MarfaClient;
@@ -350,6 +357,60 @@ it("draws no link from the event for text that went to a conflicted note", async
     expect(await referencesFrom(await copyMade(note.device)), at).toEqual([
       target.id,
     ]);
+  }
+}, 120_000);
+
+it("draws no link from the event for a file's text that went to a conflicted note", async () => {
+  const changes = {
+    "the text moved with the type": (id: string) =>
+      movedElsewhere(id, MOVES["the text moved too"]),
+    "the text changed": ELSEWHERE["the text changed"],
+  };
+  for (const [at, elsewhere] of Object.entries(changes)) {
+    // A name of its own: one that another item has too names neither.
+    const label = `late-${randomUUID().slice(0, 8)}`;
+    const made = await client.createFolder({
+      title: label,
+      query: { types: ["core.note", "core.event"] },
+      defaults: { type: "core.note" },
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    trackFolder(ctx, made.data.item.id);
+    const root = tempFolder(`marfa-${label}-`);
+    const folder = new CliFolder(join(root, "Home"), {
+      binary: requireBinary(),
+      url: apiUrl,
+      key: apiKey,
+      registry: join(root, "folders.json"),
+    });
+    value(await folder.add(made.data.item.id));
+    const save = (name: string, text: string): void =>
+      writeFileSync(join(folder.dir, `${name}.md`), text);
+    save(label, "first words\n");
+    save(`${label} target`, "target\n");
+    value(await folder.push());
+    const items = value(await folder.device().list({ source: ctx.source }));
+    const titled = (title: string): string => {
+      const found = items.find((item) => item.properties.title === title);
+      expect(found, title).toBeDefined();
+      trackItem(ctx, found!.id);
+      return found!.id;
+    };
+    const [note, target] = [titled(label), titled(`${label} target`)];
+
+    await elsewhere(note);
+    save(label, `late words [[${label} target]]\n`);
+    value(await folder.push());
+    value(await folder.push());
+
+    const copies = await client.listItemBackrefs(note, {
+      edge_type: "derived-from",
+    });
+    expect(copies.data.data, at).toHaveLength(1);
+    const copy = copies.data.data[0]!.from_id;
+    trackItem(ctx, copy);
+    expect(await referencesFrom(note), at).toEqual([]);
+    expect(await referencesFrom(copy), at).toEqual([target]);
   }
 }, 120_000);
 
