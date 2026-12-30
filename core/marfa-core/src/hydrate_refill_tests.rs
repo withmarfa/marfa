@@ -2464,17 +2464,17 @@ fn an_ordinary_catch_up_keeps_a_held_hidden_row_in_the_bin() {
 
 /// A write of this device to `changed` the stream showed, answered at version 1 with `print`.
 fn answered_seen(core: &Core, print: &str) {
-    core.conn()
-        .unwrap()
-        .execute(
-            "INSERT INTO answer_receipts
-               (write_id, subject, id, version, updated_at, removal, answered_at, seen,
-                fingerprint, kind, base)
-             VALUES ('w-changed', 'item', 'changed', 1, '2026-01-01T00:00:00Z', 0, ?1, 1,
-                     ?2, 'update_item', 'unproven')",
-            rusqlite::params![store::now_millis(), print],
-        )
-        .unwrap();
+    let conn = core.conn().unwrap();
+    conn.execute(
+        "INSERT INTO answer_receipts
+           (write_id, subject, id, version, updated_at, removal, answered_at, seen,
+            fingerprint, kind, base)
+         VALUES ('w-changed', 'item', 'changed', 1, '2026-01-01T00:00:00Z', 0, ?1, 1,
+                 ?2, 'update_item', 'unproven')",
+        rusqlite::params![store::now_millis(), print],
+    )
+    .unwrap();
+    store::restored::read_ahead_passed(&conn, i64::MAX).unwrap();
 }
 
 fn held_print(core: &Core) -> String {

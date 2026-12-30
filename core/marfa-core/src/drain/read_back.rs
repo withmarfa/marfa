@@ -523,6 +523,7 @@ pub(crate) fn let_go_outside_slice(
     let let_go =
         !store::slice_holds(conn, catalog, item)? && !store::waiting_write_names(conn, &item.id)?;
     if let_go {
+        store::restored::note_item_read(conn, item)?;
         store::evict_item(conn, &item.id, &store::whole_edge_types(conn)?)?;
     }
     Ok(let_go)

@@ -219,11 +219,12 @@ fn item(
             None => return Ok(()),
         },
     };
+    let stands = |server: &Item, (version, print): (i64, &str)| {
+        (server.version, server.fingerprint().as_deref()) == (version, Some(print))
+    };
     let asked: Vec<(i64, &str)> = match &server {
-        Some(server) => answers
+        Some(server) => unheld(answers, judged, |_, at| stands(server, at))
             .iter()
-            .filter(|answer| answer.copy_id.is_none())
-            .filter(|answer| judged.writes.contains(&answer.receipt.write_id))
             .filter_map(|answer| answer.receipt.content_answered())
             .filter(|(version, _)| *version < server.version)
             .collect(),
@@ -247,7 +248,7 @@ fn item(
         };
         match asked.iter().position(|asked| *asked == at) {
             Some(n) => history[n].unwrap_or(!judged.absent(receipt)),
-            None => (server.version, server.fingerprint().as_deref()) == (at.0, Some(at.1)),
+            None => stands(server, at),
         }
     });
     let Some(first) = gone.first() else {

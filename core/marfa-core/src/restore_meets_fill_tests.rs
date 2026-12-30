@@ -88,6 +88,7 @@ fn written_on(server: &Scripted, core: Arc<Core>) -> Arc<Core> {
     answered(&core, "edge", "link", 1, &edge.fingerprint(), "create_edge");
     let conn = core.conn().unwrap();
     store::set_cursor(&conn, "40", None).unwrap();
+    store::restored::read_ahead_passed(&conn, i64::MAX).unwrap();
     let mut payload = row("kept", 1, "kept");
     payload["event_type"] = "item.updated".into();
     let payload: crate::wire::EventPayload = serde_json::from_value(payload).unwrap();
