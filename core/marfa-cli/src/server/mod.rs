@@ -10,6 +10,7 @@ mod lifecycle;
 mod logs;
 mod names;
 mod native;
+mod patience;
 pub(crate) mod process;
 mod prompt;
 mod ran;
@@ -285,7 +286,7 @@ pub struct InstallArgs {
     /// starts it.
     #[arg(long, conflicts_with = "autostart")]
     no_autostart: bool,
-    /// How long to wait for the server to answer, in seconds.
+    /// How long to wait for the server to answer, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that.
     #[arg(long = "wait-seconds", value_name = "SECONDS", default_value_t = 120)]
     wait: u64,
     /// Ask nothing: use the flags and the defaults.
@@ -302,7 +303,7 @@ pub struct UpgradeArgs {
     /// release installed beside this `marfa`.
     #[arg(long, value_name = "VERSION")]
     release: Option<String>,
-    /// How long to wait for the server to answer, in seconds.
+    /// How long to wait for the server to answer, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that.
     #[arg(long = "wait-seconds", value_name = "SECONDS", default_value_t = 120)]
     wait: u64,
 }
@@ -311,7 +312,7 @@ pub struct UpgradeArgs {
 pub struct StartArgs {
     #[command(flatten)]
     dir: DirArgs,
-    /// How long to wait for Docker's engine and then the server, in seconds.
+    /// How long to wait for Docker's engine and then the server, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that.
     #[arg(long = "wait-seconds", value_name = "SECONDS", default_value_t = 120)]
     wait: u64,
 }

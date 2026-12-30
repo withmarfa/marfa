@@ -3204,6 +3204,40 @@ Where a launchd agent runs a native install, when the CLI restarts its server, a
 
 **Tests:** `cli/server-stop.test.ts › names a server that does not end, and starts no other beside it`.
 
+## Waiting for a server that upgrades its database
+
+`marfa server install`, `start`, `restart` and `upgrade` wait for the server they start to answer, for the time `--wait-seconds` gives. A server that upgrades its database answers nothing until the upgrade has ended, and logs how far it is (`instance/upgrade-progress-logged`).
+
+### `cli/server-wait-upgrade`
+
+While the log of the server that `marfa server install`, `start`, `restart` or `upgrade` started shows its database upgrade further on than any line before it, the CLI MUST go on waiting for that server past the time `--wait-seconds` gives.
+
+**Reason:** the copy of a large database takes longer than any fixed wait, and a person told that the upgrade failed may stop it in the middle.
+
+**Tests:** `cli/upgrade-waits.test.ts › waits past --wait-seconds while the log shows the copy further on, and ends 0 once the server answers`.
+
+### `cli/server-wait-ends`
+
+If the log of a server that has not answered shows its database upgrade no further on for the time `--wait-seconds` gives, then the CLI MUST stop waiting and exit 3.
+
+**Reason:** a server that hangs, or that dies and starts its copy over again and again, never answers.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+
+### `cli/server-wait-says-running`
+
+If the CLI stops waiting for a server that still runs, then the CLI MUST say that the server is still running and name `marfa server status`.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+
+### `cli/server-wait-puts-nothing-back`
+
+If the CLI stops waiting for a server that still upgrades its database, then the CLI MUST leave the programs that install's service runs as they are.
+
+**Reason:** an earlier release cannot open a database that the upgrade has moved on.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+
 ## Upgrading a native server
 
 A native install's `marfa server run` keeps the programs it started as `.marfa.ran.<name>`, `.marfa-server.ran.<name>` and, when the connector is there, `.cloudflared.ran.<name>` beside them, where `<name>` is the install's name, once the server has named its release beside the database. While the server starts, it keeps them aside as `.<program>.ran.<name>.<pid>`. These are the programs that last ran on the install, and each install that runs the same programs keeps its own. `marfa server uninstall` removes the programs its install kept, with or without `--delete-data`, and no other install's.

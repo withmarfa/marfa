@@ -118,7 +118,7 @@ fn upgrade_native(
         service: &service,
         mark,
     };
-    let healthy = wait_until_healthy(&watch, state.port, args.wait);
+    let healthy = wait_until_healthy(&watch, state.port, args.wait, steps);
     let log = watch.log(2000);
     let restored =
         moves && !on_target && log.as_deref().is_some_and(|log| log.contains(RAN_PUT_BACK));
@@ -419,8 +419,9 @@ fn upgrade_docker(
     let watch = Watch::Container {
         docker: &docker,
         name: &state.name,
+        dir: &folder.dir,
     };
-    if let Err(error) = wait_until_healthy(&watch, state.port, args.wait) {
+    if let Err(error) = wait_until_healthy(&watch, state.port, args.wait, steps) {
         let refusal = match (unchanged, watch.log(40).as_deref().and_then(refused_update)) {
             (false, Some(refusal)) => refusal,
             _ => return Err(error),
@@ -429,7 +430,7 @@ fn upgrade_docker(
         let back = match back {
             Ok(()) => format!("so {from} was put back and runs"),
             Err(failed) => format!(
-                "so {from} still reads it, but putting {from} back failed: {failed}. `marfa server upgrade --release {from} --dir {}` puts it back",
+                "so {from} still reads it, but putting {from} back did not finish: {failed}. `marfa server upgrade --release {from} --dir {}` puts it back",
                 shell_word(&folder.dir)
             ),
         };
@@ -493,9 +494,11 @@ fn put_back_docker(
         &Watch::Container {
             docker,
             name: &state.name,
+            dir: &folder.dir,
         },
         state.port,
         wait,
+        steps,
     )
 }
 
@@ -674,6 +677,7 @@ fn started(args: StartArgs, out: &Printer) -> Result<(Value, String), CliError> 
                 },
                 state.port,
                 args.wait,
+                &steps,
             )?;
             // A server that was already running keeps what it started with.
             if !was_running {
@@ -695,9 +699,11 @@ fn started(args: StartArgs, out: &Printer) -> Result<(Value, String), CliError> 
                 &Watch::Container {
                     docker: &docker,
                     name: &state.name,
+                    dir: &folder.dir,
                 },
                 state.port,
                 args.wait,
+                &steps,
             )?;
             state.image().to_string()
         }

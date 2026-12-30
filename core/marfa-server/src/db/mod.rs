@@ -3,6 +3,7 @@ pub mod migrate;
 mod open;
 #[cfg(test)]
 mod pinned;
+mod progress;
 pub mod rank;
 mod reader;
 mod schema;

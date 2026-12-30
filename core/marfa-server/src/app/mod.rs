@@ -209,6 +209,7 @@ impl App {
                 .live()
                 .get(crate::settings::registry::DISK_RESERVE_BYTES),
             upgrade_marks: None,
+            upgrade_report: start.tuning.upgrade_report,
             sealer: settings.shared_sealer(),
         };
         let opening = faults.clone();

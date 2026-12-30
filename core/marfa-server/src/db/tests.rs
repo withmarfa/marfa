@@ -6,7 +6,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use marfa_rules::server_log::{
-    DatabaseUpgrade, RefusedUpgrade, UpgradeRefusal, last_upgrade, refused_upgrade, upgraded,
+    DatabaseUpgrade, RefusedUpgrade, UpgradeRefusal, UpgradeStanding, UpgradeStep, last_upgrade,
+    refused_upgrade, upgrade_standing, upgraded, upgrading,
 };
 use rusqlite::{Connection, Transaction, ffi};
 use tempfile::TempDir;
@@ -130,6 +131,7 @@ fn options(file: &Path, migrations: &'static [Migration]) -> Options {
         migrations,
         reserve: 0,
         upgrade_marks: None,
+        upgrade_report: Duration::from_secs(10),
         sealer: Arc::new(Sealer::for_tests()),
     }
 }
@@ -739,6 +741,139 @@ async fn an_upgrade_of_a_database_with_no_rows_logs_its_versions_and_no_copy() {
             copy: None
         })
     );
+}
+
+const REPORT_EVERY: Duration = Duration::from_millis(5);
+
+fn logged_while_reporting(file: &Path, migrations: &'static [Migration]) -> (Db, String) {
+    let options = Options {
+        upgrade_report: REPORT_EVERY,
+        ..options(file, migrations)
+    };
+    crate::log::captured(|| {
+        db_open(&options, Arc::default())
+            .map_err(|failure| failure.message)
+            .unwrap()
+    })
+}
+
+fn step_lines(log: &str, step: UpgradeStep) -> Vec<serde_json::Value> {
+    log.lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|line| line["message"] == step.message())
+        .collect()
+}
+
+fn rising(lines: &[serde_json::Value], field: &str) -> bool {
+    lines
+        .windows(2)
+        .all(|pair| pair[0][field].as_u64().unwrap() <= pair[1][field].as_u64().unwrap())
+}
+
+fn hold_megabytes(file: &Path, megabytes: u32) {
+    Connection::open(file)
+        .unwrap()
+        .execute(
+            "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO notes (body) SELECT hex(randomblob(500)) FROM n",
+            [megabytes * 1000],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_upgrade_logs_its_copy_before_it_starts_and_how_far_it_is_until_it_ends() {
+    let place = folder();
+    opened(&place.file, INSTANCE_ONE, Arc::default())
+        .close()
+        .await;
+    hold_megabytes(&place.file, 60);
+
+    let (db, log) = logged_while_reporting(&place.file, VACUUMED_TWO);
+    db.close().await;
+    let first: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+    assert_eq!(first["message"], UpgradeStep::Copy.message(), "{log}");
+    assert_eq!(
+        first[upgrading::COPY],
+        copy_of(&place.file).to_string_lossy().as_ref()
+    );
+    assert_eq!(first[upgrading::WRITTEN], 0, "logged before it is written");
+
+    let copying = step_lines(&log, UpgradeStep::Copy);
+    let bytes = copying[0][upgrading::BYTES].as_u64().unwrap();
+    assert!(bytes > 60_000_000, "{log}");
+    assert!(copying.len() > 2, "{log}");
+    assert!(rising(&copying, upgrading::ELAPSED), "{log}");
+    assert!(rising(&copying, upgrading::WRITTEN), "{log}");
+    let written = copying.last().unwrap()[upgrading::WRITTEN]
+        .as_u64()
+        .unwrap();
+    assert!(written > 0 && written <= bytes, "{log}");
+
+    assert!(!step_lines(&log, UpgradeStep::Migrate).is_empty(), "{log}");
+    let vacuuming = step_lines(&log, UpgradeStep::Vacuum);
+    assert!(vacuuming.len() > 2, "{log}");
+    assert_eq!(upgrade_standing(&log), Some(UpgradeStanding::Done), "{log}");
+
+    let (db, log) = logged_while_reporting(&place.file, VACUUMED_TWO);
+    db.close().await;
+    assert_eq!(log, "", "a start with nothing to upgrade says nothing");
+}
+
+const WORK_FOR: Duration = Duration::from_millis(400);
+
+fn fill_working(conn: &Connection, _: &Sealer) -> rusqlite::Result<()> {
+    let began = std::time::Instant::now();
+    while began.elapsed() < WORK_FOR {
+        conn.execute("UPDATE notes SET body = body || 'x'", [])?;
+    }
+    Ok(())
+}
+
+fn fill_hanging(_: &Connection, _: &Sealer) -> rusqlite::Result<()> {
+    std::thread::sleep(WORK_FOR);
+    Ok(())
+}
+
+const fn filled_by(fill: fn(&Connection, &Sealer) -> rusqlite::Result<()>) -> [Migration; 2] {
+    [
+        BASE,
+        Migration {
+            version: 2,
+            sql: PINNED,
+            done: None,
+            fill: Some(fill),
+            vacuum: false,
+        },
+    ]
+}
+const WORKING_TWO: &[Migration] = &filled_by(fill_working);
+const HANGING_TWO: &[Migration] = &filled_by(fill_hanging);
+
+#[tokio::test]
+async fn an_upgrade_that_works_goes_on_saying_so_and_one_that_hangs_falls_silent() {
+    for (migrations, works) in [(WORKING_TWO, true), (HANGING_TWO, false)] {
+        let place = folder();
+        let db = open(&place.file);
+        db.write(WRITE, |tx| add(tx, 1)).await.unwrap();
+        db.close().await;
+        let (db, log) = logged_while_reporting(&place.file, migrations);
+        db.close().await;
+        let lines = step_lines(&log, UpgradeStep::Migrate);
+        if works {
+            assert!(lines.len() > 5, "{log}");
+            assert_eq!(lines.last().unwrap()[upgrading::SCHEMA], 2, "{log}");
+        } else {
+            let silence = lines
+                .windows(2)
+                .map(|pair| {
+                    let at = |line: &serde_json::Value| line[upgrading::ELAPSED].as_u64().unwrap();
+                    at(&pair[1]) - at(&pair[0])
+                })
+                .max();
+            assert!(silence > Some(300), "{log}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -2041,7 +2176,8 @@ async fn an_upgrade_whose_commit_fails_says_it_may_have_committed() {
     unsafe {
         ffi::sqlite3_commit_hook(conn.handle(), Some(refuse_commit), std::ptr::null_mut());
     }
-    let unapplied = super::migrate::upgrade(&mut conn, TWO, 1, &Sealer::for_tests()).unwrap_err();
+    let unapplied =
+        super::migrate::upgrade(&mut conn, TWO, 1, &Sealer::for_tests(), &|_| {}).unwrap_err();
     assert!(
         matches!(unapplied, super::migrate::Unapplied::CommitFailed(_)),
         "{unapplied:?}"

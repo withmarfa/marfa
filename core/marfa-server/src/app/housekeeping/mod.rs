@@ -731,6 +731,7 @@ mod tests {
             migrations: NO_CLOCK_TABLE,
             reserve: 0,
             upgrade_marks: None,
+            upgrade_report: Duration::from_secs(10),
             sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
         };
         let lock = crate::db::Lock::take(&options.path)
@@ -771,6 +772,7 @@ mod tests {
             migrations: crate::db::migrate::MIGRATIONS,
             reserve: 0,
             upgrade_marks: None,
+            upgrade_report: Duration::from_secs(10),
             sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
         };
         let lock = crate::db::Lock::take(&options.path)

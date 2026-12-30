@@ -226,7 +226,7 @@ mod tests {
         // The grant's own scopes do not read.
         grant(&db, "garbled", "notes:write");
 
-        upgrade(&mut db, MIGRATIONS, 35, &Sealer::for_tests()).unwrap();
+        upgrade(&mut db, MIGRATIONS, 35, &Sealer::for_tests(), &|_| {}).unwrap();
 
         let bound = |chain: &str, scopes: &str| (Some(chain.to_string()), Some(scopes.to_string()));
         assert_eq!(held(&db, "refreshed"), bound("c-refreshed", "books:read"));

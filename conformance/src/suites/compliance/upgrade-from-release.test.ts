@@ -14,6 +14,7 @@ import {
   bootRefused,
   FRESH_SERVER_TIMEOUT_MS,
   keepStatusLog,
+  serverOutput,
   type RefusedBoot,
 } from "../../utils/fresh-server.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
@@ -366,6 +367,43 @@ describe("starting on a database an earlier release wrote", () => {
           ...ITEM_IDS,
         ]);
       });
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "logs the size and the path of the copy before it, and how far the upgrade is until it ends",
+    async () => {
+      const ballast = 20_000_000;
+      const state = tempFolder("marfa-upgrade-says-");
+      const sqlitePath = join(state, "marfa.db");
+      loadDump(sqlitePath, (db) => {
+        db.prepare(
+          "UPDATE items SET properties = jsonb_set(properties, '$.body', hex(randomblob(?))) WHERE id = ?",
+        ).run(ballast / 2, ITEM_IDS[0]);
+      });
+      const log = await startedOn(async () => serverOutput(state), {
+        state,
+        env: {
+          MARFA_TEST_HOOKS: "true",
+          MARFA_TEST_TUNING: "upgrade_report_ms=1",
+        },
+      });
+      const lines = log
+        .split("\n")
+        .filter((line) => line.startsWith("{"))
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((line) => typeof line.elapsed_ms === "number");
+      const copying = lines.filter((line) => line.copy !== undefined);
+      expect(copying[0], log).toMatchObject({
+        copy: join(state, COPY),
+        written_bytes: 0,
+      });
+      expect(copying[0]!.bytes).toBeGreaterThan(ballast);
+      expect(copying.length).toBeGreaterThan(1);
+      const elapsed = lines.map((line) => Number(line.elapsed_ms));
+      expect(elapsed).toEqual([...elapsed].sort((a, b) => a - b));
+      expect(lines.length).toBeGreaterThan(copying.length);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
