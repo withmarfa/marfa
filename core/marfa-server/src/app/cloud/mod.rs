@@ -409,7 +409,7 @@ fn seal(sealer: &Sealer, setting: &str, secret: String) -> Result<String> {
         .ok_or_else(|| Refusal::internal("a secret of the link did not seal"))
 }
 
-/// A caller that goes away cancels nothing that follows the link's write.
+// A caller that goes away cancels nothing that follows the link's write.
 async fn owned(work: impl Future<Output = Result<Value>> + Send + 'static) -> Result<Value> {
     tokio::spawn(provenance::carried(work))
         .await

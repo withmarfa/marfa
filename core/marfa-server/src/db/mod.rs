@@ -87,14 +87,12 @@ impl Write {
 
 type Then = Box<dyn FnOnce(bool) + Send>;
 
-/// What is to happen once a write has ended, on the writer's thread and before the write is
-/// answered, so a request that goes away takes none of it along.
+// What is to happen once a write has ended, on the writer's thread and before the write is answered, so a request that goes away takes none of it along.
 #[derive(Default)]
 pub struct After(RefCell<Vec<Then>>);
 
 impl After {
-    /// `then` is told whether the write committed. A commit that failed may have landed all the
-    /// same. It must be quick: every other write waits for it.
+    // `then` is told whether the write committed. A commit that failed may have landed all the same. It must be quick: every other write waits for it.
     pub fn then(&self, then: impl FnOnce(bool) + Send + 'static) {
         self.0.borrow_mut().push(Box::new(then));
     }
@@ -230,7 +228,6 @@ impl Db {
         self.write_then(write, |tx, _| job(tx)).await
     }
 
-    /// As `write`, for a job that leaves something to do once it has ended.
     pub async fn write_then<T, F>(&self, write: Write, job: F) -> Result<T>
     where
         T: Send + 'static,

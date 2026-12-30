@@ -350,8 +350,7 @@ fn publish(cache: &ArcSwap<Catalog>, loaded: &Arc<Catalog>) {
     });
 }
 
-/// Some readers take the shared catalog as it is, so a write that changes the catalog shares it
-/// before the write is answered. Only a commit that is known to have landed does.
+// Some readers take the shared catalog as it is, so a write that changes it shares it before the write is answered, and only after a commit known to have landed.
 pub fn publish_after(
     tx: &Transaction<'_>,
     after: &After,

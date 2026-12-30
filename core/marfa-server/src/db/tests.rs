@@ -349,8 +349,7 @@ async fn a_write_withdrawn_from_the_queue_never_runs() {
     assert_eq!(ids(&db).await, [1, 3]);
 }
 
-/// Holds the writer while `request` queues a write of `action`, drops `request`, and returns once
-/// that write has ended.
+// Holds the writer while `request` queues a write of `action`, drops `request`, and returns once that write has ended.
 pub(crate) async fn dropped_while_queued(db: &Db, action: &str, request: impl Future) {
     let (release, released) = mpsc::channel::<()>();
     let (started, running) = tokio::sync::oneshot::channel();
