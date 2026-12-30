@@ -414,6 +414,7 @@ impl Folder {
         // Before any item is given a file beside or any file is bound, either of which would end the binding a carried item is recorded from.
         self.carry_left_out(&mut scan, &mut claims, &mut waiting, &mut replaced)?;
         self.give_replaced_beside(&scan, &replaced)?;
+        self.keep_displaced(&scan.files, &claims)?;
         #[cfg(debug_assertions)]
         crate::fault::gate("gate-folder-scan-read");
         let taking = self.core.taking_many();
@@ -1458,7 +1459,7 @@ impl Folder {
                 });
                 continue;
             }
-            let claim = match self.rename_held_back(claim)? {
+            let claim = match self.rename_held_back(claim, &file.key)? {
                 Ok(claim) => claim,
                 Err(reason) => {
                     removal_waits.wait(&file.key, reason, report);
@@ -1857,20 +1858,18 @@ impl Folder {
                         continue;
                     };
                     let item_id = claim.item_id;
-                    let before = bound.clone();
+                    // First, and until the last write binds the file, so a scan that stops between finds the rename again.
+                    self.keep_renamed(&bound, file)?;
                     if let Err(error) = self.core.refuse_removing(&item_id) {
-                        self.keep_renamed_while_held(&before, file)?;
                         removal_waits.wait(&file.key, error.to_string(), report);
                         continue;
                     }
                     state::note_left(&*self.core.conn()?, &self.folder, &item_id, &bound.path)?;
-                    // folder-files/placement-before-title. Before the binding goes too, so a scan that stops here finds the rename again.
+                    // folder-files/placement-before-title
                     let placed = self.place(&item_id, &file.key, &withheld);
                     if removal_waits.of(placed, &file.key, report)?.is_none() {
-                        self.keep_renamed_while_held(&before, file)?;
                         continue;
                     }
-                    self.unbind_if_still(&bound)?;
                     state::clear_moved_from(&*self.core.conn()?, &item_id)?;
                     let document = (carries_frontmatter(&file.path)
                         && !self.file_item(&item_id, catalog)?)
@@ -1901,10 +1900,7 @@ impl Folder {
                             let queued = self.queue_title(&item_id, retitle, typed, file.line);
                             match removal_waits.of(queued, &file.key, report)? {
                                 Some(queued) => queued,
-                                None => {
-                                    self.keep_renamed_while_held(&before, file)?;
-                                    continue;
-                                }
+                                None => continue,
                             }
                         }
                         _ => None,
@@ -1937,10 +1933,7 @@ impl Folder {
                         &mut report.flagged,
                     );
                     match removal_waits.of(updated, &file.key, report)? {
-                        None => {
-                            self.keep_renamed_while_held(&before, file)?;
-                            continue;
-                        }
+                        None => continue,
                         Some(true) => report
                             .warnings
                             .extend(self.size_warning(file, &item_id, catalog)?),
@@ -2715,7 +2708,7 @@ impl Folder {
                 continue;
             }
             if let Some(replaced) = replaced {
-                self.unbind_if_still(replaced)?;
+                Self::unbind_item_at(&*self.core.conn()?, &replaced.path, &replaced.item_id)?;
             }
             match self.take_stale_save(file, bound)? {
                 Err(reason) => {
@@ -3417,11 +3410,8 @@ impl Folder {
             return self.follow_unproven(&bound, file);
         }
         if bound.path != file.key {
-            if let Err(error) = self.core.refuse_removing(&bound.item_id) {
-                self.keep_renamed_while_held(&bound, file)?;
-                return Err(error);
-            }
-            self.unbind_if_still(&bound)?;
+            self.keep_renamed(&bound, file)?;
+            self.core.refuse_removing(&bound.item_id)?;
             state::note_left(
                 &*self.core.conn()?,
                 &self.folder,
@@ -3432,28 +3422,19 @@ impl Folder {
                 .presentation
                 .as_ref()
                 .and_then(|agreed| line_of(agreed.front()));
-            let mut renamed = || -> Result<()> {
-                self.place(&bound.item_id, &file.key, withheld)?;
-                if let Some(retitle) =
-                    self.renamed_title(&bound.item_id, &bound, file, None, catalog)?
-                    && retitle.refusal(&retitle.title, catalog).is_none()
-                    && let Some(id) =
-                        self.queue_title(&bound.item_id, &retitle, &retitle.title, shown)?
-                {
-                    writes.queued.push(state::Queued {
-                        id,
-                        save: writes.save,
-                        line: None,
-                        default: false,
-                    });
-                }
-                Ok(())
-            };
-            if let Err(error) = renamed() {
-                if removal_holds(&error) {
-                    self.keep_renamed_while_held(&bound, file)?;
-                }
-                return Err(error);
+            self.place(&bound.item_id, &file.key, withheld)?;
+            if let Some(retitle) =
+                self.renamed_title(&bound.item_id, &bound, file, None, catalog)?
+                && retitle.refusal(&retitle.title, catalog).is_none()
+                && let Some(id) =
+                    self.queue_title(&bound.item_id, &retitle, &retitle.title, shown)?
+            {
+                writes.queued.push(state::Queued {
+                    id,
+                    save: writes.save,
+                    line: None,
+                    default: false,
+                });
             }
             report.renamed += 1;
         }
@@ -3852,17 +3833,9 @@ impl Folder {
             return Ok(());
         };
         if bound.path != file.key {
-            if let Err(error) = self
-                .core
-                .refuse_removing(&bound.item_id)
-                .and_then(|()| self.place(&bound.item_id, &file.key, withheld))
-            {
-                if removal_holds(&error) {
-                    self.keep_renamed_while_held(bound, file)?;
-                }
-                return Err(error);
-            }
-            self.unbind_if_still(bound)?;
+            self.keep_renamed(bound, file)?;
+            self.core.refuse_removing(&bound.item_id)?;
+            self.place(&bound.item_id, &file.key, withheld)?;
         }
         let conn = self.core.conn()?;
         state::bind(
@@ -3902,24 +3875,50 @@ impl Folder {
         Ok(())
     }
 
-    fn keep_renamed_while_held(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
-        let mut kept = bound.clone();
-        kept.writes.renamed_from = Some(
-            bound
-                .writes
-                .renamed_from
-                .clone()
-                .unwrap_or_else(|| bound.path.clone()),
-        );
-        kept.path = file.key.clone();
-        kept.identity = file.recorded_mark();
+    fn keep_renamed(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
+        self.keep_all_renamed(&[(bound, file)])
+    }
+
+    // Before any file is bound: a renamed file whose old path another file has would lose its record to that file's.
+    fn keep_displaced(&self, files: &[Scanned], claims: &[Option<Claim>]) -> Result<()> {
+        let standing: HashSet<&str> = files.iter().map(|file| file.key.as_str()).collect();
+        let mut displaced = Vec::new();
+        for (file, claim) in files.iter().zip(claims) {
+            if let Some(Claim {
+                item_id,
+                bound: Some(bound),
+                left: None,
+            }) = claim
+                && bound.path != file.key
+                && standing.contains(bound.path.as_str())
+                && !bound.unproven()
+                && self.core.get(item_id)?.is_some()
+            {
+                displaced.push((bound, file));
+            }
+        }
+        self.keep_all_renamed(&displaced)
+    }
+
+    /// Binds each file at its new path with the path it left, which the next scan reads as the rename.
+    fn keep_all_renamed(&self, renamed: &[(&state::Bound, &Scanned)]) -> Result<()> {
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
-        if bound.path != file.key {
-            Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
+        for (bound, file) in renamed {
+            if bound.path != file.key {
+                Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
+            }
         }
-        state::bind(&tx, &kept)?;
-        state::journal_clear(&tx, &file.key, &bound.item_id)?;
+        for (bound, file) in renamed {
+            let mut kept = (*bound).clone();
+            kept.writes
+                .renamed_from
+                .get_or_insert_with(|| bound.path.clone());
+            kept.path = file.key.clone();
+            kept.identity = file.recorded_mark();
+            state::bind(&tx, &kept)?;
+            state::journal_clear(&tx, &file.key, &bound.item_id)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -3928,6 +3927,7 @@ impl Folder {
     fn rename_held_back(
         &self,
         claim: Option<Claim>,
+        path: &str,
     ) -> Result<std::result::Result<Option<Claim>, String>> {
         let Some(Claim {
             item_id,
@@ -3944,8 +3944,12 @@ impl Folder {
                 return Ok(Err(error.to_string()));
             }
             if self.core.get(&item_id)?.is_some() {
-                bound.path = from;
                 bound.writes.renamed_from = None;
+                // Renamed back after its new placement was queued: a rename of its own, which sends the old one.
+                let placed = placement::placed_path(self.placement(&item_id)?.as_ref());
+                if from != path || placed.is_none_or(|placed| placed == from) {
+                    bound.path = from;
+                }
             }
         }
         Ok(Ok(Some(Claim {
@@ -4064,10 +4068,6 @@ impl Folder {
         };
         self.place(item_id, &numbered, &self.withheld()?)?;
         Ok(true)
-    }
-
-    fn unbind_if_still(&self, bound: &state::Bound) -> Result<()> {
-        Self::unbind_item_at(&*self.core.conn()?, &bound.path, &bound.item_id)
     }
 
     pub(super) fn unbind_item_at(

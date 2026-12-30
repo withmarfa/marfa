@@ -861,7 +861,10 @@ impl Folder {
                 state::bound_to_item(&conn, &item.id)?
             };
             if let Some(bound) = bound.as_ref().filter(|bound| {
-                (bound.held.is_some() || bound.holds_refusal())
+                (bound.held.is_some()
+                    || bound.holds_refusal()
+                    // A rename a scan has yet to send.
+                    || bound.writes.renamed_from.is_some())
                     && !(deleted.contains(&(bound.path.clone(), item.id.clone()))
                         && !self.exists(self.root.join(&bound.path)))
             }) {

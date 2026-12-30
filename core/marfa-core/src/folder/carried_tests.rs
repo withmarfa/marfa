@@ -884,6 +884,134 @@ fn a_rename_a_hold_kept_back_before_a_carry_is_sent_from_the_path_the_server_kno
     }
 }
 
+/// Scans with the scan's writes to the store failing from the `at`th on. Answers whether it came that far.
+fn stopped_at(folder: &Folder, at: usize) -> bool {
+    let sql = |sql: &str| folder.core.conn().unwrap().execute_batch(sql).unwrap();
+    let writes = [
+        "INSERT ON folder_files",
+        "DELETE ON folder_files",
+        "INSERT ON queue",
+    ];
+    sql(&format!(
+        "CREATE TABLE steps AS SELECT {at} AS remain, 0 AS stopped"
+    ));
+    for (n, write) in writes.iter().enumerate() {
+        sql(&format!(
+            "CREATE TRIGGER stop_{n} BEFORE {write}
+             BEGIN
+               UPDATE steps SET remain = remain - 1;
+               SELECT RAISE(ABORT, 'stopped here') FROM steps WHERE remain <= 0;
+             END"
+        ));
+    }
+    let scanned = folder.scan();
+    for n in 0..writes.len() {
+        sql(&format!("DROP TRIGGER stop_{n}"));
+    }
+    sql("DROP TABLE steps");
+    match scanned {
+        Ok(_) => false,
+        Err(error) => {
+            assert!(error.to_string().contains("stopped here"), "{error}");
+            true
+        }
+    }
+}
+
+fn placed_at(folder: &Folder, item: &str) -> String {
+    let edge = folder.placement(item).unwrap().unwrap();
+    super::placement::path_of(&edge).unwrap().to_string()
+}
+
+#[test]
+fn renames_that_a_scan_stopped_in_are_ended_by_the_next() {
+    let _unsynced = super::test_support::unsynced_fixtures();
+    let pairs = [("one.md", "two.md"), ("three.txt", "four.txt")];
+    let other = |path: &str| {
+        let (one, two) = pairs
+            .iter()
+            .find(|(a, b)| [*a, *b].contains(&path))
+            .unwrap();
+        if path == *one { *two } else { *one }
+    };
+    // Each file alone takes a free name, and with all four, two and two exchange theirs.
+    for files in [
+        &["one.md", "three.txt"][..],
+        &["one.md", "two.md", "three.txt", "four.txt"],
+    ] {
+        let (_, _registry) = registry::tests::own_registry();
+        let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d031");
+        let mut at: Vec<(String, &str)> = files
+            .iter()
+            .map(|path| {
+                (
+                    note(dir.path(), &folder, path, &format!("in {path}\n")),
+                    *path,
+                )
+            })
+            .collect();
+        let mut stops = 0;
+        loop {
+            settled_queue(&folder);
+            for (item, path) in &at {
+                rename(dir.path(), path, item);
+            }
+            for (item, path) in &mut at {
+                *path = other(path);
+                rename(dir.path(), item, path);
+            }
+            let stopped = stopped_at(&folder, stops + 1);
+            folder.pull().unwrap();
+            folder.scan().unwrap();
+            let case = format!("{files:?}, stopped at write {}", stops + 1);
+            assert_eq!(bindings(&folder).len(), files.len(), "{case}");
+            for (item, path) in &at {
+                assert_eq!(bound_item(&folder, path).as_ref(), Some(item), "{case}");
+                assert_eq!(placed_at(&folder, item), *path, "{case}");
+                if let Some(title) = path.strip_suffix(".md") {
+                    let held = folder.core.get(item).unwrap().unwrap();
+                    assert_eq!(held.properties["title"], title, "{case}");
+                }
+            }
+            if !stopped {
+                break;
+            }
+            stops += 1;
+        }
+        assert!(stops > 5 * files.len(), "{files:?}: {stops}");
+    }
+}
+
+#[test]
+fn a_file_renamed_back_after_a_stopped_scan_keeps_its_old_name() {
+    for name in ["one.md", "one.txt"] {
+        for at in 1.. {
+            let (_, _registry) = registry::tests::own_registry();
+            let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d032");
+            let item = note(dir.path(), &folder, name, "in one\n");
+            let title = || folder.core.get(&item).unwrap().unwrap().properties["title"].clone();
+            let before = title();
+            rename(dir.path(), name, &name.replace("one", "two"));
+            let stopped = stopped_at(&folder, at);
+            rename(dir.path(), &name.replace("one", "two"), name);
+            folder.scan().unwrap();
+            folder.pull().unwrap();
+            let case = format!("{name}, stopped at write {at}");
+            assert_eq!(names(dir.path()), [name], "{case}");
+            assert_eq!(bindings(&folder), [(name.into(), item.clone())], "{case}");
+            assert_eq!(
+                (placed_at(&folder, &item).as_str(), title()),
+                (name, before),
+                "{case}"
+            );
+            if !stopped {
+                assert!(at > 4, "{case}");
+                break;
+            }
+        }
+    }
+}
+
 #[test]
 fn an_item_is_never_bound_twice_at_one_name_in_two_cases() {
     let (_, _registry) = registry::tests::own_registry();
