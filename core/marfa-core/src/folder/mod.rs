@@ -70,6 +70,7 @@ pub use pull::{PullReport, copy_changed};
 pub use removal::{Confirmed, Restored, WrittenBack};
 pub use retained::{KeptDiscarded, KeptFile, KeptForgotten, NotForgotten};
 mod health;
+mod heard;
 #[cfg(all(test, debug_assertions))]
 mod probe;
 pub mod registry;
@@ -246,6 +247,7 @@ pub struct Folder {
     inventory: std::sync::Mutex<Option<scoped::Inventory>>,
     every_addition: std::sync::atomic::AtomicBool,
     unwatched: std::sync::atomic::AtomicUsize,
+    heard: std::sync::Mutex<heard::Heard>,
     replaced: Option<String>,
 }
 
@@ -524,6 +526,7 @@ impl Folder {
             inventory: std::sync::Mutex::default(),
             every_addition: std::sync::atomic::AtomicBool::new(false),
             unwatched: std::sync::atomic::AtomicUsize::new(0),
+            heard: Default::default(),
             replaced: None,
         };
         let row = added.row_on_server()?;
@@ -656,6 +659,7 @@ impl Folder {
             inventory: std::sync::Mutex::default(),
             every_addition: std::sync::atomic::AtomicBool::new(false),
             unwatched: std::sync::atomic::AtomicUsize::new(0),
+            heard: Default::default(),
             replaced,
         };
         opened.seed_unseeded()?;
@@ -674,6 +678,7 @@ impl Folder {
         folder.refuse_if_restored()?;
         let mut report = folder.status()?;
         report.sync_paused = folder.is_paused()?;
+        report.unavailable = heard::unavailable(&*folder.core.conn()?)?;
         report.unwatched = folder.observed_health().map_or(0, |observed| {
             observed
                 .problems
@@ -720,6 +725,7 @@ impl Folder {
             inventory: std::sync::Mutex::default(),
             every_addition: std::sync::atomic::AtomicBool::new(false),
             unwatched: std::sync::atomic::AtomicUsize::new(0),
+            heard: Default::default(),
             replaced: None,
         })
     }
@@ -968,7 +974,7 @@ impl Folder {
 
     fn hydrate_until(&self, stop: &AtomicBool) -> Result<crate::model::HydrateReport> {
         self.refuse_if_restored()?;
-        self.hydrating(stop)
+        self.hearing_read(|| self.hydrating(stop))
             .map_err(|error| self.stopped_if_rolled_back(error))
     }
 
@@ -1042,8 +1048,7 @@ impl Folder {
         self.refuse_if_restored()?;
         self.seed_unseeded()?;
         match self
-            .core
-            .catch_up()
+            .hearing_read(|| self.core.catch_up())
             .map_err(|error| self.stopped_if_rolled_back(error))
         {
             Ok(report) if self.slice_moved()? => Ok(CaughtUp {

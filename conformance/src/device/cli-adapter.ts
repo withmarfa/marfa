@@ -1333,6 +1333,7 @@ export interface StatusReport {
   };
   sync_paused: boolean;
   unwatched: number;
+  unavailable: boolean;
   fingerprints_withheld: boolean;
   watch_stopped?: string | null;
   watch_access?: {

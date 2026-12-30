@@ -62,6 +62,7 @@ impl Folder {
     /// Everything a folder does, once: resumes an unfinished hydration, sends a settings edit, scans, drains, catches up, pulls, and drains and pulls again where those queued placements. A folder whose first sync waits to be confirmed is only read.
     pub fn sync(&self) -> Result<Synced> {
         self.refuse_while_stopped()?;
+        self.begin_run();
         let result = self.sync_observed();
         match &result {
             Ok(Synced::Done(report)) => {
@@ -86,7 +87,7 @@ impl Folder {
                         .directories
                         .iter()
                         .any(|entry| matches!(entry.flag, "unreadable" | "gone"));
-                let unavailable = report
+                let refused = report
                     .catch_up
                     .as_ref()
                     .err()
@@ -96,7 +97,7 @@ impl Folder {
                     complete,
                     true,
                     report.pull.as_ref(),
-                    unavailable.as_ref(),
+                    refused.as_ref(),
                     report.settings.flagged.is_some()
                         || report.settings.unwritten.is_some()
                         || report.pull.as_ref().is_some_and(|pull| {
@@ -118,6 +119,7 @@ impl Folder {
     pub fn catch_up_and_pull(&self) -> Result<CaughtPull> {
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
+        self.begin_run();
         let catch_up = match self.catch_up() {
             Ok(caught) => Ok(caught),
             Err(error) if error.is_environmental() => Err(error),
@@ -140,6 +142,7 @@ impl Folder {
     pub fn send_only(&self) -> Result<SendReport> {
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
+        self.begin_run();
         let result = self.send_only_observed();
         match &result {
             Ok(report) => self.health_observe(
@@ -325,7 +328,9 @@ impl Folder {
     fn settings_checked(&self) -> Result<(SettingsFileReport, Option<CoreError>)> {
         if self.settings_edit_waits()? {
             self.refuse_if_restored()?;
-            if let Err(error) = self.held_back(self.core.cleared_to_send(&crate::NEVER_STOPPED))? {
+            if let Err(error) = self
+                .held_back(self.hearing_read(|| self.core.cleared_to_send(&crate::NEVER_STOPPED)))?
+            {
                 return Ok((self.settings_edit_unchecked(&error)?, Some(error)));
             }
         }
@@ -340,6 +345,7 @@ impl Folder {
         let Some(refused) = self.core.sends_refused() else {
             return Err(error);
         };
+        self.heard_failing(&refused);
         match self.stopped_if_rolled_back(refused) {
             error if super::needs_adding_again(&error) => Err(error),
             error => Ok(Err(error)),
@@ -570,17 +576,11 @@ fn held(root: &Path) -> bool {
 }
 
 fn stopped_by(drain: &crate::DrainReport) -> Option<CoreError> {
-    drain
-        .unavailable
-        .as_ref()
-        .map(|_| CoreError::Network("unavailable".into()))
-        .or_else(|| {
-            drain.stopped.as_ref().map(|_| CoreError::Unauthorized {
-                server: drain.refused_by.clone(),
-                code: "unauthorized".into(),
-                message: "credential refused".into(),
-            })
-        })
+    drain.stopped.as_ref().map(|_| CoreError::Unauthorized {
+        server: drain.refused_by.clone(),
+        code: "unauthorized".into(),
+        message: "credential refused".into(),
+    })
 }
 
 fn places(pulled: &PullReport) -> bool {

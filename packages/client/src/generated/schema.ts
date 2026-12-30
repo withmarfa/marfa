@@ -8931,7 +8931,7 @@ export interface components {
              * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
              */
             cursor_fingerprint?: string | null;
-            /** @description Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if you sent `none` or the log no longer holds that event, so Marfa compared nothing. */
+            /** @description Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if Marfa compared nothing, because you sent `none` or it no longer has that event's fingerprint. */
             resume_checked?: boolean;
             /**
              * @description Only on a copy stream: the instance's ID, as `GET /` returns it.
@@ -35358,7 +35358,7 @@ export interface operations {
                 "X-Marfa-Reach"?: string;
                 /** @description The ID of the last event you received. Marfa replays every event after it that the log still holds, then goes live. Send it as the stream wrote it. Empty means none, except on a copy stream. */
                 "Last-Event-ID"?: string;
-                /** @description The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that the log still holds that event. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers. */
+                /** @description The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that Marfa wasn't put back to an earlier copy. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers. */
                 "X-Marfa-Cursor-Fingerprint"?: string;
             };
             path?: never;
@@ -35434,7 +35434,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `log_went_back`: the log holds another event at your `Last-Event-ID` than `X-Marfa-Cursor-Fingerprint` names, or none yet, as after its data directory is restored from an earlier copy. Read state again from the API. `details.head` is the latest event's ID.
+             * @description - `log_went_back`: the event at your `Last-Event-ID` isn't the one `X-Marfa-Cursor-Fingerprint` names, or the log hasn't reached that ID yet, as after its data directory is restored from an earlier copy. Read state again from the API. `details.head` is the latest event's ID.
              *     - `reach_changed`: the reach in `X-Marfa-Reach` has changed. Rebuild the working copy.
              */
             409: {

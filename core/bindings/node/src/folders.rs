@@ -151,6 +151,7 @@ pub struct FolderStatus {
     pub first_sync: Option<WaitingFirstSync>,
     pub sync_paused: bool,
     pub unwatched: i64,
+    pub unavailable: bool,
     pub fingerprints_withheld: bool,
 }
 #[napi(object)]
@@ -830,6 +831,7 @@ impl Task for ReadFolderStatus {
                 }),
                 sync_paused: report.sync_paused,
                 unwatched: count(report.unwatched),
+                unavailable: report.unavailable,
                 fingerprints_withheld: report.fingerprints_withheld,
             })
         })()
