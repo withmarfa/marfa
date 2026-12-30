@@ -124,10 +124,13 @@ impl Refused {
                     ),
                     false => format!("No change to the item helps{past}. Purge the item:"),
                 };
+                let purge = match self.binned {
+                    true => "purge this one from the bin",
+                    false => "delete this one and purge it from the bin",
+                };
                 format!(
-                    "{what} make a new item with what you want to keep of this one, then delete \
-                     this one and purge it from the bin, which removes the item with its whole \
-                     history."
+                    "{what} make a new item with what you want to keep of this one, then {purge}, \
+                     which removes the item with its whole history."
                 )
             }
             Remedy::Unlink => "Delete the edge.".to_string(),
