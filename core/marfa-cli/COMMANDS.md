@@ -3795,7 +3795,7 @@ marfa connectors state delete [OPTIONS] <ID>
 
 ### marfa connectors kept
 
-What the instance keeps for a source that no connector is registered for, such as one a removed plugin left. Requires `connectors.manage`.
+What the instance keeps for a source that no connector is registered for: a removed plugin's, or an installed one's whose connector has not run since a restore. Requires `connectors.manage`.
 
 ```text
 marfa connectors kept [OPTIONS] <COMMAND>
@@ -3803,7 +3803,7 @@ marfa connectors kept [OPTIONS] <COMMAND>
 
 ### marfa connectors kept list
 
-Each source that no connector is registered for and that keeps a state document, agreements or purged links, with how many. A plugin is named where it is installed and its connector has not registered yet.
+Each source that no connector is registered for and that keeps a state document, agreements or purged links, with how many. A plugin is named where it is installed and its connector has not registered yet, as after a restore: that connector needs them when it next runs.
 
 ```text
 marfa connectors kept list [OPTIONS]
@@ -3811,7 +3811,7 @@ marfa connectors kept list [OPTIONS]
 
 ### marfa connectors kept clear
 
-Delete the state document, agreements and purged links of a source for good. Shows what goes and asks first, or deletes at once with `--yes`; with `--json`, or without a terminal, and without `--yes`, nothing is deleted. The source's items stay. Unless an installed plugin or a registered connector's key still holds the source, they no longer count as a connector's: another connector whose mapping sets `owner_items` for their type then reaches them as it does your own. A connector that registers for the source afterwards starts from nothing, and may send or bring in everything again. For a source with a registered connector, use `marfa connectors state delete`.
+Delete the state document, agreements and purged links of a source. Shows what goes and asks first, or deletes at once with `--yes`; with `--json`, or without a terminal, and without `--yes`, nothing is deleted. The source's items stay. A backup made earlier still holds them, and restoring it can bring them back. A connector that registers for the source afterwards starts from nothing, and may send or bring in everything again, with older values after a restore: where `marfa connectors kept list` names a plugin, that plugin is installed, and its connector does so when it next runs. Where it names none, the items count as your own, unless another connector claims the source: a connector that you let sync your own items can then send, change and delete them. For a source with a registered connector, use `marfa connectors state delete`.
 
 ```text
 marfa connectors kept clear [OPTIONS] <SOURCE>

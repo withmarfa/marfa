@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -74,7 +75,8 @@ pub enum ConnectorsCommand {
         command: StateCommand,
     },
     /// What the instance keeps for a source that no connector is registered
-    /// for, such as one a removed plugin left. Requires `connectors.manage`.
+    /// for: a removed plugin's, or an installed one's whose connector has not
+    /// run since a restore. Requires `connectors.manage`.
     Kept {
         #[command(subcommand)]
         command: KeptCommand,
@@ -117,9 +119,9 @@ pub enum StateCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum KeptCommand {
-    /// Each source that no connector is registered for and that keeps a state document, agreements or purged links, with how many. A plugin is named where it is installed and its connector has not registered yet.
+    /// Each source that no connector is registered for and that keeps a state document, agreements or purged links, with how many. A plugin is named where it is installed and its connector has not registered yet, as after a restore: that connector needs them when it next runs.
     List,
-    /// Delete the state document, agreements and purged links of a source for good. Shows what goes and asks first, or deletes at once with `--yes`; with `--json`, or without a terminal, and without `--yes`, nothing is deleted. The source's items stay. Unless an installed plugin or a registered connector's key still holds the source, they no longer count as a connector's: another connector whose mapping sets `owner_items` for their type then reaches them as it does your own. A connector that registers for the source afterwards starts from nothing, and may send or bring in everything again. For a source with a registered connector, use `marfa connectors state delete`.
+    /// Delete the state document, agreements and purged links of a source. Shows what goes and asks first, or deletes at once with `--yes`; with `--json`, or without a terminal, and without `--yes`, nothing is deleted. The source's items stay. A backup made earlier still holds them, and restoring it can bring them back. A connector that registers for the source afterwards starts from nothing, and may send or bring in everything again, with older values after a restore: where `marfa connectors kept list` names a plugin, that plugin is installed, and its connector does so when it next runs. Where it names none, the items count as your own, unless another connector claims the source: a connector that you let sync your own items can then send, change and delete them. For a source with a registered connector, use `marfa connectors state delete`.
     Clear {
         /// The source, as `marfa connectors kept list` shows it.
         source: String,
@@ -459,17 +461,19 @@ pub fn kept_words(kept: &Value) -> Option<String> {
 }
 
 fn shown_words(kept: &Value) -> String {
-    let mut said = format!(
-        "source {} keeps {}; its items stay",
+    let keeps = format!(
+        "source {} keeps {}.",
         kept["source"].as_str().unwrap_or_default(),
         kept_words(kept).unwrap_or_else(|| "nothing".into())
     );
-    if let Some(plugin) = kept["plugin"].as_str() {
-        said.push_str(&format!(
-            "; plugin {plugin} is installed, and its connector would start from nothing"
-        ));
+    match kept["plugin"].as_str() {
+        Some(plugin) => format!(
+            "{keeps}\nPlugin {plugin} is installed, and its connector needs this when it next runs. Without it, the connector starts from nothing: it may send or bring in everything again, with older values if this came from a restored backup."
+        ),
+        None => format!(
+            "{keeps}\nIts items stay and count as your own, unless another connector claims this source. A connector that you let sync your own items can then send, change and delete them."
+        ),
     }
-    said
 }
 
 fn cleared_words(kept: &Value) -> String {
@@ -488,29 +492,63 @@ fn cleared_words(kept: &Value) -> String {
 
 fn clear_kept(source: &str, yes: bool, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     if !yes {
+        let can_ask = at_terminal(out);
         let listed = remote.json(&kept_request())?;
-        let kept = listed["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|kept| kept["source"] == source)
-            .ok_or_else(|| {
-                CliError::Invalid(format!(
-                    "nothing deleted: `marfa connectors kept list` shows no source {source}"
-                ))
-            })?;
+        let Some(kept) = of_source(&listed, source) else {
+            let said = format!("nothing deleted: {}", not_kept(source, remote)?);
+            return Err(if can_ask {
+                CliError::Invalid(said)
+            } else {
+                CliError::Usage(said)
+            });
+        };
         out.report(kept, shown_words)?;
-        if !at_terminal(out) {
+        if !can_ask {
             return Err(CliError::Usage(
                 "nothing deleted: add --yes to delete this (no prompt is shown with --json or without a terminal)".into(),
             ));
         }
-        if !asked("Delete this for good?")? {
+        if !asked("Delete this?")? {
             return Err(CliError::Invalid("nothing deleted".into()));
         }
     }
     let answer = remote.json(&kept_clear_request(source))?;
     out.report(&answer, cleared_words)
+}
+
+fn of_source<'a>(listed: &'a Value, source: &str) -> Option<&'a Value> {
+    listed["data"]
+        .as_array()?
+        .iter()
+        .find(|row| row["source"] == source)
+}
+
+fn not_kept(source: &str, remote: &Remote) -> Result<String, CliError> {
+    let connectors = remote.json(&Request::get(&["connectors"]))?;
+    Ok(
+        match of_source(&connectors, source).and_then(|row| row["id"].as_str()) {
+            Some(id) => format!(
+                "connector {id} is registered for source {source}; to delete its state, run: {}",
+                state_delete_command(id, std::env::args_os())
+            ),
+            None => format!("`marfa connectors kept list` shows no source {source}"),
+        },
+    )
+}
+
+pub(crate) fn state_delete_command(id: &str, args: impl IntoIterator<Item = OsString>) -> String {
+    format!(
+        "marfa{} connectors state delete {id}",
+        crate::hint::server_words(args)
+    )
+}
+
+pub(super) fn kept_clear_command(source: &str, args: impl IntoIterator<Item = OsString>) -> String {
+    format!(
+        "marfa{} connectors kept clear {}",
+        crate::hint::server_words(args),
+        crate::hint::positional(source)
+    )
 }
 
 fn kept_request() -> Request {
@@ -722,14 +760,36 @@ mod tests {
         });
         assert_eq!(
             shown_words(&kept),
-            "source crm keeps a state document, 2 agreements and 1 purged link; its items stay; plugin tickets is installed, and its connector would start from nothing"
+            "source crm keeps a state document, 2 agreements and 1 purged link.\n\
+             Plugin tickets is installed, and its connector needs this when it next runs. Without it, the connector starts from nothing: it may send or bring in everything again, with older values if this came from a restored backup."
         );
         let links = json!({
             "source": "crm", "plugin": null, "state": false, "agreements": 0, "purged_links": 3,
         });
         assert_eq!(
+            shown_words(&links),
+            "source crm keeps 3 purged links.\n\
+             Its items stay and count as your own, unless another connector claims this source. A connector that you let sync your own items can then send, change and delete them."
+        );
+        assert_eq!(
             cleared_words(&links),
             "deleted 3 purged links of source crm; its items stay"
+        );
+        assert_eq!(
+            kept_clear_command(
+                "-it's",
+                [
+                    "marfa",
+                    "--profile=work",
+                    "--key",
+                    "k",
+                    "plugins",
+                    "remove",
+                    "x"
+                ]
+                .map(OsString::from)
+            ),
+            r"marfa --profile work connectors kept clear -- '-it'\''s'"
         );
         let none = json!({ "state": false, "agreements": 0, "purged_links": 0 });
         assert_eq!(kept_words(&none), None);

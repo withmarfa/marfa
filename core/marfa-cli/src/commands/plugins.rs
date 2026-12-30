@@ -428,7 +428,14 @@ pub fn run(
     let remote = remote()?;
     let answer = remote.json(&request)?;
     match &command {
-        PluginsCommand::Remove { .. } => out.report(&answer, removed_words),
+        PluginsCommand::Remove { .. } => {
+            // Read before the answer's text is escaped for the terminal, so the command names the source itself.
+            let source = answer["removed"]["connector"]["source"]
+                .as_str()
+                .unwrap_or_default();
+            let clear = super::connectors::kept_clear_command(source, std::env::args_os());
+            out.report(&answer, |answer| removed_words(answer, &clear))
+        }
         PluginsCommand::Settings(_) => out.report(&answer, settings_words),
         PluginsCommand::Pause { name }
         | PluginsCommand::Resume { name }
@@ -990,7 +997,7 @@ fn installed_words(answer: &Value) -> String {
     }
 }
 
-fn removed_words(answer: &Value) -> String {
+fn removed_words(answer: &Value, clear: &str) -> String {
     let name = answer["removed"]["name"].as_str().unwrap_or_default();
     let kept = answer["kept"]["types"].as_array().map_or(0, Vec::len);
     let mut said = format!(
@@ -1018,8 +1025,7 @@ fn removed_words(answer: &Value) -> String {
         ));
         match super::connectors::kept_words(kept) {
             Some(words) => said.push_str(&format!(
-                "{words}, for the plugin installed again; to delete that for good: marfa connectors kept clear {}",
-                crate::hint::shell_word(source)
+                "{words}, for the plugin installed again; to delete that: {clear}"
             )),
             None => said.push_str("nothing of its connector"),
         }

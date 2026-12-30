@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { cleanup, trackItem } from "../../utils/setup.js";
+import { cleanup, requireApiUrl, trackItem } from "../../utils/setup.js";
 import { connectorFor } from "../../utils/registered-connector.js";
 import { cliContext, unique } from "./harness.js";
 import type { CliContext } from "./harness.js";
@@ -548,7 +549,7 @@ describe("connectors from the terminal", () => {
     };
 
     expect((await left()).removed).toContain(
-      `source ${source} keeps a state document, for the plugin installed again; to delete that for good: marfa connectors kept clear '${source}'`,
+      `source ${source} keeps a state document, for the plugin installed again; to delete that: marfa connectors kept clear '${source}'`,
     );
     expect(await kept()).toEqual(row);
     const plain = await c.operator.run(["connectors", "kept", "list"]);
@@ -566,9 +567,13 @@ describe("connectors from the terminal", () => {
     expect(unasked.code).toBe(2);
     expect(unasked.stdout).toContain(`source ${source} keeps a state document`);
     expect(unasked.stderr).toContain("add --yes");
+    expect(unasked.stdout).toContain(
+      "Its items stay and count as your own, unless another connector claims this source. A connector that you let sync your own items can then send, change and delete them.",
+    );
     expect((await c.operator.refused(clear)).code).toBe(2);
     const declined = await c.operator.runAtTerminal(clear, "n");
     expect(declined.code).not.toBe(0);
+    expect(declined.stdout).toContain("count as your own");
     expect(declined.stdout).toContain("nothing deleted");
     expect(await kept()).toEqual(row);
 
@@ -583,5 +588,95 @@ describe("connectors from the terminal", () => {
     expect(await c.operator.json<Kept>([...clear, "--yes"])).toEqual(row);
     const again = await c.operator.refused([...clear, "--yes"]);
     expect(again.envelope.error.server?.code).toBe("source_not_found");
+  });
+
+  it("prints a command that clears the same source on the same server, whatever its code holds", async () => {
+    const url = requireApiUrl();
+    for (const source of [
+      `-${unique("cli-dash")}`,
+      `${unique("cli")} it's $HOME`,
+    ]) {
+      const own = await connectorFor(c.ctx, unique("cli-odd"), { source });
+      await own.client.takeConnectorHold(own.id, "first");
+      await own.client.replaceConnectorState(own.id, {
+        process: "first",
+        state: { cursor: "c1" },
+      });
+      const removed = await c.operator.run([
+        "--url",
+        url,
+        "plugins",
+        "remove",
+        own.plugin,
+      ]);
+      expect(removed.code, removed.stderr).toBe(0);
+      const command = removed.stdout.split("to delete that: marfa ")[1]!.trim();
+      const read = execFileSync(
+        "/bin/sh",
+        ["-c", `printf '%s\\n' ${command}`],
+        { encoding: "utf8" },
+      );
+      const words = read.trimEnd().split("\n");
+      expect(words.slice(0, 2)).toEqual(["--url", url]);
+      const cleared = await c.operator.runAtTerminal(words, "y");
+      expect(cleared.code, cleared.stdout).toBe(0);
+      expect(cleared.stdout).toContain(
+        `deleted a state document of source ${source}`,
+      );
+    }
+  });
+
+  it("says that an installed plugin's connector needs what its source keeps, before it clears it", async () => {
+    const source = unique("cli-installed");
+    const own = await connectorFor(c.ctx, unique("cli-before"), { source });
+    await own.client.takeConnectorHold(own.id, "first");
+    await own.client.replaceConnectorState(own.id, {
+      process: "first",
+      state: { cursor: "c1" },
+    });
+    await c.operator.json(["plugins", "remove", own.plugin]);
+    const next = await connectorFor(c.ctx, unique("cli-after"), {
+      source,
+      register: false,
+    });
+    const declined = await c.operator.runAtTerminal(
+      ["connectors", "kept", "clear", source],
+      "n",
+    );
+    expect(declined.stdout).toContain(
+      `Plugin ${next.plugin} is installed, and its connector needs this when it next runs.`,
+    );
+    expect(declined.stdout).toContain(
+      "it may send or bring in everything again, with older values if this came from a restored backup",
+    );
+    expect(declined.stdout).not.toContain("count as your own");
+  });
+
+  it("exits 2 where it cannot ask, for a source that keeps nothing and for one with a registration, which it points to the command that clears it", async () => {
+    const own = await connectorFor(c.ctx, unique("cli-registered"));
+    for (const [source, says] of [
+      [unique("cli-nothing"), "shows no source"],
+      [own.source, `marfa connectors state delete ${own.id}`],
+    ] as const) {
+      const clear = ["connectors", "kept", "clear", source];
+      const piped = await c.operator.run(clear);
+      expect(piped.code, piped.stderr).toBe(2);
+      expect(piped.stderr).toContain(says);
+      const json = await c.operator.refused(clear);
+      expect(json.code).toBe(2);
+      expect(json.envelope.error.message).toContain(says);
+      const asked = await c.operator.runAtTerminal(clear, "y");
+      expect(asked.code).toBe(1);
+      expect(asked.stdout).toContain(says);
+    }
+    const sent = await c.operator.run([
+      "connectors",
+      "kept",
+      "clear",
+      own.source,
+      "--yes",
+    ]);
+    expect(sent.code).toBe(1);
+    expect(sent.stderr).toContain(`marfa connectors state delete ${own.id}`);
   });
 });
