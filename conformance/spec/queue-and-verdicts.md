@@ -1110,7 +1110,7 @@ When a caller queues a write to an item the copy holds after a create carrying t
 
 ### `queue-and-verdicts/landed-writes-follow`
 
-When a create's answer moves the writes waiting on it onto an item the copy holds, a device MUST order them behind that item's own writes still waiting, in the order all of them were queued.
+When a create's answer moves the writes waiting on it onto an item the copy holds, a device MUST order them behind that item's own writes still waiting, in the order all of them were queued, but where `device/restored-create-first` says otherwise.
 
 **Tests:** `device/queue.test.ts › orders the writes a create moves onto an item behind that item's own writes still waiting`, `› orders a tag a refused create moves onto an item behind that item's own edit still waiting`.
 
@@ -3144,7 +3144,7 @@ When a create is answered with an item under another id than the one it was queu
 
 ### `queue-and-verdicts/landed-not-on-catch-up`
 
-While the read that follows a create's answer naming another item has not succeeded, a device MUST keep the item under the minted id and every write that names it, whatever a catch-up brings.
+While the read that follows a create's answer naming another item has not succeeded, a device MUST keep the item under the minted id and every write that names it, whatever a catch-up brings, but where `device/restored-create-answered-id` says otherwise.
 
 **Reason:** only that read says the key may read the item now; a catch-up that brought the item says nothing of the writes still naming the minted id.
 

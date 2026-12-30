@@ -21,6 +21,7 @@ pub(super) struct Reads<'a> {
     /// `None` for an item the server lacks. A row is held only while its batch is judged.
     items: HashMap<String, Option<WireItemWithMetadata>>,
     edges_lacked: HashSet<String>,
+    log_follows: Option<bool>,
 }
 
 impl<'a> Reads<'a> {
@@ -35,7 +36,31 @@ impl<'a> Reads<'a> {
             wanted: VecDeque::new(),
             items: HashMap::new(),
             edges_lacked: HashSet::new(),
+            log_follows: None,
         })
+    }
+
+    /// Whether the log still holds the last event the copy took and every one since, asked once.
+    pub(super) fn log_follows(&mut self) -> Result<bool> {
+        if let Some(follows) = self.log_follows {
+            return Ok(follows);
+        }
+        let check = store::restored::log_check(&*self.core.conn()?)?;
+        let read = check.map_or(Ok(false), |check| {
+            let named = |_: Subject, _: &str| false;
+            read_log_naming(self.core, self.http, self.stop, check, &named, &mut |_| {
+                Ok(())
+            })
+        });
+        let follows = match read {
+            Err(error) if !matches!(error, CoreError::Canceled) && !error.is_environmental() => {
+                crate::telemetry::degraded!(&error);
+                false
+            }
+            read => read?,
+        };
+        self.log_follows = Some(follows);
+        Ok(follows)
     }
 
     /// Names the items asked about next, each with its type where that is known.
