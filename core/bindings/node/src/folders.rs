@@ -402,6 +402,8 @@ pub struct SettledHeld {
 #[napi(object)]
 pub struct RestoredRemoval {
     pub put_back: i64,
+    /// Files gone from the disk that could not be written back, each with why. Every later sync tries each again.
+    pub not_written_back: Vec<FlaggedFile>,
     /// Files gone from the disk that moved to another folder on this machine, which has yet to take them, each with where. A later sync writes each here once it has.
     pub moved: Vec<UnsureFile>,
     /// Files gone from the disk that may be back where the folder could not be read, each with why. Each stays paused.
@@ -1054,6 +1056,11 @@ impl Task for RestoreRemoval {
             let restored = working(&self.dir, self.server.clone())?.restore()?;
             Ok(RestoredRemoval {
                 put_back: count(restored.put_back as u64),
+                not_written_back: restored
+                    .not_written_back
+                    .into_iter()
+                    .map(flagged_file)
+                    .collect(),
                 moved: unsure_files(restored.moved),
                 unsure: unsure_files(restored.unsure),
                 restored: count(restored.restored as u64),
