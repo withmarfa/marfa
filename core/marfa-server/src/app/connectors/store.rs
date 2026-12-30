@@ -161,7 +161,7 @@ pub fn of_source(tx: &Transaction<'_>, source: &str) -> Result<Option<Registrati
 }
 
 // The agreements and the purged links are walked source by source, never row by row.
-pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
+pub fn keeping(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     let mut statement = tx.prepare_cached(
         "WITH RECURSIVE agreed(source) AS ( \
              SELECT MIN(source) FROM connector_agreements \
@@ -177,9 +177,16 @@ pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
          ) \
          SELECT source FROM agreed WHERE source IS NOT NULL \
          UNION SELECT source FROM purged WHERE source IS NOT NULL \
-         UNION SELECT source FROM connectors \
-         UNION SELECT s.source FROM connectors c JOIN api_key_sources s ON s.key_id = c.key_id \
          UNION SELECT source FROM connector_states",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn registered(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT source FROM connectors \
+         UNION SELECT s.source FROM connectors c JOIN api_key_sources s ON s.key_id = c.key_id",
     )?;
     let rows = statement.query_map([], |row| row.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -370,6 +377,12 @@ pub fn kept_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
              UNION ALL SELECT 1 FROM connector_agreements WHERE source = ?1 \
              UNION ALL SELECT 1 FROM connector_purged_links WHERE source = ?1 LIMIT 1",
         )?
+        .exists([source])?)
+}
+
+pub fn holds_document(tx: &Transaction<'_>, source: &str) -> Result<bool> {
+    Ok(tx
+        .prepare_cached("SELECT 1 FROM connector_states WHERE source = ?1")?
         .exists([source])?)
 }
 

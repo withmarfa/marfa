@@ -2390,6 +2390,62 @@ When `marfa plugins remove` removes a plugin with a connector, the CLI MUST prin
 
 **Tests:** `cli/connector-hosts.test.ts › assigns a connector to a host and to none, and says what removing its plugin stops and keeps`.
 
+### `cli/plugins-remove-kept-command`
+
+When `marfa plugins remove` removes a plugin whose connector's source keeps a state document, an agreement or a purged link, the CLI MUST print the `marfa connectors kept clear` command that deletes them.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`.
+
+### `cli/plugins-remove-kept-command-server`
+
+When `marfa plugins remove` prints a `marfa connectors kept clear` command, the CLI MUST print in it each `--url`, `--profile` and `--socket` that the removal was given.
+
+**Reason:** without them, the command could clear the same source on another instance.
+
+**Tests:** `cli/connectors.test.ts › prints a command that clears the same source on the same server, whatever its code holds`.
+
+### `cli/plugins-remove-kept-command-source`
+
+When `marfa plugins remove` prints a `marfa connectors kept clear` command, the CLI MUST print the source so that the command, pasted into bash or zsh, names that source.
+
+**Reason:** a source code can start with `-` or hold a space, a quote or another character that a shell reads.
+
+**Tests:** `cli/connectors.test.ts › prints a command that clears the same source on the same server, whatever its code holds`.
+
+### `cli/connectors-kept-asks`
+
+When `marfa connectors kept clear` runs at a terminal without `--yes` and without `--json`, the CLI MUST print what the source keeps and delete it only once the person answers yes.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`.
+
+### `cli/connectors-kept-says-installed`
+
+When `marfa connectors kept clear` asks about a source whose `plugin` in `GET /connectors/kept` is not `null`, the CLI MUST print that the plugin is installed, that its connector needs what the source keeps when it next runs, and that without it the connector starts from nothing and may send or bring in everything again, with older values if what the source keeps came from a restored backup.
+
+**Reason:** a restore brings no registration, so every connector with a state is listed until it registers. The clear also removes the `restored_at` by which a connector knows that its state came from a backup.
+
+**Tests:** `cli/connectors.test.ts › says that an installed plugin's connector needs what its source keeps, before it clears it`.
+
+### `cli/connectors-kept-says-items`
+
+When `marfa connectors kept clear` asks about a source whose `plugin` in `GET /connectors/kept` is `null`, the CLI MUST print that the source's items stay and count as the owner's own unless another connector claims the source, and that a connector the owner lets sync their own items can then send, change and delete them.
+
+**Reason:** `plugins/reach-owner-source` opens the items to a connector whose mapping sets `owner_items` for their type.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`.
+
+### `cli/connectors-kept-unasked`
+
+If `marfa connectors kept clear` runs without `--yes`, and with `--json` or without a terminal, and the server answers what it reads, then the CLI MUST delete nothing and exit `2`, whatever the source keeps.
+
+**Tests:** `cli/connectors.test.ts › names the command that clears what a removed plugin's connector left, shows what goes, and deletes it only on a yes or with --yes`, `› exits 2 where it cannot ask, for a source that keeps nothing and for one with a registration, which it points to the command that clears it`.
+
+### `cli/connectors-kept-registered`
+
+If `marfa connectors kept clear` runs without `--json` for a source that a registration names, then the CLI MUST print the `marfa connectors state delete` command that clears it.
+
+**Tests:** `cli/connectors.test.ts › exits 2 where it cannot ask, for a source that keeps nothing and for one with a registration, which it points to the command that clears it`.
+
 ### `cli/connectors-agreements-plain`
 
 When `marfa connectors agreements list` or `lookup` prints without `--json`, the CLI MUST print each agreement's item, whether it is waiting and when it was written, and not its record.

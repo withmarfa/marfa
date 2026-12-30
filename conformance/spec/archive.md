@@ -752,7 +752,7 @@ When the `manifest.json` of an archive holds no `connector_purged_link_count`, t
 
 If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds a `connector_purged_link` line for an item that neither the instance nor the archive holds, where the instance keeps no purged link for the line's source and item, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_purged_links` naming the source of each such purged link, up to 100 sources.
 
-**Reason:** a connector reads its purged links to know which records it had agreed, and only its own key clears them.
+**Reason:** a connector reads its purged links to know which records it had agreed, and only its own key or a holder of `connectors.manage` clears them.
 
 **Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a purged link, and restores one whose purged links are of items the archive carries or of ones the instance has kept`, `› stores no purged link of an item the archive carries, though the instance holds that item under another ID and the archive's own is not written`.
 

@@ -158,6 +158,10 @@ const OWNER_TASKS: &[(&str, &[&str])] = &[
         &["connectors delete", "connectors state delete"],
     ),
     (
+        "See and delete what a removed plugin's connector left",
+        &["connectors kept list", "connectors kept clear"],
+    ),
+    (
         "Manage a connector's inbound endpoints and deliveries",
         &[
             "connectors endpoints list",

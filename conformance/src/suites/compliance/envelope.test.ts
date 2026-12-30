@@ -210,6 +210,11 @@ describe("one envelope for every list and search", () => {
     },
     { template: "/connectors", path: () => "/connectors", connector: true },
     {
+      template: "/connectors/kept",
+      path: () => "/connectors/kept",
+      operator: true,
+    },
+    {
       template: "/connectors/{id}/runs",
       path: () => `/connectors/${connectorId}/runs`,
       connector: true,
@@ -288,9 +293,9 @@ describe("one envelope for every list and search", () => {
           ? connector.key
           : apiKey;
 
-  it("names forty-one doors, every one the document publishes as a page", async () => {
+  it("names forty-two doors, every one the document publishes as a page", async () => {
     // The derived set holds the items to the document, and the count holds both to the number the specification states.
-    expect(doors).toHaveLength(41);
+    expect(doors).toHaveLength(42);
     expect(doors.map((door) => `GET ${door.template}`).sort()).toEqual(
       pageDoors(await servedDocument()).sort(),
     );
@@ -306,7 +311,7 @@ describe("one envelope for every list and search", () => {
             parameter.in === "query" && parameter.name === "cursor",
         ),
     );
-    expect(whole).toHaveLength(20);
+    expect(whole).toHaveLength(21);
     for (const door of whole) {
       const body = (await read(door.path(), credentialOf(door))) as Record<
         string,

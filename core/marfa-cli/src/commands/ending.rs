@@ -44,13 +44,20 @@ fn plan(remove_data: bool, flags: &Flags, at_terminal: bool) -> Plan {
     }
 }
 
+pub(super) fn asked(question: &str) -> Result<bool, CliError> {
+    let mut shown = crate::output::stderr();
+    write!(shown, "{question} [y/N] ")?;
+    shown.flush()?;
+    agreed(std::io::stdin().lock())
+}
+
 fn agreed(mut answer: impl BufRead) -> Result<bool, CliError> {
     let mut line = String::new();
     answer.read_line(&mut line)?;
     Ok(matches!(line.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
-fn at_terminal(out: &Printer) -> bool {
+pub(super) fn at_terminal(out: &Printer) -> bool {
     use std::io::IsTerminal;
     !out.json && std::io::stdin().is_terminal() && crate::output::stdout_is_terminal()
 }
@@ -90,10 +97,7 @@ pub fn end(
         Plan::Ask => {
             let answer_shown = remote.json(&build(true, None))?;
             out.line(&shown(&answer_shown).join("\n"))?;
-            let mut question = crate::output::stderr();
-            write!(question, "Delete this data for good? [y/N] ")?;
-            question.flush()?;
-            if !agreed(std::io::stdin().lock())? {
+            if !asked("Delete this data for good?")? {
                 return Err(CliError::Invalid("nothing ended".into()));
             }
             let confirm = text(&answer_shown, "confirm");
@@ -128,7 +132,7 @@ fn ids<'a>(value: &'a Value, name: &str) -> Vec<&'a str> {
         .collect()
 }
 
-fn plural(n: u64, one: &str, many: &str) -> String {
+pub(super) fn plural(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 

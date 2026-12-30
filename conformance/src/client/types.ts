@@ -483,6 +483,14 @@ export interface ConnectorAgreementRow {
   updated_at: string;
 }
 
+export interface KeptConnectorSourceRow {
+  source: string;
+  plugin: string | null;
+  state: boolean;
+  agreements: number;
+  purged_links: number;
+}
+
 export interface PurgedLinkRow {
   item_id: string;
   link: string;

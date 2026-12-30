@@ -36,6 +36,7 @@ import type {
   ConnectorRewriteRequest,
   ConnectorAgreementsInput,
   ConnectorAgreementsWritten,
+  KeptConnectorSourceRow,
   PurgedLinkRow,
   ConnectorHoldTaken,
   ConnectorRow,
@@ -1641,6 +1642,20 @@ export class MarfaClient {
 
   async deleteConnectorState(id: string): Promise<ApiResponse<{ ok: true }>> {
     return this.request<{ ok: true }>(`/connectors/${id}/state`, {
+      method: "DELETE",
+    });
+  }
+
+  async listKeptConnectorSources(): Promise<
+    ApiResponse<PaginatedResult<KeptConnectorSourceRow>>
+  > {
+    return this.request("/connectors/kept");
+  }
+
+  async clearKeptConnectorSource(
+    source: string,
+  ): Promise<ApiResponse<KeptConnectorSourceRow>> {
+    return this.request(`/connectors/kept/${encodeURIComponent(source)}`, {
       method: "DELETE",
     });
   }
