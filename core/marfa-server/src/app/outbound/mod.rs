@@ -38,6 +38,8 @@ use url::{Host, Url};
 
 use super::faults::{Faults, Resolved};
 
+const CONNECT_LIMIT: Duration = Duration::from_secs(3);
+
 /// A timed-out lookup keeps its slot until the thread returns.
 async fn resolve_with<T: Send + 'static>(
     lane: &Lane,
@@ -226,14 +228,16 @@ fn literal(ip: IpAddr) -> Target {
     clippy::disallowed_methods,
     reason = "app::outbound builds every outbound client"
 )]
-static TLS: LazyLock<Option<Arc<ClientConfig>>> =
-    LazyLock::new(|| match marfa_tls::client_config(&[b"http/1.1"]) {
-        Ok(config) => Some(Arc::new(config)),
-        Err(error) => {
-            tracing::error!(error = %error, "The system's certificate store could not be read");
-            None
-        }
-    });
+static TLS: LazyLock<Option<Arc<ClientConfig>>> = LazyLock::new(|| match marfa_tls::client_config(
+    &[b"http/1.1"],
+    CONNECT_LIMIT,
+) {
+    Ok(config) => Some(Arc::new(config)),
+    Err(error) => {
+        tracing::error!(error = %error, "The system's certificate store could not be read");
+        None
+    }
+});
 
 /// Connects, then runs `check`, then sends the request only if `check` passes. The bound covers
 /// connecting, the TLS handshake, `check` and the answer. Redirects are never followed.
@@ -307,7 +311,7 @@ async fn connect(
     let mut stream = None;
     for target in targets {
         if let Ok(Ok(connected)) = tokio::time::timeout(
-            Duration::from_secs(3),
+            CONNECT_LIMIT,
             TcpStream::connect(SocketAddr::new(target.connected, port)),
         )
         .await

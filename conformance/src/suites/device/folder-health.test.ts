@@ -657,6 +657,24 @@ it.each(FAILED_READS)(
   },
 );
 
+it("reports unavailable while the server answers a write 503 and its reads well", async () => {
+  let refusing = false;
+  harness = await folderHarness("health-write-refused");
+  scriptFolderWrites(harness, {
+    creating: (answer) =>
+      refusing ? refusal(503, "unavailable", "try again") : answer,
+  });
+  expect((await harness.folder.push()).ok).toBe(true);
+  refusing = true;
+  writeFileSync(join(harness.dir, "waits.md"), "waits\n");
+  expect((await harness.folder.push()).ok).toBe(true);
+  expect(latest(harness).problems).toEqual([{ code: "unavailable", count: 1 }]);
+  expect((await statusOf(harness)).unavailable).toBe(true);
+  refusing = false;
+  expect((await harness.folder.push()).ok).toBe(true);
+  expect(latest(harness).problems).toEqual([]);
+});
+
 it("counts one settings_invalid while the settings file is refused", async () => {
   harness = await folderHarness("health-settings");
   scriptFolderWrites(harness);
@@ -973,6 +991,173 @@ it("does not advance last full success after an offline push with an empty queue
   );
   expect(failed?.problems).toEqual([{ code: "unavailable", count: 1 }]);
   expect(failed?.last_success_at).toBe(successful.last_success_at);
+});
+
+it("says in the folder's status and its report that a watch cannot reach the server, and stops once it answers", async () => {
+  harness = await folderHarness("health-watch-away");
+  const folder = harness;
+  scriptFolderWrites(folder);
+  const status = async () => {
+    const [report, text] = [
+      await folder.folder.status(),
+      await folder.folder.statusText(),
+    ];
+    if (!report.ok || !text.ok) throw new Error("the status was refused");
+    return {
+      unavailable: report.value.unavailable,
+      said: text.value.includes("no usable answer from the folder's server"),
+    };
+  };
+  const wait = { timeout: 30_000, interval: 100 };
+  const watched = folder.folder.watch();
+  try {
+    await vi.waitFor(
+      () => expect(latest(folder).last_success_at).not.toBeNull(),
+      wait,
+    );
+    expect(await status()).toEqual({ unavailable: false, said: false });
+    await folder.server.offline();
+    await vi.waitFor(
+      async () =>
+        expect(await status()).toEqual({ unavailable: true, said: true }),
+      wait,
+    );
+    await folder.server.online();
+    // Well before the watch's next full pass, ten minutes after its first.
+    await vi.waitFor(async () => {
+      expect(await status()).toEqual({ unavailable: false, said: false });
+      expect(latest(folder).problems).toEqual([]);
+    }, wait);
+  } finally {
+    await watched.stop();
+  }
+});
+
+it("stops saying the folder's server gave no usable answer once a pull or a send-only push has one", async () => {
+  harness = await folderHarness("health-answered");
+  const folder = harness;
+  scriptFolderWrites(folder);
+  expect((await folder.folder.push()).ok).toBe(true);
+  const away = async () => {
+    await folder.server.offline();
+    expect((await folder.folder.push()).ok).toBe(true);
+    expect((await statusOf(folder)).unavailable).toBe(true);
+    await folder.server.online();
+  };
+
+  await away();
+  expect((await folder.folder.pullCatchingUp()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(false);
+
+  await away();
+  writeFileSync(join(folder.dir, "sent.md"), "sent\n");
+  expect((await folder.folder.pushSendOnly()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(false);
+  expect(latest(folder).problems).toEqual([]);
+});
+
+it("says the folder's server gave no usable answer after a pull or a send-only push gets none", async () => {
+  harness = await folderHarness("health-unanswered");
+  const folder = harness;
+  scriptFolderWrites(folder);
+  expect((await folder.folder.push()).ok).toBe(true);
+  const line = async () => {
+    const text = await folder.folder.statusText();
+    if (!text.ok) throw new Error(JSON.stringify(text));
+    return text.value
+      .split("\n")
+      .find((one) => one.includes("usable answer from"));
+  };
+
+  await folder.server.offline();
+  expect((await folder.folder.pullCatchingUp()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(true);
+  await folder.server.online();
+  expect((await folder.folder.pullCatchingUp()).ok).toBe(true);
+
+  await folder.server.offline();
+  // With nothing to send, the server is asked nothing, so nothing changes.
+  expect((await folder.folder.pushSendOnly()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(false);
+  writeFileSync(join(folder.dir, "waiting.md"), "waiting\n");
+  expect((await folder.folder.pushSendOnly()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(true);
+
+  expect(await line()).toContain("a watch tries again");
+  expect((await folder.folder.pause()).ok).toBe(true);
+  expect(await line()).toMatch(/can be missing here$/);
+});
+
+const REFUSED_STREAMS = [
+  [403, refusal(403, "forbidden", "this grant may not read that")],
+  [429, answers.rateLimited(1)],
+] as const;
+
+it.each(REFUSED_STREAMS)(
+  "says in the folder's status and its report that a watch's stream of changes is answered %s",
+  async (code, failure) => {
+    let failing = false;
+    harness = await folderHarness(`health-watch-stream-${String(code)}`, {
+      // The stream ends after each replay, so the watch opens it again.
+      events: [() => (failing ? failure : copyReplay("1", []))],
+    });
+    const folder = harness;
+    scriptFolderWrites(folder);
+    const wait = { timeout: 30_000, interval: 100 };
+    const watched = folder.folder.watch();
+    try {
+      await vi.waitFor(() => expect(latest(folder).problems).toEqual([]), wait);
+      expect((await statusOf(folder)).unavailable).toBe(false);
+      failing = true;
+      await vi.waitFor(async () => {
+        expect((await statusOf(folder)).unavailable).toBe(true);
+        expect(latest(folder).problems).toEqual([
+          { code: "unavailable", count: 1 },
+        ]);
+      }, wait);
+    } finally {
+      await watched.stop();
+    }
+  },
+);
+
+it("says what the folder's server last answered while the first sync waits to be confirmed", async () => {
+  harness = await folderHarness("health-first-sync", {
+    confirm: false,
+    hydrate: false,
+    files: { "mine.md": "mine\n" },
+  });
+  const folder = harness;
+  const unavailable = async () => {
+    expect((await folder.folder.pushWaiting()).ok).toBe(true);
+    const status = await statusOf(folder);
+    expect(status.first_sync).not.toBeNull();
+    return status.unavailable;
+  };
+  expect(await unavailable()).toBe(false);
+  await folder.server.offline();
+  expect(await unavailable()).toBe(true);
+  await folder.server.online();
+  expect(await unavailable()).toBe(false);
+  expect(latest(folder).problems).toEqual([]);
+});
+
+it("does not call the server unavailable for a push that fails on a full disk", async () => {
+  harness = await folderHarness("health-own-failure");
+  const folder = harness;
+  scriptFolderWrites(folder);
+  expect((await folder.folder.push()).ok).toBe(true);
+  writeFileSync(join(folder.dir, "full.md"), "full\n");
+  expect((await folder.folder.scan()).ok).toBe(true);
+  const queued = await folder.folder.device().queue();
+  if (!queued.ok) throw new Error(JSON.stringify(queued));
+  const write = queued.value.find((entry) => entry.verdict === null);
+  const pushed = await withFault(`store-full-at-answer=${write?.id}`, () =>
+    folder.folder.push(),
+  );
+  expect(pushed.ok ? "pushed" : pushed.refusal.code).toBe("storage_full");
+  expect((await statusOf(folder)).unavailable).toBe(false);
+  expect(latest(folder).problems).toEqual([]);
 });
 
 it("refreshes the newest local observation above a restored backup sequence", async () => {

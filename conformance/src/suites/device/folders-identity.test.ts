@@ -1499,13 +1499,6 @@ describe("what a pull does with a file whose item stops matching", () => {
     return edges;
   }
 
-  function deletesOfItem(harness: FolderHarness, id: string): number {
-    return harness.server.requests.filter(
-      (request) =>
-        request.method === "DELETE" && request.pathname === `/items/${id}`,
-    ).length;
-  }
-
   function trashedAt(edges: EdgeDoor): void {
     edges.events.push(
       copyItemEvent(
@@ -1516,7 +1509,24 @@ describe("what a pull does with a file whose item stops matching", () => {
     );
   }
 
-  it("ends a folder's placement of an item that is trashed, and places it again on restore", async () => {
+  function archivedAt(edges: EdgeDoor): void {
+    edges.events.push(
+      copyItemEvent(
+        String(edges.events.length + 2),
+        "item.state_changed",
+        wireItem({ ...departed, state: "archived" }),
+      ),
+    );
+  }
+
+  function endsAsked(harness: FolderHarness): number {
+    return harness.server.requests.filter(
+      (request) =>
+        request.method === "DELETE" && request.pathname.startsWith("/edges/"),
+    ).length;
+  }
+
+  it("keeps a folder's placement of an item that is trashed, and writes its file there again on restore", async () => {
     const edges = await placedDeparture("folder-trashed-placement");
     trashedAt(edges);
     const trashed = await harness!.folder.push();
@@ -1524,17 +1534,9 @@ describe("what a pull does with a file whose item stops matching", () => {
     if (!trashed.ok) return;
     expect(trashed.value.pull?.removed).toBe(1);
     expect(existsSync(join(harness!.dir, "going.md"))).toBe(false);
-    expect(
-      edges.placements(harness!.settings.id),
-      "the folder went on placing an item in the bin, which it no longer shows",
-    ).toEqual(new Map());
-    expect(
-      harness!.server.requests.filter(
-        (request) =>
-          request.method === "DELETE" && request.pathname.startsWith("/edges/"),
-      ),
-      "the placement was ended by more than one delete",
-    ).toHaveLength(1);
+    expect(edges.placements(harness!.settings.id)).toEqual(
+      new Map([[departed.id, "going.md"]]),
+    );
 
     edges.events.push(
       copyItemEvent(
@@ -1548,13 +1550,13 @@ describe("what a pull does with a file whose item stops matching", () => {
     if (!restored.ok) return;
     expect(restored.value.pull?.written).toBe(1);
     expect(existsSync(join(harness!.dir, "going.md"))).toBe(true);
-    expect(
-      edges.placements(harness!.settings.id),
-      "a restored item was not placed again",
-    ).toEqual(new Map([[departed.id, "going.md"]]));
+    expect(edges.placements(harness!.settings.id)).toEqual(
+      new Map([[departed.id, "going.md"]]),
+    );
+    expect(endsAsked(harness!)).toBe(0);
   });
 
-  it("ends a folder's placement of an item whose file the person deleted", async () => {
+  it("keeps a folder's placement of an item whose file the person deleted", async () => {
     const edges = await placedDeparture("folder-deleted-placement");
     rmSync(join(harness!.dir, "going.md"));
     expect((await harness!.folder.push()).ok).toBe(true);
@@ -1563,10 +1565,10 @@ describe("what a pull does with a file whose item stops matching", () => {
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
     expect(swept.value.scan.deleted).toBe(1);
-    expect(
-      edges.placements(harness!.settings.id),
-      "the item was trashed by the delete and the folder went on placing it",
-    ).toEqual(new Map());
+    expect(edges.placements(harness!.settings.id)).toEqual(
+      new Map([[departed.id, "going.md"]]),
+    );
+    expect(endsAsked(harness!)).toBe(0);
   });
 
   it("keeps a folder's placement of an item whose file stays where it is", async () => {
@@ -1597,11 +1599,13 @@ describe("what a pull does with a file whose item stops matching", () => {
   });
 
   it("takes the end of a placement another machine ended first as done", async () => {
-    const edges = await placedDeparture("folder-ended-elsewhere");
+    const edges = await placedDeparture("folder-ended-elsewhere", {
+      state: ["active"],
+    });
     for (const [id, edge] of [...edges.edges]) {
       if (edge.edge_type === "in-folder") edges.edges.delete(id);
     }
-    trashedAt(edges);
+    archivedAt(edges);
     const pushed = await harness!.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     if (!pushed.ok) return;
@@ -1623,9 +1627,11 @@ describe("what a pull does with a file whose item stops matching", () => {
   });
 
   it("asks once for the end of a placement the server refuses, and reports it", async () => {
-    const edges = await placedDeparture("folder-refused-end");
+    const edges = await placedDeparture("folder-refused-end", {
+      state: ["active"],
+    });
     edges.deleting = () => answers.edgePermissionDenied("in-folder");
-    trashedAt(edges);
+    archivedAt(edges);
     const reports = [];
     // The third push begins after the second's drain cleared the refusal.
     for (let push = 0; push < 3; push += 1) {
@@ -1684,8 +1690,10 @@ describe("what a pull does with a file whose item stops matching", () => {
   });
 
   it("keeps the file and the placement where ending the placement fails, and ends it at the next push", async () => {
-    const edges = await placedDeparture("folder-end-fails");
-    trashedAt(edges);
+    const edges = await placedDeparture("folder-end-fails", {
+      state: ["active"],
+    });
+    archivedAt(edges);
     const failed = await withFault("end-placement-fails", () =>
       harness!.folder.push(),
     );
@@ -1702,25 +1710,6 @@ describe("what a pull does with a file whose item stops matching", () => {
     expect(retried.value.pull).toMatchObject({ removed: 1, ended: 1 });
     expect(existsSync(join(harness!.dir, "going.md"))).toBe(false);
     expect(edges.placements(harness!.settings.id)).toEqual(new Map());
-  });
-
-  it("keeps the binding of a deleted file where ending its placement fails, and ends it at the next push", async () => {
-    const edges = await placedDeparture("folder-delete-end-fails");
-    rmSync(join(harness!.dir, "going.md"));
-    expect((await harness!.folder.push()).ok).toBe(true);
-    await pastTheGrace();
-    const failed = await withFault("end-placement-fails", () =>
-      harness!.folder.push(),
-    );
-    expect(failed.ok).toBe(false);
-    expect(edges.placements(harness!.settings.id).size).toBe(1);
-    const retried = await harness!.folder.push();
-    expect(retried.ok, JSON.stringify(retried)).toBe(true);
-    expect(
-      edges.placements(harness!.settings.id),
-      "a placement whose end failed once was never ended",
-    ).toEqual(new Map());
-    expect(deletesOfItem(harness!, departed.id)).toBe(1);
   });
 
   it("removes the file of an item that leaves by state", async () => {

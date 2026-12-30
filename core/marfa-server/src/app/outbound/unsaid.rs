@@ -134,10 +134,10 @@ mod tests {
     use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
     use std::time::Duration;
 
+    use marfa_tls::Handshake;
     use rustls::pki_types::PrivateKeyDer;
-    use rustls::{ServerConfig, ServerConnection, StreamOwned};
-    use ureq::tls::{Certificate, RootCerts, TlsConfig};
-    use ureq::unversioned::transport::DefaultConnector;
+    use rustls::{ClientConfig, RootCertStore, ServerConfig, ServerConnection, StreamOwned};
+    use ureq::unversioned::transport::{Connector, TcpConnector};
 
     use super::super::agent::{Policy, To, UserAgent, assemble};
     use super::*;
@@ -145,7 +145,7 @@ mod tests {
     const NAME: &str = "unsaid.test";
 
     // Answers one `https` request with `answer`, then closes with `close_notify` or without.
-    fn host(answer: &'static str, properly: bool) -> (SocketAddr, TlsConfig) {
+    fn host(answer: &'static str, properly: bool) -> (SocketAddr, ClientConfig) {
         let certified =
             rcgen::generate_simple_self_signed(vec![NAME.to_string()]).expect("a certificate");
         let key = PrivateKeyDer::try_from(certified.signing_key.serialize_der()).expect("a key");
@@ -176,17 +176,18 @@ mod tests {
             }
             let _ = tls.sock.shutdown(Shutdown::Both);
         });
-        let trusted = TlsConfig::builder()
-            .root_certs(RootCerts::new_with_certs(&[
-                Certificate::from_der(&root).to_owned()
-            ]))
-            .unversioned_rustls_crypto_provider(marfa_tls::provider())
-            .build();
+        let mut roots = RootCertStore::empty();
+        roots.add(root).expect("a root");
+        let trusted = ClientConfig::builder_with_provider(marfa_tls::provider())
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         (address, trusted)
     }
 
     fn read(answer: &'static str, properly: bool) -> (String, Arc<Unsaid>) {
-        let (address, tls) = host(answer, properly);
+        let (address, trusted) = host(answer, properly);
         let policy = Policy {
             to: To::Pinned(vec![address]),
             https_only: true,
@@ -196,8 +197,9 @@ mod tests {
             user_agent: UserAgent::Plain,
         };
         let unsaid = Arc::new(Unsaid::default());
-        let connector = noting(DefaultConnector::default(), unsaid.clone());
-        let body = assemble(policy, tls, connector)
+        // The TLS step `agent_noting` connects through, trusting the test's own certificate.
+        let step = ().chain(TcpConnector::default()).chain(Handshake::with(trusted));
+        let body = assemble(policy, marfa_tls::for_ureq(), noting(step, unsaid.clone()))
             .get(&format!("https://{NAME}:{}/", address.port()))
             .call()
             .expect("an answer")

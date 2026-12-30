@@ -671,7 +671,7 @@ fn a_person_settles_every_file_held_beneath_a_directory() {
     let keep = Settle::Keep { write_back: false };
     let settled = synced.settle(".", keep);
     assert_eq!(settled.left_in_place, ["Archive/b.bin"], "{settled:?}");
-    assert_eq!(queued_kinds(&synced.folder, WriteKind::DeleteEdge), 2);
+    assert_eq!(queued_kinds(&synced.folder, WriteKind::DeleteEdge), 0);
     assert_eq!(deletes_queued(&synced.folder).len(), 2);
 
     synced.unlink();

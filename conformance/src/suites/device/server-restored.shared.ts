@@ -85,6 +85,8 @@ export interface World {
   loseAnswers(lose: (method: string, path: string) => boolean): void;
   /** Sends every request on without the header named, as a proxy that drops a header it does not know does; `undefined` sends every header again. */
   dropHeader(name: string | undefined): void;
+  /** Sends a resume at `cursor` on without its event fingerprint, so that the server compares nothing, as one that no longer has the fingerprint of the event there. */
+  unprovenAt(cursor: string): void;
   /** Sends on the first `events` events of each event stream, then keeps it open and sends no more, as a link too slow for the rest does; `undefined` sends every stream whole again. */
   cutStreams(events: number | undefined): void;
   /** Empties the item of each event of the kind named, which no release can then read; `undefined` sends every event whole again. */
@@ -152,6 +154,7 @@ export async function world(
   let lose = (_method: string, _path: string) => false;
   let rewrite: Rewrite = () => undefined;
   let dropped: string | undefined;
+  let unproven: string | undefined;
   let cut: number | undefined;
   let spoiled: string | undefined;
   let contract: string | null = null;
@@ -204,6 +207,11 @@ export async function world(
         )
           headers.set(name, Array.isArray(held) ? held.join(", ") : held);
       }
+      if (
+        headers.has("x-marfa-cursor-fingerprint") &&
+        headers.get("last-event-id") === unproven
+      )
+        headers.set("x-marfa-cursor-fingerprint", "none");
       const answer = await fetch(
         `${upstream.replace(/\/$/, "")}${request.url ?? ""}`,
         {
@@ -331,6 +339,9 @@ export async function world(
     },
     spoilEvents(name) {
       spoiled = name;
+    },
+    unprovenAt(cursor) {
+      unproven = cursor;
     },
     dropHeader(name) {
       dropped = name?.toLowerCase();

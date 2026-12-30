@@ -48,6 +48,8 @@ disallowed-methods = [
     { path = "ureq::RequestBuilder::config", reason = "a request keeps the policy app::outbound set" },
 ]
 disallowed-types = [
+    { path = "ureq::unversioned::transport::DefaultConnector", reason = "connect through marfa_tls::connector, which checks certificates" },
+    { path = "ureq::unversioned::transport::RustlsConnector", reason = "connect through marfa_tls::connector, which checks certificates" },
     { path = "ureq::config::Config", reason = "build it in app::outbound, from one policy" },
     { path = "reqwest::Client", reason = "build it in app::outbound, from one policy" },
     { path = "reqwest::ClientBuilder", reason = "build it in app::outbound, from one policy" },

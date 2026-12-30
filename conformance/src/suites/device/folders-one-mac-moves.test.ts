@@ -854,6 +854,45 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     );
   });
 
+  it("ends the placement of a file moved to another folder at the next push where ending it fails", async () => {
+    const plan = {
+      id: "01a00000-0000-7000-8000-0000000023e3",
+      properties: { title: "Plan", body: "the plan\n" },
+    };
+    const { a, b, edges } = await onOneMac(
+      "placement-end-fails",
+      { query: { types: ["core.note"], filter: 'tags contains "a"' } },
+      { query: { types: ["core.note"], filter: 'tags contains "b"' } },
+      { "core.note": [{ item: plan, tags: ["a"] }] },
+    );
+    expect((await a.folder.push()).ok).toBe(true);
+    expect((await b.folder.push()).ok).toBe(true);
+    edges.events.push(
+      copyItemEvent(
+        String(edges.events.length + 2),
+        "metadata.changed",
+        wireItem(plan),
+        { tags: ["b"] },
+      ),
+    );
+    expect((await a.folder.push()).ok).toBe(true);
+    expect((await b.folder.device().catchUp()).ok).toBe(true);
+    renameSync(join(a.dir, "Plan.md"), join(b.dir, "Plan.md"));
+    expect((await b.folder.push()).ok).toBe(true);
+    expect((await a.folder.push()).ok).toBe(true);
+    await pastTheGrace();
+
+    const failed = await withFault("end-placement-fails", () =>
+      a.folder.push(),
+    );
+    expect(failed.ok).toBe(false);
+    expect(edges.placements(a.settings.id).has(plan.id)).toBe(true);
+    const retried = await a.folder.push();
+    expect(retried.ok, JSON.stringify(retried)).toBe(true);
+    expect(edges.placements(a.settings.id).has(plan.id)).toBe(false);
+    expect(edges.placements(b.settings.id).get(plan.id)).toBe("Plan.md");
+  });
+
   async function sameFolderTwice(label: string) {
     const kept = {
       id: "01a00000-0000-7000-8000-0000000023c1",

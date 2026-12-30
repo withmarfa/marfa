@@ -1,14 +1,12 @@
 use std::cell::Cell;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use ureq::Agent;
-use ureq::unversioned::transport::{
-    Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
-};
+use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTimeout, Transport};
 use url::Url;
 
 use crate::contract::CONTRACT_VERSION;
@@ -31,6 +29,10 @@ fn connection_refused(cause: &(dyn std::error::Error + 'static)) -> bool {
         };
         kind == Some(std::io::ErrorKind::ConnectionRefused)
     })
+}
+
+fn certificate_unchecked(cause: &ureq::Error) -> bool {
+    matches!(cause, ureq::Error::Io(error) if error.get_ref().is_some_and(|cause| cause.is::<marfa_tls::Unchecked>()))
 }
 
 /// The page asked of the item listing (`search-and-filters/limit-listing`).
@@ -192,6 +194,7 @@ pub struct Http {
     renews: bool,
     announces: bool,
     writes_held: Arc<AtomicBool>,
+    answers: Arc<[AtomicU64; 2]>,
 }
 
 static ON_WRITE: OnceLock<fn(&str)> = OnceLock::new();
@@ -311,7 +314,7 @@ impl Agents {
         builder: impl Fn() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
     ) -> Result<Self, CoreError> {
         let follow_none = |builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>| {
-            with_provider(builder.max_redirects(0).build()).map(Agent::from)
+            with_provider(builder.max_redirects(0).build()).map(marfa_tls::agent)
         };
         Ok(Self {
             proxied: follow_none(builder())?,
@@ -568,6 +571,11 @@ pub struct Answer {
     pub request_id: Option<String>,
 }
 
+fn says_nothing(status: u16, named: bool) -> bool {
+    !(200..300).contains(&status)
+        && (!named || status == 429 || crate::error::environmental_status(status))
+}
+
 impl Answer {
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
@@ -576,10 +584,7 @@ impl Answer {
     /// A refusal that says nothing of the write: the network's, a rate
     /// limit, a failing server, or one naming no contract (`Http::refused`).
     pub fn is_environmental(&self) -> bool {
-        !self.is_success()
-            && (!self.contract_named
-                || self.status == 429
-                || crate::error::environmental_status(self.status))
+        says_nothing(self.status, self.contract_named)
     }
 
     /// Another instance at the address refused the write without applying
@@ -759,7 +764,7 @@ impl Http {
             url,
         )
         .build();
-        Self::with_connector(url, key, config, DefaultConnector::default)
+        Self::with_connector(url, key, config, marfa_tls::connector)
     }
 
     /// Reaches the server through a caller-supplied connector, retaining the contract and response checks.
@@ -813,6 +818,7 @@ impl Http {
             renews: true,
             announces: true,
             writes_held: Arc::default(),
+            answers: Arc::default(),
         })
     }
 
@@ -886,6 +892,7 @@ impl Http {
             call_budget: Some(Duration::from_secs(2)),
             renew: Arc::new(OnceLock::new()),
             announces: false,
+            answers: Arc::default(),
             ..self.clone()
         })
     }
@@ -1122,7 +1129,12 @@ impl Http {
     }
 
     fn renewed(&self, sent: &str, before: Before<'_>) -> Result<Option<String>, CoreError> {
-        match self.renewal(sent, before) {
+        let unreached = |error: &CoreError| {
+            if error.is_unreachable() {
+                self.count(false);
+            }
+        };
+        match self.renewal(sent, before).inspect_err(unreached) {
             Ok(fresh) => Ok(fresh),
             Err(CoreError::Canceled) => Err(CoreError::Canceled),
             Err(CoreError::Unauthorized { .. }) => Ok(None),
@@ -1268,6 +1280,19 @@ impl Http {
         Ok(())
     }
 
+    // How many requests got a usable answer, and how many got none, or one such as a `429`, a `5xx` or a sign-in page. One whose answer is cut short counts as both.
+    pub(crate) fn answers(&self) -> (u64, u64) {
+        let [unusable, usable] = &*self.answers;
+        (
+            usable.load(Ordering::SeqCst),
+            unusable.load(Ordering::SeqCst),
+        )
+    }
+
+    fn count(&self, usable: bool) {
+        self.answers[usize::from(usable)].fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Identifies a server without identifying a key.
     pub fn origin(&self) -> String {
         origin_of_base(&self.base)
@@ -1275,6 +1300,7 @@ impl Http {
 
     /// Names the server by scheme, host and port only: a gateway's path prefix, a key or a token is never in what a person is shown.
     fn unreached(&self, cause: impl std::error::Error + 'static) -> CoreError {
+        self.count(false);
         let origin = self.base.origin().ascii_serialization();
         if connection_refused(&cause) {
             CoreError::ConnectionRefused { origin }
@@ -1289,6 +1315,7 @@ impl Http {
             cause,
             ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect)
         ) || connection_refused(&cause)
+            || certificate_unchecked(&cause)
         {
             return self.unreached(cause);
         }
@@ -2677,6 +2704,18 @@ impl Http {
         status: u16,
         write_sent: bool,
     ) -> Result<(), CoreError> {
+        let held = self.held_to_contract(response, status, write_sent);
+        let named = response.headers().contains_key(CONTRACT_HEADER);
+        self.count(held.is_ok() && !says_nothing(status, named));
+        held
+    }
+
+    fn held_to_contract<B>(
+        &self,
+        response: &ureq::http::Response<B>,
+        status: u16,
+        write_sent: bool,
+    ) -> Result<(), CoreError> {
         self.refuse_redirect(response, status)?;
         let served = header(response, CONTRACT_HEADER);
         if speaks_contract(CONTRACT_VERSION, served.as_deref(), status) {
@@ -3220,8 +3259,7 @@ mod tests {
     #[test]
     fn a_configuration_with_no_tls_provider_is_refused() {
         let url = "https://127.0.0.1:9";
-        let with =
-            |config| Http::with_connector(url, "marfa_k1_key", config, DefaultConnector::default);
+        let with = |config| Http::with_connector(url, "marfa_k1_key", config, marfa_tls::connector);
         assert!(with(marfa_tls::agent_config().build()).is_ok());
         assert!(matches!(
             with(ureq::config::Config::default()),
@@ -4699,6 +4737,20 @@ mod tests {
         };
         serving.join().unwrap();
         assert!(!plain.contains("may still be working"), "{plain}");
+    }
+
+    #[test]
+    fn a_certificate_the_system_never_checked_is_a_server_out_of_reach_that_was_sent_nothing() {
+        let http = Http::new("https://marfa.test/below", "k").unwrap();
+        let cause = || {
+            let unchecked = marfa_tls::Unchecked::Unanswered;
+            ureq::Error::from(std::io::Error::other(unchecked))
+        };
+        let plain = http.unreached(cause());
+        assert!(plain.is_unreachable(), "{plain:?}");
+        assert!(plain.to_string().contains("locked keychain"), "{plain}");
+        let waited = http.unanswered(cause(), "Check with the check.");
+        assert_eq!(waited.to_string(), plain.to_string());
     }
 
     #[test]

@@ -1517,6 +1517,7 @@ describe("a folder that still owes the read of an edit the server answered", () 
         }
       }
       await loggedAfter(w, state, cursor, id, signal);
+      w.unprovenAt(cursor);
       if (reach === "moved") await reachMoved(w);
       const fills = (): number =>
         w.sent.filter((line) => line === "GET /items").length;
