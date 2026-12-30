@@ -634,7 +634,7 @@ impl Folder {
         Ok(done)
     }
 
-    // `walked` is from a walk of every directory: one that left any out or stopped short proves no text gone.
+    // `walked` is from a walk that the include list did not narrow and that stopped nowhere: any other proves no file gone.
     pub(super) fn forget_unwalked(&self, walked: &[(WalkRoute, String)]) -> Result<()> {
         let conn = self.core.conn()?;
         let now = landing::seconds(crate::clock::system_time());
@@ -644,7 +644,7 @@ impl Folder {
                 let place = self.displaced_dir(&row.dir, row.dir_at);
                 place.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
             };
-            if row.retained.chosen() && !walked.iter().any(found) && gone() {
+            if !row.outside() && !walked.iter().any(found) && gone() {
                 forget_unreached(&conn, &row, now)?;
             }
         }
@@ -680,7 +680,7 @@ impl Folder {
                             state::put_kept(&conn, &file.path, &file.reason)?;
                         }
                         Ok(row) => {
-                            if let Some(open) = self.retained_open(&conn, row, now, &mut places)?
+                            if let Some(open) = self.retained_open(&conn, row, &mut places)?
                                 && (discard || !row.retained.chosen())
                             {
                                 opened.push((row, open));
@@ -957,7 +957,6 @@ impl Folder {
         &self,
         conn: &rusqlite::Connection,
         row: &state::Retained,
-        now: u64,
         places: &mut HashMap<(String, (u64, u64)), Directory>,
     ) -> Result<Option<(Directory, Directory, std::fs::File)>> {
         let retained = &row.retained;
@@ -973,13 +972,7 @@ impl Folder {
             place(&row.dir, row.dir_at).and_then(|dir| Ok((dir, place(&row.aside, row.aside_at)?)));
         let (dir, aside) = match found {
             Ok(places) => places,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                // Only a walk tells where a chosen text's directory was moved to.
-                if !retained.chosen() {
-                    forget_unreached(conn, row, now)?;
-                }
-                return Ok(None);
-            }
+            // Only a walk tells whether its directory moved within the folder.
             Err(_) => return Ok(None),
         };
         match aside.open_file(Path::new(&retained.kept), OFlags::RDONLY, Mode::empty()) {

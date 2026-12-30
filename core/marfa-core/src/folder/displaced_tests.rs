@@ -287,25 +287,38 @@ fn listed(folder: &Folder) -> Vec<String> {
 
 #[test]
 fn a_file_set_aside_for_a_program_is_reported_where_its_directory_went_outside_the_lists() {
-    for unread in [false, true] {
+    // The time it was kept: as it was, one that can't be read, and more than seven days ago.
+    for since in [None, Some("'soon'"), Some("1")] {
         let (dir, folder) = narrow_folder("/Work/");
         let root = dir.path();
         std::fs::create_dir_all(root.join("Work/P")).unwrap();
         std::fs::create_dir(root.join("Other")).unwrap();
         let kept = retained_in(&folder, "Work/P", Kind::Exchange);
-        if unread {
-            let spoil = "UPDATE meta SET value = json_set(value, '$.retained.since', 'soon') WHERE key LIKE 'folder_retained:%'";
+        if let Some(since) = since {
+            let set = format!(
+                "UPDATE meta SET value = json_set(value, '$.retained.since', {since}) WHERE key LIKE 'folder_retained:%'"
+            );
             let conn = folder.core.conn().unwrap();
-            assert_eq!(conn.execute(spoil, []).unwrap(), 1);
+            assert_eq!(conn.execute(&set, []).unwrap(), 1);
         }
         std::fs::write(root.join(&kept), "saved by the program").unwrap();
         std::fs::rename(root.join("Work/P"), root.join("Other/P")).unwrap();
 
         let now = kept.replace("Work/", "Other/");
-        assert_eq!(kept_flags(&folder.scan().unwrap()), [now.as_str()]);
+        for _ in 0..2 {
+            let report = folder.scan().unwrap();
+            assert_eq!(kept_flags(&report), [now.as_str()], "since {since:?}");
+        }
         let status = folder.status().unwrap().files;
         let flagged = |file: &FileStatus| file.flag == Some("kept") && file.path == now;
-        assert!(status.iter().any(flagged), "unread {unread}: {status:?}");
+        assert!(status.iter().any(flagged), "since {since:?}: {status:?}");
+
+        if since == Some("1") {
+            std::fs::remove_dir_all(root.join("Other/P")).unwrap();
+            assert_eq!(kept_flags(&folder.scan().unwrap()).len(), 1);
+            assert!(kept_flags(&folder.scan().unwrap()).is_empty());
+            assert!(listed(&folder).is_empty());
+        }
     }
 }
 
