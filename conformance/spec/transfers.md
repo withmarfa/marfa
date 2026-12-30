@@ -26,6 +26,14 @@ When a start sets `confirm` to true, the server MUST write the records as soon a
 
 **Tests:** `compliance/transfers.test.ts › writes at once when the import says confirm and never waits at previewed`.
 
+### `transfers/caller-gone`
+
+When a start or a confirm of a transfer is saved and its connection closes before the server answers, the server MUST run the transfer as it would have for an answered request.
+
+**Reason:** a second confirm is refused, so a transfer nothing ran would stand still until the owner canceled it.
+
+**Tests:** `compliance/caller-gone.test.ts › reads an import to its preview`, `› writes a confirmed import`.
+
 ### `transfers/start-invalid`
 
 If a start names no file, more than one file, or no target, then the server MUST answer `400` and start no transfer.
@@ -291,6 +299,14 @@ When an Excel cell holds a date, or a formula with a result the file saved, the 
 **Reason:** a person sees the date and the result in the spreadsheet, and the server never runs a formula.
 
 **Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+### `transfers/workbook-time-exact`
+
+When an Excel cell holds a time, the server MUST read it as the nearest whole millisecond.
+
+**Reason:** a workbook keeps a time as a part of a day, to 15 digits, so few times are held exactly. A millisecond is the most a stored time holds, and those digits place a time within half of one.
+
+**Tests:** `cli/items-transfer.test.ts › reads an Excel time to the millisecond, and a whole second as that second`.
 
 ## Where the file's columns go
 
@@ -559,6 +575,50 @@ An import cannot prevent three things: two writers adding a row with the same ke
 When the caller confirms a previewed transfer, the server MUST write the records the preview listed and report what it created, updated and left unchanged, with the ids that undo it.
 
 **Tests:** `compliance/transfers.test.ts › writes what the preview listed once confirmed, and reports it with what undoes it`.
+
+### `transfers/request-limit-fitted`
+
+When a confirmed import takes more bytes than `max_request_bytes` or `max_bulk_request_bytes` lets one request hold, the server MUST write each record and each link that is no larger, sent alone, than the lowest limit the import has met for that kind of request since its confirm.
+
+**Reason:** the import's writes are held to both settings as any other writer's are, and the preview said that every record is good.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › saves every item, at a limit its pages fit and at limits far below them`, `› saves every row of a table`, `› saves every item with its link`.
+
+### `transfers/request-limit-lowered`
+
+When the owner lowers `max_request_bytes` or `max_bulk_request_bytes` while an import is writing, the server MUST write each record that fits a request alone under the lower setting.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › saves every record that fits when a limit is lowered between its writes`.
+
+### `transfers/request-limit-record`
+
+If a record of a confirmed import is larger, sent alone, than the lowest limit the import has met for that kind of request since its confirm, then the server MUST list it as failed with that limit and its setting in its `note`.
+
+**Reason:** an import meets a limit when it sends a larger request, and keeps to it until it ends, so a setting raised meanwhile holds from the next import on.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › fails a record larger than a request may be alone, naming the limit and its setting`, `› holds a record to the lowest limit its import met, though the limit is raised before the import ends`.
+
+### `transfers/request-limit-no-repeat`
+
+If an import that names neither a `match_key` nor a `match_id` and whose file has no column of row ids, or that makes a new table, lists a record as failed for a request limit, then the server MUST NOT say in its `note` to import the file again.
+
+**Reason:** a second import would not find the records the first saved, and would save each of them again.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › says to import again only where a second import finds what the first saved`.
+
+### `transfers/request-limit-link`
+
+If a link of a saved record is larger, sent alone, than the lowest limit the import has met for that kind of request since its confirm, then the server MUST list the record under `links_not_written` with that limit and its setting in its `note`.
+
+**Reason:** a report that called the record complete would hide that its link is missing.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › lists a saved record whose link is larger than a request may be, naming the limit and its setting`.
+
+### `transfers/request-limit-lookup`
+
+If the text a record's link names is larger than one lookup may be, then the server MUST list the record as refused in the preview with the limit and its setting in its reasons.
+
+**Tests:** `compliance/transfers-request-limits.test.ts › refuses in the preview a record whose link names more text than a lookup may hold`.
 
 ### `transfers/confirm-not-previewed`
 

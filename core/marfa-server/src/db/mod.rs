@@ -9,11 +9,13 @@ mod schema;
 #[cfg(test)]
 mod shared_names;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod volume;
 mod writer;
 
+use std::cell::RefCell;
 use std::fs::File;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -79,6 +81,27 @@ impl Write {
         Write {
             sync: false,
             ..self
+        }
+    }
+}
+
+type Then = Box<dyn FnOnce(bool) + Send>;
+
+// What is to happen once a write has ended, on the writer's thread and before the write is answered, so a request that goes away takes none of it along.
+#[derive(Default)]
+pub struct After(RefCell<Vec<Then>>);
+
+impl After {
+    // `then` is told whether the write committed. A commit that failed may have landed all the same. It must be quick: every other write waits for it.
+    pub fn then(&self, then: impl FnOnce(bool) + Send + 'static) {
+        self.0.borrow_mut().push(Box::new(then));
+    }
+
+    fn run(self, committed: bool) {
+        for then in self.0.into_inner() {
+            if catch_unwind(AssertUnwindSafe(|| then(committed))).is_err() {
+                tracing::error!("What follows a write panicked");
+            }
         }
     }
 }
@@ -202,6 +225,14 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     {
+        self.write_then(write, |tx, _| job(tx)).await
+    }
+
+    pub async fn write_then<T, F>(&self, write: Write, job: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>, &After) -> Result<T> + Send + 'static,
+    {
         self.write_within(self.budget, None, write, None, job).await
     }
 
@@ -213,7 +244,9 @@ impl Db {
     {
         let counted = Arc::new(AtomicBool::new(false));
         let answer = self
-            .write_within(self.budget, None, write, Some(counted.clone()), job)
+            .write_within(self.budget, None, write, Some(counted.clone()), |tx, _| {
+                job(tx)
+            })
             .await;
         (answer, counted.load(Ordering::SeqCst))
     }
@@ -225,7 +258,7 @@ impl Db {
         F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     {
         let budget = self.budget.min(BRIEF_WAIT);
-        self.write_within(budget, Some(BRIEF_WAIT), write, None, job)
+        self.write_within(budget, Some(BRIEF_WAIT), write, None, |tx, _| job(tx))
             .await
     }
 
@@ -239,7 +272,7 @@ impl Db {
     ) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+        F: FnOnce(&Transaction<'_>, &After) -> Result<T> + Send + 'static,
     {
         // A hold must not interrupt background bookkeeping between its claim and completion.
         let held = (write.for_caller || provenance::in_request()).then_some(&*self.held);
@@ -266,11 +299,11 @@ impl Db {
         }
         let clock = self.clock.get().cloned();
         let body = room::carried();
-        let job = move |tx: &Transaction<'_>| {
+        let job = move |tx: &Transaction<'_>, after: &After| {
             // Named so that it outlasts what `job` owns.
             let _body = body;
             let before = tx.total_changes();
-            let done = job(tx)?;
+            let done = job(tx, after)?;
             // The trusted time is kept with what a write stamped: on its own it would cost a job that wrote nothing a flush.
             if let Some(clock) = &clock
                 && tx.total_changes() != before

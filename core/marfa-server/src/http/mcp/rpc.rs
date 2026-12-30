@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::app::items::write::ruled;
 use crate::app::refusal::Refusal;
 use crate::app::tables;
+use crate::http::body::Cap;
 
 pub const MODERN: &str = "2026-07-28";
 pub const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -286,9 +287,10 @@ impl<'de> Visitor<'de> for Params<'_> {
 }
 
 // Protocol 2026-07-28 matches a JSON-RPC error on HTTP 200 to the call.
-pub fn too_large(glimpse: Glimpse, limit: usize, imports: &str) -> Reply {
+pub(super) fn too_large(glimpse: Glimpse, limit: Cap, imports: &str) -> Reply {
     let sent = format!(
-        "The request is larger than {limit} bytes, the most this server reads in one request."
+        "The request is larger than {} bytes, the most this server reads in one request.",
+        limit.bytes
     );
     let advice = match glimpse.tool.as_deref() {
         Some(tool) if tool != imports => "Send less in one call.".to_string(),
@@ -296,7 +298,9 @@ pub fn too_large(glimpse: Glimpse, limit: usize, imports: &str) -> Reply {
             "To import a larger file, upload it with POST /blobs and send its hash as `blob` to {imports} in place of `content`."
         ),
     };
-    let data = json!({ "code": "request_too_large", "limit_bytes": limit });
+    let refusal = limit.too_large();
+    let mut data = *refusal.details.unwrap_or_default();
+    data.insert("code".into(), refusal.code.wire().into());
     let (status, id) = match glimpse.id {
         Some(id) => (StatusCode::OK, id),
         None => (StatusCode::PAYLOAD_TOO_LARGE, Value::Null),
@@ -306,7 +310,7 @@ pub fn too_large(glimpse: Glimpse, limit: usize, imports: &str) -> Reply {
         id,
         INVALID_REQUEST,
         format!("{sent} {advice}"),
-        Some(data),
+        Some(data.into()),
     )
 }
 

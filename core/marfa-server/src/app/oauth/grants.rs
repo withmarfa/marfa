@@ -324,9 +324,6 @@ pub async fn revoke(
             revoke_in(unit, &cache, &id, ending)
         })
         .await?;
-    if ending.remove_data {
-        app.publish_catalog().await;
-    }
     Ok(ended)
 }
 

@@ -7,7 +7,8 @@ import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { serverProgram } from "../../../scripts/marfa-server.js";
-import { listEntries } from "../../utils/archive.js";
+import { MarfaClient } from "../../client/api.js";
+import { itemsArchive, listEntries } from "../../utils/archive.js";
 import { controlRequest } from "../../utils/control-request.js";
 import { fakeCloud, type FakeCloud } from "../../utils/fake-cloud.js";
 import {
@@ -295,6 +296,44 @@ describe("what the server sends", () => {
 });
 
 describe("starting a link", () => {
+  it(
+    "starts and follows a link whose caller closed the connection before the start was saved",
+    async ({ signal }) => {
+      const linkable = await boot("cloud-start-cut");
+      const { server, cloud } = linkable;
+      const held = "hold:write=cloud.link_start";
+      await server.setFault(held);
+      const leaving = new AbortController();
+      const asked = fetch(`${server.apiUrl}/cloud/link`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${server.managementKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ sign_in_address: "keep" }),
+        signal: leaving.signal,
+      });
+      await server.waitForHold("hold:write", signal);
+      leaving.abort();
+      await expect(asked).rejects.toThrow();
+      // Answered after the close, so the server has had the close to read.
+      expect((await linkable.status()).state).toBe("not_linked");
+      await server.clearFault("hold:write");
+      await linkable.until(
+        "the link to be started",
+        (read) => read.state === "linking",
+        signal,
+      );
+      cloud.approve();
+      await linkable.until(
+        "the link to be linked",
+        (read) => read.state === "linked",
+        signal,
+      );
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
   it(
     "answers a start with the code and the address to approve it at, and sends the instance's id, name and the path of its private tunnel socket",
     async () => {
@@ -1479,6 +1518,42 @@ describe("unlinking", () => {
       );
       expect(told?.authorization).toBe(`Bearer ${link.credentials.at(-1)!}`);
       expect(link.unlinked).toBe(true);
+      expect(await linkable.status()).toEqual({ state: "not_linked" });
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "says Marfa Cloud was told of an unlink it answers while a restore holds the writes of requests",
+    async ({ signal }) => {
+      const linkable = await boot("cloud-unlink-restore");
+      await linkedKeeping(linkable, signal);
+      const { server, cloud } = linkable;
+      const answer = cloud.holdUnlinks();
+      const unlinking = linkable.call("key", "DELETE", "/cloud/link");
+      await cloud.waitFor("/link/unlink", signal);
+      const held = "hold:restore:settings";
+      await server.setFault(held);
+      const owner = new MarfaClient({
+        baseUrl: server.apiUrl,
+        controlSocket: server.controlSocket,
+      });
+      const restoring = owner.restoreArchive(itemsArchive([]));
+      await server.waitForHold(held, signal);
+      // The witness: the restore refuses the writes of requests.
+      const refused = await linkable.call("key", "PATCH", "/config", {
+        name: "During the restore",
+      });
+      expect(refused.status, JSON.stringify(refused.body)).toBe(503);
+      answer();
+      const unlinked = await unlinking;
+      expect(unlinked.body).toEqual({
+        state: "not_linked",
+        service_told: true,
+      });
+      await server.clearFault(held);
+      const restored = await restoring;
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
       expect(await linkable.status()).toEqual({ state: "not_linked" });
     },
     FRESH_SERVER_TIMEOUT_MS,

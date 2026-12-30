@@ -287,9 +287,6 @@ pub async fn end(
             end_in(unit, &cache, &id, ending, &visit)
         })
         .await?;
-    if ending.remove_data {
-        app.publish_catalog().await;
-    }
     Ok(ended)
 }
 

@@ -109,6 +109,29 @@ pub enum Fault {
     UnknownNotWritten,
 }
 
+// The most bytes a body may have, and whether a refusal says so.
+#[derive(Clone, Copy)]
+pub struct Sizes {
+    pub bulk: usize,
+    pub plain: usize,
+    pub said: bool,
+}
+
+impl Sizes {
+    pub fn of(bulk: usize, plain: usize) -> Sizes {
+        Sizes {
+            bulk,
+            plain,
+            said: true,
+        }
+    }
+}
+
+pub fn body_bytes(request: &Request) -> usize {
+    let body = request.body.as_ref();
+    body.map_or(0, |body| serde_json::to_vec(body).unwrap().len())
+}
+
 #[derive(Default)]
 pub struct Server {
     pub rows: BTreeMap<String, Vec<Row>>,
@@ -121,7 +144,9 @@ pub struct Server {
     // The most values an answer to a read holds, in place of what its request allows.
     pub most_values: Option<usize>,
     pub always_unknown: bool,
+    pub sizes: Option<Sizes>,
     unknown: Option<bool>,
+    keyed: HashMap<String, usize>,
     replays: HashMap<String, Value>,
     late: Vec<Request>,
     batches: u64,
@@ -275,6 +300,16 @@ impl Server {
 
     fn handle_now(&mut self, request: &Request) -> Answer {
         self.requests.push(request.clone());
+        if let Some(key) = &request.idempotency_key {
+            let first = *self
+                .keyed
+                .entry(key.clone())
+                .or_insert(self.requests.len() - 1);
+            assert_eq!(
+                self.requests[first].body, request.body,
+                "a key is never used for another request"
+            );
+        }
         match self.faults.remove(&self.requests.len()) {
             Some(Fault::LoseBefore) => return Answer::Lost,
             Some(Fault::TooLarge) => return Answer::TooLarge { outline: None },
@@ -322,7 +357,25 @@ impl Server {
         answer
     }
 
+    fn oversize(&self, request: &Request) -> Option<Answer> {
+        let sizes = self.sizes?;
+        let (most, setting) = match request.path.as_str() {
+            "/items/bulk" => (sizes.bulk, "max_bulk_request_bytes"),
+            _ => (sizes.plain, "max_request_bytes"),
+        };
+        (body_bytes(request) > most).then(|| {
+            let details = match sizes.said {
+                true => json!({ "limit_bytes": most, "setting": setting }),
+                false => Value::Null,
+            };
+            failure(413, "request_too_large", details)
+        })
+    }
+
     fn route(&mut self, request: &Request) -> Answer {
+        if let Some(refused) = self.oversize(request) {
+            return refused;
+        }
         let path: Vec<&str> = request.path.split('/').skip(1).collect();
         let body = request.body.clone().unwrap_or(Value::Null);
         if let Some(key) = &request.idempotency_key

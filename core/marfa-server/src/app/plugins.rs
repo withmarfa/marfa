@@ -1,5 +1,7 @@
 //! A plugin's types outlive its install record.
 
+use std::sync::Arc;
+
 use marfa_rules::plugin::{self, Version};
 use marfa_rules::schema::{Obj, Problem};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -531,43 +533,41 @@ pub async fn install(
             Ok((outcome, presented(unit.tx(), &installed, &after)?))
         })
         .await?;
-    if answered.0 != Outcome::Unchanged {
-        app.publish_catalog().await;
-    }
     Ok(answered)
 }
 
-pub async fn remove(app: &App, caller: &Caller, name: String) -> Result<Value> {
+pub async fn remove(app: &Arc<App>, caller: &Caller, name: String) -> Result<Value> {
     let cache = app.catalog_handle();
-    let forgotten = name.clone();
-    let answered = app
-        .write(caller, "plugin.remove", move |unit| {
-            unit.caller.require(Permission::SchemaWrite)?;
-            let held = row(unit.tx(), &name)?.ok_or_else(|| not_found(&name))?;
-            if connector_of(&held.manifest).is_some() {
-                unit.caller.require(Permission::ConnectorsManage)?;
-            }
-            let connector = connector_hosts::remove_for_plugin(unit, &name)?;
-            unit.tx()
-                .execute("DELETE FROM plugins WHERE name = ?1", [&name])?;
-            unit.audit("plugin", &name, Some(json!({ "version": held.version })))?;
-            let catalog = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
-            let (removed, kept) = match connector {
-                Some(stopped) => (stopped.removed, stopped.kept),
-                None => (Value::Null, Value::Null),
-            };
-            Ok(json!({
-                "removed": { "name": held.name, "version": held.version, "connector": removed },
-                "kept": {
-                    "types": types_from(&catalog, &name),
-                    "edge_types": edge_types_held(&held, &catalog),
-                    "connector": kept,
-                },
-            }))
-        })
-        .await?;
-    app.access_tokens.forget(&forgotten);
-    Ok(answered)
+    let forgetting = (app.clone(), name.clone());
+    app.write(caller, "plugin.remove", move |unit| {
+        unit.caller.require(Permission::SchemaWrite)?;
+        let held = row(unit.tx(), &name)?.ok_or_else(|| not_found(&name))?;
+        if connector_of(&held.manifest).is_some() {
+            unit.caller.require(Permission::ConnectorsManage)?;
+        }
+        let connector = connector_hosts::remove_for_plugin(unit, &name)?;
+        unit.tx()
+            .execute("DELETE FROM plugins WHERE name = ?1", [&name])?;
+        unit.audit("plugin", &name, Some(json!({ "version": held.version })))?;
+        let catalog = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
+        let (removed, kept) = match connector {
+            Some(stopped) => (stopped.removed, stopped.kept),
+            None => (Value::Null, Value::Null),
+        };
+        unit.after.then(move |_| {
+            let (app, name) = forgetting;
+            app.access_tokens.forget(&name);
+        });
+        Ok(json!({
+            "removed": { "name": held.name, "version": held.version, "connector": removed },
+            "kept": {
+                "types": types_from(&catalog, &name),
+                "edge_types": edge_types_held(&held, &catalog),
+                "connector": kept,
+            },
+        }))
+    })
+    .await
 }
 
 #[derive(Clone, Debug)]

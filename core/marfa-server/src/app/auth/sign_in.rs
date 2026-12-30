@@ -607,14 +607,11 @@ pub async fn change_password(
         )
     };
     match counted(app, &lanes, attempt).await? {
-        Ok((owner_id, credentials)) => {
-            limits::clear_for_new_password(&app.limiter);
-            Ok(Changed {
-                owner_id,
-                credentials,
-                known,
-            })
-        }
+        Ok((owner_id, credentials)) => Ok(Changed {
+            owner_id,
+            credentials,
+            known,
+        }),
         Err(wait) => {
             let refusal = too_many_passwords(wait);
             limited(
@@ -697,12 +694,18 @@ async fn replaced(
 ) -> Result<Option<(String, i64)>> {
     let hash = app.passwords.hash(new_password).await?;
     let keeping = caller.session().map(|session| session.id.clone());
+    let limiter = app.limiter.clone();
     app.write(caller, PASSWORD_CHANGED, move |unit| {
         unit.caller.require_passkeys()?;
         let tx = unit.tx();
         if !proven.stands(tx, &unit.at)? {
             return Ok(None);
         }
+        unit.after.then(move |committed| {
+            if committed {
+                limits::clear_for_new_password(&limiter);
+            }
+        });
         let owner_id = &proven.owner.id;
         owner::set_password(tx, owner_id, &hash, unit.instant)?;
         session::end_all(
@@ -759,6 +762,7 @@ mod tests {
             ("MARFA_BLOB_PATH", blobs.to_str().unwrap()),
             ("MARFA_CONTROL_SOCKET", socket.to_str().unwrap()),
             ("MARFA_TEST_HOOKS", "true"),
+            ("MARFA_OWNER_RECOVERY", "true"),
         ];
         let settings = Settings::read(Environment::from_pairs(&pairs)).unwrap();
         let app = App::start(settings).await.unwrap();
@@ -838,6 +842,40 @@ mod tests {
         while app.limiter.spent(now, &owner).is_none() {
             assert_eq!(app.limiter.admit(now, &owner), None);
         }
+    }
+
+    // Counts attempts against the owner, then drops `request` while its write waits.
+    async fn count_left(app: &App, action: &str, request: impl Future) -> u64 {
+        let sender = Sender::Stranger {
+            owners_username: true,
+        };
+        let owner = limits::password_lanes(USERNAME, None, sender)
+            .owner
+            .unwrap();
+        let now = app.clock.now_ms();
+        app.limiter.admit(now, std::slice::from_ref(&owner));
+        assert!(app.limiter.counted(now, &owner) > 0, "the witness");
+        crate::db::tests::dropped_while_queued(&app.db, action, request).await;
+        app.limiter.counted(now, &owner)
+    }
+
+    #[tokio::test]
+    async fn a_new_password_whose_request_is_dropped_during_the_write_clears_the_count() {
+        let (_dir, app) = claimed().await;
+        let app = &app;
+        let new = || "another long password".to_string();
+        let local = Caller::local();
+        let change = change_password(app, &local, PASSWORD.into(), new(), None, from(1));
+        let changed = count_left(app, PASSWORD_CHANGED, change).await;
+
+        let recover = owner::recover(app, new(), false);
+        let recovered = count_left(app, owner::RECOVERED, recover).await;
+
+        let code = claim::offer_recovery(app).await.unwrap().unwrap();
+        let proof = claim::Presented::Code(code);
+        let recover = claim::recover(app, proof, new(), None, from(1), None);
+        let with_a_code = count_left(app, owner::RECOVERED, recover).await;
+        assert_eq!([changed, recovered, with_a_code], [0, 0, 0]);
     }
 
     async fn failed_sign_ins(app: &App) -> Vec<serde_json::Value> {

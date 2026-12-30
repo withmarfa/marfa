@@ -520,7 +520,7 @@ async fn answers_are_exact_while_existing_items_are_indexed_and_after() {
         vec![other]
     );
 
-    instance.app.publish_catalog().await;
+    instance.app.reindexing.notify_one();
     let began = Instant::now();
     while instance
         .count("SELECT count(*) FROM item_addresses_stale")

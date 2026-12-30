@@ -11,11 +11,13 @@ use marfa_rules::schema::{Obj, Registry};
 use marfa_rules::wire::WireEdgeType;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use super::App;
 use super::items;
 use super::refusal::{Refusal, Result};
 use super::whole::whole_of;
+use crate::db::After;
 
 const GENERATION: &str = "catalog_generation";
 
@@ -192,11 +194,8 @@ impl Catalog {
 
 pub fn generation(tx: &Transaction<'_>) -> Result<i64> {
     let held: Option<String> = tx
-        .query_row(
-            "SELECT value FROM instance WHERE key = ?1",
-            [GENERATION],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT value FROM instance WHERE key = ?1")?
+        .query_row([GENERATION], |row| row.get(0))
         .optional()?;
     Ok(held.and_then(|text| text.parse().ok()).unwrap_or(0))
 }
@@ -336,15 +335,40 @@ pub fn current(
     }
     let loaded = Arc::new(load(tx, generation)?);
     if snapshot == Snapshot::Committed {
-        cache.rcu(|shared| {
-            if shared.generation < generation {
-                loaded.clone()
-            } else {
-                shared.clone()
-            }
-        });
+        publish(cache, &loaded);
     }
     Ok(loaded)
+}
+
+fn publish(cache: &ArcSwap<Catalog>, loaded: &Arc<Catalog>) {
+    cache.rcu(|shared| {
+        if shared.generation < loaded.generation {
+            loaded.clone()
+        } else {
+            shared.clone()
+        }
+    });
+}
+
+// Some readers take the shared catalog as it is, so a write that changes it shares it before the write is answered, and only after a commit known to have landed.
+pub fn publish_after(
+    tx: &Transaction<'_>,
+    after: &After,
+    cache: &Arc<ArcSwap<Catalog>>,
+    reindexing: &Arc<Notify>,
+) -> Result<()> {
+    if generation(tx)? == cache.load().generation {
+        return Ok(());
+    }
+    let raised = current(cache, tx, Snapshot::Pending)?;
+    let (cache, reindexing) = (cache.clone(), reindexing.clone());
+    after.then(move |committed| {
+        if committed {
+            publish(&cache, &raised);
+        }
+        reindexing.notify_one();
+    });
+    Ok(())
 }
 
 // `None` is a type the instance does not hold, `Some(None)` one that no plugin brought.
@@ -417,19 +441,6 @@ pub fn reconcile(tx: &Transaction<'_>, at: &str) -> Result<()> {
 impl App {
     pub fn catalog(&self, tx: &Transaction<'_>, snapshot: Snapshot) -> Result<Arc<Catalog>> {
         current(&self.catalog, tx, snapshot)
-    }
-
-    /// A reader that finds the shared catalog behind publishes it itself, so a failure here costs nothing.
-    pub async fn publish_catalog(&self) {
-        let cache = self.catalog_handle();
-        let published = self
-            .db
-            .read(move |tx| current(&cache, tx, Snapshot::Committed).map(|_| ()))
-            .await;
-        if let Err(refusal) = published {
-            tracing::warn!(code = refusal.code.wire(), "The catalog was not published");
-        }
-        self.reindexing.notify_one();
     }
 }
 
@@ -541,6 +552,36 @@ mod tests {
 
         assert_eq!(held.generation, start + 2);
         assert!(held.types.get("acme.alpha").is_some() && held.types.get("acme.beta").is_some());
+    }
+
+    // Read as the sign-in doors read it, which never look at the database for a newer one.
+    fn shared(app: &App, id: &str) -> bool {
+        app.catalog_handle().load().types.get(id).is_some()
+    }
+
+    #[tokio::test]
+    async fn a_registration_whose_request_is_dropped_during_the_write_is_in_the_shared_catalog() {
+        let (_dir, app) = started().await;
+        let (caller, registering) = (Caller::local(), definition("acme.alpha", None));
+        let request = types::register(&app, &caller, registering);
+        assert!(!shared(&app, "acme.alpha"));
+        crate::db::tests::dropped_while_queued(&app.db, "type.register", request).await;
+        assert!(shared(&app, "acme.alpha"));
+    }
+
+    #[tokio::test]
+    async fn a_registration_whose_commit_fails_is_not_in_the_shared_catalog() {
+        let (_dir, app) = started().await;
+        let before = app.catalog_handle().load().generation;
+        app.faults
+            .set("fail:commit", Some("type.register"))
+            .unwrap();
+        let refused = types::register(&app, &Caller::local(), definition("acme.alpha", None)).await;
+        assert!(refused.is_err());
+        app.faults.clear(Some("fail:commit"));
+        assert_eq!(app.catalog_handle().load().generation, before);
+        register(&app, "acme.beta", None).await;
+        assert!(shared(&app, "acme.beta") && !shared(&app, "acme.alpha"));
     }
 
     #[tokio::test]

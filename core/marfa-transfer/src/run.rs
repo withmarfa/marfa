@@ -2,13 +2,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 use std::sync::Arc;
 
-use marfa_rules::number;
 use marfa_rules::rows::MAX_OPERATIONS;
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
+use crate::cap::{Cap, TOO_LARGE, body_bytes};
 use crate::error::Refusal;
 use crate::import::{
     Class, Existing, Field, Held, Import, Key, LISTED, LISTED_BYTES, Preview, Reason, Reasons,
@@ -27,7 +27,6 @@ pub(crate) const MAX_ROW_BATCH_BYTES: usize = 900 * 1024;
 pub(crate) const MAX_ITEM_PAGE: usize = 5000;
 pub(crate) const MAX_ITEM_PAGE_BYTES: usize = 15 * 1024 * 1024;
 const MAX_EDGE_PAGE: usize = 5000;
-const MAX_EDGE_PAGE_BYTES: usize = MAX_ROW_BATCH_BYTES;
 const MAX_TRIES: u8 = 4;
 const MAX_WAIT_SECS: u64 = 300;
 const MAX_SETTLES: u8 = 3;
@@ -373,6 +372,8 @@ enum Source {
 // A read begins with this many items or rows in an answer. It asks for more while they are small and for fewer once they are large.
 const FIRST_PAGE: usize = 100;
 const PAGE_BYTES: usize = 8 * 1024 * 1024;
+// The most bytes the body of a read takes beside the ids it asks for.
+const READ_ENVELOPE: usize = 64;
 const PAGE_VALUES: usize = 2 * MAX_RECORD_VALUES;
 
 // A page that is written holds no more values than this, but for a record that has more and goes alone.
@@ -419,6 +420,8 @@ struct Reader {
     cursor: Option<String>,
     at: usize,
     page: usize,
+    // How many ids or keys the last request asked for.
+    asked: usize,
     // What the last answer held, which is taken before the next is asked for.
     held: Vec<(Held, Vec<Rest>)>,
     edges: Option<(Arc<str>, Vec<HeldEdge>)>,
@@ -445,6 +448,7 @@ impl Reader {
             cursor: None,
             at: 0,
             page,
+            asked: 0,
             held: Vec::new(),
             edges: None,
             found: Vec::new(),
@@ -487,7 +491,15 @@ impl Reader {
         shrinks
     }
 
-    fn request(&mut self) -> Option<Request> {
+    // The ids or keys the next request asks for.
+    fn next_of<'a>(&self, all: &'a [Arc<str>], most_bytes: usize) -> &'a [Arc<str>] {
+        let left = &all[self.at..];
+        let left = &left[..self.page.min(left.len())];
+        &left[..link::fitting(left.iter(), READ_ENVELOPE, most_bytes).min(left.len())]
+    }
+
+    // The body of a read is kept to `most_bytes`, unless the one thing it asks for is longer.
+    fn request(&mut self, most_bytes: usize) -> Option<Request> {
         let paged = |query: &mut Vec<(String, String)>| {
             query.push(("limit".into(), self.page.to_string()));
             query.extend(
@@ -530,15 +542,12 @@ impl Reader {
                     Request::get("/items".into(), query)
                 }
                 Source::Get { ids } => {
-                    let chunk: Vec<&str> = ids
-                        .iter()
-                        .skip(self.at)
-                        .take(self.page)
-                        .map(|id| &**id)
-                        .collect();
+                    let chunk = self.next_of(ids, most_bytes);
                     if chunk.is_empty() {
                         return None;
                     }
+                    self.asked = chunk.len();
+                    let chunk: Vec<&str> = chunk.iter().map(|id| &**id).collect();
                     let mut include = vec!["metadata"];
                     if !self.edge_types.is_empty() {
                         // Without `hidden`, an `app.*` item is left out and its links go unseen.
@@ -571,12 +580,9 @@ impl Reader {
                             LinkBy::Source { source } => source.as_str(),
                             _ => "",
                         };
-                        let keys: Vec<&str> = keys
-                            .iter()
-                            .skip(self.at)
-                            .take(self.page)
-                            .map(|key| &**key)
-                            .collect();
+                        let keys = &keys[self.at..(self.at + self.page).min(keys.len())];
+                        self.asked = keys.len();
+                        let keys: Vec<&str> = keys.iter().map(|key| &**key).collect();
                         Request::post(
                             "/items/lookup".into(),
                             json!({ "type": type_id, "source": source, "source_ids": keys }),
@@ -642,7 +648,6 @@ impl Reader {
             }
             return Ok(());
         }
-        let asked = self.page;
         self.resize(bytes);
         match &self.source {
             Source::Rows { .. } => {
@@ -687,7 +692,7 @@ impl Reader {
                     });
                     self.keep(item, tags, outlined).ok_or_else(unreadable)?;
                 }
-                self.at += asked;
+                self.at += self.asked;
                 self.listed = self.at >= all;
             }
             Source::Ask { by, ask, .. } => {
@@ -757,7 +762,7 @@ impl Reader {
                     }
                 }
                 self.cursor = next;
-                self.at += asked;
+                self.at += self.asked;
                 self.listed = match ask {
                     Ask::Keys(keys) => self.at >= keys.len(),
                     _ => self.cursor.is_none(),
@@ -964,9 +969,9 @@ fn judge(answer: Answer, tries: u8, maybe: bool) -> Sent {
     }
 }
 
-// A refusal of who is asking, or of the key, says nothing of what an earlier send did.
+// A refusal of who is asking, of the key or of the request's size says nothing of what an earlier send did.
 fn says_nothing_of_the_first(status: u16, code: &str) -> bool {
-    matches!(status, 401 | 403 | 412)
+    matches!(status, 401 | 403 | 412 | 413)
         || (status == 404 && code != "row_not_found" && code != "edge_not_found")
         || code == "instance_changed"
         || code.starts_with("idempotency_")
@@ -1047,6 +1052,10 @@ fn message_of(error: Option<&Value>, otherwise: &str) -> String {
         .to_string()
 }
 
+pub(crate) fn too_large_to_send(most: usize) -> String {
+    format!("The record is larger than the {most} bytes an import sends at once.")
+}
+
 fn noted(message: &str) -> Arc<str> {
     cut(message, NOTE).into()
 }
@@ -1102,6 +1111,9 @@ pub struct Machine {
     links: Vec<LinkOp>,
     removals_read: bool,
     planned: bool,
+    // What a request to write items takes, and what every other request takes.
+    bulk: Cap,
+    plain: Cap,
     preview: Option<Preview>,
     table: Option<String>,
     maybe_table: Option<String>,
@@ -1120,6 +1132,8 @@ impl Machine {
 
     pub(crate) fn with_ids(import: Import, apply: bool, ids: Box<dyn IdSource>) -> Machine {
         let count = import.len();
+        let bulk = Cap::new(MAX_ITEM_PAGE_BYTES, &import);
+        let plain = Cap::new(MAX_ROW_BATCH_BYTES, &import);
         Machine {
             fresh: matches!(import.target, Target::NewTable { .. }),
             import,
@@ -1136,6 +1150,8 @@ impl Machine {
             links: Vec::new(),
             removals_read: false,
             planned: false,
+            bulk,
+            plain,
             preview: None,
             table: None,
             maybe_table: None,
@@ -1177,11 +1193,13 @@ impl Machine {
             return self.finish();
         }
         self.apply = true;
+        // The settings may have been raised since the preview.
+        self.bulk = Cap::new(MAX_ITEM_PAGE_BYTES, &self.import);
+        self.plain = Cap::new(MAX_ROW_BATCH_BYTES, &self.import);
         if self.fresh {
             self.start()
         } else {
-            self.queue = self.batches().into();
-            self.next_batch()
+            self.next_batches()
         }
     }
 
@@ -1268,7 +1286,7 @@ impl Machine {
     }
 
     fn read_next(&mut self, mut reader: Reader, then: ReadFor) -> Step {
-        match reader.request() {
+        match reader.request(self.plain.most) {
             Some(request) => {
                 self.pending = Pending::Read {
                     reader: Box::new(reader),
@@ -1293,7 +1311,7 @@ impl Machine {
         let link = &self.import.links[at];
         let alone = self.apart > 0;
         self.apart = self.apart.saturating_sub(1);
-        let Some(ask) = link::next_ask(link, &mut self.asking, alone) else {
+        let Some(ask) = link::next_ask(link, &mut self.asking, alone, self.plain.most) else {
             return self.ask_next(existing);
         };
         let source = Source::Ask {
@@ -1463,6 +1481,12 @@ impl Machine {
                 Ok(()) => self.read_on(reader, then),
                 Err(message) => self.stop_reading(message, then),
             },
+            Verdict::Refused {
+                code,
+                message,
+                details,
+                ..
+            } if code == TOO_LARGE => self.ask_less(message, &details, reader, then),
             Verdict::Refused { message, .. } => self.stop_reading(message, then),
             Verdict::Later(asked) => self.stop_reading(too_long(asked), then),
             Verdict::Again(wait) if reader.tries < MAX_TRIES => self.read_again(reader, then, wait),
@@ -1487,6 +1511,46 @@ impl Machine {
         }
         reader.tries = 0;
         self.read_next(reader, then)
+    }
+
+    // A read's own body was too large, so it asks for fewer things at once.
+    fn ask_less(
+        &mut self,
+        message: String,
+        details: &Value,
+        mut reader: Reader,
+        then: ReadFor,
+    ) -> Step {
+        let last = reader.last.as_deref();
+        let sent = last.map_or(0, |request| body_bytes(&request.body));
+        self.plain.lower(sent, details);
+        match &reader.source {
+            Source::Ask {
+                link,
+                ask: Ask::Titles(names) | Ask::Keys(names),
+                ..
+            } => {
+                match &names[reader.at..] {
+                    [name] => {
+                        let why = match self.plain.refuses(sent) {
+                            Some(larger) => format!("makes a lookup {larger}"),
+                            None => "is too long to look an item up by.".into(),
+                        };
+                        let found = self.resolved[*link].entry(name.clone()).or_default();
+                        found.unasked = Some(why);
+                    }
+                    left => {
+                        for text in left.iter().rev().cloned() {
+                            self.asking.push_front(Name { text, value: None });
+                        }
+                    }
+                }
+                reader.listed = true;
+                self.read_on(reader, then)
+            }
+            Source::Get { .. } if reader.asked > 1 => self.read_next(reader, then),
+            _ => self.stop_reading(message, then),
+        }
     }
 
     // An answer was too large. Fewer items are asked for at once, and one that is too large alone is known by its outline.
@@ -1669,9 +1733,10 @@ impl Machine {
             if writes {
                 let id = self.id_for(index);
                 let operation = self.operation(index, &id);
-                let size = number::to_vec(&operation).map_or(0, |bytes| bytes.len());
-                if size > self.byte_limit() {
-                    let reason = Reason::new(None, None, "The record is too large to send.");
+                let size = body_bytes(&operation);
+                let most = self.byte_limit();
+                if size > most {
+                    let reason = Reason::new(None, None, &too_large_to_send(most));
                     self.fates[index] = Fate::Refused(Arc::new([reason]));
                 } else {
                     let values = room::count(&operation);
@@ -1696,14 +1761,20 @@ impl Machine {
         if !self.apply {
             return self.finish();
         }
-        self.queue = self.batches().into();
-        self.next_batch()
+        self.next_batches()
     }
 
     fn byte_limit(&self) -> usize {
         match self.import.target {
             Target::Items { .. } => MAX_ITEM_PAGE_BYTES - 1024,
             _ => MAX_ROW_BATCH_BYTES - 1024,
+        }
+    }
+
+    fn record_cap(&self) -> &Cap {
+        match self.import.target {
+            Target::Items { .. } => &self.bulk,
+            _ => &self.plain,
         }
     }
 
@@ -1803,49 +1874,70 @@ impl Machine {
         }
     }
 
-    fn batches(&mut self) -> Vec<Batch> {
-        let (most, bytes_most, overhead) = match self.import.target {
-            Target::Items { .. } => (MAX_ITEM_PAGE, MAX_ITEM_PAGE_BYTES, 64),
-            _ => (MAX_OPERATIONS, MAX_ROW_BATCH_BYTES, 32),
+    fn next_batches(&mut self) -> Step {
+        let all = (0..self.sends.len()).filter(|index| self.sends[*index].is_some());
+        self.queue = self.batches(all.collect(), 0).into();
+        self.next_batch()
+    }
+
+    // The records in requests that fit. One known to fit in none is refused here.
+    fn batches(&mut self, records: Vec<usize>, settles: u8) -> Vec<Batch> {
+        let most = match self.import.target {
+            Target::Items { .. } => MAX_ITEM_PAGE,
+            _ => MAX_OPERATIONS,
         };
+        let envelope = body_bytes(&self.body_of(Vec::new()));
+        let bytes_most = self.record_cap().most;
         let mut batches = Vec::new();
         let mut indices: Vec<usize> = Vec::new();
-        let mut bytes = overhead;
+        let mut bytes = envelope;
         let mut values = 0;
-        for index in 0..self.sends.len() {
+        for index in records {
             let Some(send) = &self.sends[index] else {
                 continue;
             };
-            let size = send.size + 1;
-            let held = send.values;
+            let (size, held) = (send.size, send.values);
+            if let Some(larger) = self.record_cap().refuses(envelope + size) {
+                let note = self.failures.note(&format!("The record is {larger}"));
+                self.fates[index] = Fate::Failed(note);
+                continue;
+            }
+            // Each record but the first follows a comma.
             let full = indices.len() == most
-                || bytes + size > bytes_most
+                || bytes + 1 + size > bytes_most
                 || values + held > WRITTEN_VALUES;
             if !indices.is_empty() && full {
                 batches.push(Batch {
                     indices: std::mem::take(&mut indices),
                     key: self.ids.next_id(),
-                    settles: 0,
+                    settles,
                 });
-                bytes = overhead;
+                bytes = envelope;
                 values = 0;
             }
-            indices.push(index);
-            bytes += size;
+            bytes += size + usize::from(!indices.is_empty());
             values += held;
+            indices.push(index);
         }
         if !indices.is_empty() {
             batches.push(Batch {
                 indices,
                 key: self.ids.next_id(),
-                settles: 0,
+                settles,
             });
         }
         batches
     }
 
+    fn body_of(&self, operations: Vec<Value>) -> Value {
+        match &self.import.target {
+            Target::Rows { .. } => json!({ "operations": operations }),
+            _ => json!({ "mode": "upsert", "atomic": false, "items": operations }),
+        }
+    }
+
     fn batch_request(&self, batch: &Batch) -> Request {
-        let ops: Vec<Value> = batch
+        let operations = batch
             .indices
             .iter()
             .filter_map(|index| {
@@ -1853,18 +1945,32 @@ impl Machine {
                 Some(self.operation(*index, &send.id))
             })
             .collect();
-        match &self.import.target {
-            Target::Rows { item, table, .. } => Request::post(
-                format!("/items/{item}/tables/{table}/rows"),
-                json!({ "operations": ops }),
-                Some(batch.key.clone()),
-            ),
-            _ => Request::post(
-                "/items/bulk".into(),
-                json!({ "mode": "upsert", "atomic": false, "items": ops }),
-                Some(batch.key.clone()),
-            ),
+        let path = match &self.import.target {
+            Target::Rows { item, table, .. } => format!("/items/{item}/tables/{table}/rows"),
+            _ => "/items/bulk".into(),
+        };
+        Request::post(path, self.body_of(operations), Some(batch.key.clone()))
+    }
+
+    // The page was refused for its size, so nothing in it was written.
+    fn cut_down(&mut self, batch: Batch, message: &str, details: &Value) -> Step {
+        let sent = body_bytes(&self.batch_request(&batch).body);
+        match self.import.target {
+            Target::Items { .. } => self.bulk.lower(sent, details),
+            _ => self.plain.lower(sent, details),
         }
+        match batch.indices[..] {
+            [index] if self.record_cap().refuses(sent).is_none() => {
+                let why = format!("The record is too large to send: {message}");
+                self.fates[index] = Fate::Failed(self.failures.note(&why));
+            }
+            _ => self.queue.push_front(batch),
+        }
+        for batch in std::mem::take(&mut self.queue) {
+            let cut = self.batches(batch.indices, batch.settles);
+            self.queue.extend(cut);
+        }
+        self.next_batch()
     }
 
     fn next_batch(&mut self) -> Step {
@@ -1915,8 +2021,8 @@ impl Machine {
     // Additions go before removals, so a link is never dropped before its replacement is there.
     fn next_link(&mut self) -> Step {
         let adds = self.waiting_links(|action| matches!(action, LinkAction::Add { .. }));
+        let adds = self.edge_page(adds);
         if !adds.is_empty() {
-            let adds = self.edge_page(adds);
             let request = self.add_request(&adds, 0);
             self.pending = Pending::Add {
                 ops: adds,
@@ -1996,21 +2102,30 @@ impl Machine {
         self.next_link()
     }
 
-    fn edge_page(&self, mut ops: Vec<usize>) -> Vec<usize> {
-        let mut bytes = 64;
-        let fits = ops
-            .iter()
-            .take(MAX_EDGE_PAGE)
-            .take_while(|at| {
-                bytes += self
-                    .edge_of(**at)
-                    .and_then(|edge| number::to_vec(&edge).ok())
-                    .map_or(0, |written| written.len() + 1);
-                bytes <= MAX_EDGE_PAGE_BYTES
-            })
-            .count();
-        ops.truncate(fits.max(1));
-        ops
+    // The first links that fit in one request. One known to fit in none is refused here.
+    fn edge_page(&mut self, ops: Vec<usize>) -> Vec<usize> {
+        let envelope = body_bytes(&Machine::edges_body(Vec::new()));
+        let mut bytes = envelope;
+        let mut page = Vec::new();
+        for at in ops {
+            let size = self.edge_of(at).map_or(0, |edge| body_bytes(&edge));
+            if let Some(larger) = self.plain.refuses(envelope + size) {
+                let note = self.failures.note(&format!("The link is {larger}"));
+                self.links[at].state = Linked::Failed(note);
+                continue;
+            }
+            let full = page.len() == MAX_EDGE_PAGE || bytes + 1 + size > self.plain.most;
+            if !page.is_empty() && full {
+                break;
+            }
+            bytes += size + usize::from(!page.is_empty());
+            page.push(at);
+        }
+        page
+    }
+
+    fn edges_body(edges: Vec<Value>) -> Value {
+        json!({ "mode": "create_only", "atomic": false, "edges": edges })
     }
 
     fn edge_of(&self, at: usize) -> Option<Value> {
@@ -2032,12 +2147,8 @@ impl Machine {
     }
 
     fn add_request(&self, ops: &[usize], delay_secs: u64) -> Request {
-        let edges: Vec<Value> = ops.iter().filter_map(|at| self.edge_of(*at)).collect();
-        let mut request = Request::post(
-            "/edges/bulk".into(),
-            json!({ "mode": "create_only", "atomic": false, "edges": edges }),
-            None,
-        );
+        let edges = ops.iter().filter_map(|at| self.edge_of(*at)).collect();
+        let mut request = Request::post("/edges/bulk".into(), Machine::edges_body(edges), None);
         request.delay_secs = delay_secs;
         request
     }
@@ -2093,6 +2204,22 @@ impl Machine {
             Sent::Unsure(message) => {
                 self.set_links(&ops, &Linked::Unsettled(NO_ANSWER));
                 self.stop(message)
+            }
+            Sent::Refused {
+                code,
+                message,
+                details,
+                ..
+            } if code == TOO_LARGE => {
+                let sent = body_bytes(&self.add_request(&ops, 0).body);
+                self.plain.lower(sent, &details);
+                if let [at] = ops[..]
+                    && self.plain.refuses(sent).is_none()
+                {
+                    let why = format!("The link is too large to send: {message}");
+                    self.links[at].state = Linked::Failed(self.failures.note(&why));
+                }
+                self.next_link()
             }
             Sent::Refused { message, .. } => {
                 self.set_links(&ops, &Linked::Failed(noted(&message)));
@@ -2251,6 +2378,9 @@ impl Machine {
         let rows = matches!(self.import.target, Target::Rows { .. });
         if rows && code == "row_changed" {
             return self.begin_recheck(batch);
+        }
+        if code == TOO_LARGE {
+            return self.cut_down(batch, &message, details);
         }
         match at {
             Some(index) if rows && (status == 400 || status == 404 || status == 409) => {

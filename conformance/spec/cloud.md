@@ -54,6 +54,14 @@ When the server starts a link, the server MUST send Marfa Cloud the instance's `
 
 **Tests:** `compliance/cloud-link.test.ts › answers a start with the code and the address to approve it at, and sends the instance's id, name and the path of its private tunnel socket`.
 
+### `cloud/start-cut`
+
+If the connection that carried `POST /cloud/link` closes after the server has asked Marfa Cloud to start the link, then the server MUST start and follow the link as it would have for an answered request.
+
+**Reason:** Marfa Cloud has the link by then, and the owner finds its code with `GET /cloud/link`.
+
+**Tests:** `compliance/cloud-link.test.ts › starts and follows a link whose caller closed the connection before the start was saved`.
+
 ### `cloud/start-exists`
 
 While a link is linking or linked, or is reported as failed and unreadable having been linking or linked, when a caller sends `POST /cloud/link`, the server MUST answer `409 cloud_link_exists` and send nothing to Marfa Cloud.
@@ -292,7 +300,7 @@ While the sign-in address is not a link's `address` and the server does not hold
 
 When a caller sends `DELETE /cloud/link` while a link is linked, the server MUST tell Marfa Cloud to unlink it and answer `200` with `state` `not_linked` and `service_told` `true`.
 
-**Tests:** `compliance/cloud-link.test.ts › tells Marfa Cloud as it unlinks, and answers not_linked`.
+**Tests:** `compliance/cloud-link.test.ts › tells Marfa Cloud as it unlinks, and answers not_linked`, `› says Marfa Cloud was told of an unlink it answers while a restore holds the writes of requests`.
 
 ### `cloud/unlink-untold`
 

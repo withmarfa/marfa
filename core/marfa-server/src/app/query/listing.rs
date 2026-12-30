@@ -194,23 +194,22 @@ pub async fn list(app: &App, caller: &Caller, listing: Listing) -> Result<String
 
 /// A refusal here costs a later listing its speed and nothing else, so the listing that asked does not fail.
 async fn keep_sort_keys(app: &App, type_id: String, name: String) {
-    let cache = app.catalog_handle();
+    let (cache, reindexing) = (app.catalog_handle(), app.reindexing.clone());
     let added = app
         .db
-        .write(Write::own(), move |tx| {
+        .write_then(Write::own(), move |tx, after| {
             let catalog = catalog::current(&cache, tx, Snapshot::Pending)?;
-            sort_keys::add(tx, &catalog.rules, &type_id, &name)
+            if sort_keys::add(tx, &catalog.rules, &type_id, &name)? {
+                after.then(move |_| reindexing.notify_one());
+            }
+            Ok(())
         })
         .await;
-    match added {
-        Ok(true) => app.reindexing.notify_one(),
-        Ok(false) => {}
-        Err(refusal) => {
-            tracing::warn!(
-                code = refusal.code.wire(),
-                "Keys for a property sort were not added"
-            );
-        }
+    if let Err(refusal) = added {
+        tracing::warn!(
+            code = refusal.code.wire(),
+            "Keys for a property sort were not added"
+        );
     }
 }
 
