@@ -205,6 +205,8 @@ impl Turn for Restored {
         let earlier = std::mem::replace(self, later);
         self.put_back += earlier.put_back;
         self.restored += earlier.restored;
+        self.moved.extend(earlier.moved);
+        self.unsure.extend(earlier.unsure);
         self.pull.follow(&earlier.pull);
     }
 }

@@ -297,7 +297,7 @@ fn a_confirmed_removal_holds_the_notes_it_cannot_tell_from_a_move() {
     past_the_grace(&a, "note.md");
     assert_eq!(a.scan().unwrap().paused, 1);
 
-    let confirmed = a.confirm().unwrap();
+    let confirmed = a.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
     assert!(deletes_queued(&a).is_empty());
     let reason = held_reason(&a, "note.md");
@@ -321,7 +321,7 @@ fn confirming_a_removal_within_the_rename_grace_deletes_nothing() {
     std::fs::remove_file(a_dir.path().join("note.md")).unwrap();
     assert_eq!(a.scan().unwrap().paused, 1);
 
-    let confirmed = a.confirm().unwrap();
+    let confirmed = a.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
     assert!(deletes_queued(&a).is_empty());
     assert!(
@@ -340,7 +340,7 @@ fn confirming_a_removal_within_the_rename_grace_deletes_nothing() {
     assert_eq!(a.scan().unwrap().paused, 1);
     past_the_grace(&a, "note.md");
     assert_eq!(a.scan().unwrap().paused, 1);
-    let confirmed = a.confirm().unwrap();
+    let confirmed = a.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
 }
 
@@ -359,7 +359,7 @@ fn confirming_a_removal_whose_path_cannot_be_checked_holds_the_file() {
 
     let confirmed = {
         let _sealed = crate::test_folders::locked(&sub, 0o000);
-        a.confirm().unwrap()
+        a.confirm(ConfirmKind::Every, None).unwrap()
     };
     assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
     assert_eq!(confirmed.unsure.len(), 1, "{confirmed:?}");
@@ -1138,7 +1138,7 @@ fn confirming_a_removal_within_the_grace_whose_path_cannot_be_checked_keeps_it_p
 
     let confirmed = {
         let _sealed = crate::test_folders::locked(&sub, 0o000);
-        a.confirm().unwrap()
+        a.confirm(ConfirmKind::Every, None).unwrap()
     };
     assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
     assert!(
@@ -1169,7 +1169,10 @@ fn a_second_confirm_that_still_cannot_check_the_path_keeps_the_removal_paused() 
 
     let (first, second) = {
         let _sealed = crate::test_folders::locked(&sub, 0o000);
-        (a.confirm().unwrap(), a.confirm().unwrap())
+        (
+            a.confirm(ConfirmKind::Every, None).unwrap(),
+            a.confirm(ConfirmKind::Every, None).unwrap(),
+        )
     };
     assert_eq!(first.deleted, 0, "{first:?}");
     assert_eq!(second.deleted, 0, "{second:?}");

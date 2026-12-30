@@ -1347,7 +1347,7 @@ fn a_row_the_upgrade_could_not_move_is_not_let_go_while_its_carrier_stands() {
         &["note.md".into(), "half.md".into()],
     )
     .unwrap();
-    let confirmed = folder.confirm().unwrap();
+    let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
     assert!(deletes_queued(&folder).is_empty());
     assert_eq!(records(&folder), [(a, "note.md".into(), "note.bin".into())]);

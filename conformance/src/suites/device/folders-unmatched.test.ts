@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
@@ -12,7 +11,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   copyItemEvent,
@@ -21,21 +19,20 @@ import {
   wireItem,
 } from "../../device/marfa-answers.js";
 import type { FolderDoor } from "../../device/folder-door.js";
-import { keychainEnv } from "../../utils/keychain.js";
 import { openBindingFolder } from "./binding-folders.shared.js";
-import { folderHarness, requireBinary, type FolderHarness } from "./harness.js";
+import { folderHarness, type FolderHarness } from "./harness.js";
 import {
+  answeredAtTerminal,
   checkedThenCaught,
   EdgeDoor,
   isContentWrite,
   read,
   scriptFolderWrites,
   sentUpdates,
+  type Between,
 } from "./folders.shared.js";
 import { Gate, withFault } from "../../utils/device-faults.js";
 import { tempFolder } from "../../utils/temp-folder.js";
-
-const execute = promisify(execFile);
 
 const started: FolderHarness[] = [];
 afterEach(async () => {
@@ -112,85 +109,18 @@ function files(made: FolderHarness): string[] {
     .sort();
 }
 
-async function atTerminal(
+function atTerminal(
   made: FolderHarness,
   answer: string,
-  between: Array<["delete", string] | ["append", string, string]> = [],
+  between: Between[] = [],
 ): Promise<{ output: string }> {
-  const script = String.raw`
-import errno, json, os, pty, select, signal, sys, time
-answer = sys.argv[1]
-actions = json.loads(sys.argv[2])
-pid, master = pty.fork()
-if pid == 0:
-    os.execv(sys.argv[3], sys.argv[3:])
-output = b""
-answered = False
-finished = False
-try:
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        if not select.select([master], [], [], 0.1)[0]:
-            continue
-        try:
-            chunk = os.read(master, 65536)
-        except OSError as error:
-            if error.errno == errno.EIO:
-                break
-            raise
-        if not chunk:
-            break
-        output += chunk
-        sys.stdout.buffer.write(chunk)
-        sys.stdout.buffer.flush()
-        if not answered and b"Remove them? [y/N]" in output:
-            for action in actions:
-                if action[0] == "delete":
-                    os.remove(action[1])
-                else:
-                    with open(action[1], "a") as handle:
-                        handle.write(action[2])
-            os.write(master, (answer + "\n").encode())
-            answered = True
-    else:
-        raise RuntimeError("terminal command did not finish")
-    _, status = os.waitpid(pid, 0)
-    finished = True
-    sys.exit(os.waitstatus_to_exitcode(status))
-finally:
-    if not finished:
-        os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
-    os.close(master)
-`;
-  const actions = between.map((action) =>
-    action[0] === "delete"
-      ? ["delete", join(made.dir, action[1])]
-      : ["append", join(made.dir, action[1]), action[2]],
+  return answeredAtTerminal(
+    made,
+    ["unmatched", "--remove"],
+    "Remove them? [y/N]",
+    answer,
+    between,
   );
-  const { stdout } = await execute(
-    "python3",
-    [
-      "-I",
-      "-c",
-      script,
-      answer,
-      JSON.stringify(actions),
-      requireBinary(),
-      "folders",
-      "unmatched",
-      made.dir,
-      "--remove",
-    ],
-    {
-      env: {
-        ...process.env,
-        ...keychainEnv(),
-        MARFA_FOLDER_REGISTRY: made.registry,
-      },
-    },
-  );
-  return { output: stdout };
 }
 
 async function stoppedBeforeTakeAway(

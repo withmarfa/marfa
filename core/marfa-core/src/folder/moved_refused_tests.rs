@@ -105,6 +105,25 @@ fn a_refused_change_is_sent_from_the_folder_its_note_moved_to() {
 }
 
 #[test]
+fn a_restore_leaves_a_note_with_a_refused_change_to_the_folder_it_moved_to() {
+    let (_registry, _own) = registry::tests::own_registry();
+    let [from, to, _third] = folders();
+    let item = bound_item(&from.1, "note.md");
+    save(&from, "mine");
+    on_store(&from, REFUSED);
+    from.1.settle_answers().unwrap();
+    std::fs::rename(path(&from), path(&to)).unwrap();
+    from.1.scan().unwrap();
+    let paused = ["note.md".to_string()];
+    state::set_paused(&from.1.core.conn().unwrap(), state::Removal::Disk, &paused).unwrap();
+    let restored = from.1.restore().unwrap();
+    assert_eq!((restored.put_back, restored.moved.len()), (0, 1));
+    assert!(!path(&from).exists());
+    to.1.scan().unwrap();
+    assert_eq!((bound_item(&to.1, "note.md"), edits(&to)), (item, 1));
+}
+
+#[test]
 fn a_moved_note_with_no_change_refused_alone_is_let_go_at_the_first_look() {
     type Before = fn(&Synced);
     let cases: [(&str, Before); 3] = [
