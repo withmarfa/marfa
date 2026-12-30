@@ -6009,7 +6009,7 @@ marfa server install [OPTIONS]
 | `--external-settings` | The server's settings file, `marfa.env` in `--dir`, is written by something else, such as a secrets manager. This command then never makes or changes it: it checks that it holds the secrets and the proxy setting this install needs, and says what is missing. It reads a quoted value the way Docker Compose reads it. |
 | `--autostart` | Start the server when you log in (on a Mac) or when the machine starts (on Linux). The default; a Docker install on Linux relies on Docker starting at boot. |
 | `--no-autostart` | Do not start the server at login or at boot. `marfa server start` starts it. |
-| `--wait-seconds <SECONDS>` | How long to wait for the server to answer, in seconds. Default: `120`. |
+| `--wait-seconds <SECONDS>` | How long to wait for the server to answer, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that. Default: `120`. |
 | `-y, --yes` | Ask nothing: use the flags and the defaults. |
 
 ### marfa server upgrade
@@ -6032,7 +6032,7 @@ marfa server upgrade [OPTIONS]
 | --- | --- |
 | `--dir <PATH>` | The folder the install lives in. The default is `marfa-server` in your home directory, and `/var/lib/marfa-server` for root on Linux. |
 | `--release <VERSION>` | The release to move to, newer or older, for a Docker install. The default is this binary's own version. A native server moves to the release installed beside this `marfa`. |
-| `--wait-seconds <SECONDS>` | How long to wait for the server to answer, in seconds. Default: `120`. |
+| `--wait-seconds <SECONDS>` | How long to wait for the server to answer, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that. Default: `120`. |
 
 ### marfa server status
 
@@ -6065,7 +6065,7 @@ marfa server start [OPTIONS]
 | Option | Description |
 | --- | --- |
 | `--dir <PATH>` | The folder the install lives in. The default is `marfa-server` in your home directory, and `/var/lib/marfa-server` for root on Linux. |
-| `--wait-seconds <SECONDS>` | How long to wait for Docker's engine and then the server, in seconds. Default: `120`. |
+| `--wait-seconds <SECONDS>` | How long to wait for Docker's engine and then the server, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that. Default: `120`. |
 
 ### marfa server stop
 
@@ -6094,7 +6094,7 @@ marfa server restart [OPTIONS]
 | Option | Description |
 | --- | --- |
 | `--dir <PATH>` | The folder the install lives in. The default is `marfa-server` in your home directory, and `/var/lib/marfa-server` for root on Linux. |
-| `--wait-seconds <SECONDS>` | How long to wait for Docker's engine and then the server, in seconds. Default: `120`. |
+| `--wait-seconds <SECONDS>` | How long to wait for Docker's engine and then the server, in seconds. The wait begins again whenever the server's log shows its database upgrade further on, which it does about every 10 seconds, so give more than that. Default: `120`. |
 
 ### marfa server run
 

@@ -77,6 +77,7 @@ export interface EdgeTypeRegistration {
   property_schema?: Record<string, unknown>;
   reverse_name?: string;
   written_from?: "from" | "to" | "none";
+  evolve_constraints?: boolean;
 }
 
 export interface EdgeTypeDefinition extends EdgeTypeRegistration {

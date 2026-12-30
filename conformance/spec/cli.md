@@ -3260,6 +3260,74 @@ Where a launchd agent runs a native install, when the CLI restarts its server, a
 
 **Tests:** `cli/server-stop.test.ts › names a server that does not end, and starts no other beside it`.
 
+## Waiting for a server that upgrades its database
+
+`marfa server install`, `start`, `restart` and `upgrade` wait for the server they start to answer, for the time `--wait-seconds` gives. A server that upgrades its database answers nothing until the upgrade has ended, and logs how far it is (`instance/upgrade-progress-logged`).
+
+### `cli/server-wait-upgrade`
+
+While the log of the server that `marfa server install`, `start`, `restart` or `upgrade` started shows its database upgrade further on than any line before it, the CLI MUST go on waiting for that server past the time `--wait-seconds` gives.
+
+**Reason:** the copy of a large database takes longer than any fixed wait, and a person told that the upgrade failed may stop it in the middle.
+
+**Tests:** `cli/upgrade-waits.test.ts › waits past --wait-seconds while the log shows the copy further on, and ends 0 once the server answers`.
+
+### `cli/server-wait-ends`
+
+If the log of a server that has not answered shows its database upgrade no further on for the time `--wait-seconds` gives, then the CLI MUST stop waiting and exit 3.
+
+**Reason:** a server that hangs, or that dies and starts its copy over again and again, never answers.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`, `› stops waiting for a server that begins its copy again and again, and says how often it did`.
+
+### `cli/server-wait-says-running`
+
+If the CLI stops waiting for a server that still runs, then the CLI MUST say that the server is still running and name `marfa server status`.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+
+### `cli/server-wait-says-again`
+
+If the time that the CLI waits for a server runs out, and the server's log shows that it began its database upgrade again meanwhile, then the CLI MUST say how often it did and where that server's log is.
+
+**Reason:** a server that something ends each time, such as a lack of memory, never finishes its upgrade, so its owner must look for why and not only wait.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting for a server that begins its copy again and again, and says how often it did`.
+
+### `cli/server-wait-puts-nothing-back`
+
+If the CLI stops waiting for a server that still upgrades its database, then the CLI MUST leave the programs that install's service runs as they are.
+
+**Reason:** an earlier release cannot open a database that the upgrade has moved on.
+
+**Tests:** `cli/upgrade-waits.test.ts › stops waiting once the log shows the copy no further on, says that the server still runs, and puts nothing back`.
+
+### `cli/server-upgrade-joined`
+
+While the server of an install upgrades its database, when `marfa server start`, or `marfa server upgrade` to that server's release, runs for the install, the CLI MUST wait for that server without starting it again.
+
+**Reason:** a start again throws away the copy that is under way.
+
+**Tests:** `cli/upgrade-waits.test.ts › joins the wait for the upgrade that is under way, in upgrade and in start, and starts nothing again`.
+
+### `cli/server-upgrade-other-release`
+
+If `marfa server upgrade` is asked to move an install to another release than the one whose server upgrades the install's database, then the CLI MUST change nothing, exit 3, and name the release that upgrades the database and the `marfa server stop` that gives its upgrade up.
+
+**Tests:** `cli/upgrade-waits.test.ts › refuses an upgrade to another release than the one that upgrades the database, names that one, and changes nothing`.
+
+### `cli/server-status-upgrading`
+
+While the server of an install upgrades its database, when `marfa server status --json` runs for the install, the CLI MUST give in `upgrade` the `release` of that server, the `step` it is at (`copy`, `migrate` or `vacuum`), and the `elapsed_ms`, `bytes` and `written_bytes` its log last gave.
+
+**Tests:** `cli/upgrade-waits.test.ts › says in marfa server status how far the upgrade is, and advises no upgrade until the server answers`.
+
+### `cli/server-upgrading-no-advice`
+
+While the server of an install upgrades its database, the CLI MUST NOT advise `marfa server upgrade` in the output of `marfa server status` or `marfa server start`.
+
+**Tests:** `cli/upgrade-waits.test.ts › says in marfa server status how far the upgrade is, and advises no upgrade until the server answers`, `› joins the wait for the upgrade that is under way, in upgrade and in start, and starts nothing again`.
+
 ## Upgrading a native server
 
 A native install's `marfa server run` keeps the programs it started as `.marfa.ran.<name>`, `.marfa-server.ran.<name>` and, when the connector is there, `.cloudflared.ran.<name>` beside them, where `<name>` is the install's name, once the server has named its release beside the database. While the server starts, it keeps them aside as `.<program>.ran.<name>.<pid>`. These are the programs that last ran on the install, and each install that runs the same programs keeps its own. `marfa server uninstall` removes the programs its install kept, with or without `--delete-data`, and no other install's.

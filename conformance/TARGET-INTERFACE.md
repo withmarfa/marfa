@@ -271,6 +271,9 @@ stays because that thing is what it checks.
   without a file", moves a blob's file out of the disk store's folder. The
   `lose:blob` fault ends at a restart, and the claim is about a file still
   gone after one.
+- `compliance/export-refused-advice.test.ts`, "says what a purge costs",
+  writes properties over 32 MiB into an item and an item's earlier version. No
+  write takes that many, and no fault stores them.
 - `compliance/hidden-types-saved-view.test.ts` rewrites the stored query of a
   view to name an app type while the server is stopped. A view door refuses a
   query that names a hidden type, so only a view saved by an earlier release
@@ -686,7 +689,8 @@ name>` line) and on the names the server uses in the programs folder:
   away and removes the log folder so that `marfa server run` makes them again,
   writes bytes that do not read over
   `pending.json` or `last.json`, and writes the database's schema version, loads
-  `fixtures/database-v0.0.90.sql` in its place or holds its write lock. No door
+  `fixtures/database-v0.0.90.sql` in its place, makes an item of it large,
+  writes the row that owes a vacuum, or holds its write lock. No door
   or fault makes an update stop in any of these states. It also
   starts a copy of the server itself on some or all of the install's paths, as a
   server that outlived its `marfa server run`. The new release's programs are

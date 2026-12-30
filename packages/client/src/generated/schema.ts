@@ -53869,8 +53869,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `enforcement_unreadable`: with `format=archive`, the instance's enforcement settings do not read. Set them again with `PATCH /config`, then export again.
-             *     - `export_entry_unrestorable`: with `format=archive`, a restore would refuse or skip an item or edge, or its line is over the 64 MiB a restore reads. `details.entry` names it and why. Correct it or its type, then export again.
+             * @description - `enforcement_unreadable`: with `format=archive`, the enforcement settings do not read. Set them again with `PATCH /config`.
+             *     - `export_entry_unrestorable`: with `format=archive`, a restore would refuse or skip an item or edge. `details.entry` names it, and `message` says what helps. Where raising the setting in `details.setting` does, `details.least_value` is the least value.
              */
             409: {
                 headers: {
@@ -54561,7 +54561,7 @@ export interface operations {
             };
             /**
              * @description - `conflict`: a file the backup names was purged or dropped during the read, or the name is taken.
-             *     - `export_entry_unrestorable`: the backup would hold an item or edge that `GET /export` refuses, named in `details.entry`, so none was put.
+             *     - `export_entry_unrestorable`: `GET /export` refuses an item or edge the backup would hold, with the same `details`. None was put.
              *     - `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.
              *     - `no_backup_destination`: the instance has nowhere to put backups.
              */
