@@ -885,6 +885,60 @@ fn the_hourly_full_render_tells_of_each_file_the_choice_left_out() {
     assert_eq!(passes.missed, ["a.md"]);
 }
 
+fn placed_path(folder: &Folder, id: &str) -> String {
+    placement::placed_path(folder.placement(id).unwrap().as_ref()).unwrap()
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_file_renamed_with_the_text_that_embeds_it_while_a_pull_runs_keeps_its_new_name() {
+    let (dir, folder, _server, _) = watched_notes(&["a.md"]);
+    std::fs::write(dir.path().join("photo.bin"), "binary fixture").unwrap();
+    folder.scan().unwrap();
+    let file = landed(&folder, "photo.bin");
+    let note = id_at(&folder, "a.md");
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM queue", [])
+        .unwrap();
+    let edge = crate::store::testing::wire_edge("attachment", &file, &note, ATTACHMENT_EDGE);
+    crate::store::put_server_edge(&folder.core.conn().unwrap(), &edge).unwrap();
+    changed_on_the_server(&folder, "a.md", "![](photo.bin)");
+    let mut selection = selective::Selection::default();
+    settle_selecting(&folder, &mut selection);
+    changed_on_the_server(&folder, "a.md", "words ![](photo.bin)");
+    let point = "folder-pull-embedded";
+    crate::fault::arm(point);
+    std::thread::scope(|scope| {
+        let pulling = scope.spawn(|| folder.pull_selecting(&mut selection).unwrap());
+        while crate::fault::waiting(point) == 0 {
+            assert!(!pulling.is_finished(), "the pull did not stop at {point}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        renamed_on_the_server(&folder, "photo.bin", "image.bin", "image.bin");
+        changed_on_the_server(&folder, "a.md", "words ![](image.bin)");
+        crate::fault::release(point);
+    });
+    assert_eq!(placed_path(&folder, &file), "image.bin");
+
+    folder.pull_selecting(&mut selection).unwrap();
+    assert_eq!(placed_path(&folder, &file), "image.bin");
+    assert!(dir.path().join("image.bin").exists() && !dir.path().join("photo.bin").exists());
+}
+
+#[test]
+fn a_text_written_into_one_file_leaves_a_rename_the_file_has_not_followed() {
+    let (dir, folder, _server, _) = watched_notes(&["a.md"]);
+    let id = id_at(&folder, "a.md");
+    renamed_on_the_server(&folder, "a.md", "bee", "b.md");
+    folder.write_alone(&id, false).unwrap();
+    assert_eq!(placed_path(&folder, &id), "b.md");
+    folder.pull().unwrap();
+    assert!(dir.path().join("b.md").exists() && !dir.path().join("a.md").exists());
+}
+
 fn placed_remotely(folder: &Folder, path: &str) -> String {
     let id = "01a00000-0000-7000-8000-0000000000f9";
     let conn = folder.core.conn().unwrap();

@@ -1974,7 +1974,9 @@ fn typed_title(
         .as_ref()
         .and_then(|agreed| agreed.front().get(&retitle.field))
         .and_then(Value::as_str);
-    (shown != Some(typed) && !typed.trim().is_empty() && typed != retitle.title)
+    // Renamed back: a stopped scan had written the other name into the line.
+    let back = typed == title_of(&bound.path) && shown == Some(retitle.title.as_str());
+    (shown != Some(typed) && !typed.trim().is_empty() && typed != retitle.title && !back)
         .then(|| typed.to_string())
 }
 

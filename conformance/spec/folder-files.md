@@ -222,6 +222,14 @@ When a file's unique filesystem identity survives a rename, a device MUST retain
 
 **Tests:** `device/folders-identity.test.ts › follows a rename by device, inode and birth time`.
 
+### `folder-files/identity-rename-stopped`
+
+If a device stops while it scans files that a person renamed, then a device MUST send each rename as its item's own at its next scan.
+
+**Reason:** the stopped scan can have written a note's new title into its file, and files that exchanged names stand at each other's old paths, so a later scan could read the rename as an edit, a new item or a conflicted copy.
+
+**Tests:** `device/folders-renamed-meanwhile-live.test.ts › ends %s that a stopped push began`.
+
 ### `folder-files/identity-unusable`
 
 When an unbound file has no unique usable filesystem identity, a device MUST treat it as new rather than infer a rename from another missing file.
@@ -673,6 +681,22 @@ When another edge points to the folder's item, a device MUST NOT treat it as pla
 When another device changes an item's placement path, a device MUST move the file to that path at the next pull.
 
 **Tests:** `device/folders-placement.test.ts › places an item where its in-folder edge says, on every Mac`.
+
+### `folder-files/placement-moved-meanwhile`
+
+If anything other than a pull changes an item's placement in the working copy after that pull read it, then a device MUST NOT write a placement for the item in that pull.
+
+**Reason:** the pull chose the file's path from the older placement, so writing it would take back a rename that a person made on another device. The next pull follows the newer placement (`folder-files/placement-remote-move`).
+
+**Tests:** `device/folders-renamed-meanwhile-live.test.ts › keeps the new place of %s that reaches a watch while its pull runs`.
+
+### `folder-files/placement-before-title`
+
+When a person moves and renames a note's file in one step, a device MUST send the item's new placement before its new title.
+
+**Reason:** another device that has only the new title renames the file in its old directory (`folder-documents/title-renames-file`). If the server had that placement first, the person's move would be the stale one and would be lost.
+
+**Tests:** `device/folders-renamed-meanwhile-live.test.ts › keeps the directory a note was moved to when another device syncs before the push that renames it ends`.
 
 ### `folder-files/placement-remote-move-any-tags`
 

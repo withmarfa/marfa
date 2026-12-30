@@ -322,6 +322,15 @@ pub(super) fn watched_notes_in(
     (dir, folder, server, passes)
 }
 
+/// Answers the writes of an item, and of its place in the folder, as a server at its limit does.
+pub(super) fn limited(server: &crate::scripted::Scripted, folder: &Folder, item: &str) {
+    let edge = folder.placement(item).unwrap().unwrap().id;
+    for path in [format!("/items/{item}"), format!("/edges/{edge}")] {
+        let answers = (0..8).map(|_| crate::scripted::refusal(429, "rate_limited"));
+        server.on(&path, answers.collect());
+    }
+}
+
 pub(super) fn settle(folder: &Folder, passes: &mut watch::Passes) {
     for _ in 0..3 {
         passes.run(folder, false).unwrap();

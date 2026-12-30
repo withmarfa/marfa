@@ -105,7 +105,11 @@ impl Folder {
         self.placement_in(&*self.core.conn()?, item_id)
     }
 
-    fn placement_in(&self, conn: &rusqlite::Connection, item_id: &str) -> Result<Option<Edge>> {
+    pub(super) fn placement_in(
+        &self,
+        conn: &rusqlite::Connection,
+        item_id: &str,
+    ) -> Result<Option<Edge>> {
         store::refuse_unless_usable(conn)?;
         Ok(store::edges_from(conn, item_id)?
             .into_iter()
@@ -909,6 +913,10 @@ fn resolved(key: &Value, map: &str, name: &str) -> Option<String> {
 
 pub(super) fn path_of(edge: &Edge) -> Option<&str> {
     edge.properties.get(PATH_PROPERTY).and_then(Value::as_str)
+}
+
+pub(super) fn placed_path(edge: Option<&Edge>) -> Option<String> {
+    edge.and_then(path_of).and_then(cleaned)
 }
 
 pub(super) fn cleaned(path: &str) -> Option<String> {
