@@ -845,7 +845,11 @@ impl<'a> Peers<'a> {
                     .map(|bound| whole(peer, bound)),
             );
         }
-        (same_bytes.len() == 1).then(|| same_bytes.remove(0))
+        let item = same_bytes.first()?.item_id.clone();
+        same_bytes
+            .iter()
+            .all(|bound| bound.item_id == item)
+            .then(|| same_bytes.into_iter().max_by_key(known_to))?
     }
 
     // The latest record of the file at `mark` that a directory it left holds: each keeps its own until it looks for the file.
@@ -860,10 +864,7 @@ impl<'a> Peers<'a> {
         });
         found
             .filter(|(peer, bound)| of(bound) && !peer.present(&bound.path))
-            .max_by_key(|(_, bound)| {
-                let known = bound.bases.last_known().map(|known| known.version);
-                (known, bound.bases.next)
-            })
+            .max_by_key(|(_, bound)| known_to(bound))
     }
 
     /// The record another directory on this machine holds of `item_id`: for the file at `mark`, which has left that directory, for one with the bytes `hash` that has left it with a refused change, or for a file of it with the bytes `hash` in a directory that follows `same`, the folder this one follows.
@@ -875,20 +876,33 @@ impl<'a> Peers<'a> {
     ) -> Option<state::Bound> {
         let moved = mark.and_then(|mark| self.left_as(mark, |bound| bound.item_id == item_id));
         moved.map(|(_, bound)| bound).or_else(|| {
-            self.all().iter().find_map(|peer| {
-                // folder-files/id-checkout: only that directory's own file is based on what it recorded; any other is judged.
-                let found = peer.records(|conn| {
-                    let records = state::records_of(conn, item_id)?.into_iter();
-                    let bounds = records.map(|record| record.bound);
-                    Ok(bounds.filter(|bound| bound.content_hash == hash).collect())
-                });
-                let lends = |bound: &state::Bound| {
-                    !peer.follows_another(same) || bound.content_hash == state::UNTAKEN
-                };
-                found
-                    .into_iter()
-                    .find(|bound| !bound.unproven() && lends(bound))
-            })
+            // folder-files/id-checkout: only that directory's own file is based on what it recorded; any other is judged.
+            let found: Vec<(&Peer, state::Bound)> = self
+                .all()
+                .iter()
+                .flat_map(|peer| {
+                    let records = peer.records(|conn| {
+                        let records = state::records_of(conn, item_id)?.into_iter();
+                        let bounds = records.map(|record| record.bound);
+                        Ok(bounds.filter(|bound| bound.content_hash == hash).collect())
+                    });
+                    records.into_iter().map(move |bound| (peer, bound))
+                })
+                .collect();
+            let last = found
+                .iter()
+                .filter(|(peer, bound)| !peer.present(&bound.path))
+                .map(|(_, bound)| known_to(bound))
+                .max();
+            found
+                .into_iter()
+                .find(|(peer, bound)| {
+                    !bound.unproven()
+                        && (!peer.follows_another(same)
+                            || bound.content_hash == state::UNTAKEN
+                                && Some(known_to(bound)) == last)
+                })
+                .map(|(_, bound)| bound)
         })
     }
 
@@ -1235,6 +1249,12 @@ impl<'a> Peers<'a> {
             ),
         }
     }
+}
+
+// Of two records of one file, the later one has the greater.
+fn known_to(bound: &state::Bound) -> (Option<i64>, i64) {
+    let known = bound.bases.last_known().map(|known| known.version);
+    (known, bound.bases.next)
 }
 
 fn others_withhold(roots: &[&Path]) -> Option<state::Unsure> {

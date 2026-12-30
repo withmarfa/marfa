@@ -128,20 +128,32 @@ fn a_moved_note_with_no_change_refused_alone_is_let_go_at_the_first_look() {
 
 #[test]
 fn a_note_moved_on_is_taken_as_the_last_folder_knew_it() {
-    for between in [false, true] {
+    for (between, renamed) in [(false, true), (true, true), (false, false), (true, false)] {
+        let on = |from: &Synced, to: &Synced| {
+            if renamed {
+                std::fs::rename(path(from), path(to)).unwrap();
+            } else {
+                std::fs::copy(path(from), path(to)).unwrap();
+                std::fs::remove_file(path(from)).unwrap();
+            }
+        };
         let (_registry, _own) = registry::tests::own_registry();
         let [first, second, third] = folders();
         save(&first, "mine");
         on_store(&first, REFUSED);
         first.1.settle_answers().unwrap();
-        std::fs::rename(path(&first), path(&second)).unwrap();
+        on(&first, &second);
         if between {
             second.1.scan().unwrap();
             assert_eq!(edits(&second), 1, "the witness");
         }
-        std::fs::rename(path(&second), path(&third)).unwrap();
+        on(&second, &third);
         third.1.scan().unwrap();
-        assert_eq!(edits(&third), usize::from(!between));
+        assert_eq!(
+            edits(&third),
+            usize::from(!between),
+            "between {between}, renamed {renamed}"
+        );
     }
 }
 
@@ -167,4 +179,37 @@ fn a_picture_whose_upload_was_refused_and_its_edit_not_yet_is_sent_from_the_fold
     to.1.scan().unwrap();
     assert_eq!(bound_item(&to.1, "photo.bin"), Some(item));
     assert_eq!(edits(&to), 1);
+}
+
+#[test]
+fn a_picture_copied_on_through_two_folders_keeps_its_item() {
+    let (_registry, _own) = registry::tests::own_registry();
+    let [first, second, third] = folders();
+    let [a, b, c] = [&first, &second, &third].map(|folder| folder.0.path().join("photo.bin"));
+    std::fs::write(&a, [7, 7, 7]).unwrap();
+    first.1.scan().unwrap();
+    let item = landed(&first.1, "photo.bin");
+    on_store(&first, "DELETE FROM queue");
+    let held = first.1.core.get(&item).unwrap().unwrap().as_wire();
+    for other in [&second, &third] {
+        let conn = other.1.core.conn().unwrap();
+        crate::store::upsert_item(&conn, &held, None, &Default::default()).unwrap();
+    }
+    std::fs::write(&a, [8, 8, 8]).unwrap();
+    assert_eq!(first.1.scan().unwrap().updated, 1);
+    on_store(&first, REFUSED);
+    first.1.settle_answers().unwrap();
+    std::fs::copy(&a, &b).unwrap();
+    std::fs::remove_file(&a).unwrap();
+    second.1.scan().unwrap();
+    assert_eq!(
+        bound_item(&second.1, "photo.bin"),
+        Some(item.clone()),
+        "the witness"
+    );
+    std::fs::copy(&b, &c).unwrap();
+    std::fs::remove_file(&b).unwrap();
+    third.1.scan().unwrap();
+    assert_eq!(bound_item(&third.1, "photo.bin"), Some(item));
+    assert_eq!(edits(&third), 0);
 }
