@@ -976,7 +976,7 @@ When the server applies a stale write over the current item, by a merge or by a 
 
 ### `versions/merge-replace-clear`
 
-When a stale `PATCH /items/{id}` under `properties_mode: replace` leaves out a property that nobody changed since the version it names and that `versions/left-text-clear` does not count as a change, the server MUST clear that property.
+When a stale `PATCH /items/{id}` under `properties_mode: replace` leaves out a property that nobody changed since the version it names, the server MUST clear that property.
 
 **Reason:** under `replace` the body is the whole of the writer's properties, so a property the writer read and left out is one the writer cleared.
 
@@ -992,9 +992,9 @@ When a stale `PATCH /items/{id}` under `properties_mode: replace` leaves out a p
 
 ### `versions/merge-clear`
 
-When a stale `PATCH /items/{id}` names in `clear_properties` a property that nobody changed since the version it names and that `versions/left-text-clear` does not count as a change, the server MUST remove that property.
+When a stale `PATCH /items/{id}` names in `clear_properties` a property that nobody changed since the version it names, the server MUST remove that property.
 
-**Tests:** `correctness/clear-properties.test.ts › clears a property nobody changed since, keeping what others wrote`, `device/clear-properties-live.test.ts › lands a queued clear over another writer's change to a different property`.
+**Tests:** `correctness/clear-properties.test.ts › clears a property nobody changed since, keeping what others wrote`, `device/clear-properties-live.test.ts › lands a queued clear over another writer's change to a different property`, `sync/late-edit-after-type-move.test.ts › merges a write that empties the text, since it hides no words`, `device/late-edit-after-type-move-live.test.ts › lands its own move of the text to the event's field where another device moved the type alone`.
 
 ### `versions/merge-clear-unread`
 
@@ -1032,9 +1032,9 @@ A person can edit text on one device after another device moved the item to a ty
 
 ### `versions/left-text-collides`
 
-If a stale `PATCH /items/{id}` that names no `conflict=auto` changes a property that the type the item had at the version the write names declares or inherits as a `string`, of any `format`, and that the item's present type neither declares nor inherits, then the server MUST answer `409 version_conflict` naming that property in `conflicting_fields`, whether or not another writer changed it since.
+If a stale `PATCH /items/{id}` that names no `conflict=auto` gives a new value, neither null nor an empty string, to a property that the type the item had at the version the write names declares or inherits as a `string`, of any `format`, and that the item's present type neither declares nor inherits, then the server MUST answer `409 version_conflict` naming that property in `conflicting_fields`, whether or not another writer changed it since.
 
-**Reason:** the declaration decides what is text, not the value, so a status, a date, a `url` or a list is none. The words would be stored where nobody sees them, and nothing would say so. The writer still holds them, and learns from `current.type` that the item moved.
+**Reason:** the declaration decides what is text, not the value, so a status, a date, a `url` or a list is none. The words would be stored where nobody sees them, and nothing would say so. The writer still holds them, and learns from `current.type` that the item moved. A write that empties the property hides no words, so it merges like any other change.
 
 **Tests:** `sync/late-edit-after-type-move.test.ts › is refused naming the field, whether the text was left in it or moved out of it`.
 
@@ -1078,19 +1078,11 @@ If a stale `PATCH /items/{id}?conflict=auto` changes a text property as `version
 
 ### `versions/left-text-type-gone`
 
-If a stale `PATCH /items/{id}`, with or without `conflict=auto`, changes a property that the item's present type neither declares nor inherits, and the type the item had at the version the write names is no longer registered, then the server MUST answer `409 version_conflict` naming that property in `conflicting_fields`.
+If a stale `PATCH /items/{id}`, with or without `conflict=auto`, gives a new value, neither null nor an empty string, to a property that the item's present type neither declares nor inherits, and the type the item had at the version the write names is no longer registered, then the server MUST answer `409 version_conflict` naming that property in `conflicting_fields`.
 
 **Reason:** nothing says any longer which of that type's properties were text, and no copy of the type can be written.
 
 **Tests:** `sync/late-edit-after-type-move.test.ts › is refused under conflict=auto where the earlier type is gone, for any field the item's type does not declare`.
-
-### `versions/left-text-clear`
-
-When a stale `PATCH /items/{id}` clears a property that the item still holds, that the type the item had at the version the write names declares or inherits as a `string` and that the item's present type neither declares nor inherits, the server MUST count the clear as a change of the property.
-
-**Reason:** a clear is a change to the property as much as a new value is (`versions/stale-collision-clear`). The person emptied a field of the item they saw, not of the item it now is.
-
-**Tests:** `sync/late-edit-after-type-move.test.ts › counts a clear of the text as a change of it`.
 
 ### `versions/left-text-create`
 

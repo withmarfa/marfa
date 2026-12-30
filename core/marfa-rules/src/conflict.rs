@@ -191,12 +191,14 @@ impl Stale<'_> {
         })
     }
 
-    pub fn changed_names(&self) -> impl Iterator<Item = &String> {
+    pub fn sets(&self) -> impl Iterator<Item = (&String, &Value)> {
         self.sent
             .iter()
             .filter(|(name, value)| self.changes(name, value))
-            .map(|(name, _)| name)
-            .chain(self.clears())
+    }
+
+    pub fn changed_names(&self) -> impl Iterator<Item = &String> {
+        self.sets().map(|(name, _)| name).chain(self.clears())
     }
 
     /// What the writer was editing: the version read, with the write's changes over it.

@@ -247,28 +247,28 @@ describe("an edit of text sent after the item moved to a type without the field"
     expect(answer.data.item.properties).toEqual(left);
   });
 
-  it("counts a clear of the text as a change of it", async () => {
-    const note = await made();
-    const event = await moved(note);
-    await refusedNaming(note, { clear_properties: ["body"] }, ["body"]);
-    const answer = await patch(
-      note,
-      { version: note.version, clear_properties: ["body"] },
-      AUTO,
-    );
-    const copy = await keptIn(answer);
-    expect(answer.data.item.properties).toEqual(event.properties);
-    expect(copy.properties).toEqual({ title: "dinner" });
-
-    const emptied = await made();
-    await moved(emptied, TEXT_MOVED);
-    const agreed = await patch(
-      emptied,
-      { version: emptied.version, clear_properties: ["body"] },
-      AUTO,
-    );
-    expect(agreed.status, JSON.stringify(agreed.error)).toBe(200);
-    expect(agreed.data.conflict_resolution).toBeUndefined();
+  it("merges a write that empties the text, since it hides no words", async () => {
+    const own = { type: "core.event", retype: true, ...TEXT_MOVED };
+    for (const [write, properties] of [
+      [{ clear_properties: ["body"] }, { title: "dinner" }],
+      [{ properties: { body: "" } }, { title: "dinner", body: "" }],
+      [own, { title: "dinner", description: "moved words" }],
+    ] as const) {
+      for (const options of [{}, AUTO]) {
+        const note = await made();
+        await moved(note);
+        const merged = await patch(
+          note,
+          { version: note.version, ...write },
+          options,
+        );
+        const at = JSON.stringify([write, options, merged.error]);
+        expect(merged.status, at).toBe(200);
+        expect(merged.data.conflict_resolution, at).toBeUndefined();
+        expect(merged.data.item.type, at).toBe("core.event");
+        expect(merged.data.item.properties, at).toEqual(properties);
+      }
+    }
   });
 
   it("names one copy however often the same write is sent", async () => {
@@ -359,6 +359,13 @@ describe("the other operations that take a version", () => {
       };
       expect(error.code).toBe("version_conflict");
       expect(error.conflicting_fields).toEqual(["body"]);
+      const emptied = await callTool(mcp, "marfa_update", {
+        id: note.id,
+        version: note.version,
+        clear_properties: ["body"],
+      });
+      expect(emptied.isError).toBe(true);
+      expect(emptied.body).toMatchObject({ error: { conflicting_fields: [] } });
     } finally {
       await mcp.close();
     }

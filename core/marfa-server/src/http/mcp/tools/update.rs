@@ -153,6 +153,18 @@ fn same_time(a: Option<&str>, b: Option<&str>) -> bool {
     matches!((time::read(a), time::read(b)), (Ok(a), Ok(b)) if a == b)
 }
 
+fn set_properties<'a>(
+    arguments: &'a Map<String, Value>,
+    base: &'a Value,
+) -> impl Iterator<Item = (&'a String, &'a Value)> {
+    arguments
+        .get("properties")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| base["properties"].get(key.as_str()) != Some(*value))
+}
+
 fn changed_properties(arguments: &Map<String, Value>, base: &Value) -> BTreeSet<String> {
     let empty = Map::new();
     let before = base
@@ -163,9 +175,7 @@ fn changed_properties(arguments: &Map<String, Value>, base: &Value) -> BTreeSet<
         .get("properties")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    let mut changed: BTreeSet<String> = sent
-        .iter()
-        .filter(|(key, value)| before.get(*key) != Some(*value))
+    let mut changed: BTreeSet<String> = set_properties(arguments, base)
         .map(|(key, _)| key.clone())
         .collect();
     if arguments.get("properties_mode").and_then(Value::as_str) == Some("replace") {
@@ -275,7 +285,7 @@ async fn stale_answer(
             let left_behind = app.catalog_handle().load().rules.text_left_behind(
                 &type_of(&base),
                 &type_of(current),
-                &changed_properties(arguments, &base),
+                set_properties(arguments, &base),
             );
             match left_behind {
                 Ok(left_behind) => stop.with(

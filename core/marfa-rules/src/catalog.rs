@@ -1227,20 +1227,22 @@ impl Catalog {
         Ok(fields)
     }
 
-    /// Of `names`, the text fields that `was` declares and `now` does not, which an item moved from `was` to `now` no longer shows. A `was` this catalog does not hold can say nothing of its fields, so each that `now` does not declare counts.
+    /// The fields among `sent` whose words an item moved from the type `was` to `now` would not show: text that `was` declares and `now` does not. A `was` this catalog does not hold can say nothing of its fields, so each that `now` does not declare counts.
     pub fn text_left_behind<'a>(
         &self,
         was: &str,
         now: &str,
-        names: impl IntoIterator<Item = &'a String>,
+        sent: impl IntoIterator<Item = (&'a String, &'a Value)>,
     ) -> Result<Vec<String>, RuleError> {
         if was == now {
             return Ok(Vec::new());
         }
         let (held, shown) = (self.resolved(was)?, self.resolved(now)?);
         let known = self.known(was);
-        Ok(names
+        Ok(sent
             .into_iter()
+            .filter(|(_, value)| !value.is_null() && value.as_str() != Some(""))
+            .map(|(name, _)| name)
             .filter(|name| {
                 let was_text = held.get(*name).is_some_and(|field| {
                     field.get("type").and_then(Value::as_str) == Some("string")
@@ -1761,13 +1763,21 @@ mod tests {
         ] {
             entries.get_mut(id).unwrap().definitions = fields.as_object().unwrap().clone();
         }
-        let every = [
+        let every: Map<String, Value> = [
             "title", "body", "language", "status", "start", "url", "names", "extra", "links",
         ]
-        .map(str::to_string);
+        .map(|name| (name.to_string(), "words".into()))
+        .into_iter()
+        .collect();
         let left = |was, now| catalog.text_left_behind(was, now, &every).unwrap();
         assert_eq!(left("note", "event"), ["body", "language"]);
         assert_eq!(left("memo", "party"), ["body", "language"]);
+        let emptied = serde_json::json!({ "body": "", "language": null });
+        let emptied = emptied.as_object().unwrap();
+        assert_eq!(
+            catalog.text_left_behind("note", "event", emptied).unwrap(),
+            [""; 0]
+        );
         assert_eq!(left("note", "note"), [""; 0]);
         assert_eq!(left("note", "memo"), [""; 0]);
         assert_eq!(left("event", "note"), [""; 0]);

@@ -2168,7 +2168,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             ancestor_fields: &ancestor_fields,
         };
         let left_behind = rules
-            .text_left_behind(&ancestor.type_id, &row.type_id, stale.changed_names())
+            .text_left_behind(&ancestor.type_id, &row.type_id, stale.sets())
             .map_err(ruled)?;
         let detection = conflict::detect(&stale).colliding_on(&left_behind);
         let policy = self.policy_of(&row.type_id);
