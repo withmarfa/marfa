@@ -21,9 +21,11 @@ use marfa_rules::catalog::Catalog;
 
 mod answers;
 mod order;
+mod reads;
 
 use order::LostRow;
 pub(crate) use order::rows_behind_restore;
+use reads::Reads;
 
 pub(crate) struct Opening {
     cursor: u64,
@@ -985,25 +987,11 @@ fn filled_edge(conn: &Connection, id: &str) -> Result<Option<Edge>> {
     })
 }
 
-fn server_item(core: &Core, http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<Item>> {
-    if let Some(item) = filled_item(&*core.conn()?, id)? {
-        return Ok(Some(item));
-    }
-    read_server_item(http, stop, id)
-}
-
 fn read_server_item(http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<Item>> {
     match read_item(http, stop, id)? {
         Some(row) => Ok(Some(Item::from_wire(row.item, row.metadata.tags)?)),
         None => Ok(None),
     }
-}
-
-fn server_edge(core: &Core, http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<Edge>> {
-    if let Some(edge) = filled_edge(&*core.conn()?, id)? {
-        return Ok(Some(edge));
-    }
-    read_server_edge(http, stop, id)
 }
 
 fn read_server_edge(http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<Edge>> {
@@ -1514,7 +1502,13 @@ pub(crate) fn compare(
         }
         Ok(())
     };
+    let mut reads = Reads::new(core, http, stop)?;
     let mut named: HashSet<(Subject, String)> = HashSet::new();
+    reads.expect(
+        held_items
+            .iter()
+            .map(|held| (held.id.as_str(), Some(held.r#type.as_str()))),
+    );
     for mut held in held_items {
         named.insert((Subject::Item, held.id.clone()));
         if !folder {
@@ -1523,7 +1517,7 @@ pub(crate) fn compare(
         if !store::untaken_creates_for_item(&*core.conn()?, &held.id)?.is_empty() {
             continue;
         }
-        let Some(server) = heard(server_item(core, http, stop, &held.id))? else {
+        let Some(server) = heard(reads.item(&held.id))? else {
             unheard(Subject::Item, &held.id)?;
             continue;
         };
@@ -1565,12 +1559,18 @@ pub(crate) fn compare(
             (against, server) => lost_item(&mut lost, against, held, server),
         }
     }
+    reads.expect(
+        held_edges
+            .iter()
+            .flat_map(|held| [&held.from_id, &held.to_id])
+            .map(|end| (end.as_str(), None)),
+    );
     for held in held_edges {
         named.insert((Subject::Edge, held.id.clone()));
         if !store::untaken_create_for_edge(&*core.conn()?, &held.id)?.is_empty() {
             continue;
         }
-        let Some(server) = heard(server_edge(core, http, stop, &held.id))? else {
+        let Some(server) = heard(reads.edge(&held))? else {
             unheard(Subject::Edge, &held.id)?;
             continue;
         };
@@ -1589,6 +1589,10 @@ pub(crate) fn compare(
     // copy's own row, set aside or not: the stream may have shown the write
     // that made it before the server went back.
     let refused = store::refused_older_rows(&*core.conn()?)?;
+    let items = refused
+        .iter()
+        .filter(|(subject, _)| *subject == Subject::Item);
+    reads.expect(items.map(|(_, id)| (id.as_str(), None)));
     for (subject, id) in refused {
         if !named.insert((subject, id.clone())) {
             continue;
@@ -1598,7 +1602,7 @@ pub(crate) fn compare(
                 let Some(held) = copy_item(&*core.conn()?, &id)? else {
                     continue;
                 };
-                let Some(server) = heard(read_server_item(http, stop, &id))? else {
+                let Some(server) = heard(reads.served_item(&id))? else {
                     unheard(Subject::Item, &id)?;
                     continue;
                 };
@@ -1627,7 +1631,7 @@ pub(crate) fn compare(
                 let Some(held) = copy_edge(&*core.conn()?, &id)? else {
                     continue;
                 };
-                let Some(server) = heard(read_server_edge(http, stop, &id))? else {
+                let Some(server) = heard(reads.served_edge(&id))? else {
                     unheard(Subject::Edge, &id)?;
                     continue;
                 };
@@ -1642,18 +1646,22 @@ pub(crate) fn compare(
         }
     }
     if !folder && (restored || store::restored::checking(&*core.conn()?)?) {
-        answers::judge(core, http, stop, &mut lost, restored)?;
+        answers::judge(core, &mut reads, &mut lost, restored)?;
     }
     let went_back = restored || !lost.items.is_empty() || !lost.edges.is_empty();
     // A removal is judged apart from the content: keeping content queues no state (`device/restored-state-kept`).
     let mut removed: HashSet<(Subject, String)> = HashSet::new();
+    let items = removals
+        .iter()
+        .filter(|receipt| receipt.subject == Subject::Item);
+    reads.expect(items.map(|receipt| (receipt.id.as_str(), None)));
     for receipt in removals {
         if (receipt.seen && !went_back) || !removed.insert((receipt.subject, receipt.id.clone())) {
             continue;
         }
         match receipt.subject {
             Subject::Item => {
-                let Some(server) = heard(server_item(core, http, stop, &receipt.id))? else {
+                let Some(server) = heard(reads.item(&receipt.id))? else {
                     unheard(Subject::Item, &receipt.id)?;
                     continue;
                 };
@@ -1665,7 +1673,7 @@ pub(crate) fn compare(
                 }
             }
             Subject::Edge => {
-                let Some(server) = heard(server_edge(core, http, stop, &receipt.id))? else {
+                let Some(server) = heard(reads.removed_edge(&receipt.id))? else {
                     unheard(Subject::Edge, &receipt.id)?;
                     continue;
                 };
@@ -2018,18 +2026,25 @@ fn keep_create(
     crate::write::pin_unless_declared(tx, catalog, &held.r#type, held.tier, &held.id)?;
     let mut payload: serde_json::Value = serde_json::from_str(&payload)?;
     payload["mode"] = "create_only".into();
-    let create = enqueue(
+    // The create goes first: a write already waiting on the item is made to wait on it, and a create that followed that write would wait forever.
+    let create = store::enqueue_first(
         tx,
-        WriteKind::CreateItem,
-        held,
-        None,
-        &payload.to_string(),
-        bytes,
-    )?;
+        &store::NewWrite {
+            kind: WriteKind::CreateItem,
+            item_id: Some(&held.id),
+            to_id: None,
+            edge_id: None,
+            namespace: None,
+            tag: None,
+            blob: None,
+            base_version: None,
+            payload: &payload.to_string(),
+            depends_on: bytes,
+        },
+    )?
+    .id;
     store::restored::keep_recovery(tx, &create, &held.id, Some(held))?;
     store::restored::set_phase(tx, &create, store::restored::Phase::Create)?;
-    // The create goes first: a write already waiting on the item is made to wait on it, and a create that followed that write would wait forever.
-    store::restored::follow_nothing(tx, &create)?;
     kept.push(create.clone());
     for tag in missing_tags(
         held,
@@ -2273,7 +2288,7 @@ fn keep_edge_create(tx: &Connection, held: &Edge) -> Result<String> {
     let mut row = held.as_wire();
     row.version = 0;
     store::upsert_edge(tx, &row)?;
-    let queued = store::enqueue(
+    let queued = store::enqueue_first(
         tx,
         &store::NewWrite {
             kind: WriteKind::CreateEdge,
@@ -2288,7 +2303,6 @@ fn keep_edge_create(tx: &Connection, held: &Edge) -> Result<String> {
             depends_on: &depends_on,
         },
     )?;
-    store::restored::follow_nothing(tx, &queued.id)?;
     Ok(queued.id)
 }
 

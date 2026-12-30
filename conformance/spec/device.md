@@ -1932,6 +1932,22 @@ When a hydration's own replay takes the `item.purged` or `edge.deleted` of an it
 
 **Tests:** `device/server-restored-live.test.ts › keeps nothing of an item another client purged after the hydration brought it, where the replay carries the purge and the log cannot be read`, `› keeps an item another client purged during the replay of a hydration that found a restore`, `› keeps an item this device moved to another state where others moved and purged it on a server restored behind the move, after the hydration brought it, where the log cannot be read`.
 
+### `device/restored-read-together`
+
+When a device compares under `device/restored-kept` or `device/restored-checked-before-clear` three or more items that the hydration did not bring, a device MUST read them in requests that name up to 100 of them, and by itself only an item that those requests do not settle.
+
+**Reason:** a device can hold far more items that a restored server lacks than its credential may send requests in a minute (`keys-and-oauth/credential-rate-cap`). A hydration that the limit ends compares from the first row again, so one that reads each row by itself never completes. `POST /items/lookup` answers an item in every state (`search-and-filters/lookup-every-state`), so an item it leaves out is one a read of it answers `404`, but for a hidden one (`search-and-filters/lookup-system-left-out`), which the device asks the bin for, as it does each item where the lookup is refused. A lookup names no reach, so `POST /items/bulk-get` under the hydration's reach comes after it and shows that the credential reads what it read before. A row of an answer that does not read costs no other row: the device reads that item by itself, as `device/expire-write-unreadable` states. The device reads an item the server lacks once, unless the server answered a write to it since the hydration began.
+
+**Tests:** `device/server-restored-many-live.test.ts › fills again in one hydration within its request limit where the restored server lacks many more items and links than that`, `› takes each item and link read with others as a read of it alone would, one that does not read among them`, `› fills again within its request limit under a key that reads one namespace, where the restored server holds nothing of the slice`.
+
+### `device/restored-edge-unlisted`
+
+When a device compares under `device/restored-kept` or `device/restored-checked-before-clear` an edge that the hydration did not bring, of a type the slice names or held at its first version, a device MUST take the server to lack the edge, without a read of it, where the server lacks either of its ends or, for a type the slice names, the hydration listed its from item and brought its to item.
+
+**Reason:** an edge at its first version needs both the ends it was made with, and a hydration lists every edge of a type the slice names whose from item the credential lists. Any other edge can have moved to an item that the hydration did not list, or have been put back with an end since it listed the edges, so the device reads it by itself. An edge that another device put back in those seconds between two items the hydration did bring is still taken as gone: only a read of every edge would find it, and a device can hold more of them than its credential may send requests.
+
+**Tests:** `device/server-restored-many-live.test.ts › fills again in one hydration within its request limit where the restored server lacks many more items and links than that`, `› takes each item and link read with others as a read of it alone would, one that does not read among them`, `› keeps no link that another client moved to an item outside the slice after the restore`, `› keeps no item or link that another device put back once the hydration had listed the links`, `› fills again within its request limit where the links it lost all start at two items outside the slice, one of them lost too`.
+
 ### `device/restored-refused-older`
 
 When a hydration brings an item or edge at an earlier version or time than the copy holds it, or at the copy's version with another fingerprint, a device MUST queue under `device/restored-kept` a write for that item or edge where the server does not hold it as `device/restored-same-content`, `device/restored-edge-held` and `device/restored-edge-observed` take it held.
