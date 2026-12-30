@@ -1488,6 +1488,47 @@ describe("an answered write the copy never read back", () => {
     },
   );
 
+  it(
+    "offers a task outside the slice that a restore loses, made under a source key, shown by the stream and not read back, where the connection drops before the comparison ends",
+    async () => {
+      const w = await world("create-unread-cut");
+      const from = await note(w.client(), "from");
+      const to = await note(w.client(), "to");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const { edge_id: link } = value(
+        await w.device.createEdge({
+          source: from.id,
+          target: to.id,
+          type: "references",
+        }),
+      );
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      value(await w.device.deleteEdge(link ?? ""));
+      value(await w.device.drain());
+      await keyed(w, { title: "mine" }, [], "core.task");
+      expect(await answered(w)).toBe("accepted");
+      value(await w.device.catchUp());
+      await w.restore(image);
+      expect((await w.device.catchUp()).ok).toBe(false);
+      // The removed link is read after each answer is judged.
+      let cut = 0;
+      w.answerInstead((method, path) => {
+        if (method !== "GET" || path !== `/edges/${String(link)}`)
+          return undefined;
+        cut += 1;
+        return { status: 503, body: {} };
+      });
+      expect((await w.device.hydrate(["core.note"], "library")).ok).toBe(false);
+      expect(cut).toBeGreaterThan(0);
+      w.answerInstead(() => undefined);
+      await filled(w);
+      expect(await offered(w)).toEqual([["create_item", { title: "mine" }]]);
+    },
+    TIMEOUT,
+  );
+
   it.each(["before", "after"])(
     "offers nothing of a create not read back whose item another client deleted for good %s the device's last event, with no restore",
     async (when) => {

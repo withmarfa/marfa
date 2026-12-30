@@ -151,20 +151,18 @@ fn made_from(
 }
 
 /// An answer the server lost and the copy has yet to take would move a later edit onto the version it gave, and the read it owes would let go of the row put back. The edits behind a create go on the item as the server holds it.
-fn let_go_of_owed(core: &Core, gone: &[&Answer], server: Option<&Item>) -> Result<()> {
-    let mut conn = core.conn()?;
-    let tx = conn.transaction()?;
-    for Answer { receipt, .. } in gone {
-        store::settle_read_back(&tx, receipt.subject, &receipt.id)?;
-        if store::restored::let_go_of_owed(&tx, &receipt.write_id)?
+pub(super) fn let_go_of_owed(tx: &Connection, lost: &Lost) -> Result<()> {
+    for (receipt, server) in &lost.owed {
+        store::settle_read_back(tx, receipt.subject, &receipt.id)?;
+        if store::restored::let_go_of_owed(tx, &receipt.write_id)?
             && receipt.kind == Some(WriteKind::CreateItem)
             && let Some(server) = server
-            && let Some(create) = store::queued_write(&tx, &receipt.write_id)?
+            && let Some(create) = store::queued_write(tx, &receipt.write_id)?
         {
-            crate::drain::land_lost_create(&tx, &create, server)?;
+            crate::drain::land_lost_create(tx, &create, server)?;
         }
     }
-    Ok(tx.commit()?)
+    Ok(())
 }
 
 /// Whether a row the copy held already had what this answer left.
@@ -266,7 +264,10 @@ fn item(
     let Some(first) = gone.first() else {
         return Ok(());
     };
-    let_go_of_owed(core, &gone, server.as_ref())?;
+    let owed = gone
+        .iter()
+        .map(|gone| (gone.receipt.clone(), server.clone()));
+    lost.owed.extend(owed);
     // An item that was in the bin when the server lost it, say, is not made again (`device/restored-kept`).
     let binned = answers.last().is_some_and(|answer| answer.receipt.removal);
     if server.is_none() && judged.kept.is_none() && (set_aside.is_some() || binned) {
@@ -367,7 +368,8 @@ fn link(
     let Some(first) = gone.first() else {
         return Ok(());
     };
-    let_go_of_owed(core, &gone, None)?;
+    let owed = gone.iter().map(|gone| (gone.receipt.clone(), None));
+    lost.owed.extend(owed);
     let kept = judged.kept.and_then(|at| lost.edges[at].content().cloned());
     let made_there = |server: &Edge| {
         first.receipt.base.proven() == Some((server.version, server.fingerprint().as_str()))
