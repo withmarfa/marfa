@@ -624,7 +624,7 @@ impl Folder {
             }
         };
         let incomplete = walked.incomplete();
-        if scoped.is_none() && reads.full && !incomplete {
+        if reads.full && walked.kept_everywhere {
             self.clear_unfound(&walked.kept)?;
             self.forget_unwalked(&walked.kept)?;
         }
@@ -1120,6 +1120,7 @@ impl Folder {
     ) -> Result<(Vec<Option<Claim>>, Waiting, Vec<state::Bound>)> {
         let undecided = self.carry_before_claim(scan)?;
         let (mut claims, mut waiting, mut replaced) = self.claim(scan, peers, &undecided)?;
+        scan.report.unread = waiting.len();
         replaced.retain(|bound| !scan.stale.contains_key(&bound.path));
         for (at, file) in scan.files.iter().enumerate() {
             if let Some(reason) = scan.stale.get(&file.key) {
@@ -4097,6 +4098,8 @@ impl Folder {
         };
         let left = |row: &state::Journaled| left.contains(&row.item_id);
         let sweep = Sweep::default();
+        // One that waits for its volume is not looked for below, and the watch would wake for it at once.
+        let mut kept = journaled.iter().any(|row| waits(row) && row.looked_for());
         let (held, journaled): (Vec<state::Journaled>, Vec<state::Journaled>) =
             journaled.into_iter().partition(state::Journaled::held);
         // folder-guards/removal-pause-stands, folder-guards/removal-pause-joins
@@ -4175,7 +4178,6 @@ impl Folder {
             due.push((row.path, row.item_id));
         }
         self.decide_changed(&due, settings, &sweep)?;
-        let mut kept = false;
         for (path, item_id) in due {
             match self.let_go_missing(&path, &item_id, settings, peers, &sweep, letting)? {
                 Missing::Unwalked => return Ok(false),
@@ -4189,6 +4191,7 @@ impl Folder {
                 Missing::Deleted => {
                     report.deleted += 1;
                     report.trashed.push(path);
+                    report.trashed_items.push(item_id);
                 }
                 Missing::Gone | Missing::Carried | Missing::BoundAt(_) => {}
             }
@@ -4368,18 +4371,30 @@ impl Folder {
             let holds = self.holds(item_id, settings, &sweep.members);
             let catalog = crate::catalog::load(&*self.core.conn()?)?;
             let file_item = bytes_of(&item, &catalog).is_some();
+            let refused = match &bound {
+                Some(bound) => super::drain::left_refused(&*self.core.conn()?, bound)?.is_some(),
+                None => false,
+            };
             let lost = match (&bound, &journaled) {
-                (Some(bound), _) => Lost::from(bound),
+                (Some(bound), _) => Lost {
+                    refused,
+                    ..Lost::from(bound)
+                },
                 (None, Some(row)) => Lost::from(row),
                 (None, None) => Lost {
                     path,
                     item_id,
                     identity: None,
                     content_hash: None,
+                    refused: false,
                 },
             };
             let among = if trash { Among::Readable } else { Among::Every };
-            let look = match (peers.moved_to(&lost, holds, file_item, among), away) {
+            // Found where that folder had no file of the item, so the file it binds to the item since is this one.
+            let arrived =
+                matches!(&journaled, Some(row) if row.kept == Some(state::Kept::Arriving));
+            let held_here = holds && !arrived;
+            let look = match (peers.moved_to(&lost, held_here, file_item, among), away) {
                 (Look::Moved, _) => Look::Moved,
                 (_, Some(away)) => Look::Unsure(away.clone()),
                 (Look::Unsure(_), _) if trash => Look::Nowhere,

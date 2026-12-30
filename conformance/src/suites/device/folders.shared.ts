@@ -8,7 +8,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import { expect } from "vitest";
 import { join } from "node:path";
 import {
@@ -30,6 +31,7 @@ import {
 import { KEY, folderItem, requireBinary, scriptWrites } from "./harness.js";
 import { CliFolder } from "../../device/cli-adapter.js";
 import { detachImageAtCleanup, tempFolder } from "../../utils/temp-folder.js";
+import { keychainEnv } from "../../utils/keychain.js";
 import { ScriptedServer } from "../../device/scripted-server.js";
 import {
   FolderDoor,
@@ -813,4 +815,94 @@ export async function onCaseSensitiveVolume(
 /** A stream answer given twice: to the restore checks a push that sends passes first (`folder-setup/restored-checked-before-send`), then to its catch-up. */
 export function checkedThenCaught(answer: Responder): Responder[] {
   return [answer, answer];
+}
+
+const execute = promisify(execFile);
+
+export type Between = ["delete", string] | ["append", string, string];
+
+/** Runs `folders <command> <directory>` at a terminal, and once it asks `question`, makes the changes and answers. */
+export async function answeredAtTerminal(
+  made: FolderHarness,
+  [command, ...flags]: [string, ...string[]],
+  question: string,
+  answer: string,
+  between: Between[] = [],
+): Promise<{ output: string }> {
+  const script = String.raw`
+import errno, json, os, pty, select, signal, sys, time
+answer = sys.argv[1]
+actions = json.loads(sys.argv[2])
+question = sys.argv[3].encode()
+pid, master = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[4], sys.argv[4:])
+output = b""
+answered = False
+finished = False
+try:
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if not select.select([master], [], [], 0.1)[0]:
+            continue
+        try:
+            chunk = os.read(master, 65536)
+        except OSError as error:
+            if error.errno == errno.EIO:
+                break
+            raise
+        if not chunk:
+            break
+        output += chunk
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+        if not answered and question in output:
+            for action in actions:
+                if action[0] == "delete":
+                    os.remove(action[1])
+                else:
+                    with open(action[1], "a") as handle:
+                        handle.write(action[2])
+            os.write(master, (answer + "\n").encode())
+            answered = True
+    else:
+        raise RuntimeError("terminal command did not finish")
+    _, status = os.waitpid(pid, 0)
+    finished = True
+    sys.exit(os.waitstatus_to_exitcode(status))
+finally:
+    if not finished:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+    os.close(master)
+`;
+  const actions = between.map((action) =>
+    action[0] === "delete"
+      ? ["delete", join(made.dir, action[1])]
+      : ["append", join(made.dir, action[1]), action[2]],
+  );
+  const { stdout } = await execute(
+    "python3",
+    [
+      "-I",
+      "-c",
+      script,
+      answer,
+      JSON.stringify(actions),
+      question,
+      requireBinary(),
+      "folders",
+      command,
+      made.dir,
+      ...flags,
+    ],
+    {
+      env: {
+        ...process.env,
+        ...keychainEnv(),
+        MARFA_FOLDER_REGISTRY: made.registry,
+      },
+    },
+  );
+  return { output: stdout };
 }

@@ -452,6 +452,51 @@ fn settle_generations(
     Ok(())
 }
 
+fn writes_of(
+    conn: &rusqlite::Connection,
+    bound: &state::Bound,
+) -> Result<Vec<crate::model::QueuedWrite>> {
+    let mut named = waited_on(bound);
+    named.extend(bound.bases.sent_writes());
+    named.extend(bound.writes.linked.iter().cloned());
+    crate::store::queued_writes_named(conn, &named)
+}
+
+fn settle(
+    conn: &rusqlite::Connection,
+    bound: &mut state::Bound,
+    rows: &[crate::model::QueuedWrite],
+    types: (&Catalog, &EdgeTypes),
+) -> Result<()> {
+    settle_generations(conn, bound, rows, types)?;
+    take_off_answered(conn, bound, rows)
+}
+
+// folder-files/moved-refused-change: the record to send the file's change from, where the server refused it and the queue sends nothing of the file. A push cut off after the answer can leave the record unsettled.
+pub(super) fn left_refused(
+    conn: &rusqlite::Connection,
+    bound: &state::Bound,
+) -> Result<Option<state::Bound>> {
+    use crate::model::Verdict;
+    let mut rows = writes_of(conn, bound)?;
+    for row in rows.iter_mut().filter(|row| state::unsent(row)) {
+        // The next drain refuses it unsent.
+        if refused_upload(conn, row)?.is_some() {
+            row.verdict = Some(Verdict::Refused);
+        }
+    }
+    let shows = |bound: &state::Bound| bound.writes.refused.iter().any(|it| it.change.shown());
+    let refused = shows(bound) || rows.iter().any(|row| row.verdict == Some(Verdict::Refused));
+    if !refused || bound.unproven() || rows.iter().any(state::unsent) {
+        return Ok(None);
+    }
+    let mut settled = bound.clone();
+    let types = (&crate::catalog::load(conn)?, &EdgeTypes::load(conn)?);
+    settle(conn, &mut settled, &rows, types)?;
+    settled.content_hash = state::UNTAKEN.into();
+    Ok(shows(&settled).then_some(settled))
+}
+
 // The upload whose refusal refused `row` unsent: the server's reason is its answer.
 fn refused_upload(
     conn: &rusqlite::Connection,
@@ -614,7 +659,7 @@ pub struct Drained {
     pub gave_way: usize,
     #[serde(skip)]
     pub(crate) withdrawn: HashSet<String>,
-    /// Files judging bound that keep a line their item's record shows a pull took out.
+    /// Files judging bound that keep a line their item's record shows a pull took out, and deleted files whose item the server kept.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub flagged: Vec<super::Flagged>,
     #[serde(skip)]
@@ -626,7 +671,16 @@ impl Drained {
         self.report.absorb(later.report);
         self.gave_way += later.gave_way;
         self.withdrawn.extend(later.withdrawn);
-        self.flagged.extend(later.flagged);
+        for kept in later.flagged {
+            match self
+                .flagged
+                .iter_mut()
+                .find(|told| told.same_deletion(&kept))
+            {
+                Some(told) => told.reason = kept.reason,
+                None => self.flagged.push(kept),
+            }
+        }
         let withdrawn = &self.withdrawn;
         self.report
             .verdicts
@@ -702,13 +756,14 @@ impl Folder {
         }
         let settled = (|| {
             self.make_edges_gone_before_their_move()?;
-            let gave_way = self.settle_placements(&mut report, watched)?;
+            let (gave_way, mut withdrawn) = self.settle_placements(&mut report, watched)?;
             // After the refusals and give-ways that settle a copy's placement, before the pull.
             self.place_landed_copies()?;
             self.keep_wait(&report)?;
             self.settle_answers()?;
             flagged.extend(self.conflict_flags()?);
-            Ok(gave_way)
+            flagged.extend(self.let_refused_deletes_go(&mut report, &mut withdrawn, watched)?);
+            Ok((gave_way, withdrawn))
         })();
         let drained = |report, (gave_way, withdrawn), flagged| Drained {
             report,
@@ -758,13 +813,8 @@ impl Folder {
         let (catalog, edge_types) = (crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?);
         for mut record in records {
             let was = record.bound.clone();
-            let bound = &mut record.bound;
-            let mut named = waited_on(bound);
-            named.extend(bound.bases.sent_writes());
-            named.extend(bound.writes.linked.iter().cloned());
-            let rows = crate::store::queued_writes_named(&conn, &named)?;
-            settle_generations(&conn, bound, &rows, (&catalog, &edge_types))?;
-            take_off_answered(&conn, bound, &rows)?;
+            let rows = writes_of(&conn, &was)?;
+            settle(&conn, &mut record.bound, &rows, (&catalog, &edge_types))?;
             if record.bound != was {
                 record.keep(&conn)?;
             }

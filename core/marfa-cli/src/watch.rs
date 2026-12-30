@@ -729,6 +729,20 @@ fn tell(
             ));
             Ok(())
         }
+        WatchEvent::Retrying {
+            error: error @ CoreError::CopyExpired { .. },
+            wait,
+        } => {
+            let said = error.answer().map_or_else(
+                || error.to_string(),
+                |answer| [answer.status.to_string(), answer.code.unwrap_or_default()].join(" "),
+            );
+            say.note(&format!(
+                "the server refused a read this directory needs before it can go on ({}); edits wait here, and it is tried again in {wait:?}, then less often",
+                output::printable(said.trim())
+            ));
+            Ok(())
+        }
         WatchEvent::Retrying { error, wait } => {
             say.note(&format!(
                 "could not read the folder's items from the server ({}); trying again in {wait:?}, and after each failure \

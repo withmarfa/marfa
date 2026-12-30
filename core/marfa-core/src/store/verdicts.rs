@@ -522,7 +522,7 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     release_by_id(conn, id, &mut HashSet::new())
 }
 
-/// `release_tracking_instance_changes` for one write the caller named, which also moves a delete blocked `conflict_unresolved` onto the item or edge its refusal showed (`queue-and-verdicts/delete-released-current`).
+/// `release_tracking_instance_changes` for one write the caller named, which also moves a delete, or an edit of an edge, blocked `conflict_unresolved` onto the item or edge its refusal showed (`queue-and-verdicts/delete-released-current`).
 pub fn release_by_id(
     conn: &Connection,
     id: &str,
@@ -530,7 +530,8 @@ pub fn release_by_id(
 ) -> Result<bool, CoreError> {
     let current = match queued_write(conn, id)? {
         Some(write)
-            if (write.kind.deletes_item() || write.kind == WriteKind::DeleteEdge)
+            if (write.kind.deletes_item()
+                || matches!(write.kind, WriteKind::DeleteEdge | WriteKind::UpdateEdge))
                 && write.blocked_reason() == Some(BlockedReason::ConflictUnresolved) =>
         {
             conflict_current(write.answer.as_deref(), write.subject_id())

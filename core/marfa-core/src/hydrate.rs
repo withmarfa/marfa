@@ -487,7 +487,7 @@ fn attempt(
             first
         }
     };
-    let (context, in_place) = {
+    let (mut context, in_place) = {
         let conn = core.conn()?;
         (
             crate::reach::Context::capture_build(&conn)?,
@@ -762,7 +762,7 @@ fn attempt(
         let write_lost = crate::restored::unshown_lost(core, &context.http(http), stop)?;
         let lost = match write_lost {
             true => None,
-            false => crate::restored::compare(core, &context.http(http), stop)?,
+            false => crate::restored::compare(core, &mut context, http, stop)?,
         };
         if write_lost || lost.as_ref().is_some_and(crate::restored::Lost::went_back) {
             let mut conn = core.conn()?;

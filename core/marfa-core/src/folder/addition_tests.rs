@@ -54,7 +54,7 @@ fn a_drop_of_new_files_past_the_threshold_is_held_and_confirm_sends_it() {
     let again = folder.scan().unwrap();
     assert_eq!((again.created, again.paused_additions), (0, 3));
 
-    let confirmed = folder.confirm().unwrap();
+    let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.added, 3, "{confirmed:?}");
     assert_eq!(creates_queued(&folder), before + 3);
     assert_eq!(folder.status().unwrap().paused.additions, 0);
@@ -445,7 +445,7 @@ fn a_pause_outlasts_the_window_and_waits_for_the_person() {
     minutes_pass(&folder, 20);
     let later = folder.scan().unwrap();
     assert_eq!((later.created, later.paused_additions), (0, 2), "{later:?}");
-    let confirmed = folder.confirm().unwrap();
+    let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.added, 2, "{confirmed:?}");
     assert_eq!(folder.scan().unwrap().paused_additions, 0);
 }
@@ -695,7 +695,7 @@ fn a_confirm_reports_the_held_files_it_let_go_of_and_not_those_deleted_since() {
     drop_notes(dir.path(), &["a.md", "b.md", "c.md"]);
     assert_eq!(folder.scan().unwrap().paused_additions, 3);
     std::fs::remove_file(dir.path().join("c.md")).unwrap();
-    let confirmed = folder.confirm().unwrap();
+    let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.added, 2, "{confirmed:?}");
 }
 
@@ -711,7 +711,7 @@ fn a_confirmed_drop_does_not_let_through_files_that_arrived_after_the_pause() {
     drop_notes(dir.path(), &["a.md", "b.md", "c.md"]);
     assert_eq!(folder.scan().unwrap().paused_additions, 3);
     drop_notes(dir.path(), &["d.md", "e.md", "f.md"]);
-    let confirmed = folder.confirm().unwrap();
+    let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.added, 3, "{confirmed:?}");
     assert_eq!(
         state::paused_additions(&folder.core.conn().unwrap()).unwrap(),

@@ -48,6 +48,7 @@ mod scoped;
 mod seeding;
 mod selective;
 pub(crate) mod shown;
+mod undeleted;
 mod unmatched;
 mod unsent;
 mod usage;
@@ -66,6 +67,7 @@ pub use first::{FirstSync, Synced};
 pub(crate) use judge::hold_to_judge;
 pub(crate) use met::refusals_met;
 pub(crate) use paused::paused;
+use pull::unproven;
 pub use pull::{PullReport, copy_changed};
 pub use removal::{Confirmed, Restored, WrittenBack};
 pub use retained::{KeptDiscarded, KeptFile, KeptForgotten, NotForgotten};
@@ -80,6 +82,7 @@ mod status;
 mod storage;
 mod sync;
 mod taking_back;
+mod to_confirm;
 mod turns;
 mod watch;
 mod watch_record;
@@ -102,7 +105,9 @@ pub use storage::StorageCause;
 #[cfg(unix)]
 pub use storage::user_home;
 pub use sync::{CaughtPull, Removal, SendReport, SyncReport, UNLISTED_REPORT_KEPT};
+pub use to_confirm::{ConfirmKind, ToConfirm};
 pub use turns::{Limited, Progress, Turn};
+pub use undeleted::NOT_TRASHED;
 pub use unmatched::{Unmatched, UnmatchedRemoved};
 pub use unsent::{UnsentChange, UnsentChanges, UnsentFile};
 pub use watch::{
@@ -264,6 +269,9 @@ pub struct ScanReport {
     pub missing: usize,
     pub deleted: usize,
     pub trashed: Vec<String>,
+    /// The items of `trashed`, in its order.
+    #[serde(skip)]
+    pub trashed_items: Vec<String>,
     pub moved_away: usize,
     pub unsure: Vec<Unsure>,
     pub registry: Option<String>,
@@ -283,7 +291,7 @@ pub struct ScanReport {
     pub directories: Vec<Flagged>,
     pub secrets: Vec<String>,
     pub paused: usize,
-    /// New files held back for confirmation, which `folders confirm` sends.
+    /// New files held back for confirmation, which `folders confirm --additions` sends.
     pub paused_additions: usize,
     /// New files left on disk because the query would not hold them and the
     /// folder's `outside_query` is `hold`.
@@ -307,6 +315,9 @@ pub struct ScanReport {
     /// it found under no name in it.
     #[serde(skip)]
     pub swept: bool,
+    /// Files whose item could not be told yet, because something could not be read.
+    #[serde(skip)]
+    pub unread: usize,
 }
 
 impl ScanReport {
@@ -327,6 +338,7 @@ impl ScanReport {
         self.flagged = merged_flagged(&self.flagged, &later.flagged);
         self.held_outside = later.held_outside;
         self.paused_additions = later.paused_additions;
+        self.unread = later.unread;
     }
 }
 
@@ -1101,6 +1113,17 @@ impl Folder {
         let mut walked = Walked::default();
         walk(&self.root, &self.root, &self.root_dir, lists, &mut walked);
         walked.files.sort();
+        let Some(all) = lists.entering_all() else {
+            walked.kept_everywhere = !walked.incomplete();
+            return walked;
+        };
+        // Only a walk finds a file set aside once its directory moved, wherever it went.
+        if self.aside_astray().unwrap_or(true) {
+            let mut wide = Walked::default();
+            walk(&self.root, &self.root, &self.root_dir, &all, &mut wide);
+            walked.kept_everywhere = !wide.incomplete();
+            walked.kept = wide.kept;
+        }
         walked
     }
 
@@ -2000,6 +2023,8 @@ mod judged_in_watch_tests;
 
 #[cfg(test)]
 mod kept_move_tests;
+#[cfg(test)]
+mod moved_refused_tests;
 #[cfg(test)]
 mod moved_save_tests;
 #[cfg(test)]

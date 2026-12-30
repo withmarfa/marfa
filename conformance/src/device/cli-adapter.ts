@@ -1331,6 +1331,13 @@ export interface StatusReport {
     additions: number;
     outside_query: number;
   };
+  to_confirm: Array<{
+    kind: "removals" | "additions";
+    count: number;
+    gone: number;
+    taken_away: number;
+    digest: string;
+  }>;
   sync_paused: boolean;
   unwatched: number;
   unavailable: boolean;
@@ -1429,7 +1436,7 @@ export interface PushReport {
   } | null;
   drain: DrainReport & {
     gave_way: number;
-    /** Files judging bound that keep a line their item's record shows a pull took out; absent when none. */
+    /** Files judging bound that keep a line their item's record shows a pull took out, and deleted files whose item the server kept; absent when none. */
     flagged?: FlaggedFile[];
   };
   catch_up: CatchUpOutcome;
@@ -1606,7 +1613,13 @@ export class CliFolder {
     ]);
   }
 
-  async confirm(): Promise<
+  async confirm(
+    options: {
+      kind?: "removals" | "additions";
+      digest?: string;
+      yes?: boolean;
+    } = {},
+  ): Promise<
     Outcome<{
       first_sync: boolean;
       deleted: number;
@@ -1615,15 +1628,25 @@ export class CliFolder {
       removed: number;
       added: number;
       refused: Array<{ path: string; reason: string }>;
+      declined: boolean;
     }>
   > {
-    return this.run(["folders", "confirm", this.dir]);
+    return this.run([
+      "folders",
+      "confirm",
+      this.dir,
+      ...(options.kind === undefined ? [] : [`--${options.kind}`]),
+      ...(options.digest === undefined ? [] : ["--digest", options.digest]),
+      ...(options.yes ? ["--yes"] : []),
+    ]);
   }
 
   async restore(): Promise<
     Outcome<{
       put_back: number;
       not_written_back: FlaggedFile[];
+      moved: Array<{ path: string; reason: string }>;
+      unsure: Array<{ path: string; reason: string }>;
       restored: number;
       pull: PullReport;
     }>

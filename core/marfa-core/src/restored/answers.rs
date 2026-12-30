@@ -13,15 +13,6 @@ pub(super) fn judge(
     let mut rows: BTreeMap<(bool, String), HashSet<String>> = BTreeMap::new();
     let (absent, held_at) = {
         let conn = core.conn()?;
-        for item in &lost.items {
-            // A create the copy still shows under its own ID goes back from there.
-            if let LostItem::Create(held) = item
-                && held.version == 0
-                && let Some(key) = &held.source_id
-            {
-                store::restored::note_create_put_back(&conn, &held.source, key)?;
-            }
-        }
         for (subject, id, write) in store::restored::answers_judged(&conn, restored)? {
             let row = (subject == Subject::Edge, id);
             rows.entry(row).or_default().insert(write);
@@ -79,6 +70,11 @@ impl Judged {
     /// The server's log, read whole, holds no event of the write.
     fn absent(&self, receipt: &Receipt) -> bool {
         self.restored || !receipt.seen && receipt.answered_at < self.absent
+    }
+
+    /// No log says whether another client deleted for good an item that the server lacks.
+    fn log_silent(&self, reads: &mut Reads<'_>) -> Result<bool> {
+        Ok(!self.restored && self.absent == 0 && !reads.log_follows()?)
     }
 
     /// The latest version answered since the fill began, which can have read the row before it.
@@ -140,13 +136,33 @@ fn made_from(
     }
     let made = receipt.version.map(|version| version - 1);
     let Some(version) = made.filter(|version| *version < server.version) else {
-        return Ok((server.version, server.fingerprint()));
+        // Written since the answer, the row is another client's, at a version the lost ones had reached.
+        let since = receipt
+            .updated_at
+            .as_deref()
+            .is_none_or(|own| later(&server.updated_at, own));
+        return Ok((server.version, server.fingerprint().filter(|_| !since)));
     };
     let print = match set_aside.filter(|held| held.version == version) {
         Some(held) => held.fingerprint(),
         None => store::restored::receipt_fingerprint(conn, Subject::Item, &receipt.id, version)?,
     };
     Ok((version, print))
+}
+
+/// An answer the server lost and the copy has yet to take would move a later edit onto the version it gave, and the read it owes would let go of the row put back. The edits behind a create go on the item as the server holds it.
+pub(super) fn let_go_of_owed(tx: &Connection, lost: &Lost) -> Result<()> {
+    for (receipt, server) in &lost.owed {
+        store::settle_read_back(tx, receipt.subject, &receipt.id)?;
+        if store::restored::let_go_of_owed(tx, &receipt.write_id)?
+            && receipt.kind == Some(WriteKind::CreateItem)
+            && let Some(server) = server
+            && let Some(create) = store::queued_write(tx, &receipt.write_id)?
+        {
+            crate::drain::land_lost_create(tx, &create, server)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether a row the copy held already had what this answer left.
@@ -164,8 +180,7 @@ fn taken(receipt: &Receipt, version: i64, print: Option<&str>, at: &str) -> bool
 /// The conflicted copies the server made of this device's edits and now lacks, each the row it was made from with the edit laid on it. One set aside is compared as its own row.
 fn copies(
     core: &Core,
-    http: &Http,
-    stop: &AtomicBool,
+    reads: &mut Reads<'_>,
     of: &Item,
     answers: &[Answer],
     judged: &Judged,
@@ -176,9 +191,9 @@ fn copies(
             continue;
         };
         if judged.writes.contains(&answer.receipt.write_id)
-            && judged.absent(&answer.receipt)
+            && (judged.absent(&answer.receipt) || judged.log_silent(reads)?)
             && store::restored::held_item(&*core.conn()?, id)?.is_none()
-            && let Some(None) = heard(read_server_item(http, stop, id))?
+            && let Some(None) = heard(read_server_item(reads.http, reads.stop, id))?
         {
             let mut copy = Item {
                 id: id.clone(),
@@ -234,12 +249,12 @@ fn item(
     };
     let set_aside = store::restored::held_item(&*core.conn()?, id)?;
     if let Some(of) = server.as_ref().or(set_aside.as_ref()) {
-        lost.items
-            .extend(copies(core, reads.http, reads.stop, of, answers, judged)?);
+        lost.items.extend(copies(core, reads, of, answers, judged)?);
     }
+    let lost_whole = server.is_none() && judged.log_silent(reads)?;
     let gone = unheld(answers, judged, |receipt, at| {
         let Some(server) = &server else {
-            return !judged.absent(receipt);
+            return !lost_whole && !judged.absent(receipt);
         };
         match asked.iter().position(|asked| *asked == at) {
             Some(n) => history[n].unwrap_or(!judged.absent(receipt)),
@@ -249,7 +264,10 @@ fn item(
     let Some(first) = gone.first() else {
         return Ok(());
     };
-    store::restored::let_go_of_owed(&*core.conn()?, &gone)?;
+    let owed = gone
+        .iter()
+        .map(|gone| (gone.receipt.clone(), server.clone()));
+    lost.owed.extend(owed);
     // An item that was in the bin when the server lost it, say, is not made again (`device/restored-kept`).
     let binned = answers.last().is_some_and(|answer| answer.receipt.removal);
     if server.is_none() && judged.kept.is_none() && (set_aside.is_some() || binned) {
@@ -350,7 +368,8 @@ fn link(
     let Some(first) = gone.first() else {
         return Ok(());
     };
-    store::restored::let_go_of_owed(&*core.conn()?, &gone)?;
+    let owed = gone.iter().map(|gone| (gone.receipt.clone(), None));
+    lost.owed.extend(owed);
     let kept = judged.kept.and_then(|at| lost.edges[at].content().cloned());
     let made_there = |server: &Edge| {
         first.receipt.base.proven() == Some((server.version, server.fingerprint().as_str()))

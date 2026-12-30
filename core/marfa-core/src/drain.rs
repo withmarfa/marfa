@@ -35,10 +35,12 @@ pub(crate) use flush::Flushed;
 pub(crate) use flush::TEST_AFTER_FLUSH;
 use read_back::ReachChange;
 pub(crate) use read_back::{
-    ReadBack, apply_read_back, finds_made, let_go_outside_slice, read_back, withdraw_read_backs,
+    ReadBack, apply_read_back, finds_made, land_lost_create, let_go_outside_slice, read_back,
+    withdraw_read_backs,
 };
 pub(crate) use report::Cut;
 pub use report::{DrainReport, DrainVerdict};
+pub(crate) use send::any_owed;
 use send::{Pass, send_queue};
 pub(crate) use settle::against_its_own;
 pub(crate) use unshown::{

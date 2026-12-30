@@ -152,7 +152,7 @@ pub(super) fn settings_file(root: &Path, path: &Path) -> bool {
     path == root.join(STATE_DIR).join(SETTINGS_FILE)
 }
 
-/// A directory is reached unless a line excludes it by itself, since `include` may match the files inside it by name.
+// `include` may match only files inside a directory, so a directory is asked with `enters`, never `takes`.
 fn unreached(lists: &Lists, root: &Path, path: &Path) -> bool {
     let Some(relative) = path
         .strip_prefix(root)
@@ -599,6 +599,8 @@ mod tests {
             "Repos/marfa/target/debug/build.o",
             "Sandbox/Xcode Builds/App/Info.plist",
             ".marfa/core.sqlite-wal",
+            "_tmp",
+            "_tmp/clone/file.rs",
         ] {
             assert!(!reached(relative), "{relative}");
         }
@@ -606,7 +608,13 @@ mod tests {
 
     #[test]
     fn a_path_that_is_gone_is_reached_unless_both_lists_exclude_it() {
-        let (lists, root) = (record_lists(), Path::new("/folder"));
+        let lines = |names: [&str; 2]| names.map(str::to_string);
+        let lists = Lists::new(
+            &lines(["/Notes/", "*.md"]),
+            &lines(["/Repos/", "/Sandbox/"]),
+        )
+        .unwrap();
+        let root = Path::new("/folder");
         let reached = |relative: &str| !unreached(&lists, root, &root.join(relative));
         for relative in ["_tmp/clone/file.rs", "README.md"] {
             assert!(reached(relative), "{relative}");

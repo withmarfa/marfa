@@ -120,6 +120,44 @@ pub struct FolderPaused {
     pub additions: i64,
     pub outside_query: i64,
 }
+/// Which paused files `confirm` answers for.
+#[napi(string_enum = "snake_case")]
+pub enum ConfirmKind {
+    /// Files gone from the disk, and files left in place whose items left the query elsewhere.
+    Removals,
+    /// New files held back by the addition threshold.
+    Additions,
+    /// Both. A status never reports it.
+    Every,
+}
+
+/// The paused files of one kind that wait for the person's answer.
+#[napi(object)]
+pub struct ToConfirm {
+    pub kind: ConfirmKind,
+    pub count: i64,
+    /// Of a removal, the files gone from the disk. A confirm moves the item of each to the bin, unless the file moved or may have moved to another folder.
+    pub gone: i64,
+    /// Of a removal, the files a confirm takes off the disk because their items left the query elsewhere.
+    pub taken_away: i64,
+    /// Opaque. Pass it to `confirm` with `kind`, so that it answers only for these files.
+    pub digest: String,
+}
+
+fn to_confirm(waits: marfa_core::ToConfirm) -> ToConfirm {
+    ToConfirm {
+        kind: match waits.kind {
+            marfa_core::ConfirmKind::Removals => ConfirmKind::Removals,
+            marfa_core::ConfirmKind::Additions => ConfirmKind::Additions,
+            marfa_core::ConfirmKind::Every => ConfirmKind::Every,
+        },
+        count: count(waits.count as u64),
+        gone: count(waits.gone as u64),
+        taken_away: count(waits.taken_away as u64),
+        digest: waits.digest,
+    }
+}
+
 #[napi(object)]
 pub struct FirstSyncPlan {
     pub write: i64,
@@ -148,6 +186,8 @@ pub struct FolderStatus {
     pub directories: Vec<FlaggedFile>,
     pub files: Vec<FileStatus>,
     pub paused: FolderPaused,
+    /// One entry for each kind that waits for `confirm`. A removal that a confirm answered for and left paused is in `paused` alone.
+    pub to_confirm: Vec<ToConfirm>,
     pub first_sync: Option<WaitingFirstSync>,
     pub sync_paused: bool,
     pub unwatched: i64,
@@ -236,6 +276,17 @@ pub struct UnsureFile {
     pub path: String,
     pub reason: String,
 }
+
+fn unsure_files(files: Vec<marfa_core::folder::Unsure>) -> Vec<UnsureFile> {
+    files
+        .into_iter()
+        .map(|file| UnsureFile {
+            path: file.path,
+            reason: file.reason,
+        })
+        .collect()
+}
+
 #[napi(object)]
 pub struct ConfirmedFolder {
     pub deleted: i64,
@@ -351,6 +402,12 @@ pub struct SettledHeld {
 #[napi(object)]
 pub struct RestoredRemoval {
     pub put_back: i64,
+    /// Files gone from the disk that could not be written back, each with why. Every later sync tries each again.
+    pub not_written_back: Vec<FlaggedFile>,
+    /// Files gone from the disk that moved to another folder on this machine, which has yet to take them, each with where. A later sync writes each here once it has.
+    pub moved: Vec<UnsureFile>,
+    /// Files gone from the disk that may be back where the folder could not be read, each with why. Each stays paused.
+    pub unsure: Vec<UnsureFile>,
     pub restored: i64,
     pub pull: FolderPull,
 }
@@ -527,9 +584,25 @@ impl Folders {
         })
     }
 
+    /// Answers for the paused files of `kind`, and leaves any other kind paused.
+    /// With the `digest` that a status gave for the kind, rejects with `validation`, and `pause_changed` in `local`, changing nothing, where other files wait now.
     #[napi(ts_return_type = "Promise<ConfirmedFolder>")]
-    pub fn confirm(&self, dir: String) -> AsyncTask<ConfirmFolder> {
-        AsyncTask::new(ConfirmFolder { dir, failed: None })
+    pub fn confirm(
+        &self,
+        dir: String,
+        kind: ConfirmKind,
+        digest: Option<String>,
+    ) -> AsyncTask<ConfirmFolder> {
+        AsyncTask::new(ConfirmFolder {
+            dir,
+            kind: match kind {
+                ConfirmKind::Removals => marfa_core::ConfirmKind::Removals,
+                ConfirmKind::Additions => marfa_core::ConfirmKind::Additions,
+                ConfirmKind::Every => marfa_core::ConfirmKind::Every,
+            },
+            digest,
+            failed: None,
+        })
     }
 
     #[napi(ts_return_type = "Promise<RestoredRemoval>")]
@@ -826,6 +899,7 @@ impl Task for ReadFolderStatus {
                     additions: count(report.paused.additions as u64),
                     outside_query: count(report.paused.outside_query as u64),
                 },
+                to_confirm: report.to_confirm.into_iter().map(to_confirm).collect(),
                 first_sync: report.first_sync.map(|waiting| WaitingFirstSync {
                     plan: waiting.plan.map(Into::into),
                 }),
@@ -935,6 +1009,8 @@ impl Task for PauseSync {
 
 pub struct ConfirmFolder {
     dir: String,
+    kind: marfa_core::ConfirmKind,
+    digest: Option<String>,
     failed: Option<CoreError>,
 }
 #[napi]
@@ -946,28 +1022,14 @@ impl Task for ConfirmFolder {
     }
     fn compute(&mut self) -> Result<Self::Output> {
         (|| -> marfa_core::Result<Self::Output> {
-            let confirmed = working(&self.dir, None)?.confirm()?;
+            let confirmed = working(&self.dir, None)?.confirm(self.kind, self.digest.as_deref())?;
             Ok(ConfirmedFolder {
                 deleted: count(confirmed.deleted as u64),
                 moved: count(confirmed.moved as u64),
                 removed: count(confirmed.removed as u64),
                 added: count(confirmed.added as u64),
-                unsure: confirmed
-                    .unsure
-                    .into_iter()
-                    .map(|file| UnsureFile {
-                        path: file.path,
-                        reason: file.reason,
-                    })
-                    .collect(),
-                refused: confirmed
-                    .refused
-                    .into_iter()
-                    .map(|file| UnsureFile {
-                        path: file.path,
-                        reason: file.reason,
-                    })
-                    .collect(),
+                unsure: unsure_files(confirmed.unsure),
+                refused: unsure_files(confirmed.refused),
             })
         })()
         .map_err(|error| record(&mut self.failed, error))
@@ -994,6 +1056,13 @@ impl Task for RestoreRemoval {
             let restored = working(&self.dir, self.server.clone())?.restore()?;
             Ok(RestoredRemoval {
                 put_back: count(restored.put_back as u64),
+                not_written_back: restored
+                    .not_written_back
+                    .into_iter()
+                    .map(flagged_file)
+                    .collect(),
+                moved: unsure_files(restored.moved),
+                unsure: unsure_files(restored.unsure),
                 restored: count(restored.restored as u64),
                 pull: pull_of(restored.pull),
             })
