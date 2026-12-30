@@ -1490,6 +1490,13 @@ impl QueuedWrite {
                     == Some(ItemState::Trashed.as_str()))
     }
 
+    pub(crate) fn leaves_bin(&self) -> bool {
+        self.kind == WriteKind::RestoreItem
+            || (self.kind == WriteKind::TransitionItem
+                && self.body.get("from").and_then(Value::as_str)
+                    == Some(ItemState::Trashed.as_str()))
+    }
+
     pub fn blocked_reason(&self) -> Option<BlockedReason> {
         match self.verdict {
             Some(Verdict::Blocked) => self

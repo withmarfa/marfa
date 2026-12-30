@@ -158,26 +158,49 @@ pub(super) fn supersedes(later: &QueuedWrite, earlier: &QueuedWrite) -> bool {
     }
 }
 
-pub(super) fn learn_covered_effects(
+fn set_aside_before(
     conn: &Connection,
-    accepted: &QueuedWrite,
-) -> Result<(), CoreError> {
+    later: &QueuedWrite,
+) -> Result<Vec<(QueuedWrite, CoveredEffect)>, CoreError> {
     let older = read_writes(
         conn,
         "WHERE verdict IN ('blocked', 'dead') AND seq < (SELECT seq FROM queue WHERE id = ?1)
           AND (item_id = ?2 OR edge_id = ?3 OR blob = ?4)",
-        params![
-            accepted.id,
-            accepted.item_id,
-            accepted.edge_id,
-            accepted.blob
-        ],
+        params![later.id, later.item_id, later.edge_id, later.blob],
     )?;
+    let mut before = Vec::new();
     for earlier in older {
-        let mut effect = covered_effect(conn, &earlier)?;
-        if effect.excluded_attempts.contains(&accepted.idempotency_key) {
-            continue;
+        let effect = covered_effect(conn, &earlier)?;
+        if !effect.excluded_attempts.contains(&later.idempotency_key) {
+            before.push((earlier, effect));
         }
+    }
+    Ok(before)
+}
+
+fn record_effect(conn: &Connection, id: &str, effect: &CoveredEffect) -> Result<(), CoreError> {
+    meta_set(conn, &effect_key(id), &serde_json::to_string(effect)?)
+}
+
+// `queue-and-verdicts/undone-bin-covered`
+pub(super) fn cover_undone_bins(conn: &Connection, refused: &QueuedWrite) -> Result<(), CoreError> {
+    if !refused.leaves_bin() {
+        return Ok(());
+    }
+    for (earlier, mut effect) in set_aside_before(conn, refused)? {
+        if earlier.trashes() {
+            effect.whole = true;
+            record_effect(conn, &earlier.id, &effect)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn learn_covered_effects(
+    conn: &Connection,
+    accepted: &QueuedWrite,
+) -> Result<(), CoreError> {
+    for (earlier, mut effect) in set_aside_before(conn, accepted)? {
         if same_tag_subject(&earlier, accepted) {
             if accepted.kind == WriteKind::ReplaceTags {
                 effect.whole = true;
@@ -240,11 +263,7 @@ pub(super) fn learn_covered_effects(
             effect.whole = true;
         }
         if effect.whole || !effect.fields.is_empty() {
-            meta_set(
-                conn,
-                &effect_key(&earlier.id),
-                &serde_json::to_string(&effect)?,
-            )?;
+            record_effect(conn, &earlier.id, &effect)?;
         }
     }
     Ok(())
