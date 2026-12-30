@@ -1072,6 +1072,9 @@ fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
 
 /// The state of an item set aside, or the one this device gave it since where the copy had not read that back.
 fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
+    if store::restored::leaving_bin(conn, &held.id)? {
+        return Ok(ItemState::Active);
+    }
     if store::restored::binned_unshown(conn, &held.id)?.is_some_and(|binned| {
         Some(held.version) <= binned.version
             && binned.changed_at().is_some()
@@ -1079,12 +1082,10 @@ fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
     }) {
         return Ok(ItemState::Trashed);
     }
-    let since = match held.state {
-        ItemState::Trashed => store::restored::own_state_change(conn, &held.id)?,
-        _ => None,
-    };
-    Ok(match since {
-        Some((state, at)) if later(&at, &held.updated_at) => state,
+    Ok(match store::restored::own_state_change(conn, &held.id)? {
+        Some(change) if held.state != ItemState::Revoked && later(&change.at, &held.updated_at) => {
+            change.state
+        }
         _ => held.state,
     })
 }
@@ -1097,10 +1098,15 @@ fn own_state_lost(conn: &Connection, held: &Item, server: &Item) -> Result<Optio
     {
         return Ok(None);
     }
-    let Some((state, at)) = store::restored::own_state_change(conn, &held.id)? else {
+    let Some(change) = store::restored::own_state_change(conn, &held.id)? else {
         return Ok(None);
     };
-    Ok((state == held.state && later(&at, &server.updated_at)).then_some(state))
+    // A tag moves the time and neither the version nor the state.
+    let as_before = change.from == Some(server.state)
+        && server.state != ItemState::Trashed
+        && server.version <= held.version;
+    let lost = as_before || later(&change.at, &server.updated_at);
+    Ok((change.state == held.state && lost).then_some(change.state))
 }
 
 // Tags and the state keep no fingerprint, so a loss of either is judged by time (`device/restored-kept`).
@@ -1798,7 +1804,11 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                 show_item(tx, catalog, server)?;
                 kept.extend(queue_state(tx, server, ItemState::Trashed, alone)?);
                 for held in &steps[at].named {
-                    kept.extend(queue_state(tx, held, ItemState::Trashed, true)?);
+                    for write in queue_state(tx, held, ItemState::Trashed, true)? {
+                        // Under the item whose trash took it, so that taking that item out of the bin lets go of both.
+                        store::restored::keep_recovery(tx, &write, &server.id, None)?;
+                        kept.push(write);
+                    }
                 }
             }
             LostRow::Edge(LostEdge::Create(held)) => {
@@ -1851,7 +1861,10 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             .collect();
         // The server lacks the edge, so with none made again there is nothing to remove.
         let removed = refused_missing && row.kind == WriteKind::DeleteEdge && edge_create.is_none();
-        if creates.is_empty() || removed {
+        // The create carries the state.
+        let made_so = refused_missing
+            && matches!(row.kind, WriteKind::RestoreItem | WriteKind::TransitionItem);
+        if creates.is_empty() || removed || made_so {
             continue;
         }
         let mut depends_on = row.depends_on.clone();

@@ -191,11 +191,12 @@ fn record_verdict_inner(
     ) && let Some(row) = queued_write(conn, id)?
     {
         super::restored::keep_receipt(conn, &row, answered.answer)?;
+        super::restored::state_taken(conn, &row)?;
     }
     if answered.verdict == Verdict::Refused
         && let Some(row) = queued_write(conn, id)?
     {
-        super::restored::forget_undone(conn, &row, answered.reason)?;
+        super::restored::forget_undone(conn, &row)?;
     }
     if !matches!(answered.verdict, Verdict::Blocked | Verdict::Dead) {
         let_go_of_kept(conn, &kept)?;

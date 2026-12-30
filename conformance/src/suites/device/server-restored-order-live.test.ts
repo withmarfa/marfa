@@ -53,8 +53,9 @@ async function shelf(label: string, held: Linked[]): Promise<Shelf> {
   return on;
 }
 
-// `make N`, `move P>C to Q>C`, `unlink A>B`, `link A>B type`, `edit C`, `bin P` and `unbin P`.
+// `make N`, `move P>C to Q>C`, `unlink A>B`, `link A>B type`, `edit C`, `bin P`, `unbin P`, `archive C` and `activate C`, and by another client `their unlink A>B`, `their tag C`, `their bin C` and `their unbin C`.
 async function queued(on: Shelf, line: string): Promise<void> {
+  if (line.startsWith("their ")) return theirs(on, line.slice(6));
   const { w, ids, edges } = on;
   const [verb = "", what = "", ...rest] = line.split(" ");
   const id = ids.get(what) ?? "";
@@ -83,7 +84,28 @@ async function queued(on: Shelf, line: string): Promise<void> {
     value(await w.device.update(id, { properties, version }));
   } else if (verb === "make") ids.set(what, await made(w.device, what));
   else if (verb === "bin") value(await w.device.deleteItem(id));
+  else if (verb === "archive")
+    value(await w.device.transitionItem(id, "archived"));
+  else if (verb === "activate")
+    value(await w.device.transitionItem(id, "active"));
   else value(await w.device.restoreItem(id));
+}
+
+async function theirs({ w, ids, edges }: Shelf, line: string): Promise<void> {
+  const [verb = "", what = ""] = line.split(" ");
+  const id = ids.get(what) ?? "";
+  const answer =
+    verb === "unlink"
+      ? await w.client().deleteEdge(edges.get(what) ?? "")
+      : verb === "bin"
+        ? await w.client().deleteItem(id)
+        : verb === "tag"
+          ? await w.client().addTags(id, ["theirs"])
+          : await w.client().rawRequest(`/items/${id}/restore`, {
+              method: "POST",
+              body: {},
+            });
+  expect(answer.ok, `${line}: ${JSON.stringify(answer.error)}`).toBe(true);
 }
 
 async function act(on: Shelf, line: string): Promise<void> {
@@ -260,6 +282,17 @@ const CASES: Array<[string, Case]> = [
       ],
     },
   ],
+  [
+    "a note moved out of a folder, which is then binned, and what it holds edited",
+    {
+      held: [
+        ["P", "C"],
+        ["C", "D"],
+      ],
+      does: ["move P>C to Q>C", "bin P", "edit D"],
+      leaves: ["C>D parent-of", "D is D again", "P trashed", "Q>C parent-of"],
+    },
+  ],
 ];
 
 async function restored({ held, does, leaves }: Case): Promise<Shelf> {
@@ -370,6 +403,29 @@ describe("what a restore lost, put back", () => {
   );
 
   it(
+    "leaves out of the bin a note another client took out of the folder before its trash",
+    async () => {
+      const on = await restored({
+        held: [
+          ["P", "C"],
+          ["P", "D"],
+        ],
+        does: ["their unlink P>C", "bin P"],
+        leaves: ["D trashed", "P trashed", "P>D parent-of"],
+      });
+      value(await on.w.device.release({ reason: "server_restored" }));
+      await drained(on);
+      expect(await stands(on)).toEqual([
+        "D trashed",
+        "P trashed",
+        "P>C parent-of",
+        "P>D parent-of",
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "withdraws a released trash that waits for the move out of the folder",
     async () => {
       const on = await restored({
@@ -389,23 +445,106 @@ describe("what a restore lost, put back", () => {
     TIMEOUT,
   );
 
-  it(
-    "leaves out of the bin a note the person edited, binned and has taken out since",
-    async () => {
+  it.each(["before", "after"])(
+    "leaves out of the bin a note the person edited, binned and took out again %s the release went",
+    async (when) => {
       const on = await restored({
         held: [],
         does: ["edit C", "bin C"],
         leaves: ["C is C again", "C trashed"],
       });
       await queued(on, "unbin C");
-      await on.w.device.drain();
-      await caughtUp(on);
+      if (when === "before") {
+        await on.w.device.drain();
+        await caughtUp(on);
+      }
       value(await on.w.device.release({ reason: "server_restored" }));
       await on.w.device.drain();
       expect(await stands(on)).toEqual(["C is C again"]);
-      expect((await kept(on)).map((write) => write.kind)).toEqual([
-        "transition_item",
-      ]);
+      expect(await kept(on)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["an archive", [], ["archive C"], "activate C", []],
+    ["the trash of a folder", [["P", "C"]], ["bin P"], "unbin P", []],
+    [
+      "the trash of a folder, a note of which another client kept,",
+      [
+        ["P", "C"],
+        ["P", "D"],
+      ],
+      ["bin P", "their unbin D"],
+      "unbin P",
+      [],
+    ],
+    [
+      "nothing of an archive, where another client then binned the note,",
+      [],
+      ["archive C"],
+      "activate C",
+      ["transition_item"],
+      "their bin C",
+    ],
+  ] as Array<[string, Linked[], string[], string, string[], string?]>)(
+    "lets go of %s the person takes back while it waits",
+    async (_, held, does, undoes, left, meanwhile) => {
+      const on = await shelf("restored-undone-kept", held);
+      const before = await stands(on);
+      const image = await on.w.original.image();
+      for (const line of does) await act(on, line);
+      await on.w.restore(image);
+      await caughtUp(on);
+      expect((await kept(on)).length).toBeGreaterThan(0);
+      if (meanwhile !== undefined) await queued(on, meanwhile);
+      await queued(on, undoes);
+      const undone = value(await on.w.device.drain()).verdicts.at(-1);
+      expect(undone?.verdict).toBe("refused");
+      await caughtUp(on);
+      expect((await kept(on)).map((write) => write.kind)).toEqual(left);
+      if (left.length === 0) expect(await stands(on)).toEqual(before);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "lets go of an archive once the person bins the note and takes it out again",
+    async () => {
+      const on = await restored({
+        held: [],
+        does: ["archive C"],
+        leaves: ["C archived"],
+      });
+      await act(on, "bin C");
+      expect(await kept(on)).toEqual([]);
+      await act(on, "unbin C");
+      expect(await stands(on)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    "another client tagged on the restored server",
+    "the copy had not read back",
+  ])(
+    "puts back an archive of a note %s",
+    async (which) => {
+      const on = await shelf("restored-archive", []);
+      const image = await on.w.original.image();
+      if (which === "the copy had not read back") {
+        await queued(on, "archive C");
+        await unread(on);
+        await on.w.restore(image);
+      } else {
+        await act(on, "archive C");
+        await on.w.restore(image);
+        await queued(on, "their tag C");
+      }
+      await caughtUp(on);
+      value(await on.w.device.release({ reason: "server_restored" }));
+      await drained(on);
+      expect(await stands(on)).toEqual(["C archived"]);
     },
     TIMEOUT,
   );
@@ -453,6 +592,8 @@ describe("what a person takes back before the device finds the restore", () => {
       "invalid_transition",
       ["P>C parent-of"],
     ],
+    ["an archive", [], "archive C", "activate C", "state_conflict", []],
+    ["a removal", [], "bin C", "activate C", "state_conflict", []],
   ] as Array<[string, Linked[], string, string, string, string[]]>)(
     "keeps nothing of %s",
     async (_, held, does, undoes, reason, leaves) => {
@@ -468,6 +609,53 @@ describe("what a person takes back before the device finds the restore", () => {
       expect(await kept(on)).toEqual([]);
       on.ids.delete("N");
       expect(await stands(on)).toEqual(leaves);
+    },
+    TIMEOUT,
+  );
+
+  it.each(["before", "after"])(
+    "offers a note the person took out of the bin %s the device found that the server lacks it",
+    async (when) => {
+      const on = await shelf("restored-undone-lost", []);
+      const image = await on.w.original.image();
+      await act(on, "make N");
+      await act(on, "bin N");
+      await on.w.restore(image);
+      await queued(on, "unbin N");
+      if (when === "before") await on.w.device.drain();
+      await caughtUp(on);
+      expect((await kept(on)).map((write) => write.kind)).toEqual([
+        "create_item",
+      ]);
+      value(await on.w.device.release({ reason: "server_restored" }));
+      await on.w.device.drain();
+      expect(await stands(on)).toEqual([]);
+      expect((await on.w.client().getItem(on.ids.get("N") ?? "")).status).toBe(
+        200,
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "leaves out of the bin a note the person took out of a folder whose trash goes back",
+    async () => {
+      const on = await shelf("restored-undone-part", [
+        ["P", "C"],
+        ["P", "D"],
+      ]);
+      const image = await on.w.original.image();
+      await act(on, "bin P");
+      await on.w.restore(image);
+      await act(on, "unbin C");
+      value(await on.w.device.release({ reason: "server_restored" }));
+      await drained(on);
+      expect(await stands(on)).toEqual([
+        "D trashed",
+        "P trashed",
+        "P>C parent-of",
+        "P>D parent-of",
+      ]);
     },
     TIMEOUT,
   );
