@@ -3866,3 +3866,65 @@ describe("the read of the head a drain makes before a row write", () => {
     TIMEOUT,
   );
 });
+
+it(
+  "refuses an exact edit of text this device's own blocked edit hid behind it, and lands one where nobody else changed that text",
+  async () => {
+    const w = await world("exact-over-hidden");
+    const refused = ["refused", "version_conflict"];
+    const accepted = ["accepted", null];
+    // The backup's notes have no `body`.
+    const cases = [
+      { theirs: { title: "theirs" }, changes: "title", answer: refused },
+      { theirs: { body: "theirs" }, changes: "body", answer: refused },
+      { theirs: { body: "theirs" }, changes: "title", answer: accepted },
+      { theirs: undefined, changes: "title", answer: accepted },
+    ];
+    const notes: Awaited<ReturnType<typeof note>>[] = [];
+    for (const at of cases.keys())
+      notes.push(await note(w.client(), `note ${String(at)}`));
+    value(await w.device.catchUp());
+    const image = await w.image();
+    const mine = { title: "mine", body: "mine" };
+    for (const { id, version } of notes)
+      value(await w.device.update(id, { properties: mine, version }));
+    value(await w.device.drain());
+    value(await w.device.forget());
+    await w.restore(image);
+    expect(expired(await w.device.catchUp())).toBe("copy_expired");
+    value(await w.device.hydrate(["core.note"], "library"));
+    expect((await keptBlocked(w.device)).length).toBe(cases.length);
+    for (const [at, { id, version }] of notes.entries()) {
+      const properties = cases[at]?.theirs;
+      if (properties === undefined) continue;
+      const edited = await w.client().updateItem(id, { version, properties });
+      expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+    }
+    value(await w.device.catchUp());
+
+    const exact: QueuedWrite[] = [];
+    for (const [at, { id }] of notes.entries()) {
+      const { properties: shown, version } = value(await w.device.get(id));
+      expect(shown).toMatchObject(mine);
+      const properties = { [cases[at]?.changes ?? ""]: "exact" };
+      exact.push(
+        value(await w.device.update(id, { properties, version, exact: true })),
+      );
+    }
+    value(await w.device.drain());
+
+    const queued = await queue(w.device);
+    const answers = exact.map(({ id }) => queued.find((one) => one.id === id));
+    expect(answers.map((one) => [one?.verdict, one?.reason])).toEqual(
+      cases.map(({ answer }) => answer),
+    );
+    const held = notes.map(({ id }) => w.client().getItem(id));
+    expect(
+      (await Promise.all(held)).map((read, at) => {
+        const { changes } = cases[at] ?? {};
+        return read.data.item.properties[changes ?? ""];
+      }),
+    ).toEqual(["theirs", "theirs", "exact", "exact"]);
+  },
+  TIMEOUT,
+);

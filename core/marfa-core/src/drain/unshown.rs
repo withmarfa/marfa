@@ -179,11 +179,11 @@ pub(crate) fn place_queued(conn: &Connection, edit: &QueuedWrite) -> Result<()> 
 
 // Text typed over this device's own, where that hides a value of the server's, goes on the version that own text was typed on: the write ahead may never be answered.
 fn place_over_own(conn: &Connection, edit: &QueuedWrite, item: &str) -> Result<()> {
-    if edit.follows.is_none()
-        || store::refused_when_moved(conn, &edit.id)?
-        || store::restored::in_folder(conn)?
-    {
+    if edit.follows.is_none() || store::restored::in_folder(conn)? {
         return Ok(());
+    }
+    if store::refused_when_moved(conn, &edit.id)? {
+        return place_exact(conn, edit, item);
     }
     let (Some(read), Some(beneath)) = (
         store::read_of(conn, &edit.id)?,
@@ -231,6 +231,58 @@ fn place_over_own(conn: &Connection, edit: &QueuedWrite, item: &str) -> Result<(
         print: beneath.fingerprint(),
     });
     go_on(conn, &edit.id, item, &typed_on)
+}
+
+// `queue-and-verdicts/exact-update-over-hidden`: on the version the text it replaces was typed on, the server refuses it.
+fn place_exact(conn: &Connection, edit: &QueuedWrite, item: &str) -> Result<()> {
+    let Some(beneath) = store::beneath_item(conn, item)? else {
+        return Ok(());
+    };
+    let ahead: Vec<QueuedWrite> = store::waiting_writes_for_item(conn, item)?
+        .into_iter()
+        .take_while(|ahead| ahead.id != edit.id)
+        .collect();
+    for change in changes(conn, &edit.id)?.unwrap_or_default() {
+        let now = beneath.properties.get(&change.key).unwrap_or(&Value::Null);
+        if same(now, &change.was) || wrote(conn, item, &change.key, now)? {
+            continue;
+        }
+        for write in &ahead {
+            let (Some(typed), Some(read)) = (
+                carried(conn, write, &change.key)?,
+                store::read_of(conn, &write.id)?,
+            ) else {
+                continue;
+            };
+            let read: Value = serde_json::from_str(&read)?;
+            let was = &read["properties"][&change.key];
+            if same(&typed, was) {
+                continue;
+            }
+            // One not yet answered is judged by its answer (`queue-and-verdicts/exact-update-behind-own`).
+            if write.verdict.is_some()
+                && !same(now, was)
+                && let Some(on) = Base::of(conn, write)?.filter(|on| on.version < beneath.version)
+            {
+                return on.name_in(conn, &edit.id);
+            }
+            break;
+        }
+    }
+    Ok(())
+}
+
+// Whether the server took `value` for the property from this device.
+fn wrote(conn: &Connection, item: &str, key: &str, value: &Value) -> Result<bool> {
+    for receipt in store::restored::item_receipts(conn, item)? {
+        if let Some((_, Some(sent))) = store::restored::answer_of(conn, &receipt.write_id)? {
+            let sent: Value = serde_json::from_str(&sent)?;
+            if sent_value(&sent, key).is_some_and(|sent| same(sent, value)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 // An edit named read keeps the item's version where the item holds what its editor was shown.
@@ -603,4 +655,61 @@ fn kept_on(
             (key.clone(), kept.clone())
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Verdict;
+    use crate::store::testing;
+    use crate::write::{Based, Body, update_in};
+
+    #[test]
+    fn an_exact_edit_names_the_hidden_text_s_base_unless_this_device_wrote_what_it_hides() {
+        for (own, on) in [(false, 1), (true, 2)] {
+            let conn = testing::conn();
+            let types = [testing::wire_type("core.note", None, Some("title"))];
+            store::replace_types(&conn, &types).unwrap();
+            let catalog = crate::catalog::load(&conn).unwrap();
+            let indexing = catalog.indexing("core.note");
+            let titled = |title: &str, version| {
+                let mut item = testing::note("a", title, "", "2026-12-01T10:00:00.000Z");
+                item.version = version;
+                item
+            };
+            let edit = |title: &str, exact, version| {
+                let edit = Edit {
+                    properties: serde_json::json!({ "title": title })
+                        .as_object()
+                        .cloned()
+                        .unwrap(),
+                    base_version: Some(version),
+                    exact,
+                    ..Edit::default()
+                };
+                update_in(&conn, "a", &edit, Based::OnHeld, Body::Read).unwrap()
+            };
+            let answered = |id: &str, verdict, answer: Option<&str>| {
+                let answered = store::Answered {
+                    verdict,
+                    reason: None,
+                    answer,
+                    conflicted_copy_id: None,
+                };
+                store::record_verdict(&conn, id, &answered).unwrap();
+            };
+            store::upsert_item(&conn, &titled("read", 1), Some(&[]), &indexing).unwrap();
+            if own {
+                let later = edit("later", false, 1);
+                let answer = r#"{"item":{"id":"a","version":2}}"#;
+                answered(&later.id, Verdict::Merged, Some(answer));
+                store::forget_answered(&conn).unwrap();
+                store::upsert_item(&conn, &titled("read", 1), Some(&[]), &indexing).unwrap();
+            }
+            answered(&edit("mine", false, 1).id, Verdict::Dead, None);
+            store::take_server_item(&conn, &titled("later", 2), None, &catalog).unwrap();
+
+            assert_eq!(edit("exact", true, 2).base_version, Some(on), "own {own}");
+        }
+    }
 }

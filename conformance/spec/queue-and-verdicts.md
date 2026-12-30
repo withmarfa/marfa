@@ -3000,6 +3000,14 @@ When a device lays a waiting update queued exact over a version of the item othe
 
 **Tests:** `device/update-exact-live.test.ts › shows the server's item beneath a waiting exact edit the item has moved past`.
 
+### `queue-and-verdicts/exact-update-over-hidden`
+
+Where a store follows no folder, when a caller queues an update exact that changes a property for which the copy shows the value of an earlier edit of this device's that is `blocked` or `dead`, and the server's item now holds neither that value, nor the one that edit was made over, nor one that an accepted edit of this device's gave it, a device MUST base the update on the version and fingerprint that earlier edit names.
+
+**Reason:** the person never saw the value another writer gave the property since. On the version the copy holds, the server would take the update over it without a word. On the earlier one it refuses the update (`versions/exact-match`), as it does any exact edit of text that moved. Where nobody else changed the property, the update stays on the version the copy holds and lands. An edit put back after a restore (`device/restored-kept`) counts as made over what the server held when the device compared.
+
+**Tests:** `device/server-restored-live.test.ts › refuses an exact edit of text this device's own blocked edit hid behind it, and lands one where nobody else changed that text`.
+
 ### `queue-and-verdicts/exact-update-behind-own`
 
 When this device's edit of an item is answered `accepted` or `merged` at version N, a device MUST NOT send a later unsent update of the item queued exact on N unless that update is based on N − 1.
