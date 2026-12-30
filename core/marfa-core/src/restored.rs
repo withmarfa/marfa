@@ -1437,20 +1437,6 @@ fn read_to((at, name, data): (u64, Option<String>, String)) -> Result<store::res
     })
 }
 
-/// Whether the log still holds the last event the copy took and every one since.
-fn log_follows(core: &Core, http: &Http, stop: &AtomicBool) -> Result<bool> {
-    let Some(check) = store::restored::log_check(&*core.conn()?)? else {
-        return Ok(false);
-    };
-    match read_log_naming(core, http, stop, check, &|_, _| false, &mut |_| Ok(())) {
-        Err(error) if !matches!(error, CoreError::Canceled) && !error.is_environmental() => {
-            crate::telemetry::degraded!(&error);
-            Ok(false)
-        }
-        read => read,
-    }
-}
-
 pub(crate) fn compare(
     core: &Core,
     context: &mut crate::reach::Context,

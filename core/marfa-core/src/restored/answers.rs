@@ -73,8 +73,8 @@ impl Judged {
     }
 
     /// No log says whether another client deleted for good an item that the server lacks.
-    fn log_silent(&self, core: &Core, http: &Http, stop: &AtomicBool) -> Result<bool> {
-        Ok(!self.restored && self.absent == 0 && !log_follows(core, http, stop)?)
+    fn log_silent(&self, reads: &mut Reads<'_>) -> Result<bool> {
+        Ok(!self.restored && self.absent == 0 && !reads.log_follows()?)
     }
 
     /// The latest version answered since the fill began, which can have read the row before it.
@@ -182,8 +182,7 @@ fn taken(receipt: &Receipt, version: i64, print: Option<&str>, at: &str) -> bool
 /// The conflicted copies the server made of this device's edits and now lacks, each the row it was made from with the edit laid on it. One set aside is compared as its own row.
 fn copies(
     core: &Core,
-    http: &Http,
-    stop: &AtomicBool,
+    reads: &mut Reads<'_>,
     of: &Item,
     answers: &[Answer],
     judged: &Judged,
@@ -194,9 +193,9 @@ fn copies(
             continue;
         };
         if judged.writes.contains(&answer.receipt.write_id)
-            && (judged.absent(&answer.receipt) || judged.log_silent(core, http, stop)?)
+            && (judged.absent(&answer.receipt) || judged.log_silent(reads)?)
             && store::restored::held_item(&*core.conn()?, id)?.is_none()
-            && let Some(None) = heard(read_server_item(http, stop, id))?
+            && let Some(None) = heard(read_server_item(reads.http, reads.stop, id))?
         {
             let mut copy = Item {
                 id: id.clone(),
@@ -252,10 +251,9 @@ fn item(
     };
     let set_aside = store::restored::held_item(&*core.conn()?, id)?;
     if let Some(of) = server.as_ref().or(set_aside.as_ref()) {
-        lost.items
-            .extend(copies(core, reads.http, reads.stop, of, answers, judged)?);
+        lost.items.extend(copies(core, reads, of, answers, judged)?);
     }
-    let lost_whole = server.is_none() && judged.log_silent(core, http, stop)?;
+    let lost_whole = server.is_none() && judged.log_silent(reads)?;
     let gone = unheld(answers, judged, |receipt, at| {
         let Some(server) = &server else {
             return !lost_whole && !judged.absent(receipt);
