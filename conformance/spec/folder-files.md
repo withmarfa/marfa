@@ -70,7 +70,7 @@ When a save only removes `marfa_id`, a device MUST restore the ID line at the ne
 
 When an unbound Markdown file names an existing document in the copy that no other file is bound to, a device MUST judge the file against that item as `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` and `folder-files/unproven-different-copy` give, never sending it as an edit of the item.
 
-**Reason:** an unbound file has no record, so its base is unproven whatever its `marfa_version` line names. A file that names an item another file is bound to is a copy of that file, and becomes a new item (`folder-files/copy-new-item`). Another directory of the folder on this machine lends its record only to its own file: one moved from it, or one holding the bytes it recorded. Any other file naming the item is judged, though that directory's record proves its own file.
+**Reason:** an unbound file has no record, so its base is unproven whatever its `marfa_version` line names. A file that names an item another file is bound to is a copy of that file, and becomes a new item (`folder-files/copy-new-item`). Another directory on this machine lends its record only to its own file: one moved from it (`folder-files/moved-refused-change`) or, where both follow one folder, one holding the bytes it recorded. Any other file naming the item is judged, though that directory's record proves its own file.
 
 **Tests:** `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven.test.ts › adopts a file whose text equals the item's current text, whatever version it names, and sends nothing`, `device/folders-unproven-copies.test.ts › judges a file put into another directory of the folder on this Mac before its first pull, and neither replaces the item nor removes its tags`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`.
 
@@ -3408,11 +3408,11 @@ When a file item's missing file has unambiguous bytes in a file that carries no 
 
 ### `folder-files/moved-binding-kept`
 
-While a missing file is found in another registered directory in a file that carries no ID and that directory would take as the item, that directory’s lists take it, it has not bound it, and it has no file of the item, a device MUST keep the missing file’s binding.
+While a missing file is found in another registered directory in a file that carries no ID and that directory would take as the item, or in one that carries the item's ID while the binding has a change that the server refused and no write that is still to be sent, that directory’s lists take it, it has not bound it, and it has no file of the item, a device MUST keep the missing file’s binding.
 
-**Reason:** the other directory knows a file that carries no ID as the item only by this binding (`folder-files/moved-arrival-bytes`, `folder-files/moved-arrival-text-note`). Released before that directory scans, the binding cannot name the item there, and a directory whose folder's query still holds the item writes its file again, so the moved file becomes a new item. A Markdown file without an ID line is a new item there (`folder-files/moved-arrival-markdown-new`), so its binding is not kept.
+**Reason:** the other directory knows a file that carries no ID as the item only by this binding (`folder-files/moved-arrival-bytes`, `folder-files/moved-arrival-text-note`). Released before that directory scans, the binding cannot name the item there, and a directory whose folder's query still holds the item writes its file again, so the moved file becomes a new item. A file that carries the ID needs the binding only for a change that the server refused, since the binding alone says that the change isn't the item's and which version it was made from (`folder-files/moved-refused-change`). With none, that directory judges the file against the item, as it does any file that names one (`folder-files/id-checkout`). A Markdown file without an ID line is a new item there (`folder-files/moved-arrival-markdown-new`), so its binding is not kept.
 
-**Tests:** `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`.
+**Tests:** `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-moved-unsent-live.test.ts › keeps the change of a $kind the server refused, and is flagged there, when $first looks first`, `› takes a later version in a $kind that moved with nothing unsent, when $first looks first`.
 
 ### `folder-files/moved-awaiting-peer`
 
@@ -3458,9 +3458,17 @@ When a file bound to an item moves to another registered directory, a device MUS
 
 When a file bound to an item moves to another registered directory and the moved file stays bound to that item, a device MUST deliver to the item every edit made to the file before the move and every edit made to it after.
 
-**Reason:** an edit read before the move reaches the item whether the move came before or after the scan that read it, and the receiving directory reads the edits made after. An edit the directory it left had queued and not yet sent is sent beside the receiving folder's own read of the same words from the same version, so the server keeps the later send as a conflicted copy of the item with the same words. No edit is lost, and the move itself makes no item. Where the moved file becomes a new item instead (`folder-files/moved-arrival-markdown-new`, `folder-files/cross-folder-hidden-item`), the edits go to the new item.
+**Reason:** an edit read before the move reaches the item whether the move came before or after the scan that read it, and the receiving directory reads the edits made after. An edit the directory it left had queued and not yet sent is sent beside the receiving folder's own read of the same words from the same version, so the server keeps the later send as a conflicted copy of the item with the same words. One that the server refused there is sent again by the receiving directory (`folder-files/moved-refused-change`). No edit is lost, and the move itself makes no item. Where the moved file becomes a new item instead (`folder-files/moved-arrival-markdown-new`, `folder-files/cross-folder-hidden-item`), the edits go to the new item.
 
 **Tests:** `device/folders-one-mac-moves.test.ts › keeps one item, and every edit made before and after the move, of a bound file moved to another folder`, `device/folders-one-mac-moves.test.ts › keeps an edit already queued in the folder a bound file left, and makes no item for the move`.
+
+### `folder-files/moved-refused-change`
+
+When a directory binds a file that moved there from another registered directory, and that directory's binding of the file has a change that the server refused and no write that is still to be sent, a device MUST send the change, other than a tag or link it takes out, from the directory the file is in, on the version that binding says the file was changed from.
+
+**Reason:** the file can hold the only copy of the change. A directory that took the file as one that shows its item would write the item's text over it. The server's answer is then the file's own there, so a change refused again is flagged there (`folder-documents/refused-edit-report`). A directory keeps its binding until it looks for the file, so where the file has moved on through several, the latest binding says what it was changed from. The file's new directory never wrote its tag and link lines, so it takes no tag or link out for a line the file lacks (`folder-documents/behind-tags`, `folder-documents/behind-edges`).
+
+**Tests:** `device/folders-moved-unsent-live.test.ts › keeps the change of a $kind the server refused, and is flagged there, when $first looks first`, `› takes a later version in a $kind that moved with nothing unsent, when $first looks first`.
 
 ## Another directory's files
 

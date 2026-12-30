@@ -4368,18 +4368,30 @@ impl Folder {
             let holds = self.holds(item_id, settings, &sweep.members);
             let catalog = crate::catalog::load(&*self.core.conn()?)?;
             let file_item = bytes_of(&item, &catalog).is_some();
+            let refused = match &bound {
+                Some(bound) => super::drain::left_refused(&*self.core.conn()?, bound)?.is_some(),
+                None => false,
+            };
             let lost = match (&bound, &journaled) {
-                (Some(bound), _) => Lost::from(bound),
+                (Some(bound), _) => Lost {
+                    refused,
+                    ..Lost::from(bound)
+                },
                 (None, Some(row)) => Lost::from(row),
                 (None, None) => Lost {
                     path,
                     item_id,
                     identity: None,
                     content_hash: None,
+                    refused: false,
                 },
             };
             let among = if trash { Among::Readable } else { Among::Every };
-            let look = match (peers.moved_to(&lost, holds, file_item, among), away) {
+            // Found where that folder had no file of the item, so the file it binds to the item since is this one.
+            let arrived =
+                matches!(&journaled, Some(row) if row.kept == Some(state::Kept::Arriving));
+            let held_here = holds && !arrived;
+            let look = match (peers.moved_to(&lost, held_here, file_item, among), away) {
                 (Look::Moved, _) => Look::Moved,
                 (_, Some(away)) => Look::Unsure(away.clone()),
                 (Look::Unsure(_), _) if trash => Look::Nowhere,
