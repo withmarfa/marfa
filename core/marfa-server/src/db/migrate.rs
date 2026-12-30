@@ -486,6 +486,16 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: None,
         vacuum: false,
     },
+    Migration {
+        version: 54,
+        sql: include_str!("migrations/0054_connector_state_restored.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('connector_states') \
+             WHERE name = 'restored_event_id')",
+        ),
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

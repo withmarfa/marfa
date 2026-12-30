@@ -1196,7 +1196,7 @@ A state document is the JSON object a connector keeps on the instance to resume 
 
 ### `connectors/state-empty`
 
-While nothing has been written to a source's state document, the server MUST answer `GET /connectors/{id}/state` with `state` `{}` and `updated_at` `null`.
+While nothing has been written to a source's state document, the server MUST answer `GET /connectors/{id}/state` with `state` `{}`, and `updated_at`, `restored_at` and `restored_event_id` `null`.
 
 **Tests:** `compliance/connector-state.test.ts › reads an empty state, and replaces it whole`.
 
@@ -1211,6 +1211,32 @@ When the connector's own key sends `PUT /connectors/{id}/state` with a `process`
 When the server replaces a state document, the server MUST set its `updated_at` to the time on its own clock at the write.
 
 **Tests:** `compliance/connector-state.test.ts › stamps a replaced state's updated_at with the server's clock at the write`.
+
+### `connectors/state-restored`
+
+When the server answers a source's state document that a restore stored, the server MUST answer as `restored_at` the time of that restore, and as `restored_event_id` the ID of the newest event in the log once the restore had written everything, or `0` where the log then held none.
+
+**Reason:** a connector of a restored instance must not send its service what had waited in the archive, and must send what a person did since. It resumes the event stream from that ID, and what the stream then sends is new.
+
+**Tests:** `compliance/connector-restored-state.test.ts › answers the restore's time and an event ID that every event of the restore is at or before and every later one after`, `› marks a restore that brings a state and no items, and a stream resumed there sends what follows`, `› carries no mark in an archive, and answers a restore of a restored instance's archive with its own`.
+
+### `connectors/state-not-restored`
+
+While no restore stored a source's state document, the server MUST answer the document with `restored_at` and `restored_event_id` `null`.
+
+**Tests:** `compliance/connector-restored-state.test.ts › answers null for both where no restore brought the state, whether or not one was written`.
+
+### `connectors/state-restored-kept`
+
+When `PUT /connectors/{id}/state` replaces a state document that a restore stored, the server MUST keep the document's `restored_at` and `restored_event_id`.
+
+**Tests:** `compliance/connector-restored-state.test.ts › keeps the mark through a write of the state, a restart and a restore that skips the source, and ends it with a clear`.
+
+### `connectors/state-restored-cleared`
+
+When `DELETE /connectors/{id}/state` removes a state document that a restore stored, the server MUST answer `restored_at` and `restored_event_id` `null` for the source until a restore stores its state document again.
+
+**Tests:** `compliance/connector-restored-state.test.ts › keeps the mark through a write of the state, a restart and a restore that skips the source, and ends it with a clear`.
 
 ### `connectors/state-keys-as-sent`
 

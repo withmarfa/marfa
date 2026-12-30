@@ -324,6 +324,8 @@ describe("connector interfaces", () => {
         state: {},
         problems: {},
         updated_at: null,
+        restored_at: null,
+        restored_event_id: null,
       });
     },
     FRESH_SERVER_TIMEOUT_MS,

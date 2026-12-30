@@ -229,7 +229,7 @@ const NOT_A_UUID: {
     reason: "A source or an app names its own software, in its own words.",
   },
   {
-    field: /^(event_id|min_retained_id)$/,
+    field: /^(event_id|restored_event_id|min_retained_id)$/,
     value: /^\d+$/,
     reason: "An event's ID is its place in the event log, a number as text.",
   },

@@ -47,6 +47,12 @@ pub struct Document {
     pub state: Map<String, Value>,
     pub problems: Map<String, Value>,
     pub updated_at: String,
+    pub restored: Option<RestoreEnd>,
+}
+
+pub struct RestoreEnd {
+    pub at: String,
+    pub event_id: i64,
 }
 
 pub struct Agreement {
@@ -76,6 +82,17 @@ pub(super) fn moment(row: &Row<'_>, column: &str) -> rusqlite::Result<String> {
 
 pub(super) fn optional_moment(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<String>> {
     Ok(row.get::<_, Option<Stamp>>(column)?.map(Stamp::text))
+}
+
+fn restore_end(row: &Row<'_>) -> rusqlite::Result<Option<RestoreEnd>> {
+    optional_moment(row, "restored_at")?
+        .map(|at| {
+            Ok(RestoreEnd {
+                at,
+                event_id: row.get("restored_event_id")?,
+            })
+        })
+        .transpose()
 }
 
 fn registration(row: &Row<'_>) -> rusqlite::Result<Registration> {
@@ -358,14 +375,13 @@ pub fn kept_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
 
 pub fn document(tx: &Transaction<'_>, source: &str) -> Result<Option<Document>> {
     Ok(tx
-        .prepare_cached(
-            "SELECT state, problems, updated_at FROM connector_states WHERE source = ?1",
-        )?
+        .prepare_cached("SELECT * FROM connector_states WHERE source = ?1")?
         .query_row([source], |row| {
             Ok(Document {
                 state: stored(row, "state")?,
                 problems: stored(row, "problems")?,
                 updated_at: moment(row, "updated_at")?,
+                restored: restore_end(row)?,
             })
         })
         .optional()?)
@@ -383,13 +399,31 @@ pub fn put_document(
     state: &str,
     problems: &str,
     at: &str,
-) -> Result<()> {
-    tx.prepare_cached(
-        "INSERT INTO connector_states (source, state, problems, updated_at) VALUES (?1, ?2, ?3, ?4) \
-         ON CONFLICT (source) DO UPDATE SET state = ?2, problems = ?3, updated_at = ?4",
-    )?
-    .execute(params![source, state, problems, at])?;
-    Ok(())
+) -> Result<Option<RestoreEnd>> {
+    Ok(tx
+        .prepare_cached(
+            "INSERT INTO connector_states (source, state, problems, updated_at) \
+             VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (source) DO UPDATE SET state = ?2, problems = ?3, updated_at = ?4 \
+             RETURNING restored_at, restored_event_id",
+        )?
+        .query_row(params![source, state, problems, at], restore_end)?)
+}
+
+pub fn restore_document(
+    tx: &Transaction<'_>,
+    source: &str,
+    state: &str,
+    end: &RestoreEnd,
+) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(
+            "INSERT INTO connector_states \
+             (source, state, problems, updated_at, restored_at, restored_event_id) \
+             VALUES (?1, ?2, '{}', ?3, ?3, ?4) ON CONFLICT (source) DO NOTHING",
+        )?
+        .execute(params![source, state, end.at, end.event_id])?
+        > 0)
 }
 
 pub fn clear_document(tx: &Transaction<'_>, source: &str) -> Result<bool> {

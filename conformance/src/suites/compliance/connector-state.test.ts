@@ -65,6 +65,7 @@ afterAll(async () => {
 });
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const UNRESTORED = { restored_at: null, restored_event_id: null };
 const STATE_CAP = 512 * 1024;
 const RECORD_CAP = 16 * 1024;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -542,7 +543,12 @@ describe("what a connector keeps on the instance", () => {
     const empty = await mine.client.getConnectorState(mine.id);
     expect(empty.status).toBe(200);
     await expectMatchesSchema("GET", "/connectors/{id}/state", 200, empty.data);
-    expect(empty.data).toEqual({ state: {}, problems: {}, updated_at: null });
+    expect(empty.data).toEqual({
+      state: {},
+      problems: {},
+      updated_at: null,
+      ...UNRESTORED,
+    });
 
     const first = await mine.client.replaceConnectorState(mine.id, {
       process,
@@ -569,6 +575,7 @@ describe("what a connector keeps on the instance", () => {
       state: { page: 2 },
       problems: {},
       updated_at: second.data.updated_at,
+      ...UNRESTORED,
     });
 
     for (const [body, code] of [
@@ -683,6 +690,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
 
     const taken = await mine.client.replaceConnectorState(mine.id, {
@@ -1125,6 +1133,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
     expect(
       (
@@ -1457,6 +1466,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
     expect(await found(mine, [row.id])).toEqual([]);
 
@@ -1497,6 +1507,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
     expect(await found(mine, [row.id])).toEqual([]);
 
@@ -1635,6 +1646,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
     expect(
       await found(
@@ -1654,6 +1666,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
     expect(
       await found(
@@ -1743,6 +1756,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
     const bState = await b.client.replaceConnectorState(b.id, {
       process,
@@ -1757,6 +1771,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
     expect(await found(a, [row.id])).toEqual([]);
     expect((await b.client.getConnectorState(b.id)).data).toEqual(bState.data);
@@ -1820,6 +1835,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
     expect(await found(next, [row.id])).toEqual([]);
     const audited = await client.listAudit({
@@ -1868,6 +1884,7 @@ describe("what a connector keeps on the instance", () => {
       state: {},
       problems: {},
       updated_at: null,
+      ...UNRESTORED,
     });
     expect(await found(later, [row.id])).toEqual([]);
   });

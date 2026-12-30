@@ -20,6 +20,7 @@ use crate::app::blobs::restore::{self as blobs, Copy, Placed, Sealed};
 use crate::app::blobs::{Hash, Scratch, no_working_file};
 use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::edges::write::Writing;
+use crate::app::events::fanout::newest;
 use crate::app::faults::{Faults, HOLD_RESTORE_COMMIT, HOLD_RESTORE_ITEM};
 use crate::app::items::restored::{self, Restored, Undeclared};
 use crate::app::mcp::guard::Halt;
@@ -256,7 +257,6 @@ impl Commit {
             let icons = self.restore_icons(unit, &catalog)?;
             let connected = self.restore_connected(unit, &catalog)?;
             let configured = self.restore_configured(unit)?;
-            let states = self.restore_states(unit)?;
             let bound = self.restore_vendors(unit)?;
             // Before the restore's own records and items can count as the caller's proof.
             let unproved = self.unproved(unit)?;
@@ -280,6 +280,9 @@ impl Commit {
             let agreements = self.restore_agreements(unit)?;
             let purged_links = self.restore_purged_links(unit)?;
             let (rows_imported, rows_skipped) = self.restore_rows(unit, &catalog, &items)?;
+            // Last of what it writes: each document takes the newest event as the restore's end, so
+            // one announced after this would read as made since.
+            let states = self.restore_states(unit)?;
             // Asked after every row this restore writes, so it holds for what commits.
             let unwritable = match &configured.levers.allowlist {
                 Some((listed, from)) => types_without_writer(tx, listed, from, &unit.at)?,
@@ -443,9 +446,13 @@ impl Commit {
     }
 
     fn restore_states(&self, unit: &Unit<'_, '_>) -> Result<Counted> {
+        let end = connectors::RestoreEnd {
+            at: unit.at.clone(),
+            event_id: newest(unit.tx())?,
+        };
         let mut states = Counted::default();
         for (source, state) in &self.archive.registrations.states {
-            if connectors::restore_state(unit.tx(), source, state, &unit.at)? {
+            if connectors::restore_state(unit.tx(), source, state, &end)? {
                 states.added += 1;
             } else {
                 states.skip("already_set");

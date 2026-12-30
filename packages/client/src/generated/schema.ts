@@ -7094,6 +7094,16 @@ export interface components {
              * @example 2026-10-05T14:12:08.000Z
              */
             updated_at: string | null;
+            /**
+             * @description When the restore that brought the document ran, or `null` if no restore brought it.
+             * @example 2026-10-05T14:12:08.000Z
+             */
+            restored_at: string | null;
+            /**
+             * @description The ID of the latest event in the log when that restore ended, or `null` if no restore brought the document. Send it as `Last-Event-ID` on `GET /events` to read what changed since.
+             * @example 1042
+             */
+            restored_event_id: string | null;
         };
         /** @description An agreement is a connector's record of what it and its vendor last agreed about one item. */
         ConnectorAgreement: {
@@ -41560,7 +41570,9 @@ export interface operations {
                      *       "state": {
                      *         "cursor": "page-7"
                      *       },
-                     *       "updated_at": "2026-10-03T10:05:20.601Z"
+                     *       "updated_at": "2026-10-03T10:05:20.601Z",
+                     *       "restored_at": null,
+                     *       "restored_event_id": null
                      *     }
                      */
                     "application/json": components["schemas"]["ConnectorState"];
@@ -41719,7 +41731,9 @@ export interface operations {
                      *       "state": {
                      *         "cursor": "page-7"
                      *       },
-                     *       "updated_at": "2026-10-03T10:05:20.601Z"
+                     *       "updated_at": "2026-10-03T10:05:20.601Z",
+                     *       "restored_at": null,
+                     *       "restored_event_id": null
                      *     }
                      */
                     "application/json": {
@@ -41733,6 +41747,16 @@ export interface operations {
                          * @example 2026-10-05T14:12:08.000Z
                          */
                         updated_at: string;
+                        /**
+                         * @description When the restore that brought the document ran, or `null` if no restore brought it.
+                         * @example 2026-10-05T14:12:08.000Z
+                         */
+                        restored_at: string | null;
+                        /**
+                         * @description The ID of the latest event in the log when that restore ended, or `null` if no restore brought the document. Send it as `Last-Event-ID` on `GET /events` to read what changed since.
+                         * @example 1042
+                         */
+                        restored_event_id: string | null;
                     };
                 };
             };

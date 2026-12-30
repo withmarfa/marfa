@@ -210,6 +210,8 @@ describe("the sandbox the host used to start a connector", () => {
       state: { cursor: expect.any(Number) },
       problems: { service: "Waiting for a page." },
       updated_at: expect.any(String),
+      restored_at: null,
+      restored_event_id: null,
     });
     const item = await own.createItem({
       type,
@@ -265,6 +267,8 @@ describe("the sandbox the host used to start a connector", () => {
       state: {},
       problems: {},
       updated_at: null,
+      restored_at: null,
+      restored_event_id: null,
     });
     expect((await agreements()).data.data).toEqual([]);
     expect((await owner.getConnector(id)).data).toMatchObject({

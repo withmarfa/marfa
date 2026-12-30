@@ -146,6 +146,12 @@ impl Instance {
                 [PURGED, "2026-01-01T00:00:00.000Z"],
             )
             .unwrap();
+        self.db()
+            .execute(
+                "UPDATE connector_states SET restored_at = updated_at, restored_event_id = 1",
+                [],
+            )
+            .unwrap();
         self.landed(
             &connector,
             Method::POST,
@@ -239,6 +245,13 @@ fn doors(c: &Connector) -> Vec<(&'static str, &'static str, Method, String, Opti
         (
             "connector_states",
             "updated_at",
+            Method::GET,
+            "/connectors/{id}/state".into(),
+            None,
+        ),
+        (
+            "connector_states",
+            "restored_at",
             Method::GET,
             "/connectors/{id}/state".into(),
             None,
