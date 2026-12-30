@@ -234,10 +234,7 @@ pub async fn clear_confirmed(
             let clearing = connectors::clearing(unit.tx(), &unit.caller, &reading);
             Ok(read_now(clearing)?.map(|clearing| clearing.digest().to_string()))
         },
-        move |unit| {
-            let agreements = connectors::clear_in(unit, &id)?;
-            Ok(i64::try_from(agreements).unwrap_or(i64::MAX))
-        },
+        move |unit| connectors::clear_in(unit, &id),
     )
     .await
 }

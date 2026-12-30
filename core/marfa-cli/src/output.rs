@@ -870,6 +870,7 @@ fn lines(rows: &[Value], page: &serde_json::Map<String, Value>) -> Result<String
             || row.get("tag").is_some_and(|_| row.get("count").is_some())
             || is_plugin(row)
             || is_agreement(row)
+            || is_kept_source(row)
             || row
                 .get("source")
                 .is_some_and(|_| row.get("name_from").is_some())
@@ -1114,6 +1115,10 @@ fn is_agreement(record: &Value) -> bool {
         .all(|name| record.get(name).is_some())
 }
 
+fn is_kept_source(record: &Value) -> bool {
+    record.get("purged_links").is_some() && record.get("plugin").is_some()
+}
+
 fn record_columns(record: &Value) -> Cols {
     let owned = |name: &str| field(record, name).to_string();
     if is_edge(record) {
@@ -1154,8 +1159,7 @@ fn record_columns(record: &Value) -> Cols {
             ],
         );
     }
-    if let (Some(links), Some(agreements)) = (record.get("purged_links"), record.get("agreements"))
-    {
+    if is_kept_source(record) {
         let state = record["state"] == Value::Bool(true);
         return Cols::new(
             &["source", "plugin", "state", "agreements", "purged links"],
@@ -1163,8 +1167,8 @@ fn record_columns(record: &Value) -> Cols {
                 owned("source"),
                 record["plugin"].as_str().unwrap_or("none").to_string(),
                 if state { "yes" } else { "no" }.to_string(),
-                scalar_text(agreements),
-                scalar_text(links),
+                scalar_text(&record["agreements"]),
+                scalar_text(&record["purged_links"]),
             ],
         );
     }
