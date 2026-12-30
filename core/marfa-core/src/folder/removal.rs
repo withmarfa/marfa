@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use super::elsewhere::{Among, Look, Lost};
+use super::to_confirm::{ConfirmKind, refuse_unless_shown};
 use super::{
     Departing, Flagged, Folder, Missing, PullReport, Sweep, Unsure, state, state_conflict,
 };
@@ -24,10 +26,41 @@ pub struct Confirmed {
     pub refused: Vec<Unsure>,
 }
 
-struct Paused {
-    path: String,
-    item_id: String,
+pub(super) struct Paused {
+    pub(super) path: String,
+    pub(super) item_id: String,
     missing_since: Option<String>,
+}
+
+// The items missing at `paths`, whose removal waits.
+pub(super) fn missing_at(conn: &rusqlite::Connection, paths: &[String]) -> Result<Vec<Paused>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_path: HashMap<String, Vec<state::Journaled>> = HashMap::new();
+    for row in state::journaled(conn)? {
+        by_path.entry(row.path.clone()).or_default().push(row);
+    }
+    let mut missing = Vec::new();
+    for path in paths {
+        match by_path.get(path) {
+            Some(rows) => missing.extend(rows.iter().map(|row| Paused {
+                path: row.path.clone(),
+                item_id: row.item_id.clone(),
+                missing_since: (!row.held()).then(|| row.missing_since.clone()),
+            })),
+            None => {
+                if let Some(bound) = state::bound_at(conn, path)? {
+                    missing.push(Paused {
+                        path: path.clone(),
+                        item_id: bound.item_id,
+                        missing_since: None,
+                    });
+                }
+            }
+        }
+    }
+    Ok(missing)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -36,6 +69,10 @@ pub struct Restored {
     pub put_back: usize,
     /// Missing files the restore's pull could not write back, each with why. Every later pull tries each again.
     pub not_written_back: Vec<Flagged>,
+    /// Missing files left alone because they moved to another folder that has yet to take them, each with where.
+    pub moved: Vec<Unsure>,
+    /// Missing files that may be back where the folder could not be read, each with why. Each stays paused.
+    pub unsure: Vec<Unsure>,
     pub restored: usize,
     pub pull: PullReport,
 }
@@ -49,7 +86,8 @@ pub struct WrittenBack {
 }
 
 impl Folder {
-    pub fn confirm(&self) -> Result<Confirmed> {
+    /// Lets go of what waits of `kind`, and leaves any other kind waiting. With `digest`, refused `pause_changed`, changing nothing, unless what it answers for is one kind, as the status that gave the digest showed it.
+    pub fn confirm(&self, kind: ConfirmKind, digest: Option<&str>) -> Result<Confirmed> {
         self.refuse_if_gone()?;
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
@@ -57,38 +95,26 @@ impl Folder {
         let copy = crate::reach::Context::capture(&*self.core.conn()?)?;
         let settings = self.settings()?;
         let lists = settings.lists()?;
-        let (disk, pull, held, journaled) = {
+        let removals = kind.takes(ConfirmKind::Removals);
+        // Read once, with the digest: what joins later waits for its own answer.
+        let (paused, pull, held) = {
             let conn = self.core.conn()?;
-            (
-                state::paused(&conn, state::Removal::Disk)?,
-                state::paused(&conn, state::Removal::Pull)?,
-                state::paused_additions(&conn)?,
-                state::journaled(&conn)?,
-            )
+            refuse_unless_shown(&conn, kind, digest)?;
+            let (paused, pull) = if removals {
+                (
+                    missing_at(&conn, &state::paused(&conn, state::Removal::Disk)?)?,
+                    state::paused(&conn, state::Removal::Pull)?,
+                )
+            } else {
+                Default::default()
+            };
+            let held = if kind.takes(ConfirmKind::Additions) {
+                state::paused_additions(&conn)?
+            } else {
+                Vec::new()
+            };
+            (paused, pull, held)
         };
-        let mut by_path: HashMap<String, Vec<state::Journaled>> = HashMap::new();
-        for row in journaled {
-            by_path.entry(row.path.clone()).or_default().push(row);
-        }
-        let mut paused = Vec::new();
-        for path in &disk {
-            match by_path.get(path) {
-                Some(rows) => paused.extend(rows.iter().map(|row| Paused {
-                    path: row.path.clone(),
-                    item_id: row.item_id.clone(),
-                    missing_since: (!row.held()).then(|| row.missing_since.clone()),
-                })),
-                None => {
-                    if let Some(bound) = state::bound_at(&*self.core.conn()?, path)? {
-                        paused.push(Paused {
-                            path: path.clone(),
-                            item_id: bound.item_id,
-                            missing_since: None,
-                        });
-                    }
-                }
-            }
-        }
         let mut confirmed = Confirmed::default();
         let mut waiting = Vec::new();
         // Allowed before the one scan, which then queues them.
@@ -134,7 +160,7 @@ impl Folder {
                 )),
             }
         }
-        {
+        if removals {
             let conn = self.core.conn()?;
             let refused: Vec<String> = confirmed
                 .refused
@@ -281,62 +307,26 @@ impl Folder {
         self.refuse_while_waiting()?;
         self.read_own_writes()?;
         let settings = self.settings()?;
-        let (missing, pull) = {
+        let mut missing = {
             let conn = self.core.conn()?;
             let mut missing = state::paused(&conn, state::Removal::Disk)?;
-            let pull = state::paused(&conn, state::Removal::Pull)?;
             // Asked for back, so what a confirm left waits again should this stop half way.
             state::set_paused(&conn, state::Removal::Disk, &missing)?;
-            state::set_paused(&conn, state::Removal::Pull, &pull)?;
+            state::set_paused(
+                &conn,
+                state::Removal::Pull,
+                &state::paused(&conn, state::Removal::Pull)?,
+            )?;
             // A restore or keep that failed or stopped before its pull wrote them left these marked.
             for bound in state::every_bound(&conn)? {
                 if bound.content_hash == PUT_BACK && !missing.contains(&bound.path) {
                     missing.push(bound.path);
                 }
             }
-            (missing, pull)
+            missing
         };
-        let members = self.members(&settings)?;
-        let attachments = self.written_with_documents(&settings, &members, &missing)?;
-        let mut marked = Vec::new();
-        for path in &missing {
-            let (bound, held) = {
-                let conn = self.core.conn()?;
-                let Some(bound) = state::bound_at(&conn, path)? else {
-                    continue;
-                };
-                let held = crate::store::items_by_ids(&conn, std::slice::from_ref(&bound.item_id))?
-                    .pop()
-                    .is_some_and(|item| settings.holds_state(item.state));
-                (bound, held)
-            };
-            if !held {
-                // Before the binding goes, so a failure leaves it for the next pass.
-                self.end_placement(&bound.item_id, path)?;
-                let conn = self.core.conn()?;
-                state::journal_clear(&conn, path, &bound.item_id)?;
-                state::unbind(&conn, path)?;
-                continue;
-            }
-            if !members.contains(&bound.item_id) && !attachments.contains(&bound.item_id) {
-                continue;
-            }
-            let conn = self.core.conn()?;
-            state::journal_clear(&conn, path, &bound.item_id)?;
-            marked.push((path, bound.item_id.clone()));
-            #[cfg(debug_assertions)]
-            if crate::fault::named("put-back-mark-crash") == Some(marked.len().to_string()) {
-                eprintln!("crashing between two marks as MARFA_TEST_FAULT asks");
-                std::process::abort();
-            }
-            state::bind(
-                &conn,
-                &state::Bound {
-                    content_hash: PUT_BACK.into(),
-                    ..bound
-                },
-            )?;
-        }
+        // Before the scan, which would take a file edited while its item is in the bin as a new item.
+        let pull = state::paused(&*self.core.conn()?, state::Removal::Pull)?;
         let mut restored = 0;
         for path in &pull {
             let Some(row) = state::bound_at(&*self.core.conn()?, path)? else {
@@ -376,9 +366,93 @@ impl Folder {
                 }
             }
         }
+        // folder-guards/restore-reads-first
+        let mut unsure = Vec::new();
+        if !missing.is_empty() {
+            let scanned = self.scan_holding_missing()?;
+            let unread = (!scanned.swept).then(|| unread_reason(&scanned));
+            (missing, unsure) = self.still_missing(missing, unread.as_deref())?;
+        }
+        let peers = self.peers();
+        let catalog = crate::catalog::load(&*self.core.conn()?)?;
+        let members = self.members(&settings)?;
+        let attachments = self.written_with_documents(&settings, &members, &missing)?;
+        let mut marked = Vec::new();
+        let mut moved = Vec::new();
+        for path in &missing {
+            let (bound, item) = {
+                let conn = self.core.conn()?;
+                let Some(bound) = state::bound_at(&conn, path)? else {
+                    continue;
+                };
+                let item = crate::store::items_by_ids(&conn, std::slice::from_ref(&bound.item_id))?
+                    .pop()
+                    .filter(|item| settings.holds_state(item.state));
+                (bound, item)
+            };
+            let Some(item) = item else {
+                // Before the binding goes, so a failure leaves it for the next pass.
+                self.end_placement(&bound.item_id, path)?;
+                let conn = self.core.conn()?;
+                state::journal_clear(&conn, path, &bound.item_id)?;
+                state::unbind(&conn, path)?;
+                continue;
+            };
+            let member = members.contains(&bound.item_id);
+            if !member && !attachments.contains(&bound.item_id) {
+                continue;
+            }
+            // folder-guards/restore-moved-elsewhere
+            if bound.content_hash != PUT_BACK {
+                let file_item = super::bytes_of(&item, &catalog).is_some();
+                // Known as refused, so a file that moved with a refused change is waited for, and its binding kept.
+                let refused = super::drain::left_refused(&*self.core.conn()?, &bound)?.is_some();
+                let lost = Lost {
+                    refused,
+                    ..Lost::from(&bound)
+                };
+                let look = peers.moved_to(&lost, member, file_item, Among::Every);
+                let arriving = matches!(look, Look::Arriving);
+                if let Some(taker) = peers.taker(&lost, file_item, arriving) {
+                    moved.push(Unsure::why(
+                        path,
+                        format!(
+                            "it moved to the folder {}, and is written here once that folder has taken it",
+                            taker.display()
+                        ),
+                    ));
+                    let conn = self.core.conn()?;
+                    if arriving || refused {
+                        state::journal_missing(&conn, path, &bound.item_id)?;
+                        let kept = Some(&state::Kept::Arriving);
+                        state::journal_keep(&conn, path, &bound.item_id, kept)?;
+                    } else {
+                        // Let go as a scan does, since a file the journal keeps counts toward the next large removal. The pull leaves it out by its ID.
+                        Self::unbind_item_at(&conn, path, &bound.item_id)?;
+                    }
+                    continue;
+                }
+            }
+            let conn = self.core.conn()?;
+            state::journal_clear(&conn, path, &bound.item_id)?;
+            marked.push((path, bound.item_id.clone()));
+            #[cfg(debug_assertions)]
+            if crate::fault::named("put-back-mark-crash") == Some(marked.len().to_string()) {
+                eprintln!("crashing between two marks as MARFA_TEST_FAULT asks");
+                std::process::abort();
+            }
+            state::bind(
+                &conn,
+                &state::Bound {
+                    content_hash: PUT_BACK.into(),
+                    ..bound
+                },
+            )?;
+        }
         {
             let conn = self.core.conn()?;
-            state::set_paused(&conn, state::Removal::Disk, &[])?;
+            let left: Vec<String> = unsure.iter().map(|file| file.path.clone()).collect();
+            state::set_paused(&conn, state::Removal::Disk, &left)?;
             state::set_paused(&conn, state::Removal::Pull, &[])?;
         }
         let pull = self.pull_putting_back()?;
@@ -400,9 +474,34 @@ impl Folder {
         Ok(Restored {
             put_back: marked.len() - not_written_back.len(),
             not_written_back,
+            moved,
+            unsure,
             restored,
             pull,
         })
+    }
+
+    // Of the `paths`, those no file is back for, at the path or under the name a scan bound it to, and apart from them those that may be back in what the scan left `unread`.
+    fn still_missing(
+        &self,
+        paths: Vec<String>,
+        unread: Option<&str>,
+    ) -> Result<(Vec<String>, Vec<Unsure>)> {
+        let (mut missing, mut unsure) = (Vec::new(), Vec::new());
+        for path in paths {
+            let Some(bound) = state::bound_at(&*self.core.conn()?, &path)? else {
+                continue;
+            };
+            if bound.content_hash == PUT_BACK {
+                missing.push(path);
+            } else if !matches!(self.file_at(&self.root.join(&path)), Ok(true)) {
+                match unread {
+                    Some(reason) => unsure.push(Unsure::why(path, reason)),
+                    None => missing.push(path),
+                }
+            }
+        }
+        Ok((missing, unsure))
     }
 
     /// Pulls again for the files a restore or a keep left in `not_written_back`, and says which it wrote.
@@ -573,7 +672,7 @@ mod tests {
         let (_, _registry) = registry::tests::own_registry();
         let paused = paused_over("01a00000-0000-7000-8000-00000000c601", &["original.md"]);
         let folder = &paused.folder;
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(bound_item(folder, "original.md"), None);
@@ -585,7 +684,7 @@ mod tests {
         let paused = paused_over("01a00000-0000-7000-8000-00000000c602", &["original.md"]);
         paused.back("original.md", "moved.md");
         let Paused { folder, items, .. } = &paused;
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
         assert!(confirmed.unsure.is_empty(), "{confirmed:?}");
         assert!(deletes_queued(folder).is_empty(), "a delete was queued");
@@ -613,7 +712,7 @@ mod tests {
             dir, folder, items, ..
         } = &paused;
         let sealed = crate::test_folders::locked(dir.path().join("sub"), 0o000);
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
         let mut unsure: Vec<&str> = confirmed
             .unsure
@@ -638,7 +737,7 @@ mod tests {
         );
         let again = folder.scan().unwrap();
         assert_eq!(again.paused, 1, "{again:?}");
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(bound_item(folder, "gone.md"), None);
@@ -694,7 +793,7 @@ mod tests {
         );
         {
             let _sealed = crate::test_folders::locked(other.path(), 0o000);
-            let confirmed = folder.confirm().unwrap();
+            let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
             assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
             let unsure: Vec<&str> = confirmed
                 .unsure
@@ -730,7 +829,7 @@ mod tests {
         paused.back("sub/original.md", "sub/original.md");
         let folder = &paused.folder;
         let _sealed = crate::test_folders::locked(paused.dir.path().join("sub"), 0o000);
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert!(
             confirmed.unsure.iter().any(|file| file.path == "gone.md"),
             "{confirmed:?}"
@@ -761,7 +860,7 @@ mod tests {
         let folder = &paused.folder;
         {
             let _sealed = crate::test_folders::locked(paused.dir.path().join("sub"), 0o000);
-            let confirmed = folder.confirm().unwrap();
+            let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
             assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
             assert!(
                 confirmed
@@ -814,7 +913,7 @@ mod tests {
         std::fs::write(paused.dir.path().join("Q.md"), "a new note\n").unwrap();
         paused.back("original.md", "q.md");
         let Paused { folder, items, .. } = &paused;
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         // The witness: the file gone under every name is let go.
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
@@ -848,7 +947,7 @@ mod tests {
         );
         paused.back("original.md", "original.bin");
         let Paused { folder, items, .. } = &paused;
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(
@@ -874,7 +973,7 @@ mod tests {
         std::fs::remove_file(paused.dir.path().join("original.bin")).unwrap();
         assert_eq!(folder.scan().unwrap().paused, 1);
         past_the_grace(folder, "original.md");
-        assert_eq!(folder.confirm().unwrap().deleted, 1);
+        assert_eq!(folder.confirm(ConfirmKind::Every, None).unwrap().deleted, 1);
         assert_eq!(deletes_queued(folder).len(), 2);
     }
 
@@ -1337,7 +1436,7 @@ mod tests {
                 "removal_threshold": { "files": 100, "fraction": 1.0 }
             }),
         );
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(
             (confirmed.moved, confirmed.deleted),
             (5, 0),
@@ -1353,6 +1452,66 @@ mod tests {
         );
         assert!(deletes_queued(folder).is_empty());
         assert_eq!(folder.held_files().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn a_restore_leaves_a_note_only_to_a_folder_that_could_still_take_it() {
+        type Arrange = fn(&Folder, &str, &str);
+        let instance = |folder: &Folder, id: &str| {
+            let conn = folder.core.conn().unwrap();
+            crate::store::meta_set(&conn, crate::store::META_INSTANCE_ID, id).unwrap();
+        };
+        let cases: [(&str, &str, usize, Arrange); 4] = [
+            ("c6d1", "one", 0, |peer, _, _| {
+                peer.pause_sync().map(drop).unwrap()
+            }),
+            ("c6d2", "another", 1, |_, _, _| {}),
+            ("c6d3", "one", 1, |peer, item, hash| {
+                let answered = HashMap::from([("note.md", (item, hash))]);
+                let conn = peer.core.conn().unwrap();
+                state::set_unheld(&conn, &HashMap::new(), &["note.md"], &answered).unwrap();
+            }),
+            // Read as a new item, whose ID no pull has written into the file yet.
+            ("c6d4", "one", 1, |peer, item, hash| {
+                let answered = HashMap::from([("note.md", (item, hash))]);
+                state::set_unheld(
+                    &peer.core.conn().unwrap(),
+                    &HashMap::new(),
+                    &["note.md"],
+                    &answered,
+                )
+                .unwrap();
+                assert_eq!(peer.scan().unwrap().created, 1);
+                peer.scan().unwrap();
+                assert!(
+                    state::unheld(&peer.core.conn().unwrap())
+                        .unwrap()
+                        .is_empty()
+                );
+            }),
+        ];
+        for (id, theirs, put_back, arrange) in cases {
+            let (_, _registry) = registry::tests::own_registry();
+            let id = format!("01a00000-0000-7000-8000-00000000{id}");
+            let paused = paused_over(&id, &["note.md"]);
+            let (other, peer) = folder_with(
+                "01a00000-0000-7000-8000-00000000c6d9",
+                serde_json::json!({ "query": {} }),
+                None,
+            );
+            instance(&paused.folder, "one");
+            instance(&peer, theirs);
+            let moved = other.path().join("note.md");
+            std::fs::rename(paused.away.path().join("note.md"), &moved).unwrap();
+            let hash = state::hash(&std::fs::read(&moved).unwrap());
+            arrange(&peer, &paused.items[0], &hash);
+            let restored = paused.folder.restore().unwrap();
+            assert_eq!(
+                (restored.put_back, restored.moved.len()),
+                (put_back, 1 - put_back),
+                "{id}: {restored:?}"
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -1371,7 +1530,7 @@ mod tests {
         )
         .unwrap();
         std::os::unix::fs::symlink(away.path().join("sub"), dir.path().join("sub")).unwrap();
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.unsure.len(), 1, "{confirmed:?}");
         assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
         assert!(deletes_queued(folder).is_empty());
@@ -1573,7 +1732,7 @@ mod tests {
         );
 
         folder.pause_sync().unwrap();
-        refused(folder.confirm().map(drop));
+        refused(folder.confirm(ConfirmKind::Every, None).map(drop));
         refused(folder.restore().map(drop));
         refused(folder.remove_unmatched(&["one.md".into()]).map(drop));
         refused(folder.scan().map(drop));

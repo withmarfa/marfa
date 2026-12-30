@@ -897,6 +897,8 @@ pub(crate) struct Lost {
     laid: HashMap<String, (i64, Option<String>)>,
     /// Answers of a row put back that the server holds and what is put back does not carry.
     held: Vec<String>,
+    /// The answers the server lost, each with the item as the server holds it. The copy lets go of one it has yet to take only as what it changed is kept: a comparison cut short judges it again.
+    owed: Vec<(Receipt, Option<Item>)>,
     edges: Vec<LostEdge>,
     uploads: Vec<(String, String)>,
     taken_items: Vec<Item>,
@@ -953,6 +955,7 @@ impl Lost {
             unproven: HashSet::new(),
             laid: HashMap::new(),
             held: Vec::new(),
+            owed: Vec::new(),
             edges: Vec::new(),
             uploads: Vec::new(),
             taken_items: Vec::new(),
@@ -1438,9 +1441,24 @@ fn read_to((at, name, data): (u64, Option<String>, String)) -> Result<store::res
     })
 }
 
-pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Lost>> {
+pub(crate) fn compare(
+    core: &Core,
+    context: &mut crate::reach::Context,
+    http: &Http,
+    stop: &AtomicBool,
+) -> Result<Option<Lost>> {
+    let http = &context.http(http);
     let folder = store::restored::in_folder(&*core.conn()?)?;
     if !folder {
+        {
+            let mut conn = core.conn()?;
+            let tx = conn.transaction()?;
+            if store::restored::comparing(&tx)? {
+                // The pin of each create moves with it.
+                context.change_pins(&tx, || store::restored::take_answered_ids(&tx))?;
+            }
+            tx.commit()?;
+        }
         read_since(core, http, stop, &[])?;
     }
     let (held_items, held_edges, removals, restored) = {
@@ -1461,6 +1479,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         unproven: HashSet::new(),
         laid: HashMap::new(),
         held: Vec::new(),
+        owed: Vec::new(),
         edges: Vec::new(),
         uploads: Vec::new(),
         taken_items: Vec::new(),
@@ -1731,6 +1750,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
         store::forget_refused_older(tx)?;
         return store::restored::forget_change_receipts(tx);
     };
+    answers::let_go_of_owed(tx, &lost)?;
     for item in &lost.taken_items {
         store::take_server_item(tx, &item.as_wire(), Some(&item.tags), catalog)?;
     }

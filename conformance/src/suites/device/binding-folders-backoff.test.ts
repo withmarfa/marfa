@@ -1,10 +1,13 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   bindingFolderHarness,
+  changes,
   folderTold,
   passes,
+  quiet,
+  rested,
   seconds,
   settled,
   type BindingFolderHarness,
@@ -77,4 +80,33 @@ it("leaves a folder at rest with no pass but its full pass, and sends a change o
     { timeout: 10_000, interval: 10 },
   );
   expect(watch.isOver).toBe(false);
+});
+
+it("starts no pass for a change in a directory its include list leaves out", async () => {
+  const harness = await bindingFolderHarness("binding-folder-left-out", {
+    settings: { query: { types: ["core.note"] }, include: ["/Notes/**"] },
+    files: { "Notes/first.md": "first\n", "Other/first.md": "first\n" },
+  });
+  made.push(harness);
+  scriptFolderWrites(harness);
+  expect((await harness.bound.sync()).ok).toBe(true);
+  const watch = await harness.bound.watch();
+  await folderTold(watch, "watching");
+  await settled(harness);
+  await rested(harness);
+  const heard = await changes(harness);
+  const change = (directory: string) => {
+    mkdirSync(join(harness.dir, directory, "deeper"));
+    writeFileSync(join(harness.dir, directory, "deeper/later.md"), "later\n");
+    rmSync(join(harness.dir, directory, "first.md"));
+  };
+  change("Other");
+  await quiet(harness);
+  expect(await changes(harness)).toBe(heard);
+  // The witness: the same change in a directory the list takes is heard.
+  change("Notes");
+  await vi.waitFor(
+    async () => expect(await changes(harness)).toBeGreaterThan(heard),
+    { timeout: 10_000, interval: 10 },
+  );
 });

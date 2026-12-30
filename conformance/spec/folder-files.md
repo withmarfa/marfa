@@ -70,7 +70,7 @@ When a save only removes `marfa_id`, a device MUST restore the ID line at the ne
 
 When an unbound Markdown file names an existing document in the copy that no other file is bound to, a device MUST judge the file against that item as `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` and `folder-files/unproven-different-copy` give, never sending it as an edit of the item.
 
-**Reason:** an unbound file has no record, so its base is unproven whatever its `marfa_version` line names. A file that names an item another file is bound to is a copy of that file, and becomes a new item (`folder-files/copy-new-item`). Another directory of the folder on this machine lends its record only to its own file: one moved from it, or one holding the bytes it recorded. Any other file naming the item is judged, though that directory's record proves its own file.
+**Reason:** an unbound file has no record, so its base is unproven whatever its `marfa_version` line names. A file that names an item another file is bound to is a copy of that file, and becomes a new item (`folder-files/copy-new-item`). Another directory on this machine lends its record only to its own file: one moved from it (`folder-files/moved-refused-change`) or, where both follow one folder, one holding the bytes it recorded. Any other file naming the item is judged, though that directory's record proves its own file.
 
 **Tests:** `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven.test.ts › adopts a file whose text equals the item's current text, whatever version it names, and sends nothing`, `device/folders-unproven-copies.test.ts › judges a file put into another directory of the folder on this Mac before its first pull, and neither replaces the item nor removes its tags`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`.
 
@@ -221,6 +221,14 @@ When a file with a `.txt` extension in any letter case is not bound to a file it
 When a file's unique filesystem identity survives a rename, a device MUST retain the same item.
 
 **Tests:** `device/folders-identity.test.ts › follows a rename by device, inode and birth time`.
+
+### `folder-files/identity-rename-stopped`
+
+If a device stops while it scans files that a person renamed, then a device MUST send each rename as its item's own at its next scan.
+
+**Reason:** the stopped scan can have written a note's new title into its file, and files that exchanged names stand at each other's old paths, so a later scan could read the rename as an edit, a new item or a conflicted copy.
+
+**Tests:** `device/folders-renamed-meanwhile-live.test.ts › ends %s that a stopped push began`.
 
 ### `folder-files/identity-unusable`
 
@@ -673,6 +681,22 @@ When another edge points to the folder's item, a device MUST NOT treat it as pla
 When another device changes an item's placement path, a device MUST move the file to that path at the next pull.
 
 **Tests:** `device/folders-placement.test.ts › places an item where its in-folder edge says, on every Mac`.
+
+### `folder-files/placement-moved-meanwhile`
+
+If anything other than a pull changes an item's placement in the working copy after that pull read it, then a device MUST NOT write a placement for the item in that pull.
+
+**Reason:** the pull chose the file's path from the older placement, so writing it would take back a rename that a person made on another device. The next pull follows the newer placement (`folder-files/placement-remote-move`).
+
+**Tests:** `device/folders-renamed-meanwhile-live.test.ts › keeps the new place of %s that reaches a watch while its pull runs`.
+
+### `folder-files/placement-before-title`
+
+When a person moves and renames a note's file in one step, a device MUST send the item's new placement before its new title.
+
+**Reason:** another device that has only the new title renames the file in its old directory (`folder-documents/title-renames-file`). If the server had that placement first, the person's move would be the stale one and would be lost.
+
+**Tests:** `device/folders-renamed-meanwhile-live.test.ts › keeps the directory a note was moved to when another device syncs before the push that renames it ends`.
 
 ### `folder-files/placement-remote-move-any-tags`
 
@@ -1366,7 +1390,7 @@ When a write crashes before replacing an unchanged existing file, the CLI MUST r
 
 ### `folder-files/write-crash-temporary-cleanup`
 
-When a crashed writer is no longer running, a device MUST remove its abandoned temporary files at the next scan.
+When a crashed writer is no longer running, a device MUST remove its abandoned temporary files from the directories it walks at the next scan.
 
 **Tests:** `device/folders-identity.test.ts › keeps a file a crash cut off writing as its own, and sends nothing for it`.
 
@@ -1874,6 +1898,54 @@ When another device changes a deleted item in content its file shows during the 
 
 **Tests:** `device/folders-identity.test.ts › writes a deleted file back when another device changes its item inside the grace, and sends no delete`, `device/folders-pass-writeback.test.ts › writes a remote change into a file in place, and brings back a file deleted after the scan once its delete is journaled`, `device/folders-one-mac-moves.test.ts › still writes back a file deleted where both folders hold its item when another device changes it`, `device/folders-held-links.test.ts › writes back a deleted held file when another device changes its item inside the grace`.
 
+### `folder-files/refused-delete-restores`
+
+If the server refuses the deletion a folder queued for a missing file's item, then a device MUST restore the file from the item at the next pull, where the folder still holds the item.
+
+**Reason:** The person sees the file again and can delete it again. The deletion leaves the folder's queue, also where another write would wait for its grant (`queue-and-verdicts/blocked-retried-itself`), since one left there would keep the file away and could put the item in the bin weeks later. A server that failed to answer the deletion, or that refused the credential, has not refused the deletion. Where the item changed elsewhere before the deletion reached the server, the folder no longer holds what the file showed, so any change of version wins. A change heard inside the grace wins only where the file shows it (`folder-files/delete-remote-revives`, `folder-files/delete-unshown-change`).
+
+**Tests:** `device/folders-restored-live.test.ts › brings back a deleted file whose item changed elsewhere before the deletion reached the server, and says so`, `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back: %s`.
+
+### `folder-files/refused-delete-behind`
+
+If the deletion a folder queued for a missing file's item waits for an earlier change of the item that the server refused for a missing grant, then a device MUST restore the file from the item at the next pull, with that change, where the folder still holds the item.
+
+**Reason:** The deletion needs a grant too, so it would keep the file away for as long as the change waits.
+
+**Tests:** `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back: %s`.
+
+### `folder-files/refused-delete-same-push`
+
+When the CLI waits out a rate limit that refused a request for restoring a file under `folder-files/refused-delete-restores`, the CLI MUST restore the file in the same command.
+
+**Tests:** `device/folders-identity.test.ts › says a refused deletion once and writes the file back in the same push, where a rate limit refused the read after it`.
+
+### `folder-files/refused-delete-said`
+
+If the deletion a folder queued for a missing file's item does not stand under `folder-files/refused-delete-restores` or `folder-files/refused-delete-behind` and the item is not in the bin, then the CLI MUST say once in the command's report that the item was not trashed and why.
+
+**Tests:** `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back: %s`, `› says a refused deletion once and writes the file back in the same push, where a rate limit refused the read after it`.
+
+### `folder-files/delete-credential-refused-waits`
+
+If the server refuses the credential of a folder that has queued the deletion of a missing file's item, then a device MUST keep the deletion queued until a working credential is kept.
+
+**Tests:** `device/folders-restored-live.test.ts › calls no item trashed whose deletion waits for a working credential, and trashes it once there is one`.
+
+### `folder-files/delete-credential-refused-said`
+
+If the server refuses the folder's credential in the run that queues the deletion of a missing file's item, then the CLI MUST say that the deletion waits and that the item was not trashed.
+
+**Tests:** `device/folders-restored-live.test.ts › calls no item trashed whose deletion waits for a working credential, and trashes it once there is one`.
+
+### `folder-files/delete-conflicted-save-restores`
+
+When a save of a file that has since been deleted goes to a conflicted copy, a device MUST restore the file from its item at the next pull, where the folder still holds the item.
+
+**Reason:** The item kept another writer's text, which the file never showed. The person's text is in the conflicted copy.
+
+**Tests:** `device/folders-second-save-live.test.ts › writes a file deleted while its save waited, where that save then goes to a conflicted copy`.
+
 ### `folder-files/delete-revived-cancels`
 
 When a deleted file is revived by a visible remote change, a device MUST cancel its journaled deletion.
@@ -2014,7 +2086,7 @@ When the root directory disappears before a file write, a device MUST count the 
 
 ### `folder-files/walk-directory-gone`
 
-When a directory disappears during the walk, a device MUST report it in `directories` with flag `gone`.
+When a directory that a device walks disappears during the walk, a device MUST report it in `directories` with flag `gone`.
 
 **Tests:** `device/folders-identity.test.ts › journals no missing file in a pass a directory went away from while it was walked`.
 
@@ -2832,9 +2904,9 @@ When a missing file’s deletion grace expires in a scan that read the whole dir
 
 ### `folder-files/missing-file-trashed-path-reported`
 
-When a scan queues deletion of a missing file's item under `folder-files/missing-file-trashed`, a device MUST name the path in the scan report’s `trashed`.
+When a scan queues deletion of a missing file's item under `folder-files/missing-file-trashed`, a device MUST name the path in the scan report’s `trashed`, unless `folder-files/refused-delete-said` or `folder-files/delete-credential-refused-said` applies in the same run.
 
-**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-one-mac-gone-folders.test.ts › trashes an unchanged file item's missing file from a scan with no server, whose bytes it no longer holds`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-one-mac-gone-folders.test.ts › trashes an unchanged file item's missing file from a scan with no server, whose bytes it no longer holds`, `device/folders-restored-live.test.ts › brings back a deleted file whose item changed elsewhere before the deletion reached the server, and says so`.
 
 ### `folder-files/missing-file-held`
 
@@ -3158,9 +3230,9 @@ When a sweep past a missing file's rename grace, or the confirm of its paused re
 
 ### `folder-files/missing-file-said`
 
-When a scan queues deletion of a missing file's item under `folder-files/missing-file-trashed`, the CLI MUST say that no directory on the machine holds the file.
+When a scan queues deletion of a missing file's item under `folder-files/missing-file-trashed`, the CLI MUST say that no directory on the machine holds the file, unless `folder-files/refused-delete-said` or `folder-files/delete-credential-refused-said` applies in the same run.
 
-**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-identity.test.ts › says that the deletion of a deleted file's item was refused, and writes the file back: %s`.
 
 ### `folder-files/missing-file-held-said`
 
@@ -3408,11 +3480,11 @@ When a file item's missing file has unambiguous bytes in a file that carries no 
 
 ### `folder-files/moved-binding-kept`
 
-While a missing file is found in another registered directory in a file that carries no ID and that directory would take as the item, that directory’s lists take it, it has not bound it, and it has no file of the item, a device MUST keep the missing file’s binding.
+While a missing file is found in another registered directory in a file that carries no ID and that directory would take as the item, or in one that carries the item's ID while the binding has a change that the server refused and no write that is still to be sent, that directory’s lists take it, it has not bound it, and it has no file of the item, a device MUST keep the missing file’s binding.
 
-**Reason:** the other directory knows a file that carries no ID as the item only by this binding (`folder-files/moved-arrival-bytes`, `folder-files/moved-arrival-text-note`). Released before that directory scans, the binding cannot name the item there, and a directory whose folder's query still holds the item writes its file again, so the moved file becomes a new item. A Markdown file without an ID line is a new item there (`folder-files/moved-arrival-markdown-new`), so its binding is not kept.
+**Reason:** the other directory knows a file that carries no ID as the item only by this binding (`folder-files/moved-arrival-bytes`, `folder-files/moved-arrival-text-note`). Released before that directory scans, the binding cannot name the item there, and a directory whose folder's query still holds the item writes its file again, so the moved file becomes a new item. A file that carries the ID needs the binding only for a change that the server refused, since the binding alone says that the change isn't the item's and which version it was made from (`folder-files/moved-refused-change`). With none, that directory judges the file against the item, as it does any file that names one (`folder-files/id-checkout`). A Markdown file without an ID line is a new item there (`folder-files/moved-arrival-markdown-new`), so its binding is not kept.
 
-**Tests:** `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`.
+**Tests:** `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-moved-unsent-live.test.ts › keeps the change of a $kind the server refused, and is flagged there, when $first looks first`, `› takes a later version in a $kind that moved with nothing unsent, when $first looks first`.
 
 ### `folder-files/moved-awaiting-peer`
 
@@ -3458,9 +3530,17 @@ When a file bound to an item moves to another registered directory, a device MUS
 
 When a file bound to an item moves to another registered directory and the moved file stays bound to that item, a device MUST deliver to the item every edit made to the file before the move and every edit made to it after.
 
-**Reason:** an edit read before the move reaches the item whether the move came before or after the scan that read it, and the receiving directory reads the edits made after. An edit the directory it left had queued and not yet sent is sent beside the receiving folder's own read of the same words from the same version, so the server keeps the later send as a conflicted copy of the item with the same words. No edit is lost, and the move itself makes no item. Where the moved file becomes a new item instead (`folder-files/moved-arrival-markdown-new`, `folder-files/cross-folder-hidden-item`), the edits go to the new item.
+**Reason:** an edit read before the move reaches the item whether the move came before or after the scan that read it, and the receiving directory reads the edits made after. An edit the directory it left had queued and not yet sent is sent beside the receiving folder's own read of the same words from the same version, so the server keeps the later send as a conflicted copy of the item with the same words. One that the server refused there is sent again by the receiving directory (`folder-files/moved-refused-change`). No edit is lost, and the move itself makes no item. Where the moved file becomes a new item instead (`folder-files/moved-arrival-markdown-new`, `folder-files/cross-folder-hidden-item`), the edits go to the new item.
 
 **Tests:** `device/folders-one-mac-moves.test.ts › keeps one item, and every edit made before and after the move, of a bound file moved to another folder`, `device/folders-one-mac-moves.test.ts › keeps an edit already queued in the folder a bound file left, and makes no item for the move`.
+
+### `folder-files/moved-refused-change`
+
+When a directory binds a file that moved there from another registered directory, and that directory's binding of the file has a change that the server refused and no write that is still to be sent, a device MUST send the change, other than a tag or link it takes out, from the directory the file is in, on the version that binding says the file was changed from.
+
+**Reason:** the file can hold the only copy of the change. A directory that took the file as one that shows its item would write the item's text over it. The server's answer is then the file's own there, so a change refused again is flagged there (`folder-documents/refused-edit-report`). A directory keeps its binding until it looks for the file, so where the file has moved on through several, the latest binding says what it was changed from. The file's new directory never wrote its tag and link lines, so it takes no tag or link out for a line the file lacks (`folder-documents/behind-tags`, `folder-documents/behind-edges`).
+
+**Tests:** `device/folders-moved-unsent-live.test.ts › keeps the change of a $kind the server refused, and is flagged there, when $first looks first`, `› takes a later version in a $kind that moved with nothing unsent, when $first looks first`.
 
 ## Another directory's files
 
@@ -3523,6 +3603,14 @@ Where a folder's copy has a query, when the server has answered that it shows no
 **Reason:** a file that waits unbound, held by the addition threshold say, is met by every pass, and reading its item again each time would repeat a request whose answer has not changed.
 
 **Tests:** `device/folders-copy-shrink.test.ts › reads the ids a pass names together and asks again only once a file changes`.
+
+### `folder-files/arrival-looked-again`
+
+While a file waits, unbound, in a directory that a watch follows because a read that says which item it is failed, a device MUST look at the file again no later than one minute after its last look, whatever the folder's full-pass interval.
+
+**Reason:** the server's return raises no file event where the file is. The first look comes after two seconds and each later one after twice as long, so a short wait ends soon and a long one costs little.
+
+**Tests:** `device/folders-moved-unsent-live.test.ts › is taken by a watch within a minute of the server answering for its item`.
 
 ### `folder-files/narrowed-arrival-malformed-id`
 

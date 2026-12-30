@@ -634,7 +634,7 @@ impl Folder {
         Ok(done)
     }
 
-    // `walked` is a whole walk: one that stopped short proves no text gone.
+    // `walked` is from a walk that the include list did not narrow and that stopped nowhere: any other proves no file gone.
     pub(super) fn forget_unwalked(&self, walked: &[(WalkRoute, String)]) -> Result<()> {
         let conn = self.core.conn()?;
         let now = landing::seconds(crate::clock::system_time());
@@ -644,7 +644,7 @@ impl Folder {
                 let place = self.displaced_dir(&row.dir, row.dir_at);
                 place.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
             };
-            if row.retained.chosen() && !walked.iter().any(found) && gone() {
+            if !row.outside() && !walked.iter().any(found) && gone() {
                 forget_unreached(&conn, &row, now)?;
             }
         }
@@ -680,7 +680,7 @@ impl Folder {
                             state::put_kept(&conn, &file.path, &file.reason)?;
                         }
                         Ok(row) => {
-                            if let Some(open) = self.retained_open(&conn, row, now, &mut places)?
+                            if let Some(open) = self.retained_open(&conn, row, &mut places)?
                                 && (discard || !row.retained.chosen())
                             {
                                 opened.push((row, open));
@@ -957,7 +957,6 @@ impl Folder {
         &self,
         conn: &rusqlite::Connection,
         row: &state::Retained,
-        now: u64,
         places: &mut HashMap<(String, (u64, u64)), Directory>,
     ) -> Result<Option<(Directory, Directory, std::fs::File)>> {
         let retained = &row.retained;
@@ -973,13 +972,7 @@ impl Folder {
             place(&row.dir, row.dir_at).and_then(|dir| Ok((dir, place(&row.aside, row.aside_at)?)));
         let (dir, aside) = match found {
             Ok(places) => places,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                // Only a walk tells where a chosen text's directory was moved to.
-                if !retained.chosen() {
-                    forget_unreached(conn, row, now)?;
-                }
-                return Ok(None);
-            }
+            // Only a walk tells whether its directory moved within the folder.
             Err(_) => return Ok(None),
         };
         match aside.open_file(Path::new(&retained.kept), OFlags::RDONLY, Mode::empty()) {
@@ -1916,45 +1909,48 @@ mod tests {
 
     #[test]
     fn a_text_the_person_chose_to_keep_stays_listed_until_its_directory_leaves_the_folder() {
-        let (dir, folder) = scanned_folder();
-        let root = dir.path();
-        std::fs::create_dir(root.join("Work")).unwrap();
-        let place = folder.place_dir("Work").unwrap();
-        let at = landing::identity(&place.metadata().unwrap());
-        let mut retained = landing::keep_text(&place, "Note.md", b"mine\n").unwrap();
-        retained.since -= landing::RETAINED_FOR + 60;
-        let name = retained.kept.clone();
-        super::super::state::set_retained(
-            &folder.core.conn().unwrap(),
-            &super::super::state::Retained {
-                dir: "Work".into(),
-                dir_at: at,
-                aside: "Work".into(),
-                aside_at: at,
-                retained,
-                base: None,
-            },
-        )
-        .unwrap();
-        let listed = || -> Vec<String> {
-            let kept = folder.kept_files().unwrap();
-            kept.into_iter().map(|file| file.path).collect()
-        };
+        for include in [&[] as &[&str], &["/Work/"]] {
+            let settings = serde_json::json!({ "query": {}, "include": include });
+            let (dir, folder) = super::super::test_support::scanned_folder_with(settings, None);
+            let root = dir.path();
+            std::fs::create_dir(root.join("Work")).unwrap();
+            let place = folder.place_dir("Work").unwrap();
+            let at = landing::identity(&place.metadata().unwrap());
+            let mut retained = landing::keep_text(&place, "Note.md", b"mine\n").unwrap();
+            retained.since -= landing::RETAINED_FOR + 60;
+            let name = retained.kept.clone();
+            super::super::state::set_retained(
+                &folder.core.conn().unwrap(),
+                &super::super::state::Retained {
+                    dir: "Work".into(),
+                    dir_at: at,
+                    aside: "Work".into(),
+                    aside_at: at,
+                    retained,
+                    base: None,
+                },
+            )
+            .unwrap();
+            let listed = || -> Vec<String> {
+                let kept = folder.kept_files().unwrap();
+                kept.into_iter().map(|file| file.path).collect()
+            };
 
-        std::fs::rename(root.join("Work"), root.join("Archive")).unwrap();
-        folder.scan().unwrap();
-        assert_eq!(listed(), [format!("Archive/{name}")]);
-        assert_eq!(
-            std::fs::read(root.join("Archive").join(&name)).unwrap(),
-            b"mine\n"
-        );
+            std::fs::rename(root.join("Work"), root.join("Archive")).unwrap();
+            folder.scan().unwrap();
+            assert_eq!(listed(), [format!("Archive/{name}")]);
+            assert_eq!(
+                std::fs::read(root.join("Archive").join(&name)).unwrap(),
+                b"mine\n"
+            );
 
-        let away = tempfile::tempdir().unwrap();
-        std::fs::rename(root.join("Archive"), away.path().join("Archive")).unwrap();
-        let report = folder.scan().unwrap();
-        assert_eq!(listed(), Vec::<String>::new());
-        let said = &report.flagged[0].reason;
-        assert!(said.contains("no longer in the folder"), "{said}");
+            let away = tempfile::tempdir().unwrap();
+            std::fs::rename(root.join("Archive"), away.path().join("Archive")).unwrap();
+            let report = folder.scan().unwrap();
+            assert_eq!(listed(), Vec::<String>::new());
+            let said = &report.flagged[0].reason;
+            assert!(said.contains("no longer in the folder"), "{said}");
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

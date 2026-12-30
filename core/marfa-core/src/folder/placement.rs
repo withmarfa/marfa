@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -104,7 +105,11 @@ impl Folder {
         self.placement_in(&*self.core.conn()?, item_id)
     }
 
-    fn placement_in(&self, conn: &rusqlite::Connection, item_id: &str) -> Result<Option<Edge>> {
+    pub(super) fn placement_in(
+        &self,
+        conn: &rusqlite::Connection,
+        item_id: &str,
+    ) -> Result<Option<Edge>> {
         store::refuse_unless_usable(conn)?;
         Ok(store::edges_from(conn, item_id)?
             .into_iter()
@@ -572,15 +577,13 @@ impl Folder {
                 None => latest.push(row),
             }
         }
-        let mut unread = self
-            .unread_give_ways
-            .lock()
-            .map_err(|_| CoreError::Store("the give-way record was poisoned".into()))?;
-        unread.retain(|_, at| crate::clock::now().saturating_duration_since(*at) < GIVE_WAY_REREAD);
+        // Asked again each time, as a watch does not rest while any is held.
+        self.unread()?
+            .retain(|_, at| crate::clock::now().saturating_duration_since(*at) < GIVE_WAY_REREAD);
         let mut gave_way = 0;
         let mut withdrawn = HashSet::new();
         for row in latest {
-            if watched && unread.contains_key(&row.id) {
+            if watched && self.waits_to_be_read(&row.id)? {
                 continue;
             }
             match self.take_servers_placement(&row) {
@@ -592,7 +595,7 @@ impl Folder {
                 Err(error) if !goes_on(&error) => return Err(error),
                 Err(error) => {
                     if watched {
-                        unread.insert(row.id, crate::clock::now());
+                        self.read_later(&row.id)?;
                     }
                     if error.is_environmental() {
                         break;
@@ -601,6 +604,21 @@ impl Folder {
             }
         }
         Ok((gave_way, withdrawn))
+    }
+
+    fn unread(&self) -> Result<MutexGuard<'_, HashMap<String, Instant>>> {
+        self.unread_give_ways
+            .lock()
+            .map_err(|_| CoreError::Store("the give-way record was poisoned".into()))
+    }
+
+    pub(super) fn waits_to_be_read(&self, write: &str) -> Result<bool> {
+        Ok(self.unread()?.contains_key(write))
+    }
+
+    pub(super) fn read_later(&self, write: &str) -> Result<()> {
+        self.unread()?.insert(write.into(), crate::clock::now());
+        Ok(())
     }
 
     fn take_servers_placement(&self, answered: &QueuedWrite) -> Result<Option<Vec<String>>> {
@@ -805,7 +823,7 @@ fn gives_way(row: &QueuedWrite) -> bool {
     duplicate || row.blocked_reason() == Some(BlockedReason::ConflictUnresolved)
 }
 
-fn goes_on(error: &CoreError) -> bool {
+pub(super) fn goes_on(error: &CoreError) -> bool {
     match error {
         CoreError::RenewalFailed(_) | CoreError::StorageFull(_) => false,
         CoreError::NotFound { .. }
@@ -895,6 +913,10 @@ fn resolved(key: &Value, map: &str, name: &str) -> Option<String> {
 
 pub(super) fn path_of(edge: &Edge) -> Option<&str> {
     edge.properties.get(PATH_PROPERTY).and_then(Value::as_str)
+}
+
+pub(super) fn placed_path(edge: Option<&Edge>) -> Option<String> {
+    edge.and_then(path_of).and_then(cleaned)
 }
 
 pub(super) fn cleaned(path: &str) -> Option<String> {

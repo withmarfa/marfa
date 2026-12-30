@@ -264,7 +264,7 @@ fn a_confirmed_removal_that_waits_on_a_folder_that_does_not_answer_does_not_paus
     assert_eq!(a.scan().unwrap().paused, 1);
 
     let point = hang(other.path());
-    let confirmed = a.confirm().unwrap();
+    let confirmed = a.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(
         (confirmed.deleted, confirmed.moved),
         (0, 0),
