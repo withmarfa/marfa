@@ -9,8 +9,9 @@
     "url": "git+https://github.com/withmarfa/marfa.git",
     "directory": "core/bindings/node"
   },
+  "packageManager": "pnpm@12.31.0",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=26"
   },
   "main": "index.js",
   "types": "index.d.ts",
@@ -24,8 +25,8 @@
     "test": "node --expose-gc --test --test-timeout=60000 --test-force-exit test/*.test.mjs"
   },
   "devDependencies": {
-    "@napi-rs/cli": "^3",
-    "@types/node": "^26.6.11",
-    "typescript": "^7.0.2"
+    "@napi-rs/cli": "^3.13.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
   }
 }
