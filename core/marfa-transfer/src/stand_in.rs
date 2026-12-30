@@ -395,7 +395,10 @@ impl Server {
             let bytes = serde_json::to_vec(body).unwrap();
             if values_in(&bytes) > most {
                 return Answer::TooLarge {
-                    outline: outline(&bytes, request.outline_keeps.as_deref()),
+                    outline: outline(
+                        &bytes,
+                        request.among.as_ref().map(|among| among.field.as_str()),
+                    ),
                 };
             }
         }

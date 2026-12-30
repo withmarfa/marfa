@@ -52,10 +52,8 @@ pub struct Request {
     pub delay_secs: u64,
     // The most values its answer may hold in JSON, where the answer can be asked for in smaller parts.
     pub most_values: Option<usize>,
-    // The one property an item keeps in the outline of an answer over that.
-    pub outline_keeps: Option<String>,
-    // Only the items whose property is one of these are listed.
-    pub among: Option<Among>,
+    // Only the items whose field holds one of these are listed. The outline of an answer over that keeps the field.
+    pub among: Option<Arc<Among>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -83,7 +81,6 @@ impl Request {
             idempotency_key: None,
             delay_secs: 0,
             most_values: None,
-            outline_keeps: None,
             among: None,
         }
     }
@@ -112,7 +109,6 @@ impl Request {
             idempotency_key: key,
             delay_secs: 0,
             most_values: None,
-            outline_keeps: None,
             among: None,
         }
     }
@@ -738,16 +734,11 @@ impl Reader {
         };
         request.most_values = Some(PAGE_VALUES);
         if let Source::Ask {
-            by: LinkBy::Field { name, .. },
             ask: Ask::Field(names),
             ..
         } = &self.source
         {
-            request.outline_keeps = Some(name.clone());
-            request.among = Some(Among {
-                field: name.clone(),
-                values: names.values.clone(),
-            });
+            request.among = Some(names.among.clone());
         }
         self.last = Some(Box::new(request.clone()));
         Some(request)
@@ -844,7 +835,7 @@ impl Reader {
                 self.at += self.asked;
                 self.listed = self.at >= all;
             }
-            Source::Ask { by, ask, .. } => {
+            Source::Ask { ask, .. } => {
                 let text = |value: &Value, name: &str| {
                     value
                         .get(name)
@@ -890,11 +881,9 @@ impl Reader {
                                 .push((key, candidate(entry, text(entry, "state")?)?));
                         }
                         Ask::Field(names) => {
-                            let LinkBy::Field { name, .. } = by else {
-                                return Err(unreadable());
-                            };
-                            let Some(property) =
-                                entry.get("properties").and_then(|held| held.get(name))
+                            let Some(property) = entry
+                                .get("properties")
+                                .and_then(|held| held.get(&names.among.field))
                             else {
                                 continue;
                             };

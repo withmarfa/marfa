@@ -247,7 +247,7 @@ fn a_page_of_names_finds_what_each_name_finds_alone() {
     };
     let mut found_any = 0;
     for datetime in [false, true] {
-        let names = FieldNames::of(values.iter().map(named).collect(), datetime);
+        let names = FieldNames::of("f", values.iter().map(named).collect(), datetime);
         for property in &held {
             let found: Vec<&str> = names.held_by(property).map(|text| &**text).collect();
             let alone: Vec<Arc<str>> = values

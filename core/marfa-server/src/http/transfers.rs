@@ -443,10 +443,10 @@ fn request_of(asked: Asked, caller: Caller, taken_ms: i64) -> Option<Request<Bod
     {
         request.headers_mut().insert("idempotency-key", value);
     }
-    if let Some(among) = asked.among {
+    if let Some(among) = &asked.among {
         request.extensions_mut().insert(Among {
-            name: among.field,
-            values: among.values,
+            name: among.field.clone(),
+            values: among.values.clone(),
         });
     }
     caller::vouch(request.extensions_mut(), caller);
@@ -458,7 +458,7 @@ impl Door for Internal {
     fn send(&self, caller: Caller, asked: Asked, taken_ms: i64) -> Replying<'_> {
         Box::pin(async move {
             let most_values = asked.most_values;
-            let keeps = asked.outline_keeps.clone();
+            let among = asked.among.clone();
             let Some(request) = request_of(asked, caller, taken_ms) else {
                 return Answer::Lost;
             };
@@ -476,7 +476,7 @@ impl Door for Internal {
             };
             if most_values.is_some_and(|most| values_in(&bytes) > most) {
                 return Answer::TooLarge {
-                    outline: outline(&bytes, keeps.as_deref()),
+                    outline: outline(&bytes, among.as_ref().map(|among| among.field.as_str())),
                 };
             }
             let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);

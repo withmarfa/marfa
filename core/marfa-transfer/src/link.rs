@@ -8,7 +8,7 @@ use marfa_rules::filter::{
 use marfa_rules::number;
 use serde_json::Value;
 
-use crate::run::MAX_ROW_BATCH_BYTES;
+use crate::run::{Among, MAX_ROW_BATCH_BYTES};
 use crate::sheet::{shown, written};
 
 // The property of an edge that names the import source that wrote it. A later import changes or removes only the edges that name its own.
@@ -187,7 +187,7 @@ pub(crate) enum Ask {
 #[derive(Debug, Clone)]
 pub(crate) struct FieldNames {
     texts: Vec<Arc<str>>,
-    pub(crate) values: Arc<[Literal]>,
+    pub(crate) among: Arc<Among>,
     by_meaning: HashMap<Meaning, Vec<usize>>,
     datetime: bool,
 }
@@ -216,13 +216,14 @@ impl Meaning {
 }
 
 impl FieldNames {
-    pub(crate) fn of(names: Vec<Name>, datetime: bool) -> FieldNames {
+    pub(crate) fn of(field: &str, names: Vec<Name>, datetime: bool) -> FieldNames {
+        let values = names.iter().filter_map(|name| literal(&name.value()));
         let mut asked = FieldNames {
             texts: Vec::with_capacity(names.len()),
-            values: names
-                .iter()
-                .filter_map(|name| literal(&name.value()))
-                .collect(),
+            among: Arc::new(Among {
+                field: field.to_string(),
+                values: values.collect(),
+            }),
             by_meaning: HashMap::new(),
             datetime,
         };
@@ -323,12 +324,12 @@ pub(crate) fn fitting<'a>(
 // The next names to look up, as many as a request of `most_bytes` takes, or the next one alone.
 pub(crate) fn next_ask(link: &Link, names: &mut VecDeque<Name>, most_bytes: usize) -> Option<Ask> {
     names.front()?;
-    if let LinkBy::Field { definition, .. } = &link.by {
+    if let LinkBy::Field { name, definition } = &link.by {
         let texts = names.iter().take(MAX_FIELD_NAMES).map(|name| &name.text);
         let count = fitting(texts, 0, MAX_ASK_BYTES);
         let datetime = definition.get("type").and_then(Value::as_str) == Some("datetime");
         let asked = names.drain(..count).collect();
-        return Some(Ask::Field(FieldNames::of(asked, datetime)));
+        return Some(Ask::Field(FieldNames::of(name, asked, datetime)));
     }
     let mut fitting = |most: usize| {
         let source = match &link.by {
