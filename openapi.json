@@ -72980,7 +72980,7 @@
           "Connector state"
         ],
         "summary": "Delete what a kept source holds",
-        "description": "Deletes the state document, agreements and purged links of a source no connector is registered for, and keeps its items. Its plugin installed again starts from nothing, and may send or bring in everything again.",
+        "description": "Deletes the state document, agreements and purged links of a source, and keeps its items. Another connector you let sync your own items may then reach them. Its plugin installed again starts from nothing, and may send or bring in everything again.",
         "security": [
           {
             "bearerAuth": []
