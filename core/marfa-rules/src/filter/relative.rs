@@ -133,8 +133,8 @@ pub(super) struct Edge {
     pub turns: Vec<i64>,
 }
 
-// Sorts after every stored date and time, which end at the year 9999.
-const PAST_EVERY: &str = "9999-12-31T24:00:00.000Z";
+// Sorts after every stored date and time, which end at the year 9999, however the time is written.
+const PAST_EVERY: &str = "9999-12-32";
 
 fn date_bound(day: i64) -> String {
     match day.saturating_mul(DAY * 1000) {

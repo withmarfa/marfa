@@ -76,9 +76,10 @@ describe("a value that names a whole day", () => {
                 )
                 .map(([name]) => name)
                 .sort();
-              expect(await listed(filter, zone), `${filter} in ${zone}`).toEqual(
-                wanted,
-              );
+              expect(
+                await listed(filter, zone),
+                `${filter} in ${zone}`,
+              ).toEqual(wanted);
             }
           }
         }

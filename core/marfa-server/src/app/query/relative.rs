@@ -286,6 +286,11 @@ proptest! {
         near in -3i64..=3,
         far in prop_oneof![Just(0), Just(-9999), Just(9999), -400i64..400],
     ) {
+        // The index on an event's start refuses a write of the text SQLite reads as the present.
+        let values: Vec<_> = values
+            .into_iter()
+            .filter(|(value, _)| field != "starts_at" || *value != json!("now"))
+            .collect();
         let db = held(field, &values, &times);
         let zone = Zone::named(zone).unwrap();
         let today = Today::at(now, zone.clone());
@@ -381,4 +386,19 @@ fn a_whole_day_item_is_on_its_own_day_for_every_reader() {
             assert_eq!(selected(&db, &text, &today), wanted, "{text} in {reader}");
         }
     }
+}
+
+#[test]
+fn the_last_instant_of_9999_is_on_its_own_day_however_it_is_written() {
+    let said = json!({"precision": "day", "timezone": "Asia/Kathmandu"});
+    let items =
+        ["9999-12-31T23:59:59Z", "9999-12-31t23:59:59z"].map(|at| (json!(at), said.clone()));
+    let db = held("due_at", &items, &[0]);
+    let last = epoch_ms("9999-12-31").unwrap() / (DAY * 1000);
+    let today = Today::on(last, Zone::named("America/New_York").unwrap());
+    assert!(selected(&db, "properties.due_at eq today", &today).is_empty());
+    assert_eq!(
+        selected(&db, "properties.due_at eq today+1", &today),
+        [0, 1]
+    );
 }
