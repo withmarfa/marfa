@@ -70,6 +70,28 @@ When a directory path has a dot-led directory component, a device MUST admit it 
 
 **Tests:** `device/folders.test.ts › reaches a dot-led path its include list names`, `device/folders.test.ts › excludes a dot-led directory at any depth`, `device/folders.test.ts › writes nothing under a dot-led directory its walk does not enter`, `device/folders.test.ts › takes nothing under a dot-led directory a negated include line names`, `device/folder-patterns.test.ts › keeps the members of the %s range when entering dot directories`.
 
+### `folder-documents/include-directories-walked`
+
+When every include pattern that is not negated has a slash before its end and begins with a name that holds no wildcard, class or brace, a device MUST walk only the directories that those patterns begin with, up to the first name that holds one, the directories above them and the directories below them.
+
+**Reason:** no file in another directory can match, so what other programs do there costs the device nothing, and a directory there that vanishes or cannot be read is no problem of the folder. `/Notes/**` begins with a directory. `*.md`, `Notes/` and `**/Notes` can match in any directory, and one such pattern brings the walk to all of them. While a file that a device moved out of its path is not where the device put it, the device also looks for that file in every directory, because `folder-files/write-crash-displaced-moved-listed-once` and `folder-files/write-retained-reported` follow the file through the whole folder. That look reports no problem of a directory outside the list.
+
+**Tests:** `device/folder-patterns.test.ts › walks only the directories its include lines start at, with %j`.
+
+### `folder-documents/include-outside-no-pass`
+
+When a file changes in a directory that `folder-documents/include-directories-walked` leaves out, a device MUST NOT start a pass of the folder's watch for it.
+
+**Tests:** `device/binding-folders-backoff.test.ts › starts no pass for a change in a directory its include list leaves out`.
+
+### `folder-documents/moved-outside-lists-missing`
+
+When a person moves a bound file to a path in the folder that the folder's lists do not admit, a device MUST count the file as missing.
+
+**Reason:** the folder no longer holds the file, so the move reads as a delete, whether or not the device walks the directory the file went to.
+
+**Tests:** `device/folder-patterns.test.ts › walks only the directories its include lines start at, with %j`.
+
 ### `folder-documents/builtin-machine-names`
 
 A device MUST exclude `.DS_Store`, `Thumbs.db`, `._*`, `.Spotlight-V100`, `.Trashes`, `Icon` followed by a carriage return and `desktop.ini` from folder admission regardless of the configured lists.

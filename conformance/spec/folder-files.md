@@ -1366,7 +1366,7 @@ When a write crashes before replacing an unchanged existing file, the CLI MUST r
 
 ### `folder-files/write-crash-temporary-cleanup`
 
-When a crashed writer is no longer running, a device MUST remove its abandoned temporary files at the next scan.
+When a crashed writer is no longer running, a device MUST remove its abandoned temporary files from the directories it walks at the next scan.
 
 **Tests:** `device/folders-identity.test.ts › keeps a file a crash cut off writing as its own, and sends nothing for it`.
 
@@ -2062,7 +2062,7 @@ When the root directory disappears before a file write, a device MUST count the 
 
 ### `folder-files/walk-directory-gone`
 
-When a directory disappears during the walk, a device MUST report it in `directories` with flag `gone`.
+When a directory that a device walks disappears during the walk, a device MUST report it in `directories` with flag `gone`.
 
 **Tests:** `device/folders-identity.test.ts › journals no missing file in a pass a directory went away from while it was walked`.
 
