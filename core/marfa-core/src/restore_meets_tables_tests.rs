@@ -685,7 +685,7 @@ fn rows_no_fill_will_bring_again_are_not_kept_for_good() {
             "not held" => conn.execute("DELETE FROM table_choices", []),
             _ => conn.execute(
                 "UPDATE row_receipts SET answered_at = ?1",
-                [store::restored::shown_floor(store::now_millis()) - 1],
+                [store::restored::shown_floor(&conn).unwrap() - 1],
             ),
         }
         .unwrap();

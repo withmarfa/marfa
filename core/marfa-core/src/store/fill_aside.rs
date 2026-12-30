@@ -544,7 +544,7 @@ mod tests {
         answered(&conn, "item", "old", 1, None);
         conn.execute(
             "UPDATE answer_receipts SET answered_at = ?1 WHERE id = 'old'",
-            [shown_floor(now_millis()) - 1],
+            [shown_floor(&conn).unwrap() - 1],
         )
         .unwrap();
         hold(&conn, None).unwrap();

@@ -2551,6 +2551,7 @@ fn a_current_copy_filled_again_past_an_aged_cursor_keeps_a_confirmed_edit_the_se
     crate::stop_tests::holding_a_catalog(&core);
     holding_mine(&core, |core, print| answered_seen(core, &print));
     server.on("/items", refill_pages());
+    server.on("/items/bulk-get", vec![no_pins()]);
     server.on("/items/changed/versions", vec![history_of_changed(&[])]);
     let too_old = vec![scripted::copy_marker("stream_cursor", "60"), TOO_OLD.into()];
     server.on(

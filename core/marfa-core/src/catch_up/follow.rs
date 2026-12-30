@@ -699,7 +699,7 @@ pub(super) fn read_stream(
                 // A read that fails for a reason that clears reopens the
                 // stream from before this event rather than ending.
                 if !unchecked && !opening.checked() {
-                    store::restored::taking_unchecked(&*core.conn()?)?;
+                    store::restored::taking_unchecked(&*core.conn()?, opening.proven())?;
                     unchecked = true;
                 }
                 let taken = match take(

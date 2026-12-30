@@ -490,6 +490,7 @@ pub(crate) fn prune_edge_changes(conn: &Connection, keep: usize) -> Result<(), C
 
 /// Records the clock's time even where it is earlier than the one it replaces: a clock set back is still the clock.
 pub(crate) fn mark_synced(conn: &Connection) -> Result<(), CoreError> {
+    super::restored::log_reached(conn)?;
     meta_set(conn, META_SYNCED_AT, &iso_at(crate::clock::system_time()))
 }
 
