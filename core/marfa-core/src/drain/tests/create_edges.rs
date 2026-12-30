@@ -592,3 +592,29 @@ fn a_whole_answer_block_without_the_edge_refuses_its_waiting_write_unsent() {
     assert_eq!(refused.verdict, Some(Verdict::Refused));
     assert_eq!(shown_ids(&core), [served_id(0)]);
 }
+
+#[test]
+fn a_replayed_answer_brings_in_no_edge_another_client_removed_since() {
+    let server = crate::scripted::Scripted::start();
+    let block = json!({ "data": [served_edge(0), served_edge(1)], "next_cursor": null });
+    let (_dir, core) = drawn_to(&server, 2, Some(json!({ "references": block })), false);
+    let mut item = serde_json::from_str::<serde_json::Value>(&crate::scripted::item_payload(
+        "item.created",
+        "made",
+        "core.note",
+        1,
+    ))
+    .unwrap()["item"]
+        .clone();
+    item["edges"] = json!({ "references": block });
+    let mut replayed = crate::scripted::json(201, &json!({ "item": item }).to_string());
+    if let crate::scripted::Answer::Json { headers, .. } = &mut replayed {
+        headers.push(("Idempotency-Replayed".into(), "true".into()));
+    }
+    server.on("/items", vec![crate::scripted::Answer::Dropped, replayed]);
+    assert!(core.drain().unwrap().unavailable.is_some());
+
+    server.on("/items/made/edges", vec![edge_page(0..1, None)]);
+    assert!(accepted_create(&core.drain().unwrap()));
+    assert_eq!(shown_ids(&core), [served_id(0)]);
+}

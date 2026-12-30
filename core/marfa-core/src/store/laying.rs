@@ -6,14 +6,17 @@ use super::forget::forget_row;
 use super::marks::{edge_let_go_since, item_held, removal_read, removal_unsent};
 use super::queue::{
     current_edge_writes, current_item_writes, edge_write_waits, read_writes, row_writes_wait,
+    waiting_writes_for_edge,
 };
-use super::reads::{Unreadable, edge_by_id_with, items_by_ids_with};
+use super::reads::{Unreadable, edge_by_id_with, edge_ends, items_by_ids_with};
 use super::rows::{delete_edge, forget_edge, let_go_of_untaken_edge, upsert_edge, upsert_item};
 use super::stamps::{
     beneath_edge, beneath_item, drop_beneath, hold_beneath_edge, owe_read_back, owed_of,
     put_server_edge, put_server_item,
 };
-use super::under_key::made_behind;
+use super::under_key::{
+    drawn_base, edits_since, made_behind, read_by, replaced_by, save_naming, shown_with,
+};
 use super::verdicts::{Answered, payload_of, read_of, record_read, record_verdict};
 use crate::error::CoreError;
 use crate::model::{Edge, Item, ItemState, QueuedWrite, Subject, Tier, Verdict, WriteKind};
@@ -48,7 +51,9 @@ pub fn take_late_edge(conn: &Connection, edge: &WireEdge) -> Result<bool, CoreEr
 
 fn take_edge(conn: &Connection, edge: &WireEdge, news: bool) -> Result<bool, CoreError> {
     let shown = crate::model::projected_edge_id(&edge.from_id, &edge.edge_type, &edge.to_id);
-    let moved = shown != edge.id && readdress_edge_writes(conn, &shown, &edge.id, Some(edge))?;
+    let moved = shown != edge.id
+        && (settle_beside(conn, &shown, edge)?
+            | readdress_edge_writes(conn, &shown, &edge.id, Some(edge))?);
     let taken = news && put_server_edge(conn, edge)?;
     if shown != edge.id {
         forget_edge(conn, &shown)?;
@@ -60,6 +65,111 @@ fn take_edge(conn: &Connection, edge: &WireEdge, news: bool) -> Result<bool, Cor
         lay_waiting_edge_writes_over(conn, &edge.id)?;
     }
     Ok(taken)
+}
+
+// `queue-and-verdicts/replaced-edge-write-follows` and `queue-and-verdicts/removal-beside-edit`
+fn settle_beside(conn: &Connection, drawn: &str, served: &WireEdge) -> Result<bool, CoreError> {
+    let Some(save) = save_naming(conn, served)? else {
+        return Ok(false);
+    };
+    let ends_in =
+        |writes: &[QueuedWrite], kind| writes.last().is_some_and(|write| write.kind == kind);
+    let leaves =
+        |writes: &[QueuedWrite]| (writes.iter()).any(|write| write.body.get("from_id").is_some());
+    let on_drawn = waiting_writes_for_edge(conn, drawn)?;
+    let on_served = edits_since(conn, &save.id, &served.id, served)?;
+    let removed = ends_in(&on_drawn, WriteKind::DeleteEdge);
+    let mut replaced = Vec::new();
+    for id in replaced_by(conn, &save, served)? {
+        let edits = edits_since(conn, &save.id, &id, served)?;
+        replaced.push((id, edits));
+    }
+    let named = |writes: &[QueuedWrite]| -> Vec<String> {
+        (writes
+            .iter()
+            .filter_map(|write| write.body["properties"].as_object()))
+        .flat_map(|properties| properties.keys().cloned())
+        .collect()
+    };
+    let mut follows = false;
+    for (id, edits) in &replaced {
+        let held = edge_ends(conn, id)?;
+        // What stands on the served edge, or was written on another edge that became it, is never replaced unsaid.
+        let mut kept: HashSet<String> = (replaced.iter().filter(|(other, _)| other != id))
+            .flat_map(|(_, edits)| named(edits))
+            .collect();
+        if !removed {
+            kept.extend(served.properties.keys().cloned());
+            kept.extend(named(&on_drawn));
+            kept.extend(named(&on_served));
+        }
+        // Moved to another item, by another writer or by the person, it is not this item's.
+        if leaves(edits)
+            || (held.as_ref()).is_some_and(|edge| edge.from_id != served.from_id)
+            || named(edits).iter().any(|key| kept.contains(key))
+        {
+            continue;
+        }
+        if ends_in(edits, WriteKind::UpdateEdge) && (removed || !leaves(&on_drawn)) {
+            follows = true;
+            // As shown at the save: the refusal of an edit made before it takes that edit off the row.
+            let shown = shown_with(conn, &save, &served.edge_type)?;
+            let mut shown = (shown.iter().find(|edge| edge["id"] == **id))
+                .and_then(|edge| edge["properties"].as_object().cloned())
+                .or(held.map(|edge| edge.properties))
+                .unwrap_or_default();
+            shown.retain(|key, _| !kept.contains(key));
+            for edit in edits {
+                // Of one of two edges shown that both became this one.
+                if edit.kind == WriteKind::DeleteEdge {
+                    settle_overtaken(conn, edit, id)?;
+                } else {
+                    follow(conn, edit, served, std::mem::take(&mut shown), removed)?;
+                }
+            }
+        }
+        if !edge_write_waits(conn, id)? {
+            forget_edge(conn, id)?;
+        }
+    }
+    let stood = read_by(&save, &served.edge_type).any(|edge| edge["id"] == *served.id);
+    let still_shown = follows
+        || ends_in(&on_served, WriteKind::UpdateEdge)
+        || stood && edge_ends(conn, &served.id)?.is_some();
+    if removed && still_shown {
+        for write in &on_drawn {
+            settle_overtaken(conn, write, drawn)?;
+        }
+    }
+    if ends_in(&on_drawn, WriteKind::UpdateEdge) && ends_in(&on_served, WriteKind::DeleteEdge) {
+        for write in &on_served {
+            settle_overtaken(conn, write, &served.id)?;
+        }
+    }
+    Ok(follows)
+}
+
+fn follow(
+    conn: &Connection,
+    edit: &QueuedWrite,
+    served: &WireEdge,
+    mut held: Map<String, Value>,
+    placed: bool,
+) -> Result<(), CoreError> {
+    let mut body = edit.body.clone();
+    if let Some(Value::Object(named)) = body.get("properties") {
+        held.extend(named.clone());
+    }
+    body["properties"] = held.into();
+    if placed && body.get("to_id").is_none() {
+        body["to_id"] = edit.to_id.clone().into();
+    }
+    conn.execute_cached(
+        "UPDATE queue SET edge_id = ?2, payload = ?3 WHERE id = ?1",
+        params![edit.id, served.id, body.to_string()],
+    )?;
+    let (version, print) = drawn_base(conn, &served.id, served)?;
+    rebase_onto(conn, &edit.id, version, Some(print))
 }
 
 pub fn readdress_edge_writes(
@@ -87,26 +197,20 @@ pub fn readdress_edge_writes(
     for row in &waiting {
         let mut base = row.base_version;
         let mut payload = payload_of(conn, &row.id)?;
-        // The copy showed the edge with no properties, so another writer's
-        // are refused rather than replaced or removed.
         let drawn = served.filter(|_| match row.kind {
             WriteKind::UpdateEdge => base == Some(0),
             WriteKind::DeleteEdge => base.is_none(),
             _ => false,
         });
         let fingerprint = if let Some(served) = drawn {
-            base = Some(1);
+            let (version, print) = drawn_base(conn, from, served)?;
+            base = Some(version);
             if row.kind == WriteKind::UpdateEdge {
                 let mut body: Value = serde_json::from_str(&payload)?;
-                body["version"] = Value::from(1);
+                body["version"] = Value::from(version);
                 payload = body.to_string();
             }
-            Some(crate::fingerprints::of_edge(
-                &served.edge_type,
-                &served.from_id,
-                &served.to_id,
-                &Map::new(),
-            ))
+            Some(print)
         } else {
             match base {
                 Some(version) => super::restored::fingerprint_at(conn, Subject::Edge, to, version)?,
@@ -134,7 +238,7 @@ fn settle_overtaken(conn: &Connection, row: &QueuedWrite, shown: &str) -> Result
             conflicted_copy_id: None,
         },
     )?;
-    // The server never held the edge shown, so no event will show its removal.
+    // The server never took the removal, so no event will show it.
     removal_read(conn, Subject::Edge, shown)?;
     super::restored::set_aside(conn, Subject::Edge, shown)
 }

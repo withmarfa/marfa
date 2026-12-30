@@ -11,7 +11,7 @@ use marfa_rules::catalog::End;
 use marfa_rules::conflict::same;
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct UnderKey {
     id: String,
@@ -219,7 +219,10 @@ pub(crate) fn decide_edges(
             .collect();
         let (mut known, mut unseen): (Vec<&WireEdge>, Vec<&WireEdge>) = (Vec::new(), Vec::new());
         for edge in served.iter().filter(|edge| edge.edge_type == *edge_type) {
-            if targets.iter().any(|to| *to == *edge.to_id) || was_shown(conn, create, &shown, edge)?
+            if targets.iter().any(|to| *to == *edge.to_id)
+                || was_shown(conn, create, &shown, edge)?
+                    && (edits_since(conn, create, &edge.id, edge)?.is_empty()
+                        || one_from_each(conn, edge_type)?)
             {
                 known.push(edge);
             } else {
@@ -299,6 +302,115 @@ pub(super) fn made_behind(
                 && (later.verdict != Some(Verdict::Refused)
                     || later.answer.as_deref().is_some_and(is_duplicate))
     }))
+}
+
+// The item's last answered create by natural key to name edges of this type, where it named `served`.
+pub(super) fn save_naming(
+    conn: &Connection,
+    served: &WireEdge,
+) -> Result<Option<QueuedWrite>, CoreError> {
+    let save = read_writes(
+        conn,
+        "WHERE seq = (SELECT seq FROM queue
+                       WHERE item_id = ?1 AND kind = 'create_item'
+                         AND verdict IN ('accepted', 'merged', 'conflicted')
+                         AND payload -> '$.read_edges' -> ?2 IS NOT NULL
+                       ORDER BY seq DESC LIMIT 1)",
+        [&served.from_id, &served.edge_type],
+    )?
+    .pop();
+    Ok(save.filter(|save| {
+        listed(save.body["edges"].get(&served.edge_type)).any(|to| *to == *served.to_id)
+    }))
+}
+
+// The other edges of `served`'s type the item was shown with or held when `save` was made, where an item holds one.
+pub(super) fn replaced_by(
+    conn: &Connection,
+    save: &QueuedWrite,
+    served: &WireEdge,
+) -> Result<BTreeSet<String>, CoreError> {
+    let shown = shown_with(conn, save, &served.edge_type)?;
+    let replaced: BTreeSet<String> = (shown.iter().chain(read_by(save, &served.edge_type)))
+        .filter_map(|edge| edge["id"].as_str().map(str::to_string))
+        .filter(|id| *id != served.id)
+        .collect();
+    if replaced.is_empty() || one_from_each(conn, &served.edge_type)? {
+        return Ok(replaced);
+    }
+    Ok(BTreeSet::new())
+}
+
+pub(super) fn read_by<'a>(
+    save: &'a QueuedWrite,
+    edge_type: &str,
+) -> impl Iterator<Item = &'a Value> {
+    listed(save.body["read_edges"].get(edge_type))
+}
+
+pub(super) fn shown_with(
+    conn: &Connection,
+    save: &QueuedWrite,
+    edge_type: &str,
+) -> Result<Vec<Value>, CoreError> {
+    Ok(listed(read_value(conn, &save.id)?.get("held"))
+        .flat_map(|held| listed(held["edges"].get(edge_type)))
+        .cloned()
+        .collect())
+}
+
+// The unsent edits and removals of the edge `id` made since `save`, unless a later create under the item's natural key that names edges of the type waits.
+pub(super) fn edits_since(
+    conn: &Connection,
+    save: &str,
+    id: &str,
+    served: &WireEdge,
+) -> Result<Vec<QueuedWrite>, CoreError> {
+    read_writes(
+        conn,
+        &format!(
+            "WHERE edge_id = ?1 AND kind IN ('update_edge', 'delete_edge') AND sent = 0 AND {WAITING}
+               AND seq > (SELECT seq FROM queue WHERE id = ?2) AND id NOT IN (SELECT write_id FROM recoveries)
+               AND NOT EXISTS (SELECT 1 FROM items, (SELECT payload FROM queue
+                                                      WHERE kind = 'create_item' AND {WAITING}
+                                                        AND seq > (SELECT seq FROM queue WHERE id = ?2)) AS save
+                                WHERE items.id = ?3 AND save.payload ->> '$.source_id' = items.source_id
+                                  AND coalesce(save.payload ->> '$.source' = items.source, 1)
+                                  AND save.payload -> '$.edges' -> ?4 IS NOT NULL)"
+        ),
+        [id, save, &served.from_id, &served.edge_type],
+    )
+}
+
+// `device/create-edge-edit-base`. An edge has no history to merge over, so one with properties the copy never showed is refused by a base that shows none.
+pub(super) fn drawn_base(
+    conn: &Connection,
+    id: &str,
+    served: &WireEdge,
+) -> Result<(i64, String), CoreError> {
+    let properties = Value::Object(served.properties.clone());
+    let read = match save_naming(conn, served)? {
+        // A later create replaces what these edits leave, and knows it only by what it was shown.
+        Some(save) if !edits_since(conn, &save.id, id, served)?.is_empty() => {
+            served.properties.is_empty()
+                || shown_with(conn, &save, &served.edge_type)?
+                    .iter()
+                    .any(|edge| {
+                        same(&edge["properties"], &properties)
+                            && (edge["id"] == *served.id
+                                || edge["id"].is_null() && edge["to_id"] == *served.to_id)
+                    })
+        }
+        _ => false,
+    };
+    if read {
+        return Ok((served.version, served.fingerprint()));
+    }
+    let bare = WireEdge {
+        properties: Map::new(),
+        ..served.clone()
+    };
+    Ok((1, bare.fingerprint()))
 }
 
 // The answered writes of edges that `made_behind` can still be asked of: a write queued ahead can still be sent, over an edge to the same item the server had not answered for.
