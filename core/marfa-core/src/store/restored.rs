@@ -5,6 +5,7 @@ use super::queue::{untaken_create_for_edge, untaken_creates_for_item};
 use super::rows::WAITING;
 use super::stamps::{Stamp, beneath_edge, beneath_item, stamp};
 use super::time::now_millis;
+use super::verdicts::RECEIPT_PENDING;
 use crate::error::CoreError;
 use crate::model::{
     BlockedReason, Edge, Item, ItemState, QueuedWrite, Subject, Verdict, WriteKind,
@@ -1396,7 +1397,7 @@ const META_UNSHOWN: &str = "restore_check_unshown";
 /// Names each answer to a row a comparison put back: the write it queued holds what they changed, so no later comparison offers it again.
 const PUT_BACK: &str = "restore_put_back/";
 
-/// The answers a comparison judges by themselves: those no event has shown, those to a row the copy read ahead of its events, which a restored server can have given it, and, once a restore is found, those at or after the version of the row set aside, which can hold another client's content there.
+/// The answers a comparison judges by themselves: those no event has shown, those the copy has yet to take, those to a row the copy read ahead of its events, which a restored server can have given it, and, once a restore is found, those at or after the version of the row set aside, which can hold another client's content there.
 pub(crate) fn answers_judged(
     conn: &Connection,
     restored: bool,
@@ -1406,7 +1407,8 @@ pub(crate) fn answers_judged(
           WHERE removal = 0 AND fingerprint IS NOT NULL AND NOT {WAITING_FOR_ITEM}
             AND NOT EXISTS (SELECT 1 FROM meta WHERE key = '{PUT_BACK}' || write_id)
             AND (seen = 0
-                 OR EXISTS (SELECT 1 FROM meta WHERE key = '{READ_AHEAD}' || subject || '/' || id)
+                 OR EXISTS (SELECT 1 FROM meta WHERE key IN
+                     ('{READ_AHEAD}' || subject || '/' || id, '{RECEIPT_PENDING}' || write_id))
                  OR (?1 AND EXISTS (SELECT 1 FROM held_back h
                                      WHERE h.subject = answer_receipts.subject
                                        AND h.id = answer_receipts.id
@@ -1470,13 +1472,13 @@ pub(super) fn copy_purged(conn: &Connection, id: &str) -> Result<(), CoreError> 
 
 /// Whether the copy had yet to take the answer to the write, which it then never does.
 pub(crate) fn let_go_of_owed(conn: &Connection, write: &str) -> Result<bool, CoreError> {
-    let key = format!("{}{write}", super::verdicts::RECEIPT_PENDING);
+    let key = format!("{RECEIPT_PENDING}{write}");
     let owed = super::meta_get(conn, &key)?.is_some();
     super::meta_delete(conn, &key)?;
     Ok(owed)
 }
 
-/// Gives each item a create of this device made or landed on the ID the server answered, in the copy and in what was set aside. Until the read after the answer, the copy shows it under an ID that no server holds.
+/// Gives each item a create of this device made or landed on the ID the server answered, in the copy and in what was set aside. Until the read after the answer, the copy shows it under an ID that no server holds. A create sent again as a conflicted copy names another item, and the copy has taken its answer.
 pub(crate) fn take_answered_ids(conn: &Connection) -> Result<(), CoreError> {
     let creates: Vec<(String, String)> = conn
         .prepare_cached(
@@ -1484,9 +1486,10 @@ pub(crate) fn take_answered_ids(conn: &Connection) -> Result<(), CoreError> {
                FROM queue JOIN answer_receipts answered ON answered.write_id = queue.id
               WHERE queue.kind = 'create_item' AND answered.subject = 'item'
                 AND answered.id <> queue.item_id
+                AND EXISTS (SELECT 1 FROM meta WHERE key = ?1 || queue.id)
               ORDER BY queue.seq",
         )?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([RECEIPT_PENDING], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
     for (local, answered) in creates {
         super::adopt_answered_id(conn, &local, &answered)?;

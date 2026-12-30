@@ -1449,14 +1449,35 @@ fn read_to((at, name, data): (u64, Option<String>, String)) -> Result<store::res
     })
 }
 
-pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Lost>> {
+/// Whether the log still holds the last event the copy took and every one since.
+fn log_follows(core: &Core, http: &Http, stop: &AtomicBool) -> Result<bool> {
+    let Some(check) = store::restored::log_check(&*core.conn()?)? else {
+        return Ok(false);
+    };
+    match read_log_naming(core, http, stop, check, &|_, _| false, &mut |_| Ok(())) {
+        Err(error) if !matches!(error, CoreError::Canceled) && !error.is_environmental() => {
+            crate::telemetry::degraded!(&error);
+            Ok(false)
+        }
+        read => read,
+    }
+}
+
+pub(crate) fn compare(
+    core: &Core,
+    context: &mut crate::reach::Context,
+    http: &Http,
+    stop: &AtomicBool,
+) -> Result<Option<Lost>> {
+    let http = &context.http(http);
     let folder = store::restored::in_folder(&*core.conn()?)?;
     if !folder {
         {
             let mut conn = core.conn()?;
             let tx = conn.transaction()?;
             if store::restored::comparing(&tx)? {
-                store::restored::take_answered_ids(&tx)?;
+                // The pin of each create moves with it.
+                context.change_pins(&tx, || store::restored::take_answered_ids(&tx))?;
             }
             tx.commit()?;
         }

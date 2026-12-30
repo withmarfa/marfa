@@ -130,7 +130,12 @@ fn made_from(
     }
     let made = receipt.version.map(|version| version - 1);
     let Some(version) = made.filter(|version| *version < server.version) else {
-        return Ok((server.version, server.fingerprint()));
+        // Written since the answer, the row is another client's, at a version the lost ones had reached.
+        let since = receipt
+            .updated_at
+            .as_deref()
+            .is_none_or(|own| later(&server.updated_at, own));
+        return Ok((server.version, server.fingerprint().filter(|_| !since)));
     };
     let print = match set_aside.filter(|held| held.version == version) {
         Some(held) => held.fingerprint(),
@@ -242,9 +247,14 @@ fn item(
         lost.items
             .extend(copies(core, http, stop, of, answers, judged)?);
     }
+    // With no log to say another client deleted the item for good, the server lost it.
+    let lost_whole = server.is_none()
+        && !judged.restored
+        && judged.absent == 0
+        && !log_follows(core, http, stop)?;
     let gone = unheld(answers, judged, |receipt, at| {
         let Some(server) = &server else {
-            return !judged.absent(receipt);
+            return !lost_whole && !judged.absent(receipt);
         };
         match asked.iter().position(|asked| *asked == at) {
             Some(n) => history[n].unwrap_or(!judged.absent(receipt)),
