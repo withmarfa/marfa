@@ -1325,6 +1325,49 @@ describe("folders on one Mac", () => {
     expect(deletesOf(a.server, photo)).toBe(1);
   });
 
+  it("restores a note another folder has only where its lists leave it out, and leaves one that folder could take", async () => {
+    const { a, b } = await onOneMac(
+      "restore-ignored",
+      {
+        query: { types: ["core.note"] },
+        removal_threshold: { files: 2, fraction: 0.25 },
+      },
+      { query: { types: ["core.bookmark"] }, ignore: ["Backup/"] },
+      {
+        "core.note": [0, 1, 2, 3, 4, 5].map((n) => ({
+          item: {
+            id: `01a00000-0000-7000-8000-0000000041d${String(n)}`,
+            properties: { title: `Note ${String(n)}`, body: "n\n" },
+          },
+        })),
+      },
+    );
+    expect((await a.folder.pull()).ok).toBe(true);
+    mkdirSync(join(b.dir, "Backup"));
+    const left = ["Note 0.md", "Note 1.md", "Note 2.md"];
+    for (const name of left)
+      renameSync(join(a.dir, name), join(b.dir, "Backup", name));
+    renameSync(join(a.dir, "Note 3.md"), join(b.dir, "Note 3.md"));
+    expect(await a.folder.scan()).toMatchObject({ value: { paused: 4 } });
+
+    const restored = await a.folder.restore();
+    expect(restored).toMatchObject({
+      ok: true,
+      value: { put_back: 3, unsure: [], moved: [{ path: "Note 3.md" }] },
+    });
+    expect(restored.ok && restored.value.moved[0]!.reason).toContain(
+      realpathSync(b.dir),
+    );
+    for (const name of left) expect(existsSync(join(a.dir, name))).toBe(true);
+    expect(existsSync(join(a.dir, "Note 3.md"))).toBe(false);
+
+    // The witness: once the other folder has the file, a pull writes it here too.
+    expect((await b.folder.push()).ok).toBe(true);
+    expect((await a.folder.push()).ok).toBe(true);
+    expect(existsSync(join(a.dir, "Note 3.md"))).toBe(true);
+    expect(sentCreates(a)).toEqual([]);
+  });
+
   it("takes a copy into a folder that holds the item and has no file of it as the item's file", async () => {
     const shared = "01a00000-0000-7000-8000-0000000041c1";
     const { a, b } = await onOneMac(

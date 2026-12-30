@@ -633,9 +633,10 @@ pub(super) fn settle_success(
     } else {
         None
     };
-    // Events have come and gone since an answer kept from an earlier pass, so its edges are read again.
-    let reread: Vec<String> = match (&seen, &mut item) {
-        (Seen::Before, Some(item)) => {
+    // Events have come and gone since an answer kept from an earlier pass or replayed by the server, so its edges are read again.
+    let old = matches!(seen, Seen::Before) || answer.replayed;
+    let reread: Vec<String> = match &mut item {
+        Some(item) if old => {
             let edges = item.item.edges.take();
             edges.into_iter().flatten().map(|(of, _)| of).collect()
         }
@@ -1303,6 +1304,8 @@ pub(super) fn found_answer(
     shape: Shape,
     read: Option<serde_json::Value>,
 ) -> (Answer, Shape) {
+    // Read now, so none of it is as old as an answer the server replays; `acknowledged` says that the write had landed.
+    let replayed = read.is_none();
     let (body, shape) = match read {
         Some(mut found) => {
             found["acknowledged"] = serde_json::Value::Bool(true);
@@ -1316,7 +1319,7 @@ pub(super) fn found_answer(
         code: String::new(),
         body: body.to_string(),
         retry_after_seconds: None,
-        replayed: true,
+        replayed,
         contract_named: true,
         request_id: None,
     };

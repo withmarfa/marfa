@@ -455,7 +455,7 @@ impl Reads {
     }
 }
 
-fn part(digest: &mut Sha256, bytes: &[u8]) {
+pub(super) fn part(digest: &mut Sha256, bytes: &[u8]) {
     digest.update((bytes.len() as u64).to_le_bytes());
     digest.update(bytes);
 }
@@ -1570,7 +1570,7 @@ pub(in crate::folder) mod tests {
                 additions: 0,
                 outside_query: 0,
             },
-            unanswered: true,
+            to_confirm: Vec::new(),
             directories: Vec::new(),
             first_sync: None,
             beneath_waiting: None,

@@ -145,7 +145,7 @@ impl<'a> Pass<'a> {
 }
 
 // A catch-up can bring the row an answer's read is owed, and leave the answer to be applied.
-pub(super) fn any_owed(conn: &rusqlite::Connection) -> Result<bool> {
+pub(crate) fn any_owed(conn: &rusqlite::Connection) -> Result<bool> {
     Ok(!store::owed_read_backs(conn)?.is_empty()
         || store::any_receipt_pending(conn)?
         || create_edges::any_owed(conn)?)

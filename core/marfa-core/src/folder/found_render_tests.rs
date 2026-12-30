@@ -223,7 +223,7 @@ fn a_confirm_reports_a_paused_removal_the_volume_refused_and_keeps_it_paused() {
 
     let refused = {
         let _unsupported = crate::fault::fail_on_this_thread("rename-new-unsupported");
-        folder.confirm().unwrap()
+        folder.confirm(ConfirmKind::Every, None).unwrap()
     };
     assert_eq!(refused.removed, 0, "{refused:?}");
     let mut paths: Vec<&str> = refused
@@ -243,7 +243,7 @@ fn a_confirm_reports_a_paused_removal_the_volume_refused_and_keeps_it_paused() {
     assert!(dir.path().join("a.md").exists() && dir.path().join("b.md").exists());
 
     // The witness: where the volume takes them, the same confirm does.
-    let confirmed = folder.confirm().unwrap();
+    let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.removed, 2, "{confirmed:?}");
     assert!(confirmed.refused.is_empty(), "{confirmed:?}");
     assert!(paused().is_empty());

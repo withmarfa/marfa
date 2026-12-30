@@ -74,7 +74,7 @@ impl Notes {
     fn asks(&self, path: &str) -> (bool, String) {
         let status = self.folder.status().unwrap();
         let file = status.files.into_iter().find(|file| file.path == path);
-        (status.unanswered, file.unwrap().reason.unwrap())
+        (!status.to_confirm.is_empty(), file.unwrap().reason.unwrap())
     }
 
     fn status(&self) -> (usize, usize) {
@@ -207,7 +207,7 @@ fn what_a_confirm_could_not_decide_is_judged_anew_and_no_later_deletion_waits_fo
     assert_eq!(notes.folder.scan().unwrap().paused, 23);
     let (asks, why) = notes.asks("n20.md");
     assert!(asks && why.contains("waits for your answer"), "{why}");
-    let confirmed = notes.folder.confirm().unwrap();
+    let confirmed = notes.folder.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!((confirmed.deleted, confirmed.unsure.len()), (20, 3));
     assert_eq!(notes.status(), (3, 0));
     let (asks, why) = notes.asks("n20.md");
@@ -227,7 +227,15 @@ fn what_a_confirm_could_not_decide_waits_again_where_it_is_a_large_removal() {
     let notes = Notes::new(serde_json::json!({}));
     notes.remove(0..20);
     assert_eq!(notes.folder.scan().unwrap().paused, 20);
-    assert_eq!(notes.folder.confirm().unwrap().unsure.len(), 20);
+    assert_eq!(
+        notes
+            .folder
+            .confirm(ConfirmKind::Every, None)
+            .unwrap()
+            .unsure
+            .len(),
+        20
+    );
     assert_eq!(notes.swept().paused, 20);
     notes.put_back(0..15);
     let report = notes.swept();
@@ -242,7 +250,7 @@ fn files_a_confirm_could_not_take_away_are_judged_anew() {
     assert_eq!(notes.folder.pull().unwrap().paused, 20);
     let confirmed = {
         let _unsupported = crate::fault::fail_on_this_thread("rename-new-unsupported");
-        notes.folder.confirm().unwrap()
+        notes.folder.confirm(ConfirmKind::Every, None).unwrap()
     };
     assert_eq!((confirmed.removed, confirmed.refused.len()), (0, 20));
     assert_eq!(notes.status(), (0, 20));
@@ -296,4 +304,21 @@ fn a_file_the_lists_leave_out_leaves_a_paused_removal() {
     let pulled = notes.folder.pull().unwrap();
     assert_eq!((pulled.removed, pulled.paused), (0, 0), "{pulled:?}");
     assert_eq!(notes.status(), (0, 0));
+}
+
+#[test]
+fn a_confirm_of_what_was_shown_takes_nothing_that_came_back_or_went_since() {
+    let notes = Notes::new(serde_json::json!({}));
+    notes.remove(0..12);
+    assert_eq!(notes.swept().paused, 12);
+    let shown = notes.folder.status().unwrap().to_confirm;
+    assert_eq!((shown.len(), shown[0].count), (1, 12));
+    notes.put_back(0..1);
+    notes.remove(12..20);
+    let confirmed = notes
+        .folder
+        .confirm(ConfirmKind::Removals, Some(&shown[0].digest))
+        .unwrap();
+    assert_eq!(confirmed.deleted, 11, "{confirmed:?}");
+    assert_eq!(deletes_queued(&notes.folder).len(), 11);
 }

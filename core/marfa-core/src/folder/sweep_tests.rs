@@ -167,28 +167,82 @@ fn sweep_while_changed(
     std::fs::remove_file(dir.path().join("note.md")).unwrap();
     assert_eq!(folder.scan().unwrap().missing, 1);
     past_the_grace(&folder, "note.md");
+    let point = format!("folder-sweep-decided:{id}");
+    let swept = scan_changed_at(&folder, &point, || change(&folder, &id)).unwrap();
+    (dir, folder, id, swept)
+}
 
-    let point = &format!("folder-sweep-decided:{id}");
+#[cfg(debug_assertions)]
+fn scan_changed_at(
+    folder: &Folder,
+    point: &str,
+    change: impl FnOnce() + Send,
+) -> Result<ScanReport> {
     crate::fault::arm(point);
-    let swept = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         let following = scope.spawn(|| {
             let waited = std::time::Instant::now();
             while crate::fault::waiting(point) == 0 {
                 if waited.elapsed() > Duration::from_secs(10) {
                     crate::fault::release(point);
-                    panic!("the sweep never decided");
+                    panic!("the scan never came to {point}");
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
-            change(&folder, &id);
+            change();
             crate::fault::release(point);
         });
-        let swept = folder.scan();
+        let scanned = folder.scan();
         following.join().unwrap();
-        swept
+        scanned
     })
-    .unwrap();
-    (dir, folder, id, swept)
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_save_is_queued_where_another_client_changes_the_item_once_the_scan_has_read_it() {
+    let (_, _registry) = registry::tests::own_registry();
+    let cases = [
+        ("title", "Old.md", Some("title: Old\n"), "New.md", "title"),
+        ("save", "Old.md", None, "New.md", "title"),
+        ("save", "Old.md", Some("words"), "Old.md", "body"),
+        ("save", "old.bin", None, "new.bin", "title"),
+    ];
+    for (read, old, without, new, field) in cases {
+        let (dir, folder) = folder_with(
+            "01a00000-0000-7000-8000-0000000000c3",
+            serde_json::json!({ "query": {} }),
+            None,
+        );
+        let (old_path, new_path) = (dir.path().join(old), dir.path().join(new));
+        std::fs::write(&old_path, "words\n").unwrap();
+        assert_eq!(folder.scan().unwrap().created, 1);
+        let id = landed(&folder, old);
+        folder.pull().unwrap();
+        if let Some(without) = without {
+            let text = std::fs::read_to_string(&old_path).unwrap();
+            assert!(text.contains(without), "{text}");
+            std::fs::write(&old_path, text.replace(without, "")).unwrap();
+        }
+        if read == "title" {
+            assert_eq!(folder.scan().unwrap().updated, 1);
+            landed(&folder, old);
+        }
+        std::fs::rename(&old_path, &new_path).unwrap();
+
+        let point = format!("folder-{read}-read:{id}");
+        let scanned = scan_changed_at(&folder, &point, || {
+            changed_elsewhere(&folder, &id, "changed elsewhere");
+        });
+        assert!(scanned.is_ok(), "{read} {old} {new}: {scanned:?}");
+        let queue = folder.core.queue().unwrap();
+        let sent = queue
+            .iter()
+            .filter(|write| write.kind == WriteKind::UpdateItem)
+            .rfind(|write| write.body["properties"].get(field).is_some())
+            .unwrap_or_else(|| panic!("{read} {old} {new}: {queue:?}"));
+        assert_eq!(sent.base_version, Some(1), "{read} {old} {new}");
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -665,7 +719,7 @@ fn a_confirmed_removal_trashes_the_item_of_a_file_replaced_by_a_directory_and_ho
         let held = folder.scan().unwrap();
         assert_eq!(held.paused, 1, "{kind}: {held:?}");
         not_a_file_at(dir.path(), "a.md", kind);
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         if kind > 0 {
             assert_eq!(confirmed.unsure.len(), 1, "{kind}: {confirmed:?}");
             assert!(deletes_queued(&folder).is_empty(), "{kind}: {confirmed:?}");

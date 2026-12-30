@@ -4,11 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::Subcommand;
-use marfa_core::Confirmed;
 use marfa_core::folder::{AddAgain, Registry, Turn};
 use marfa_core::{
-    ConflictText, ConflictedFile, CopyReport, CoreError, FirstSync, Folder, Limited, Removal,
-    Restored, SendReport, Settled, SyncReport, Synced,
+    ConfirmKind, Confirmed, ConflictText, ConflictedFile, CopyReport, CoreError, FirstSync, Folder,
+    Limited, Removal, Restored, SendReport, Settled, SyncReport, Synced, ToConfirm,
 };
 
 use crate::autostart::{self, AutostartCommand};
@@ -151,14 +150,38 @@ pub enum FoldersCommand {
     },
     /// Let a directory's first sync go, or what it holds back: a paused large
     /// removal, whose deletes are queued and whose files that items left
-    /// elsewhere are taken away, and new files held for being more than the
+    /// elsewhere are taken away, or new files held for being more than the
     /// addition threshold lets in at once, which are queued as new items.
+    ///
+    /// Without `--removals` or `--additions`, it answers whichever waits. Where
+    /// both wait, it says what each would do and asks first. While the first
+    /// sync waits, it lets only that go.
     Confirm {
         /// The directory.
         dir: PathBuf,
+        /// Answer only the paused removal. Held new files stay held.
+        #[arg(long, conflicts_with = "additions")]
+        removals: bool,
+        /// Answer only the held new files. A paused removal stays paused.
+        #[arg(long)]
+        additions: bool,
+        /// The digest `folders status --json` gave in `to_confirm` for the
+        /// removal or the new files, which are then all it answers. If the
+        /// files that wait have changed since, nothing is confirmed.
+        #[arg(long)]
+        digest: Option<String>,
+        /// Confirm both without asking, for scripts. Without it, a confirm
+        /// where a removal and new files both wait asks at a terminal, and is
+        /// refused with `--json` or anywhere else.
+        #[arg(long)]
+        yes: bool,
     },
     /// Cancel a paused large removal: files gone from the disk are written
-    /// back, and items that left elsewhere are restored.
+    /// back, and items that left elsewhere are restored. Reads the directory
+    /// first, so a file that is already back stays as it is. A file that moved
+    /// to another folder on this machine, which has yet to take it, stays
+    /// there. While part of the directory cannot be read, a missing file may be
+    /// there, so it stays paused.
     Restore {
         /// The directory.
         dir: PathBuf,
@@ -213,8 +236,8 @@ pub enum FoldersCommand {
         send_only: bool,
         /// Send every new file this push finds, however many, in place of
         /// holding a drop of more than the folder's `addition_threshold` for
-        /// `folders confirm`. For a script that no one is at; the decision is
-        /// the script's.
+        /// `folders confirm --additions`. For a script that no one is at; the
+        /// decision is the script's.
         #[arg(long)]
         confirm_additions: bool,
     },
@@ -523,7 +546,7 @@ pub fn run(
         | FoldersCommand::Push { dir, .. }
         | FoldersCommand::Scan { dir }
         | FoldersCommand::Hydrate { dir }
-        | FoldersCommand::Confirm { dir }
+        | FoldersCommand::Confirm { dir, .. }
         | FoldersCommand::Restore { dir }
         | FoldersCommand::Unmatched { dir, .. }
         | FoldersCommand::Kept { dir, .. }
@@ -816,63 +839,19 @@ fn run_command(
             let changed = folder.resume_sync()?;
             paused_report(&folder, false, changed, json)
         }
-        FoldersCommand::Confirm { dir } => {
-            let folder = working(&dir, None)?;
-            // The first sync goes first; a removal paused beside it waits for
-            // the next confirm.
-            let first_sync = folder.confirm_first_sync()?;
-            let confirmed = if first_sync {
-                Confirmed::default()
-            } else {
-                folder.confirm()?
+        FoldersCommand::Confirm {
+            dir,
+            removals,
+            additions,
+            digest,
+            yes,
+        } => {
+            let kind = match (removals, additions) {
+                (true, _) => Some(ConfirmKind::Removals),
+                (_, true) => Some(ConfirmKind::Additions),
+                _ => None,
             };
-            output::report(
-                &serde_json::json!({
-                    "first_sync": first_sync,
-                    "deleted": confirmed.deleted,
-                    "moved": confirmed.moved,
-                    "unsure": confirmed.unsure,
-                    "removed": confirmed.removed,
-                    "added": confirmed.added,
-                    "refused": confirmed.refused,
-                }),
-                json,
-                || {
-                    if first_sync {
-                        return "the first sync is confirmed; `folders push` or `folders watch` runs it"
-                            .into();
-                    }
-                    format!(
-                        "{} delete(s) waiting, sent at the next push; {} file(s) found in another directory, whose items stay; {} file(s) taken away; {} new file(s) waiting to become items, sent at the next push{}",
-                        confirmed.deleted,
-                        confirmed.moved,
-                        confirmed.removed,
-                        confirmed.added,
-                        confirmed
-                            .unsure
-                            .iter()
-                            .filter(|file| file.directory.is_none())
-                            .map(|file| format!(
-                                "\n{}: not let go yet, {}",
-                                printable(&file.path),
-                                printable(&file.reason)
-                            ))
-                            .chain(away_directories(&confirmed.unsure).into_iter().map(
-                                |(directory, files, reason)| format!(
-                                    "\n{}: {files} file(s) not let go yet, {}",
-                                    directory_named(directory),
-                                    printable(reason)
-                                )
-                            ))
-                            .chain(confirmed.refused.iter().map(|file| format!(
-                                "\n{}: not taken away, still paused; {}",
-                                printable(&file.path),
-                                printable(&file.reason)
-                            )))
-                            .collect::<String>()
-                    )
-                },
-            )
+            confirm(&dir, kind, digest.as_deref(), yes, json)
         }
         FoldersCommand::Restore { dir } => {
             let opening = Opening::new(&dir, named.session_if_named()?);
@@ -888,6 +867,8 @@ fn run_command(
                             Restored {
                                 put_back: rest.written.len(),
                                 not_written_back: rest.left,
+                                moved: Vec::new(),
+                                unsure: Vec::new(),
                                 restored: 0,
                                 pull: rest.pull,
                             }
@@ -920,6 +901,12 @@ fn run_command(
                     "{} file(s) written back; {} item(s) restored, sent at the next push{unwritten}",
                     restored.put_back, restored.restored
                 )];
+                lines.extend(left_missing(&restored.moved, ""));
+                lines.extend(left_missing(&restored.unsure, ", and stay paused"));
+                let elsewhere = restored.pull.elsewhere.saturating_sub(restored.moved.len());
+                if elsewhere > 0 {
+                    lines.push(format!("{elsewhere} {MOVED_ELSEWHERE}"));
+                }
                 lines.extend(flagged_lines(&restored.pull.told_once()));
                 lines.join("\n")
             })
@@ -1268,6 +1255,152 @@ fn from_key_file(path: &Path, dir: Option<&Path>, named: &Named) -> Result<Named
         key: Some(held.key),
         profile: None,
     })
+}
+
+fn confirm(
+    dir: &Path,
+    kind: Option<ConfirmKind>,
+    digest: Option<&str>,
+    yes: bool,
+    json: bool,
+) -> Result<(), CliError> {
+    let folder = working(dir, None)?;
+    // The first sync goes first; a removal paused beside it waits for the next confirm.
+    let first_sync = kind.is_none() && digest.is_none() && folder.confirm_first_sync()?;
+    let waiting = folder.to_confirm()?;
+    let shown = waiting
+        .iter()
+        .find(|waits| Some(waits.digest.as_str()) == digest);
+    let (kind, agreed) = match (kind.or(shown.map(|waits| waits.kind)), waiting.as_slice()) {
+        (Some(kind), _) => (kind, true),
+        // The core refuses a digest that no entry gives.
+        _ if first_sync || digest.is_some() => (ConfirmKind::Every, true),
+        (None, [one]) => (one.kind, true),
+        (None, []) => (ConfirmKind::Every, true),
+        (None, both) => (ConfirmKind::Every, yes || asks_to_confirm(dir, both, json)?),
+    };
+    let confirmed = if first_sync || !agreed {
+        Confirmed::default()
+    } else {
+        folder.confirm(kind, digest)?
+    };
+    output::report(
+        &serde_json::json!({
+            "first_sync": first_sync,
+            "deleted": confirmed.deleted,
+            "moved": confirmed.moved,
+            "unsure": confirmed.unsure,
+            "removed": confirmed.removed,
+            "added": confirmed.added,
+            "refused": confirmed.refused,
+            "declined": !agreed,
+        }),
+        json,
+        || {
+            if first_sync {
+                return "the first sync is confirmed; `folders push` or `folders watch` runs it"
+                    .into();
+            }
+            if !agreed {
+                return "nothing was confirmed".into();
+            }
+            describe_confirmed(kind, &confirmed)
+        },
+    )
+}
+
+fn describe_confirmed(kind: ConfirmKind, confirmed: &Confirmed) -> String {
+    let mut done = Vec::new();
+    if kind != ConfirmKind::Additions {
+        done.push(format!(
+            "{} delete(s) waiting, sent at the next push; {} file(s) found in another directory, whose items stay; {} file(s) taken away",
+            confirmed.deleted, confirmed.moved, confirmed.removed
+        ));
+    }
+    if kind != ConfirmKind::Removals {
+        done.push(format!(
+            "{} new file(s) waiting to become items, sent at the next push",
+            confirmed.added
+        ));
+    }
+    let left =
+        confirmed
+            .unsure
+            .iter()
+            .filter(|file| file.directory.is_none())
+            .map(|file| {
+                format!(
+                    "{}: not let go yet, {}",
+                    printable(&file.path),
+                    printable(&file.reason)
+                )
+            })
+            .chain(away_directories(&confirmed.unsure).into_iter().map(
+                |(directory, files, reason)| {
+                    format!(
+                        "{}: {files} file(s) not let go yet, {}",
+                        directory_named(directory),
+                        printable(reason)
+                    )
+                },
+            ))
+            .chain(confirmed.refused.iter().map(|file| {
+                format!(
+                    "{}: not taken away, still paused; {}",
+                    printable(&file.path),
+                    printable(&file.reason)
+                )
+            }));
+    std::iter::once(done.join("; "))
+        .chain(left)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a confirm of `waits` does.
+fn would_do(waits: &ToConfirm) -> String {
+    if waits.kind == ConfirmKind::Additions {
+        return format!("{} new file(s) become items", waits.count);
+    }
+    let gone = (waits.gone > 0).then(|| {
+        format!(
+            "{} file(s) are gone from the disk: the item of each goes to the bin, unless its file moved or may have moved to another folder on this computer",
+            waits.gone
+        )
+    });
+    let taken = (waits.taken_away > 0).then(|| {
+        format!(
+            "{} file(s) whose items left elsewhere are taken away",
+            waits.taken_away
+        )
+    });
+    gone.into_iter().chain(taken).collect::<Vec<_>>().join("; ")
+}
+
+fn asks_to_confirm(dir: &Path, waiting: &[ToConfirm], json: bool) -> Result<bool, CliError> {
+    use std::io::{BufRead, Write};
+    let would = waiting.iter().map(would_do);
+    if json || !std::io::stdin().is_terminal() || !crate::output::stderr_is_terminal() {
+        return Err(CliError::Usage(format!(
+            "a removal and new files both wait in {}, and `folders confirm` asks about both only at a terminal and without --json: {}; pass --removals or --additions to answer one, or --yes to confirm both",
+            dir.display(),
+            would.collect::<Vec<_>>().join("; ")
+        )));
+    }
+    let mut question = crate::output::stderr();
+    writeln!(
+        question,
+        "A removal and new files both wait in {}. `--removals` or `--additions` answers only one. Confirming both does this:",
+        dir.display()
+    )?;
+    for would in would {
+        writeln!(question, "  {would}")?;
+    }
+    write!(question, "Confirm both? [y/N] ")?;
+    question.flush()?;
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 fn unmatched(dir: &Path, remove: bool, yes: bool, json: bool) -> Result<(), CliError> {
@@ -2390,7 +2523,10 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
                 printable(&file.path),
                 printable(&file.reason)
             ),
-            "behind" | marfa_core::folder::COPIED | marfa_core::folder::UNCOPIED => {
+            "behind"
+            | marfa_core::folder::COPIED
+            | marfa_core::folder::UNCOPIED
+            | marfa_core::folder::NOT_TRASHED => {
                 format!("{}: {}", printable(&file.path), printable(&file.reason))
             }
             "unproven" | "judging" | marfa_core::folder::CONFLICT => format!(
@@ -2541,6 +2677,26 @@ pub fn settings_line(report: &marfa_core::SettingsFileReport) -> Option<String> 
     }
 }
 
+fn left_missing(files: &[marfa_core::folder::Unsure], and: &str) -> Vec<String> {
+    let mut reasons: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for file in files {
+        reasons.entry(&file.reason).or_default().push(&file.path);
+    }
+    reasons
+        .into_iter()
+        .map(|(reason, paths)| {
+            format!(
+                "{} file(s) not written back{and}, {} first: {}",
+                paths.len(),
+                printable(paths[0]),
+                printable(reason)
+            )
+        })
+        .collect()
+}
+
+const MOVED_ELSEWHERE: &str = "item(s) whose file was moved to another directory on this machine, written here once that directory takes it";
+
 fn describe_pull(report: &marfa_core::PullReport) -> String {
     if let Some(gone) = &report.root_gone {
         return format!("nothing written: {}", printable(gone));
@@ -2605,7 +2761,7 @@ fn describe_pull(report: &marfa_core::PullReport) -> String {
         ),
         (
             report.elsewhere,
-            "item(s) whose file was moved to another directory on this machine, written here once that directory takes it",
+            MOVED_ELSEWHERE,
         ),
         (
             report.ended,
@@ -2901,10 +3057,10 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
     }
     if report.paused.disk + report.paused.pull > 0 {
         lines.push(format!(
-            "a large removal waits: {} file(s) gone from the disk, {} whose items left elsewhere; `folders confirm` lets it go, `folders restore` puts them back{}",
+            "a large removal waits: {} file(s) gone from the disk, {} whose items left elsewhere; `folders confirm --removals` lets it go, `folders restore` puts them back{}",
             report.paused.disk,
             report.paused.pull,
-            if report.unanswered { "; later ones join it" } else { "" }
+            if report.to_confirm.iter().any(|waits| waits.kind == ConfirmKind::Removals) { "; later ones join it" } else { "" }
         ));
     }
     if report.paused.additions > 0 {
@@ -3037,12 +3193,12 @@ pub(crate) fn secret_lines(secrets: &[String]) -> Vec<String> {
 pub fn paused_line(count: usize, from_pull: bool) -> String {
     if from_pull {
         format!(
-            "a large removal waits: {} file(s) left in place whose items left elsewhere; `folders confirm` takes them away, `folders restore` restores the items; files whose items leave meanwhile join it",
+            "a large removal waits: {} file(s) left in place whose items left elsewhere; `folders confirm --removals` takes them away, `folders restore` restores the items; files whose items leave meanwhile join it",
             count
         )
     } else {
         format!(
-            "a large removal waits: {} delete(s) not sent; `folders confirm` sends them, `folders restore` writes the files back; files deleted meanwhile join it",
+            "a large removal waits: {} delete(s) not sent; `folders confirm --removals` sends them, `folders restore` writes the files back; files deleted meanwhile join it",
             count
         )
     }
@@ -3050,7 +3206,7 @@ pub fn paused_line(count: usize, from_pull: bool) -> String {
 
 pub fn paused_additions_line(count: usize) -> String {
     format!(
-        "a large addition waits: {count} new file(s) held, not sent; `folders confirm` sends them, and deleting the files you did not mean to add cancels it; new files that arrive meanwhile join it"
+        "a large addition waits: {count} new file(s) held, not sent; `folders confirm --additions` sends them, and deleting the files you did not mean to add cancels it; new files that arrive meanwhile join it"
     )
 }
 
