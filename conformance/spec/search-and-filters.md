@@ -1116,7 +1116,7 @@ Where an item holds a `due_at`, the server MUST take its `precision` to speak of
 
 ### `search-and-filters/whole-day-utc`
 
-If an item that `search-and-filters/whole-day` covers holds no `timezone`, or one that is not the name of an IANA time zone, then the server MUST take a date-time written as midnight with an offset of zero, such as `2026-07-01T00:00:00Z` or `2026-07-01T00:00+00:00`, to be on the date it is written with, whatever the reader's time zone.
+If an item that `search-and-filters/whole-day` covers holds no `timezone`, or one that is not the name of an IANA time zone, then the server MUST take a date-time written as midnight with `Z` or `+00:00`, such as `2026-07-01T00:00:00Z` or `2026-07-01T00:00+00:00`, to be on the date it is written with, whatever the reader's time zone.
 
 **Reason:** a date turned into an instant is written like this, and nothing else about the item says which day was meant.
 
