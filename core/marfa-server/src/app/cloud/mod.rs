@@ -651,11 +651,17 @@ async fn unlink_owned(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Resul
         }
         return Ok(answer);
     };
-    let told = if unlink.link_credential.is_some() {
-        worker::tell(app, &unlink).await
-    } else {
-        worker::cancel(app, &unlink).await
-    };
+    let telling = app.clone();
+    // A task of its own carries no request, whose writes a restore would refuse once Marfa Cloud knows.
+    let told = tokio::spawn(async move {
+        if unlink.link_credential.is_some() {
+            worker::tell(&telling, &unlink).await
+        } else {
+            worker::cancel(&telling, &unlink).await
+        }
+    })
+    .await
+    .unwrap_or(false);
     if !told || !stopped {
         app.cloud.wake();
     }

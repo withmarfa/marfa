@@ -300,7 +300,7 @@ While the sign-in address is not a link's `address` and the server does not hold
 
 When a caller sends `DELETE /cloud/link` while a link is linked, the server MUST tell Marfa Cloud to unlink it and answer `200` with `state` `not_linked` and `service_told` `true`.
 
-**Tests:** `compliance/cloud-link.test.ts › tells Marfa Cloud as it unlinks, and answers not_linked`.
+**Tests:** `compliance/cloud-link.test.ts › tells Marfa Cloud as it unlinks, and answers not_linked`, `› says Marfa Cloud was told of an unlink it answers while a restore holds the writes of requests`.
 
 ### `cloud/unlink-untold`
 

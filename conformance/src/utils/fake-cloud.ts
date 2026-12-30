@@ -26,6 +26,8 @@ export interface FakeCloud {
   failNextTokenRead(): void;
   originReplies(...replies: OriginReply[]): void;
   unlinkAfter(ms: number): void;
+  /** Leaves each unlink unanswered until the returned function is called. */
+  holdUnlinks(): () => void;
   rotateToken(): string;
   down(): void;
   up(): void;
@@ -104,6 +106,7 @@ export async function fakeCloud(
   let tokenReadFails = false;
   const originReplies: OriginReply[] = [];
   let unlinkDelayMs = 0;
+  let unlinksHeld: Promise<void> | null = null;
   const windows = new Map<string, { from: number; count: number }>();
   let nextUse: { status: number; code: string } | null = null;
 
@@ -485,6 +488,10 @@ export async function fakeCloud(
         route === "POST /link/token" ||
         route === "POST /link/unlink"
       ) {
+        if (route === "POST /link/unlink" && unlinksHeld !== null) {
+          void unlinksHeld.then(() => credentialed(recorded, response));
+          return;
+        }
         if (route === "POST /link/unlink" && unlinkDelayMs > 0) {
           setTimeout(() => credentialed(recorded, response), unlinkDelayMs);
           return;
@@ -523,6 +530,14 @@ export async function fakeCloud(
     },
     failNextTokenRead: () => control.fail_token_read!(null),
     unlinkAfter: (ms) => control.unlink_after!({ ms }),
+    holdUnlinks: () => {
+      let release = (): void => undefined;
+      unlinksHeld = new Promise((resolve) => (release = resolve));
+      return () => {
+        unlinksHeld = null;
+        release();
+      };
+    },
     rotateToken: () => {
       control.rotate_token!(null);
       return latest().tunnelToken;
