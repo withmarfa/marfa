@@ -74,7 +74,7 @@ When a directory path has a dot-led directory component, a device MUST admit it 
 
 When every include pattern that is not negated has a slash before its end and begins with a name that holds no wildcard, class or brace, a device MUST walk only the directories that those patterns begin with, up to the first name that holds one, the directories above them and the directories below them.
 
-**Reason:** no file in another directory can match, so what other programs do there costs the device nothing, and a directory there that vanishes or cannot be read is no problem of the folder. `/Notes/**` begins with a directory. `*.md`, `Notes/` and `**/Notes` can match in any directory, and one such pattern brings the walk to all of them. While a file that a device moved out of its path is not where the device put it, the device looks in every directory, because `folder-files/write-crash-displaced-moved-listed-once` follows the file through the whole folder.
+**Reason:** no file in another directory can match, so what other programs do there costs the device nothing, and a directory there that vanishes or cannot be read is no problem of the folder. `/Notes/**` begins with a directory. `*.md`, `Notes/` and `**/Notes` can match in any directory, and one such pattern brings the walk to all of them. While a file that a device moved out of its path is not where the device put it, the device also looks for that file in every directory, because `folder-files/write-crash-displaced-moved-listed-once` and `folder-files/write-retained-reported` follow the file through the whole folder. That look reports no problem of a directory outside the list.
 
 **Tests:** `device/folder-patterns.test.ts › walks only the directories its include lines start at, with %j`.
 

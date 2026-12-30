@@ -39,6 +39,7 @@ pub(super) struct Walked {
     pub(super) secrets: Vec<String>,
     pub(super) left: Vec<(WalkRoute, PathBuf)>,
     pub(super) kept: Vec<(WalkRoute, String)>,
+    pub(super) kept_everywhere: bool,
     pub(super) crossed: bool,
     pub(super) volumes: Volumes,
 }
@@ -305,8 +306,19 @@ fn walk_at(
         let Ok(relative) = identity::relative(root, &path) else {
             continue;
         };
+        #[cfg(debug_assertions)]
+        if crate::fault::fails(|| format!("vanish-once-listed:{relative}")) {
+            let _ = std::fs::remove_file(&path);
+        }
         let kind = match directory.entry_kind(entry) {
             Ok(kind) => kind,
+            Err(_)
+                if !lists.enters(&relative)
+                    && !lists.takes(&relative)
+                    && !landing::is_reserved(&path) =>
+            {
+                continue;
+            }
             Err(error) => {
                 walked.unreadable(root, dir, &error);
                 continue;

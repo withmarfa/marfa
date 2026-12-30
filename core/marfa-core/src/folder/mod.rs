@@ -1111,13 +1111,19 @@ impl Folder {
 
     fn walked(&self, lists: &Lists) -> Walked {
         let mut walked = Walked::default();
-        // Only a walk finds a file set aside once its directory moved, wherever it went.
-        let all = matches!(self.aside_astray(), Ok(true))
-            .then(|| lists.entering_all())
-            .flatten();
-        let lists = all.as_ref().unwrap_or(lists);
         walk(&self.root, &self.root, &self.root_dir, lists, &mut walked);
         walked.files.sort();
+        let Some(all) = lists.entering_all() else {
+            walked.kept_everywhere = !walked.incomplete();
+            return walked;
+        };
+        // Only a walk finds a file set aside once its directory moved, wherever it went.
+        if self.aside_astray().unwrap_or(true) {
+            let mut wide = Walked::default();
+            walk(&self.root, &self.root, &self.root_dir, &all, &mut wide);
+            walked.kept_everywhere = !wide.incomplete();
+            walked.kept = wide.kept;
+        }
         walked
     }
 

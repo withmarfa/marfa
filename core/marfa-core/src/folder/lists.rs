@@ -172,9 +172,10 @@ impl Lists {
 
     pub(super) fn entering_all(&self) -> Option<Lists> {
         self.starts.as_ref()?;
+        let lists = Lists::new(&self.lines.0, &self.lines.1).expect("the same lines compiled");
         Some(Lists {
             starts: None,
-            ..Lists::new(&self.lines.0, &self.lines.1).ok()?
+            ..lists
         })
     }
 

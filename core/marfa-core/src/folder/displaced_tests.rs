@@ -225,26 +225,132 @@ fn a_save_whose_directory_moved_after_a_stopped_write_is_put_back_where_it_went(
 #[cfg(debug_assertions)]
 #[test]
 fn a_save_is_put_back_in_a_directory_moved_to_where_the_lists_take_nothing() {
-    let settings = serde_json::json!({ "query": {}, "include": ["/Projects/"] });
-    let (dir, folder) = super::test_support::scanned_folder_with(settings, None);
-    let root = dir.path().canonicalize().unwrap();
-    stopped_after_the_exchange(&folder, &root);
-    std::fs::create_dir(root.join("Other")).unwrap();
-    std::fs::rename(root.join("Projects"), root.join("Other/Projects")).unwrap();
-    let lists = folder.settings().unwrap().lists().unwrap();
-    assert!(!lists.enters("Other"));
+    for linked in [false, true] {
+        let (dir, folder) = narrow_folder("/Projects/");
+        let root = dir.path().canonicalize().unwrap();
+        stopped_after_the_exchange(&folder, &root);
+        let moved = root.join("Other/Projects");
+        std::fs::create_dir(root.join("Other")).unwrap();
+        std::fs::rename(root.join("Projects"), &moved).unwrap();
+        if linked {
+            std::os::unix::fs::symlink(&moved, root.join("Projects")).unwrap();
+        }
 
-    let status = kept_in_status(&folder);
-    assert_eq!(status.len(), 1, "{status:?}");
-    assert!(
-        status[0].starts_with("Other/Projects/.marfa-kept-"),
-        "{status:?}"
-    );
+        let status = kept_in_status(&folder);
+        assert_eq!(status.len(), 1, "{status:?}");
+        assert!(
+            status[0].starts_with("Other/Projects/.marfa-kept-"),
+            "{status:?}"
+        );
+        folder.scan().unwrap();
+        assert_eq!(std::fs::read(moved.join("Roadmap.md")).unwrap(), SAVED);
+        assert!(reserved_in(&moved).is_empty());
+        assert!(kept_in_status(&folder).is_empty());
+    }
+}
+
+fn narrow_folder(include: &str) -> (super::test_support::ScannedDir, Folder) {
+    let settings = serde_json::json!({ "query": {}, "include": [include] });
+    let made = super::test_support::scanned_folder_with(settings, None);
+    let lists = made.1.settings().unwrap().lists().unwrap();
+    assert!(!lists.enters("Other"));
+    made
+}
+
+fn retained_in(folder: &Folder, place: &str, kind: Kind) -> String {
+    let directory = folder.place_dir(place).unwrap();
+    let at = landing::identity(&directory.metadata().unwrap());
+    let mut retained = landing::keep_text(&directory, "Note.md", b"mine\n").unwrap();
+    retained.kind = kind;
+    retained.since -= landing::RETAINED_FOR + 60;
+    if !retained.chosen() {
+        retained.since += landing::RETAINED_FOR;
+        retained.writers = Some(writers::Writers::Unknown);
+    }
+    let path = format!("{place}/{}", retained.kept);
+    let row = state::Retained {
+        dir: place.into(),
+        dir_at: at,
+        aside: place.into(),
+        aside_at: at,
+        retained,
+        base: None,
+    };
+    state::set_retained(&folder.core.conn().unwrap(), &row).unwrap();
+    path
+}
+
+fn listed(folder: &Folder) -> Vec<String> {
+    let kept = folder.kept_files().unwrap();
+    kept.into_iter().map(|file| file.path).collect()
+}
+
+#[test]
+fn a_file_set_aside_for_a_program_is_reported_where_its_directory_went_outside_the_lists() {
+    for unread in [false, true] {
+        let (dir, folder) = narrow_folder("/Work/");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("Work/P")).unwrap();
+        std::fs::create_dir(root.join("Other")).unwrap();
+        let kept = retained_in(&folder, "Work/P", Kind::Exchange);
+        if unread {
+            let spoil = "UPDATE meta SET value = json_set(value, '$.retained.since', 'soon') WHERE key LIKE 'folder_retained:%'";
+            let conn = folder.core.conn().unwrap();
+            assert_eq!(conn.execute(spoil, []).unwrap(), 1);
+        }
+        std::fs::write(root.join(&kept), "saved by the program").unwrap();
+        std::fs::rename(root.join("Work/P"), root.join("Other/P")).unwrap();
+
+        let now = kept.replace("Work/", "Other/");
+        assert_eq!(kept_flags(&folder.scan().unwrap()), [now.as_str()]);
+        let status = folder.status().unwrap().files;
+        let flagged = |file: &FileStatus| file.flag == Some("kept") && file.path == now;
+        assert!(status.iter().any(flagged), "unread {unread}: {status:?}");
+    }
+}
+
+#[test]
+fn a_chosen_text_outside_the_lists_stays_listed_where_it_is() {
+    let (dir, folder) = narrow_folder("/Work/");
+    let root = dir.path();
+    std::fs::create_dir(root.join("Work")).unwrap();
+    std::fs::create_dir(root.join("Other")).unwrap();
+    let copied = |to: &str, kept: &str| {
+        std::fs::create_dir(root.join(to)).unwrap();
+        let name = kept.rsplit('/').next().unwrap();
+        std::fs::copy(root.join(kept), root.join(to).join(name)).unwrap();
+    };
+
+    let kept = retained_in(&folder, "Other", Kind::Chosen);
+    copied("Work/Copy", &kept);
+    folder.scan().unwrap();
+    assert_eq!(listed(&folder), [kept.as_str()]);
+
+    std::fs::remove_dir_all(root.join("Work/Copy")).unwrap();
+    copied("Restored", &kept);
+    std::fs::remove_dir_all(root.join("Other")).unwrap();
+    std::fs::rename(root.join("Restored"), root.join("Other")).unwrap();
+    folder.scan().unwrap();
+    assert_eq!(listed(&folder), [kept.as_str()]);
+}
+
+#[test]
+fn a_look_for_a_chosen_text_reports_no_directory_outside_the_lists_and_proves_nothing_past_one() {
+    let (dir, folder) = narrow_folder("/Work/");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("Work/P")).unwrap();
+    std::fs::create_dir_all(root.join("Other/locked")).unwrap();
+    let kept = retained_in(&folder, "Work/P", Kind::Chosen);
+    std::fs::remove_dir_all(root.join("Work/P")).unwrap();
+
+    let locked = crate::test_folders::locked(root.join("Other/locked"), 0);
     let report = folder.scan().unwrap();
-    let moved = root.join("Other/Projects");
-    assert_eq!(std::fs::read(moved.join("Roadmap.md")).unwrap(), SAVED);
-    assert!(reserved_in(&moved).is_empty());
-    assert!(kept_flags(&report).is_empty(), "{:?}", report.flagged);
+    assert!(report.directories.is_empty(), "{:?}", report.directories);
+    assert_eq!(listed(&folder), [kept.as_str()]);
+
+    drop(locked);
+    assert_eq!(kept_flags(&folder.scan().unwrap()), [kept.as_str()]);
+    assert!(listed(&folder).is_empty());
 }
 
 #[cfg(debug_assertions)]

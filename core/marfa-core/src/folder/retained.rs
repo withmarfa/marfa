@@ -634,7 +634,7 @@ impl Folder {
         Ok(done)
     }
 
-    // `walked` is a whole walk: one that stopped short proves no text gone.
+    // `walked` is from a walk of every directory: one that left any out or stopped short proves no text gone.
     pub(super) fn forget_unwalked(&self, walked: &[(WalkRoute, String)]) -> Result<()> {
         let conn = self.core.conn()?;
         let now = landing::seconds(crate::clock::system_time());

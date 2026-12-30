@@ -424,25 +424,31 @@ impl Folder {
         })
     }
 
+    fn displaced_dirs(&self, row: &state::Displaced) -> std::io::Result<(Directory, Directory)> {
+        let dir = self.displaced_dir(&row.dir, row.dir_at)?;
+        Ok((dir, self.displaced_dir(&row.aside, row.aside_at)?))
+    }
+
     fn displaced_away(&self, row: &state::Displaced) -> bool {
-        self.displaced_dir(&row.dir, row.dir_at)
-            .and_then(|_| self.displaced_dir(&row.aside, row.aside_at))
+        self.displaced_dirs(row)
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    }
+
+    fn kept_stands(&self, aside: &str, kept: &str) -> bool {
+        self.place_dir(aside)
+            .is_ok_and(|dir| dir.entry_kind(Path::new(kept)).is_ok())
     }
 
     pub(super) fn aside_astray(&self) -> Result<bool> {
         let conn = self.core.conn()?;
-        let absent = |row: state::Retained| {
-            let kept = joined(&row.aside, &row.retained.kept);
-            row.retained.chosen()
-                && !row.outside()
-                && self.root_dir.entry_kind(Path::new(&kept)).is_err()
-        };
         Ok(state::displaced(&conn)?
             .into_iter()
             .flatten()
-            .any(|row| self.displaced_away(&row))
-            || state::retained(&conn)?.into_iter().flatten().any(absent))
+            .any(|row| !row.outside() && self.displaced_dirs(&row).is_err())
+            || state::retained(&conn)?.into_iter().any(|row| match row {
+                Ok(row) => !row.outside() && !self.kept_stands(&row.aside, &row.retained.kept),
+                Err(row) => !row.outside && !self.kept_stands(&row.aside, &row.kept),
+            }))
     }
 
     pub(super) fn displaced_paths(&self) -> Result<HashSet<String>> {
@@ -481,10 +487,7 @@ impl Folder {
                     continue;
                 }
             };
-            match self
-                .displaced_dir(&row.dir, row.dir_at)
-                .and_then(|dir| Ok((dir, self.displaced_dir(&row.aside, row.aside_at)?)))
-            {
+            match self.displaced_dirs(&row) {
                 Ok((dir, aside)) => settle_row(
                     &conn,
                     &row,
@@ -607,9 +610,8 @@ impl Folder {
         let rows = state::retained(&conn)?.into_iter().flatten();
         for mut row in rows.filter(|row| row.retained.chosen()) {
             let kept = &row.retained.kept;
-            let at = joined(&row.aside, kept);
             // A copy of its directory holds the name too.
-            if walked.iter().any(|(_, path)| *path == at) {
+            if self.kept_stands(&row.aside, kept) {
                 continue;
             }
             let Some((_, path)) = walked.iter().find(|(_, path)| named_as(path, kept)) else {

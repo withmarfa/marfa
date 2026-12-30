@@ -2062,7 +2062,7 @@ When the root directory disappears before a file write, a device MUST count the 
 
 ### `folder-files/walk-directory-gone`
 
-When a directory disappears during the walk, a device MUST report it in `directories` with flag `gone`.
+When a directory that a device walks disappears during the walk, a device MUST report it in `directories` with flag `gone`.
 
 **Tests:** `device/folders-identity.test.ts › journals no missing file in a pass a directory went away from while it was walked`.
 
