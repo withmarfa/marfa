@@ -872,7 +872,8 @@ async fn save(app: &App, id: &str, sent: i64, progress: Progress) -> Result<bool
     patiently(app, || {
         let (id, at, faults) = (id.clone(), at.clone(), app.faults.clone());
         let progress = progress.clone();
-        app.db.write(Write::own(), move |tx| {
+        // The write this comes before commits later in the same log, so a power cut that loses this loses that write too.
+        app.db.write(Write::own().unsynced(), move |tx| {
             let marked = store::mark_in_flight(tx, &id, sent, &progress, &at)?;
             faults.hold_writing(HOLD_TRANSFER_PROGRESS);
             Ok(marked)
