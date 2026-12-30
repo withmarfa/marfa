@@ -856,6 +856,15 @@ const fn filled_by(fill: fn(&Connection, &Sealer) -> rusqlite::Result<()>) -> [M
 const WORKING_TWO: &[Migration] = &filled_by(fill_working);
 const HANGING_TWO: &[Migration] = &filled_by(fill_hanging);
 
+fn longest_silence(log: &str) -> i64 {
+    let at: Vec<i64> = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .map(|line| marfa_rules::time::epoch_ms(line["timestamp"].as_str().unwrap()).unwrap())
+        .collect();
+    at.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap()
+}
+
 #[tokio::test]
 async fn an_upgrade_that_works_goes_on_saying_so_and_one_that_hangs_falls_silent() {
     for (migrations, works) in [(WORKING_TWO, true), (HANGING_TWO, false)] {
@@ -869,14 +878,7 @@ async fn an_upgrade_that_works_goes_on_saying_so_and_one_that_hangs_falls_silent
         if works {
             assert!(lines.len() > 5, "{log}");
         } else {
-            let silence = lines
-                .windows(2)
-                .map(|pair| {
-                    let at = |line: &serde_json::Value| line[upgrading::ELAPSED].as_u64().unwrap();
-                    at(&pair[1]) - at(&pair[0])
-                })
-                .max();
-            assert!(silence > Some(300), "{log}");
+            assert!(longest_silence(&log) > 300, "{log}");
         }
     }
 }
