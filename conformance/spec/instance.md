@@ -1260,6 +1260,20 @@ If an item, an earlier version of an item or an edge a backup would hold takes m
 
 **Tests:** `compliance/archive-line-cap.test.ts › refuses an export and a backup whose item line is past the limit, naming the item`.
 
+### `instance/backup-refused-advice`
+
+When `POST /backups` answers `409 export_entry_unrestorable`, the server MUST give the `message` and `details` with which `GET /export?format=archive` refuses the same entry.
+
+**Tests:** `compliance/export-refused-advice.test.ts › gives the same advice for a backup, in its answer and in the concerns`.
+
+### `instance/attention-backup-refused`
+
+When the last backup run failed because a restore would refuse or skip an item or an edge, the server MUST give in the `description` of a concern of `GET /attention` the `message` with which `GET /export?format=archive` refuses the same entry.
+
+**Reason:** nobody reads the answer of a scheduled backup, so the concern is where its owner learns what lets the next one through.
+
+**Tests:** `compliance/export-refused-advice.test.ts › gives the same advice for a backup, in its answer and in the concerns`.
+
 ### `instance/backup-answer-waiting`
 
 When a caller holding `backups.manage` sends `POST /backups`, the server MUST answer in `blobs_waiting` how many files the backup it put names of which the copy record holds no copy in the destination.

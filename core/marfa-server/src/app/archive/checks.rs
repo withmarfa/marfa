@@ -9,6 +9,9 @@ use crate::app::catalog::Catalog;
 use crate::app::edges::write::judge_restored_ends;
 use crate::app::items::write::ruled;
 use crate::app::refusal::{Code, Refusal};
+use crate::settings::registry::MAX_BULK_REQUEST_BYTES;
+
+use super::LARGEST_BULK;
 
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const TIERS: [&str; 2] = ["library", "feed"];
@@ -31,6 +34,19 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Remedy {
+    Correct,
+    // The bytes `max_bulk_request_bytes` must let through.
+    Raise(usize),
+    ShortenExtensions,
+    ShortenProperties,
+    // Nothing changes an earlier version, or a field the server keeps, but the item's purge.
+    Replace,
+    Unlink,
+    ChangeEnds,
+}
+
 #[derive(Debug)]
 pub struct Refused {
     pub kind: Kind,
@@ -39,6 +55,8 @@ pub struct Refused {
     pub field: Option<String>,
     pub refusal: Refusal,
     pub skip: Option<String>,
+    remedy: Remedy,
+    binned: bool,
 }
 
 impl Refused {
@@ -51,6 +69,53 @@ impl Refused {
             "code": self.refusal.code.wire(),
         })
     }
+
+    pub fn least_setting(&self) -> Option<usize> {
+        match self.remedy {
+            Remedy::Raise(bytes) => Some(bytes),
+            _ => None,
+        }
+    }
+
+    pub fn advice(&self) -> String {
+        let setting = MAX_BULK_REQUEST_BYTES.entry.key;
+        let on_item = |what: &str| match self.binned {
+            true => format!(
+                "Restore the item from the bin and {what}, or purge it. An item in the bin takes \
+                 no change."
+            ),
+            false => format!("{}.", capitalized(what)),
+        };
+        match self.remedy {
+            Remedy::Correct => on_item("correct it or its type"),
+            Remedy::Raise(bytes) => {
+                let also = match self.kind {
+                    Kind::Edge => "Or shorten the edge's properties.",
+                    _ => {
+                        "Shortening the item's properties doesn't help, because the item keeps \
+                         its earlier versions as they were."
+                    }
+                };
+                format!("Set {setting} to at least {bytes}. {also}")
+            }
+            Remedy::ShortenExtensions => on_item("shorten or remove its extensions"),
+            Remedy::ShortenProperties => {
+                format!(
+                    "Shorten the edge's properties, because no value of {setting} lets it through."
+                )
+            }
+            Remedy::Replace => "No change to the item or to a setting helps. Make a new item with \
+                                what you want to keep of this one, then purge this one from the \
+                                bin, which removes its earlier versions too."
+                .to_string(),
+            Remedy::Unlink => "Delete the edge.".to_string(),
+            Remedy::ChangeEnds => {
+                "Delete the edge, or register its edge type again with constraints that take \
+                 these items."
+                    .to_string()
+            }
+        }
+    }
 }
 
 struct At<'a> {
@@ -58,6 +123,7 @@ struct At<'a> {
     id: Option<&'a str>,
     type_id: Option<&'a str>,
     row: usize,
+    binned: bool,
 }
 
 impl At<'_> {
@@ -76,7 +142,18 @@ impl At<'_> {
                 None => refusal,
             },
             skip: None,
+            remedy: match self.kind {
+                Kind::Edge => Remedy::Unlink,
+                Kind::Item | Kind::Row => Remedy::Replace,
+            },
+            binned: self.binned,
         })
+    }
+
+    fn correctable(&self, field: Option<&str>, refusal: Refusal) -> Box<Refused> {
+        let mut refused = self.refused(field, refusal);
+        refused.remedy = Remedy::Correct;
+        refused
     }
 
     fn invalid(&self, field: &str, expected: &str) -> Box<Refused> {
@@ -198,10 +275,16 @@ fn oversized(at: &At<'_>, cap: usize, field: &str, properties: &Value) -> Option
             at.id.unwrap_or("with no id"),
             at.row
         );
-        at.refused(
+        let mut refused = at.refused(
             Some(field),
             Refusal::new(Code::RequestTooLarge, message).with_detail("limit_bytes", cap),
-        )
+        );
+        refused.remedy = match at.kind {
+            _ if bytes <= LARGEST_BULK => Remedy::Raise(bytes),
+            Kind::Edge => Remedy::ShortenProperties,
+            Kind::Item | Kind::Row => Remedy::Replace,
+        };
+        refused
     })
 }
 
@@ -209,6 +292,10 @@ fn oversized(at: &At<'_>, cap: usize, field: &str, properties: &Value) -> Option
 fn state_held(type_id: &str, state: &str) -> bool {
     let system = crate::app::items::is_system(type_id);
     STATES.contains(&state) && !(system && state == "trashed") && !(!system && state == "revoked")
+}
+
+pub fn binned(line: &Value) -> bool {
+    line["item"]["state"] == "trashed"
 }
 
 const ITEM_FIELDS: [&str; 8] = [
@@ -228,6 +315,7 @@ pub fn item(catalog: &Catalog, cap: usize, line: &Value, row: usize) -> Result<(
         id: None,
         type_id: None,
         row,
+        binned: false,
     };
     if !line.is_object() {
         let message = format!("Line {row} of items.ndjson.gz must be an object.");
@@ -243,6 +331,7 @@ pub fn item(catalog: &Catalog, cap: usize, line: &Value, row: usize) -> Result<(
         id,
         type_id,
         row,
+        binned: binned(line),
     };
     for field in ITEM_FIELDS {
         if !item.contains_key(field) {
@@ -268,7 +357,7 @@ pub fn item(catalog: &Catalog, cap: usize, line: &Value, row: usize) -> Result<(
     if !item.get("version").is_some_and(is_version) {
         return Err(at.invalid("version", "a whole number from 1 to 9007199254740991"));
     }
-    let binned = matches!(
+    let out_of_use = matches!(
         item.get("state").and_then(Value::as_str),
         Some("trashed" | "revoked")
     );
@@ -276,7 +365,7 @@ pub fn item(catalog: &Catalog, cap: usize, line: &Value, row: usize) -> Result<(
         if !is_instant(trashed_at) {
             return Err(at.invalid("trashed_at", "an instant or null"));
         }
-        if !binned {
+        if !out_of_use {
             return Err(at.invalid("trashed_at", "null outside the bin and the revoked state"));
         }
     }
@@ -402,7 +491,7 @@ fn shape(
             .fields
             .first()
             .map(|field| marfa_rules::pointer::dotted(&field.path));
-        at.refused(field.as_deref(), ruled(error))
+        at.correctable(field.as_deref(), ruled(error))
     })
 }
 
@@ -421,6 +510,7 @@ pub fn version(cap: usize, line: &Value, row: usize) -> Result<VersionKey, Box<R
         id: item_id,
         type_id: None,
         row,
+        binned: false,
     };
     let Some(snapshot) = line.as_object() else {
         let message = format!("Line {row} of versions.ndjson.gz must be an object.");
@@ -481,6 +571,7 @@ pub fn too_long(
     id: &str,
     type_id: &str,
     field: Option<&str>,
+    binned: bool,
     bytes: usize,
     cap: usize,
 ) -> Refused {
@@ -498,6 +589,13 @@ pub fn too_long(
         field: field.map(str::to_string),
         refusal: Refusal::validation(message).with_detail("limit_bytes", cap),
         skip: None,
+        remedy: match (kind, field) {
+            (Kind::Edge, _) => Remedy::ShortenProperties,
+            // `oversized` holds the properties to half a line, so the rest is extensions.
+            (_, None) => Remedy::ShortenExtensions,
+            (_, Some(_)) => Remedy::Replace,
+        },
+        binned,
     }
 }
 
@@ -518,6 +616,7 @@ pub fn row(line: &Value, row: usize, versioned: bool) -> Result<RowKey, Box<Refu
         id: None,
         type_id: None,
         row,
+        binned: false,
     };
     let Some(object) = line.as_object() else {
         let message = format!("Line {row} of rows.ndjson.gz must be an object.");
@@ -529,6 +628,7 @@ pub fn row(line: &Value, row: usize, versioned: bool) -> Result<RowKey, Box<Refu
         id,
         type_id: None,
         row,
+        binned: false,
     };
     let refused = |field: &str, expected: &str| {
         let mut refused = at.invalid(field, expected);
@@ -609,6 +709,7 @@ pub fn edge<'a>(
         id: None,
         type_id: None,
         row,
+        binned: false,
     };
     let Some(edge) = line.get("edge").and_then(Value::as_object) else {
         return Err(unnamed.skipped(None, "malformed", "an edge line it cannot read"));
@@ -620,6 +721,7 @@ pub fn edge<'a>(
         id,
         type_id: edge_type,
         row,
+        binned: false,
     };
     if edge.get("id").is_some_and(|id| {
         !id.as_str()
@@ -669,8 +771,11 @@ pub fn edge<'a>(
     let Some(kind) = catalog.edge_kind(edge_type) else {
         return Ok(());
     };
-    judge_restored_ends(catalog, kind, (from_id, from.type_id), to.type_id)
-        .map_err(|refusal| at.skipping(refusal))
+    judge_restored_ends(catalog, kind, (from_id, from.type_id), to.type_id).map_err(|refusal| {
+        let mut refused = at.skipping(refusal);
+        refused.remedy = Remedy::ChangeEnds;
+        refused
+    })
 }
 
 #[cfg(test)]

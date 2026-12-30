@@ -91028,7 +91028,7 @@
             }
           },
           "409": {
-            "description": "- `enforcement_unreadable`: with `format=archive`, the instance's enforcement settings do not read. Set them again with `PATCH /config`, then export again.\n- `export_entry_unrestorable`: with `format=archive`, a restore would refuse or skip an item or edge, or its line is over the 64 MiB a restore reads. `details.entry` names it and why. Correct it or its type, then export again.",
+            "description": "- `enforcement_unreadable`: with `format=archive`, the enforcement settings do not read. Set them again with `PATCH /config`.\n- `export_entry_unrestorable`: with `format=archive`, a restore would refuse or skip an item or edge. `details.entry` names it, and `message` says what helps. Where raising the setting in `details.setting` does, `details.least_value` is the least value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -92280,7 +92280,7 @@
             }
           },
           "409": {
-            "description": "- `conflict`: a file the backup names was purged or dropped during the read, or the name is taken.\n- `export_entry_unrestorable`: the backup would hold an item or edge that `GET /export` refuses, named in `details.entry`, so none was put.\n- `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups.",
+            "description": "- `conflict`: a file the backup names was purged or dropped during the read, or the name is taken.\n- `export_entry_unrestorable`: `GET /export` refuses an item or edge the backup would hold, with the same `details`. None was put.\n- `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups.",
             "content": {
               "application/json": {
                 "schema": {

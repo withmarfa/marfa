@@ -910,6 +910,28 @@ If an item, an earlier version of an item or an edge of the selection of `GET /e
 
 **Tests:** `compliance/archive-line-cap.test.ts › refuses an export and a backup whose item line is past the limit, naming the item`, `› refuses an export whose version line is past the limit, naming the item and the version`.
 
+### `archive/archive-refused-least-value`
+
+If `GET /export?format=archive` refuses the properties of an item, an earlier version of an item or an edge for taking more than `max_bulk_request_bytes`, and they take at most 33554432 bytes, then the server MUST give in the refusal's `details` the `setting` `max_bulk_request_bytes` and as `least_value` the least value of it that lets that entry through.
+
+**Reason:** an earlier version keeps its properties whatever happens to the item, so raising the setting is the way that loses nothing.
+
+**Tests:** `compliance/export-refused-advice.test.ts › names max_bulk_request_bytes and the least value that lets the properties of an item, an earlier version or an edge through, and that value does`.
+
+### `archive/archive-refused-version-advice`
+
+If `GET /export?format=archive` refuses an earlier version of an item, then the server MUST NOT say in the refusal's `message` that correcting the item helps.
+
+**Tests:** `compliance/export-refused-advice.test.ts › names max_bulk_request_bytes and the least value that lets the properties of an item, an earlier version or an edge through, and that value does`, `› says that only a purge helps where an item or an earlier version is past the largest value the setting takes, and it does`.
+
+### `archive/archive-refused-purge`
+
+If `GET /export?format=archive` refuses the properties of an item or an earlier version of an item for taking more than 33554432 bytes, then the server MUST say in the refusal's `message` that purging the item lets the archive through.
+
+**Reason:** `max_bulk_request_bytes` takes no larger value, and shortening the item leaves an earlier version with the properties it had.
+
+**Tests:** `compliance/export-refused-advice.test.ts › says that only a purge helps where an item or an earlier version is past the largest value the setting takes, and it does`.
+
 ### `archive/archive-spool-ended`
 
 When a `GET /export?format=archive` response ends, whether the archive was read whole or the client left, the server MUST leave nothing of the export on disk.

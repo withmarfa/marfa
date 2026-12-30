@@ -683,7 +683,7 @@ const BYTES: Rule = Rule::Whole {
 };
 const BULK_BYTES: Rule = Rule::Whole {
     min: 1,
-    max: (crate::app::archive::LINE_CAP / 2) as u64,
+    max: crate::app::archive::LARGEST_BULK as u64,
 };
 const BYTES_OR_NONE: Rule = Rule::Whole {
     min: 0,

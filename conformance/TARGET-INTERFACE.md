@@ -271,6 +271,9 @@ stays because that thing is what it checks.
   without a file", moves a blob's file out of the disk store's folder. The
   `lose:blob` fault ends at a restart, and the claim is about a file still
   gone after one.
+- `compliance/export-refused-advice.test.ts`, "says that only a purge helps",
+  writes properties over 32 MiB into an item and an item's earlier version. No
+  write takes that many, and no fault stores them.
 - `compliance/hidden-types-saved-view.test.ts` rewrites the stored query of a
   view to name an app type while the server is stopped. A view door refuses a
   query that names a hidden type, so only a view saved by an earlier release
