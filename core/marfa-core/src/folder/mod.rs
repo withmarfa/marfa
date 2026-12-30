@@ -315,6 +315,9 @@ pub struct ScanReport {
     /// it found under no name in it.
     #[serde(skip)]
     pub swept: bool,
+    /// Files whose item could not be told yet, because something could not be read.
+    #[serde(skip)]
+    pub unread: usize,
 }
 
 impl ScanReport {
@@ -335,6 +338,7 @@ impl ScanReport {
         self.flagged = merged_flagged(&self.flagged, &later.flagged);
         self.held_outside = later.held_outside;
         self.paused_additions = later.paused_additions;
+        self.unread = later.unread;
     }
 }
 
@@ -2008,6 +2012,8 @@ mod judged_in_watch_tests;
 
 #[cfg(test)]
 mod kept_move_tests;
+#[cfg(test)]
+mod moved_refused_tests;
 #[cfg(test)]
 mod moved_save_tests;
 #[cfg(test)]

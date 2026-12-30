@@ -274,12 +274,35 @@ impl Peer {
         self.bindings().is_some() && self.walked().partial.is_none()
     }
 
-    fn awaits(&self, file: &OnDisk, item_id: &str, file_item: bool) -> bool {
+    // The binding of a file that left with a refused change comes as `left_refused` gives it.
+    fn records(
+        &self,
+        rows: impl FnOnce(&rusqlite::Connection) -> Result<Vec<state::Bound>>,
+    ) -> Vec<state::Bound> {
+        let read = || {
+            let conn = self.folder.as_ref()?.core.conn().ok()?;
+            // One read, so a record and the queue it names agree.
+            let read = conn.unchecked_transaction().ok()?;
+            let mut found = rows(&read).ok()?;
+            for bound in found.iter_mut().filter(|bound| !self.present(&bound.path)) {
+                if let Ok(Some(refused)) = super::drain::left_refused(&read, bound) {
+                    *bound = refused;
+                }
+            }
+            Some(found)
+        };
+        read().unwrap_or_default()
+    }
+
+    fn awaits(&self, file: &OnDisk, lost: &Lost<'_>, file_item: bool) -> bool {
         let bound = self.bound();
-        file.id.is_none()
-            && (file_item || !carries_frontmatter(&file.path))
+        let known_by_binding = match file.id.as_deref() {
+            None => file_item || !carries_frontmatter(&file.path),
+            Some(id) => lost.refused && id == lost.item_id,
+        };
+        known_by_binding
             && !bound.contains_key(&file.key)
-            && !bound.values().any(|bound| bound.item == item_id)
+            && !bound.values().any(|bound| bound.item == lost.item_id)
             && self.takes(&file.key)
     }
 
@@ -529,6 +552,8 @@ pub(super) struct Lost<'a> {
     pub item_id: &'a str,
     pub identity: Option<&'a str>,
     pub content_hash: Option<&'a str>,
+    // Whether its binding has a change the server refused: `folder-files/moved-binding-kept`.
+    pub refused: bool,
 }
 
 impl<'a> From<&'a state::Journaled> for Lost<'a> {
@@ -538,6 +563,7 @@ impl<'a> From<&'a state::Journaled> for Lost<'a> {
             item_id: &row.item_id,
             identity: row.identity.as_deref(),
             content_hash: row.content_hash.as_deref(),
+            refused: false,
         }
     }
 }
@@ -549,6 +575,7 @@ impl<'a> From<&'a state::Bound> for Lost<'a> {
             item_id: &bound.item_id,
             identity: bound.identity.as_deref(),
             content_hash: Some(&bound.content_hash),
+            refused: false,
         }
     }
 }
@@ -815,12 +842,9 @@ impl<'a> Peers<'a> {
             .iter()
             .find(|peer| {
                 same_instance(peer)
-                    && peer.files().iter().any(|file| {
-                        if arriving {
-                            peer.awaits(file, lost.item_id, file_item) && is_it(file)
-                        } else {
-                            !file_item && peer.awaits_note(file, lost.item_id)
-                        }
+                    && peer.files().iter().any(|file| match file.id {
+                        None => arriving && peer.awaits(file, lost, file_item) && is_it(file),
+                        Some(_) => !file_item && peer.awaits_note(file, lost.item_id),
                     })
             })
             .map(|peer| peer.root.as_path())
@@ -846,75 +870,85 @@ impl<'a> Peers<'a> {
         hash: &str,
         markdown: bool,
     ) -> Option<state::Bound> {
-        let mut same_bytes = Vec::new();
+        let takes = |peer: &Peer, bound: &state::Bound, by_bytes: bool| {
+            peer.file_item(&bound.item_id)
+                || !(markdown || by_bytes && carries_frontmatter(Path::new(&bound.path)))
+        };
+        let whole = |peer: &Peer, bound: state::Bound| state::Bound {
+            path: peer.root.join(&bound.path).display().to_string(),
+            ..bound
+        };
+        if let Some((peer, found)) = mark.and_then(|mark| self.left_as(mark, |_| true)) {
+            return takes(peer, &found, false).then(|| whole(peer, found));
+        }
+        let mut same_bytes: Vec<state::Bound> = Vec::new();
         for peer in self.all() {
-            let Some(folder) = &peer.folder else {
-                continue;
-            };
-            // Each read lets go of the connection before `takes`, which asks
-            // for it again.
-            let read = |rows: fn(&rusqlite::Connection, &str) -> Result<Vec<state::Bound>>,
-                        key: &str| {
-                folder
-                    .core
-                    .conn()
-                    .ok()
-                    .map(|conn| rows(&conn, key).unwrap_or_default())
-            };
-            let whole = |bound: state::Bound| state::Bound {
-                path: peer.root.join(&bound.path).display().to_string(),
-                ..bound
-            };
-            let takes = |bound: &state::Bound, by_bytes: bool| {
-                peer.file_item(&bound.item_id)
-                    || !(markdown || by_bytes && carries_frontmatter(Path::new(&bound.path)))
-            };
-            if let Some(found) = mark
-                .and_then(|mark| read(state::records_with_identity, mark))
-                .and_then(|rows| rows.into_iter().find(|bound| !peer.present(&bound.path)))
-            {
-                return takes(&found, false).then(|| whole(found));
-            }
+            let found = peer.records(|conn| state::records_with_hash(conn, hash));
             same_bytes.extend(
-                read(state::records_with_hash, hash)
-                    .unwrap_or_default()
+                found
                     .into_iter()
-                    .filter(|bound| !peer.present(&bound.path) && takes(bound, true))
-                    .map(whole),
+                    .filter(|bound| !peer.present(&bound.path) && takes(peer, bound, true))
+                    .map(|bound| whole(peer, bound)),
             );
         }
-        (same_bytes.len() == 1).then(|| same_bytes.remove(0))
+        let item = same_bytes.first()?.item_id.clone();
+        same_bytes
+            .iter()
+            .all(|bound| bound.item_id == item)
+            .then(|| same_bytes.into_iter().max_by_key(known_to))?
     }
 
-    /// The record another directory on this machine holds of `item_id`: for the file at `mark`, which has left that directory, or for a file of it with the bytes `hash` in a directory that follows `same`, the folder this one follows.
+    // The latest record of the file at `mark` that a directory it left holds: each keeps its own until it looks for the file.
+    fn left_as(
+        &self,
+        mark: &str,
+        of: impl Fn(&state::Bound) -> bool,
+    ) -> Option<(&Peer, state::Bound)> {
+        let found = self.all().iter().flat_map(|peer| {
+            let records = peer.records(|conn| state::records_with_identity(conn, mark));
+            records.into_iter().map(move |bound| (peer, bound))
+        });
+        found
+            .filter(|(peer, bound)| of(bound) && !peer.present(&bound.path))
+            .max_by_key(|(_, bound)| known_to(bound))
+    }
+
+    /// The record another directory on this machine holds of `item_id`: for the file at `mark`, which has left that directory, for one with the bytes `hash` that has left it with a refused change, or for a file of it with the bytes `hash` in a directory that follows `same`, the folder this one follows.
     pub(super) fn record_of(
         &self,
         (mark, hash): (Option<&str>, &str),
         item_id: &str,
         same: &str,
     ) -> Option<state::Bound> {
-        let moved = mark.and_then(|mark| {
-            self.all().iter().find_map(|peer| {
-                let folder = peer.folder.as_ref()?;
-                let rows = state::records_with_identity(&*folder.core.conn().ok()?, mark).ok()?;
-                rows.into_iter()
-                    .find(|bound| bound.item_id == item_id && !peer.present(&bound.path))
-            })
-        });
-        moved.or_else(|| {
-            self.all().iter().find_map(|peer| {
-                let folder = peer
-                    .folder
-                    .as_ref()
-                    .filter(|folder| folder.folder == same)?;
-                // folder-files/id-checkout: only that directory's own file is based on what it recorded; any other is judged.
-                state::records_of(&*folder.core.conn().ok()?, item_id)
-                    .ok()?
-                    .into_iter()
-                    .map(|record| record.bound)
-                    .next()
-                    .filter(|bound| !bound.unproven() && bound.content_hash == hash)
-            })
+        let moved = mark.and_then(|mark| self.left_as(mark, |bound| bound.item_id == item_id));
+        moved.map(|(_, bound)| bound).or_else(|| {
+            // folder-files/id-checkout: only that directory's own file is based on what it recorded; any other is judged.
+            let found: Vec<(&Peer, state::Bound)> = self
+                .all()
+                .iter()
+                .flat_map(|peer| {
+                    let records = peer.records(|conn| {
+                        let records = state::records_of(conn, item_id)?.into_iter();
+                        let bounds = records.map(|record| record.bound);
+                        Ok(bounds.filter(|bound| bound.content_hash == hash).collect())
+                    });
+                    records.into_iter().map(move |bound| (peer, bound))
+                })
+                .collect();
+            let last = found
+                .iter()
+                .filter(|(peer, bound)| !peer.present(&bound.path))
+                .map(|(_, bound)| known_to(bound))
+                .max();
+            found
+                .into_iter()
+                .find(|(peer, bound)| {
+                    !bound.unproven()
+                        && (!peer.follows_another(same)
+                            || bound.content_hash == state::UNTAKEN
+                                && Some(known_to(bound)) == last)
+                })
+                .map(|(_, bound)| bound)
         })
     }
 
@@ -1008,7 +1042,7 @@ impl<'a> Peers<'a> {
             .collect();
         let item = lost.item_id;
         let arrival = |peer: &Peer, file: &OnDisk| {
-            if peer.awaits(file, item, file_item) {
+            if peer.awaits(file, lost, file_item) {
                 Look::Arriving
             } else {
                 Look::Moved
@@ -1154,21 +1188,22 @@ impl<'a> Peers<'a> {
             return unsure(why, &partial);
         }
         if !file_item && carries_frontmatter(Path::new(lost.path)) {
-            let found: Vec<&Peer> = peers
+            let (found, files): (Vec<&Peer>, Vec<&OnDisk>) = peers
                 .iter()
                 .flat_map(|peer| {
                     peer.files()
                         .iter()
                         .filter(move |file| file.id.as_deref() == Some(item) && !theirs(peer, file))
-                        .map(move |_| *peer)
+                        .map(move |file| (*peer, file))
                 })
-                .collect();
-            return match found.len() {
-                0 => Look::Nowhere,
-                1 => Look::Moved,
-                count => unsure(
+                .unzip();
+            return match files.as_slice() {
+                [] => Look::Nowhere,
+                [file] => arrival(found[0], file),
+                several => unsure(
                     format!(
-                        "{count} files in other folders carry its id, and which it became cannot be told"
+                        "{} files in other folders carry its id, and which it became cannot be told",
+                        several.len()
                     ),
                     &found,
                 ),
@@ -1260,6 +1295,12 @@ impl<'a> Peers<'a> {
             ),
         }
     }
+}
+
+// Of two records of one file, the later one has the greater.
+fn known_to(bound: &state::Bound) -> (Option<i64>, i64) {
+    let known = bound.bases.last_known().map(|known| known.version);
+    (known, bound.bases.next)
 }
 
 fn others_withhold(roots: &[&Path]) -> Option<state::Unsure> {
