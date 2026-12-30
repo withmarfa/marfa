@@ -82,6 +82,7 @@ mod status;
 mod storage;
 mod sync;
 mod taking_back;
+mod to_confirm;
 mod turns;
 mod watch;
 mod watch_record;
@@ -104,6 +105,7 @@ pub use storage::StorageCause;
 #[cfg(unix)]
 pub use storage::user_home;
 pub use sync::{CaughtPull, Removal, SendReport, SyncReport, UNLISTED_REPORT_KEPT};
+pub use to_confirm::{ConfirmKind, ToConfirm};
 pub use turns::{Limited, Progress, Turn};
 pub use undeleted::NOT_TRASHED;
 pub use unmatched::{Unmatched, UnmatchedRemoved};
@@ -289,7 +291,7 @@ pub struct ScanReport {
     pub directories: Vec<Flagged>,
     pub secrets: Vec<String>,
     pub paused: usize,
-    /// New files held back for confirmation, which `folders confirm` sends.
+    /// New files held back for confirmation, which `folders confirm --additions` sends.
     pub paused_additions: usize,
     /// New files left on disk because the query would not hold them and the
     /// folder's `outside_query` is `hold`.
@@ -313,6 +315,9 @@ pub struct ScanReport {
     /// it found under no name in it.
     #[serde(skip)]
     pub swept: bool,
+    /// Files whose item could not be told yet, because something could not be read.
+    #[serde(skip)]
+    pub unread: usize,
 }
 
 impl ScanReport {
@@ -333,6 +338,7 @@ impl ScanReport {
         self.flagged = merged_flagged(&self.flagged, &later.flagged);
         self.held_outside = later.held_outside;
         self.paused_additions = later.paused_additions;
+        self.unread = later.unread;
     }
 }
 
@@ -2011,6 +2017,8 @@ mod judged_in_watch_tests;
 
 #[cfg(test)]
 mod kept_move_tests;
+#[cfg(test)]
+mod moved_refused_tests;
 #[cfg(test)]
 mod moved_save_tests;
 #[cfg(test)]

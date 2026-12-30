@@ -45,9 +45,8 @@ pub struct FileStatus {
 pub struct StatusReport {
     pub files: Vec<FileStatus>,
     pub paused: Paused,
-    /// Whether a removal in `paused` waits for the person's answer, not only for a pass to judge what a confirm left.
-    #[serde(skip)]
-    pub unanswered: bool,
+    /// What waits for the person to confirm it. A removal that a confirm answered for and left paused is in `paused` alone.
+    pub to_confirm: Vec<super::ToConfirm>,
     pub directories: Vec<Flagged>,
     /// What the last read of the folder said the first sync will do, where it waits to be confirmed; `plan` is empty until a read has.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -205,8 +204,10 @@ impl Folder {
         let lists = settings.lists()?;
         let walked = walked.unwrap_or_else(|| self.walked(&lists));
         let waiting = self.displaced_paths()?;
-        let (mut snapshot, disk, pull, unmatched, added, outside) = {
+        let (mut snapshot, disk, pull, unmatched, added, outside, to_confirm) = {
             let conn = self.core.conn()?;
+            // One read of the store, so the digests are of the files listed.
+            let conn = conn.unchecked_transaction()?;
             (
                 // As the next scan settles any write a crash cut off.
                 state::every_bound(&conn)?
@@ -223,6 +224,7 @@ impl Folder {
                 state::unmatched(&conn)?,
                 state::paused_additions(&conn)?,
                 state::held_outside(&conn)?,
+                super::to_confirm::to_confirm(&conn)?,
             )
         };
         let added: HashSet<String> = added.into_iter().collect();
@@ -330,7 +332,7 @@ impl Folder {
                 )?,
                 None if added.contains(key) => FileStatus::new(key, None, "held").because(
                     "addition",
-                    "is held with a drop of new files that passed the addition threshold, so it is not sent, and any new file that arrives joins the hold until you decide: `folders confirm` sends them, and deleting the files you did not mean to add cancels it",
+                    "is held with a drop of new files that passed the addition threshold, so it is not sent, and any new file that arrives joins the hold until you decide: `folders confirm --additions` sends them, and deleting the files you did not mean to add cancels it",
                 ),
                 None if outside.contains(key) => FileStatus::new(key, None, "held").because(
                     "outside_query",
@@ -417,7 +419,7 @@ impl Folder {
                 FileStatus::new(&bound.path, at, "held").because(
                     "removal",
                     if *unanswered {
-                        "is gone while a large removal waits for your answer, so its item is not deleted: `folders confirm` deletes it, and `folders restore` or putting it back cancels that"
+                        "is gone while a large removal waits for your answer, so its item is not deleted: `folders confirm --removals` deletes it, and `folders restore` or putting it back cancels that"
                     } else {
                         "is gone, and a confirm could not decide it yet, so its item is not deleted: the next push or scan judges it again, and putting it back or `folders restore` cancels that"
                     },
@@ -498,10 +500,7 @@ impl Folder {
             } else {
                 None
             },
-            unanswered: disk
-                .values()
-                .chain(pull.values())
-                .any(|unanswered| *unanswered),
+            to_confirm,
             beneath_waiting: self.beneath_waiting(),
             beneath_waiting_reason: self.beneath_waiting_reason()?,
             sync_paused: false,
@@ -527,8 +526,8 @@ impl Folder {
             return Ok(entry.because(
                 "removal",
                 match (unanswered, purged) {
-                    (true, true) => "its item was purged, and a large removal waits for your answer, so the file stays: `folders confirm` takes it away; a purged item cannot be restored",
-                    (true, false) => "its item left elsewhere, and a large removal waits for your answer, so the file stays: `folders confirm` takes it away, and `folders restore` brings its item back",
+                    (true, true) => "its item was purged, and a large removal waits for your answer, so the file stays: `folders confirm --removals` takes it away; a purged item cannot be restored",
+                    (true, false) => "its item left elsewhere, and a large removal waits for your answer, so the file stays: `folders confirm --removals` takes it away, and `folders restore` brings its item back",
                     (false, true) => "its item was purged, and a confirm could not take the file away yet: the next pull judges it again; a purged item cannot be restored",
                     (false, false) => "its item left elsewhere, and a confirm could not take the file away yet: the next pull judges it again",
                 },

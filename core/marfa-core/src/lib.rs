@@ -211,13 +211,13 @@ pub use filter::{
     FilterNode, FilterOperator, FilterValue, RelativeDate, SystemField,
 };
 pub use folder::{
-    CaughtPull, CaughtUp, Confirmed, ConflictSettled, ConflictText, ConflictedFile,
+    CaughtPull, CaughtUp, ConfirmKind, Confirmed, ConflictSettled, ConflictText, ConflictedFile,
     ConflictsSettled, CopyReport, Drained, FOLDER_TYPE, FileStatus, FirstSync, Folder, Forgotten,
     ForgottenIn, HeldFile, KeptDiscarded, KeptFile, KeptForgotten, Limited, NotForgotten, NotRead,
     Paused, PullReport, Remembered, Remembering, Removal, Restored, ScanReport, SendReport,
     Settings, SettingsFileReport, Settle, Settled, StatusReport, StillHeld, StorageCause,
-    SyncReport, Synced, Unmatched, UnmatchedRemoved, WaitingHold, WatchEnd, WatchError, WatchEvent,
-    WatchPass,
+    SyncReport, Synced, ToConfirm, Unmatched, UnmatchedRemoved, WaitingHold, WatchEnd, WatchError,
+    WatchEvent, WatchPass,
 };
 pub use folder_settings::FolderRow;
 pub use instance::{InstanceDescription, instance_description};

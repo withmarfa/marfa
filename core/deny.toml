@@ -17,12 +17,10 @@ targets = [
 version = 2
 yanked = "deny"
 ignore = [
-    { id = "RUSTSEC-2023-0071", reason = "webauthn-rs links a release candidate of rsa that no stable release replaces yet, and uses it to check public-key signatures only" },
     { id = "RUSTSEC-2026-0374", reason = "basic-toml is read only when askama's macros run at build time" },
     { id = "RUSTSEC-2026-0370", reason = "zbus 6 replaces zvariant; keyring on Linux reaches it through secret-service, which uses zbus 5" },
     { id = "RUSTSEC-2026-0371", reason = "zbus 6 replaces zbus_names; keyring on Linux reaches it through secret-service, which uses zbus 5" },
     { id = "RUSTSEC-2026-0372", reason = "zbus 6 replaces zvariant_derive; keyring on Linux reaches it through secret-service, which uses zbus 5" },
-    { id = "RUSTSEC-2026-0724", reason = "zbus 6 has the fix; only the marfa command uses zbus, through keyring on Linux, as a client that reads or saves one credential on the person's own session bus, so an interrupted connection fails that one call" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no vulnerability; object_store (the server's S3 file storage) and pdfium-render (PDF reading in a release build) depend on it, and no maintained release replaces it in either yet" },
     { id = "RUSTSEC-2026-0542", reason = "humantime is unmaintained only because it wraps chrono; object_store depends on it and no maintained release replaces it yet" },
 ]
