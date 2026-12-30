@@ -292,6 +292,14 @@ When an Excel cell holds a date, or a formula with a result the file saved, the 
 
 **Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
 
+### `transfers/workbook-time-exact`
+
+When an Excel cell holds a time, the server MUST read it as the nearest whole millisecond.
+
+**Reason:** a workbook keeps a time as a part of a day, to 15 digits, so few times are held exactly. A millisecond is the most a stored time holds, and those digits place a time within half of one.
+
+**Tests:** `cli/items-transfer.test.ts › reads an Excel time to the millisecond, and a whole second as that second`.
+
 ## Where the file's columns go
 
 Each header of the file goes to the field or column of its name, unless the import's `map` sends it elsewhere or its `skip` leaves it out.

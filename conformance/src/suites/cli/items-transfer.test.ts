@@ -545,6 +545,31 @@ describe("items import of an item's own time", () => {
     expect(reasons(bare.run)).toContain("time zone");
   });
 
+  it("reads an Excel time to the millisecond, and a whole second as that second", async () => {
+    const file = k.workbook({
+      Shelf: [
+        ["ID", "Title", "occurred_at"],
+        ["1", "Dune", { date: 46188.3960358796 }],
+        ["2", "Emma", { date: 46188.3960300926 }],
+      ],
+    });
+    const name = unique("time-exact");
+    const out = await importing(c.cli, [
+      ...options(name, ["--time-zone", "UTC"]),
+      file,
+    ]);
+    expect(out.code).toBe(0);
+    const times = await Promise.all(
+      out.run.report!.undo.created_items.map(
+        async (id) => (await itemOf(id)).occurred_at,
+      ),
+    );
+    expect(times).toEqual([
+      "2026-06-15T09:30:17.500Z",
+      "2026-06-15T09:30:17.000Z",
+    ]);
+  });
+
   it("leaves an item's own time as it is when its cell is blank, under --blanks skip and --blanks clear", async () => {
     const name = unique("time-blank");
     const id = await made(
