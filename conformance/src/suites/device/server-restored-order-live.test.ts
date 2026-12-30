@@ -53,7 +53,7 @@ async function shelf(label: string, held: Linked[]): Promise<Shelf> {
   return on;
 }
 
-// `make N`, `move P>C to Q>C`, `unlink A>B`, `link A>B type`, `edit C`, `bin P`, `unbin P`, `archive C` and `activate C`, and by another client `their unlink A>B`, `their tag C`, `their bin C` and `their unbin C`.
+// `make N`, `move P>C to Q>C`, `unlink A>B`, `link A>B type`, `edit C`, `bin P`, `unbin P`, `archive C` and `activate C`, and by another client `their unlink A>B`, `their activate C`, `their bin C` and `their unbin C`.
 async function queued(on: Shelf, line: string): Promise<void> {
   if (line.startsWith("their ")) return theirs(on, line.slice(6));
   const { w, ids, edges } = on;
@@ -99,8 +99,11 @@ async function theirs({ w, ids, edges }: Shelf, line: string): Promise<void> {
       ? await w.client().deleteEdge(edges.get(what) ?? "")
       : verb === "bin"
         ? await w.client().deleteItem(id)
-        : verb === "tag"
-          ? await w.client().addTags(id, ["theirs"])
+        : verb === "activate"
+          ? await w.client().rawRequest(`/items/${id}/transition`, {
+              method: "POST",
+              body: { state: "active" },
+            })
           : await w.client().rawRequest(`/items/${id}/restore`, {
               method: "POST",
               body: {},
@@ -524,27 +527,36 @@ describe("what a restore lost, put back", () => {
     TIMEOUT,
   );
 
-  it.each([
-    "another client tagged on the restored server",
-    "the copy had not read back",
-  ])(
-    "puts back an archive of a note %s",
-    async (which) => {
+  it(
+    "puts back an archive the copy had not read back",
+    async () => {
       const on = await shelf("restored-archive", []);
       const image = await on.w.original.image();
-      if (which === "the copy had not read back") {
-        await queued(on, "archive C");
-        await unread(on);
-        await on.w.restore(image);
-      } else {
-        await act(on, "archive C");
-        await on.w.restore(image);
-        await queued(on, "their tag C");
-      }
+      await queued(on, "archive C");
+      await unread(on);
+      await on.w.restore(image);
       await caughtUp(on);
       value(await on.w.device.release({ reason: "server_restored" }));
       await drained(on);
       expect(await stands(on)).toEqual(["C archived"]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "leaves active a note another client took out of the archive since the backup",
+    async () => {
+      const on = await shelf("restored-archive-held", []);
+      await act(on, "archive C");
+      const image = await on.w.original.image();
+      await act(on, "edit D");
+      await on.w.restore(image);
+      await queued(on, "their activate C");
+      await caughtUp(on);
+      expect((await kept(on)).map((write) => write.kind)).toEqual([
+        "update_item",
+      ]);
+      expect(await stands(on)).toEqual([]);
     },
     TIMEOUT,
   );

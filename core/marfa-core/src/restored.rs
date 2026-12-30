@@ -1072,7 +1072,7 @@ fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
 
 /// The state of an item set aside, or the one this device gave it since where the copy had not read that back.
 fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
-    if store::restored::leaving_bin(conn, &held.id)? {
+    if held.state == ItemState::Trashed && store::restored::leaving_bin(conn, &held.id)? {
         return Ok(ItemState::Active);
     }
     if store::restored::binned_unshown(conn, &held.id)?.is_some_and(|binned| {
@@ -1083,8 +1083,8 @@ fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
         return Ok(ItemState::Trashed);
     }
     Ok(match store::restored::own_state_change(conn, &held.id)? {
-        Some(change) if held.state != ItemState::Revoked && later(&change.at, &held.updated_at) => {
-            change.state
+        Some((state, at)) if held.state != ItemState::Revoked && later(&at, &held.updated_at) => {
+            state
         }
         _ => held.state,
     })
@@ -1098,15 +1098,10 @@ fn own_state_lost(conn: &Connection, held: &Item, server: &Item) -> Result<Optio
     {
         return Ok(None);
     }
-    let Some(change) = store::restored::own_state_change(conn, &held.id)? else {
+    let Some((state, at)) = store::restored::own_state_change(conn, &held.id)? else {
         return Ok(None);
     };
-    // A tag moves the time and neither the version nor the state.
-    let as_before = change.from == Some(server.state)
-        && server.state != ItemState::Trashed
-        && server.version <= held.version;
-    let lost = as_before || later(&change.at, &server.updated_at);
-    Ok((change.state == held.state && lost).then_some(change.state))
+    Ok((state == held.state && later(&at, &server.updated_at)).then_some(state))
 }
 
 // Tags and the state keep no fingerprint, so a loss of either is judged by time (`device/restored-kept`).

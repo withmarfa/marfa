@@ -4174,19 +4174,11 @@ pub(crate) fn binned_unshown(conn: &Connection, id: &str) -> Result<Option<Recei
     .pop())
 }
 
-pub(crate) struct StateChange {
-    pub(crate) state: ItemState,
-    /// When the server answered it.
-    pub(crate) at: String,
-    /// The state the write named the item in.
-    pub(crate) from: Option<ItemState>,
-}
-
-/// This device's last kept restore or transition out of the bin; `None` where it binned the item again since.
+/// The state this device's last kept restore or transition out of the bin gave an item, and when the server answered it; `None` where it binned the item again since.
 pub(crate) fn own_state_change(
     conn: &Connection,
     id: &str,
-) -> Result<Option<StateChange>, CoreError> {
+) -> Result<Option<(ItemState, String)>, CoreError> {
     let found: Option<(String, Option<String>, Option<String>)> = conn
         .prepare_cached(&format!(
             "SELECT kind, body, updated_at FROM answer_receipts
@@ -4204,20 +4196,16 @@ pub(crate) fn own_state_change(
     let Some((kind, body, Some(at))) = found else {
         return Ok(None);
     };
-    let body: serde_json::Value = serde_json::from_str(body.as_deref().unwrap_or("{}"))?;
-    let named = |key: &str| {
-        let state = body.get(key).and_then(serde_json::Value::as_str);
-        state.map(str::parse::<ItemState>).transpose()
-    };
-    let state = match kind.as_str() {
-        "restore_item" => ItemState::Active,
-        _ => match named("state")? {
-            Some(state) => state,
+    let state = if kind == "restore_item" {
+        ItemState::Active
+    } else {
+        let body: serde_json::Value = serde_json::from_str(body.as_deref().unwrap_or("{}"))?;
+        match body.get("state").and_then(serde_json::Value::as_str) {
+            Some(state) => state.parse()?,
             None => return Ok(None),
-        },
+        }
     };
-    let from = named("from")?;
-    Ok(Some(StateChange { state, at, from }))
+    Ok(Some((state, at)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

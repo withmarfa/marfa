@@ -2186,14 +2186,6 @@ When a device makes an item again under `device/restored-kept` or `device/restor
 
 **Tests:** `device/server-restored-order-live.test.ts › makes again a note the server answered and the device never read back`.
 
-### `device/restored-state-tagged`
-
-When a device compares its copy under `device/restored-kept`, and the restored server holds an item at no later version than the copy did, out of the bin and in the state this device's last kept change of its state took it from, a device MUST take that change as lost, whatever the item's `updated_at`.
-
-**Reason:** a tag moves `updated_at` and neither the version nor the state, so by time alone another client's tag would hide a lost archive. An item that was in the bin has `restored_at` to tell by (`items/restored-at`), and one at a later version was edited since, perhaps by the same person elsewhere.
-
-**Tests:** `device/server-restored-order-live.test.ts › puts back an archive of a note %s`.
-
 ### `device/restored-state-own-edit`
 
 When the server accepts an edit released under `device/restored-release-exact`, `device/restored-release-merge` or `device/restored-answer-base` as the version after the one a move of state queued behind it under `device/restored-kept` names, and the queue holds no move of that item's state the person made since and none the server refused, a device MUST name in that move the version and fingerprint the answer gave.
@@ -2654,7 +2646,7 @@ When a device puts back under `device/restored-kept` a change of state of this d
 
 **Reason:** a change of state is sent only from the person's own kept write, and only against the state and content the person's release was judged on, so another writer's change since is refused (`items/transition-from`, `versions/lifecycle-fingerprint`) rather than undone. A change of state moves no version (`versions/state-keeps-version`), so the version alone would not show that another writer archived an item the person saw active. A state or extension write alone keeps no fingerprint, so whether the server lost one is still judged by time (`device/restored-kept`).
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › puts back an archive as a transition from the state the server's item was in, naming its version and fingerprint`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › puts back an archive as a transition from the state the server's item was in, naming its version and fingerprint`, `device/server-restored-order-live.test.ts › puts back an archive the copy had not read back`, `› leaves active a note another client took out of the archive since the backup`.
 
 ### `device/restored-archive-from-bin`
 
