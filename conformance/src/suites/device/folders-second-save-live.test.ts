@@ -821,6 +821,29 @@ describe("a later save, after what came between it and the one before", () => {
   );
 });
 
+it(
+  "writes a file deleted while its save waited, where that save then goes to a conflicted copy",
+  async () => {
+    const f = await followed("deleted-save");
+    refuseEdits();
+    f.save(["one\n", "mine\n"]);
+    await f.push(false);
+    await f.theirs({ body: "their text\n" });
+    unlinkSync(join(f.folder.dir, "Note.md"));
+    await f.push(false);
+    w.answerInstead(() => undefined);
+    await f.push(false);
+    expect(await f.copies()).toEqual([["mine\n", "as read"]]);
+    expect(f.text()).toContain("their text\n");
+    expect(value(await f.folder.status()).files).toEqual(
+      ["Note (2).md", "Note.md"].map((path) =>
+        expect.objectContaining({ path, status: "in_step" }),
+      ),
+    );
+  },
+  TIMEOUT,
+);
+
 describe("a save of a new file, where the answer to its create was lost and another writer changed the item", () => {
   const text: [string, string] = ["one\n", "mine\n"];
   const saves: [

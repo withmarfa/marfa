@@ -220,6 +220,20 @@ When a folder watch hydration receives an answer no retry can change, the CLI MU
 
 **Tests:** `device/folders.test.ts › ends the watch and says so when its hydration meets an answer no retry changes`.
 
+### `folder-sync/watch-expired-copy-refilled`
+
+When an answer to a request of a folder watch's pass expires the folder's copy, a device MUST fill the copy again without ending the watch.
+
+**Reason:** the stream of changes that the watch holds says nothing of it, so a watch that waited for the stream would send nothing more until another client changed something. Where the next pass meets the same answer, `folder-sync/watch-failing-passes-back-off` spaces the fills. A fill that meets an answer no retry can change ends the watch (`folder-sync/watch-unretryable-failure`).
+
+**Tests:** `device/folders-read-refused-live.test.ts › fills the copy again and goes on watching where the read of its own write is refused %s the write's event`, `› goes on watching where its key's access changes as its own write is answered`.
+
+### `folder-sync/watch-expired-copy-said`
+
+When a folder watch's pass expires the copy that the watch filled again after the pass before it did, the CLI MUST say once which answer refused the read.
+
+**Tests:** `device/folders-read-refused-live.test.ts › fills the copy again and goes on watching where the read of its own write is refused %s the write's event`.
+
 ### `folder-sync/watch-instance-changed-stops`
 
 If the server at a watched folder's address answers as another Marfa instance than the one the folder's working copy names, then a device MUST end that folder's watch.
@@ -918,11 +932,11 @@ When a folder command that waited under `folder-sync/command-rate-limit-waits` f
 
 ### `folder-sync/command-rate-limit-gives-up`
 
-If the server's rate limit ends the work of a folder command three times in a row with no write answered, no file written and the working copy no further on, then the CLI MUST end the command with exit 3.
+If the server's rate limit ends the work of a folder command three times in a row with no write answered other than by a refusal for a missing grant, no file written and the working copy no further on, then the CLI MUST end the command with exit 3.
 
-**Reason:** a request that only asks the server who it is can be all that a window lets through, so an answer alone is no progress, and a command that waited for ever would hide that.
+**Reason:** a request that only asks the server who it is can be all that a window lets through, and a write that lacks a grant is sent and refused again each time (`queue-and-verdicts/blocked-retried-itself`), so an answer alone is no progress, and a command that waited for ever would hide that.
 
-**Tests:** `cli/folder-rate-limit.test.ts › gives up after three turns in a row that get nothing through, and says what is left`, `device/folders.test.ts › ends 3 and says so while a rate limit leaves writes undelivered, and counts them waiting`.
+**Tests:** `cli/folder-rate-limit.test.ts › gives up after three turns in a row that get nothing through, and says what is left`, `device/folders.test.ts › ends 3 and says so while a rate limit leaves writes undelivered, and counts them waiting`, `device/folders-identity.test.ts › gives up where a rate limit goes on refusing the read after a deletion refused %s`.
 
 ### `folder-sync/command-rate-limit-left`
 
@@ -1009,6 +1023,14 @@ When a folder push or a send-only run ends with its drain stopped by a refused c
 When a folder push's catch-up fails environmentally, the CLI MUST exit 3.
 
 **Tests:** `device/folders.test.ts › pulls at a push that cannot reach the server, and says the catch-up failed`.
+
+### `folder-sync/scan-item-changed-meanwhile`
+
+When another client's change of an item reaches a folder's copy after a scan has read the item and before the scan queues an edit of it, a device MUST queue the edit on the version the scan read.
+
+**Reason:** The server then brings the two edits together as it does any edit made on an earlier version. An edit refused here instead would end the watch.
+
+**Tests:** `device/binding-folders-refused-state.test.ts › queues the new name of a renamed file where another client changes its item once the scan has read it`.
 
 ### `folder-sync/scan-waiting`
 
@@ -1512,7 +1534,7 @@ If the last read of a folder's changes, or the last drain of its writes, got no 
 
 **Reason:** a `403` on a read is a grant that may not read, which `folder-sync/report-credential-refused` does not cover. `folder-sync/health-hydrating` withholds this report while a copy that answers `hydration_incomplete` fills.
 
-**Tests:** `device/folder-health.test.ts › does not advance last full success after an offline push with an empty queue`, `› reports unavailable while the server answers a read %s`, `› reports unavailable while the server answers a write 503 and its reads well`, `› reports unavailable, and not credential_refused, for a read the server answers 403`, `› says in the folder's status and its report that a watch's stream of changes is answered %s`.
+**Tests:** `device/folder-health.test.ts › does not advance last full success after an offline push with an empty queue`, `› reports unavailable while the server answers a read %s`, `› reports unavailable while the server answers a write 503 and its reads well`, `› reports unavailable, and not credential_refused, for a read the server answers 403`, `› says in the folder's status and its report that a watch's stream of changes is answered %s`, `device/folders-read-refused-live.test.ts › fills the copy again and goes on watching where the read of its own write is refused %s the write's event`.
 
 ### `folder-sync/report-own-failure`
 

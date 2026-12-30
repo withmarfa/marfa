@@ -195,6 +195,9 @@ fn an_answer_that_is_json_and_does_not_fit_expires_the_copy() {
             path,
             vec![scripted::certified(scripted::json(200, &body.to_string()))],
         );
+        if path != "/items/bulk-get" {
+            server.on("/items/bulk-get", vec![self::bulk(&[("pin-000", true)])]);
+        }
         assert_eq!(
             hydrate(&core).unwrap_err(),
             CoreError::CopyExpired {

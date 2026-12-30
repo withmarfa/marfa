@@ -243,7 +243,9 @@ impl Core {
         let Some(row) = store::queued_write(&*self.conn()?, id)? else {
             return Ok(false);
         };
-        if !row.withdrawable() {
+        let blocked_delete =
+            row.kind.deletes_item() && row.verdict == Some(crate::model::Verdict::Blocked);
+        if !row.withdrawable() && !blocked_delete {
             return Ok(false);
         }
         let _late = self.late_edges()?;
