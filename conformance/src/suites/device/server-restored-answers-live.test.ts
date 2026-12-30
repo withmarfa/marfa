@@ -1794,7 +1794,8 @@ describe("an answered write the copy never read back", () => {
       await theirs(w, id, { title: "later" });
       value(await w.device.catchUp());
       await w.restore(image);
-      for (const title of ["one", "two", "three"]) await theirs(w, id, { title });
+      for (const title of ["one", "two", "three"])
+        await theirs(w, id, { title });
       value(await w.device.pin(id));
       expect((await w.device.catchUp()).ok).toBe(false);
       await filled(w);
