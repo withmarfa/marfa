@@ -78,6 +78,8 @@ pub struct Lists {
     dotted_names: Vec<DotName>,
     ignore: Patterns,
     lines: (Vec<String>, Vec<String>),
+    // None where an `include` line can match in any directory.
+    starts: Option<Vec<Vec<String>>>,
 }
 
 struct Patterns {
@@ -146,14 +148,33 @@ impl Lists {
                 built("built-in", &owned(SECRETS)).expect("the built-in lines are patterns"),
             )
         });
+        let lines = (include.to_vec(), ignore.to_vec());
+        let include = built("include", include)?;
+        let starts = include
+            .original
+            .lines
+            .iter()
+            .filter(|line| !line.is_whitelist)
+            .map(|line| Some(line.start.clone()).filter(|start| !start.is_empty()))
+            .collect::<Option<Vec<_>>>()
+            .filter(|_| !include.original.is_empty());
         Ok(Lists {
             machine,
             secrets,
-            include: built("include", include)?,
+            include,
             dotted: built("include", &dotted)?,
             dotted_names,
             ignore: built("ignore", ignore)?,
-            lines: (include.to_vec(), ignore.to_vec()),
+            lines,
+            starts,
+        })
+    }
+
+    pub(super) fn entering_all(&self) -> Option<Lists> {
+        self.starts.as_ref()?;
+        Some(Lists {
+            starts: None,
+            ..Lists::new(&self.lines.0, &self.lines.1).ok()?
         })
     }
 
@@ -210,7 +231,19 @@ impl Lists {
     pub(super) fn enters(&self, relative: &str) -> bool {
         let path: String = relative.nfc().collect();
         let folded = marfa_rules::names::folded(&path);
-        if hit(self.machine, &path, &folded, true) || hit(&self.ignore, &path, &folded, true) {
+        let begins = |start: &Vec<String>| {
+            start
+                .iter()
+                .zip(folded.split('/'))
+                .all(|(name, at)| name == at)
+        };
+        if hit(self.machine, &path, &folded, true)
+            || hit(&self.ignore, &path, &folded, true)
+            || self
+                .starts
+                .as_ref()
+                .is_some_and(|starts| !starts.iter().any(begins))
+        {
             return false;
         }
         let name = path.rsplit('/').next().unwrap_or(&path);
@@ -399,6 +432,103 @@ mod tests {
         assert!(!dotted.takes(".git/a.md"));
         assert!(!dotted.enters(".marfa"));
         assert!(!lists(&[".marfa/"], &[]).takes(".marfa/folder.yaml"));
+    }
+
+    #[test]
+    fn an_include_enters_only_the_directories_its_lines_start_at() {
+        let named = lists(
+            &["/Notes/", "Caf\u{c9}/20\\*/*.md", "!Other/", "/one.md"],
+            &[],
+        );
+        for path in ["Notes", "notes/Deep/er", "cafe\u{301}", "Caf\u{e9}/20*/x"] {
+            assert!(named.enters(path), "{path:?}");
+        }
+        for path in [
+            "Other",
+            "Notes2",
+            "Deep/Notes",
+            "Caf\u{e9}/2026",
+            "Notes/.git",
+        ] {
+            assert!(!named.enters(path), "{path:?}");
+        }
+        for line in [
+            "*.md",
+            "Notes",
+            "Notes/",
+            "**/x",
+            "N*/x",
+            "[N]otes/x",
+            "{a,b}/x",
+        ] {
+            assert!(lists(&["/Notes/", line], &[]).enters("Other"), "{line:?}");
+        }
+        assert!(lists(&["", "# a comment"], &[]).enters("Other"));
+    }
+
+    #[test]
+    fn every_directory_above_a_file_the_lists_take_is_entered() {
+        let names = [
+            "a", "A", "\u{e9}", "E\u{301}", "\u{df}", "SS", "\u{130}", "i\u{307}", "\u{3c2}",
+            "\u{3a3}", "*", "]", ".n", "a b",
+        ];
+        let parts = [
+            "a",
+            "A",
+            "\\a",
+            "\u{e9}",
+            "E\\\u{301}",
+            "\u{df}",
+            "ss",
+            "\u{130}",
+            "i\u{307}",
+            "\u{3a3}",
+            "\\*",
+            "]",
+            "[a",
+            ".n",
+            "a\\ b",
+            "",
+            "**",
+            "*",
+            "?",
+            "[a-c]",
+            "{a,\u{e9}}",
+            "{a/a,b}",
+        ];
+        let mut state = 4476u32;
+        let mut below = |bound: usize| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) as usize % bound
+        };
+        let (mut taken, mut unentered) = (0, 0);
+        for _ in 0..800 {
+            let include: Vec<String> = (0..=below(2))
+                .map(|_| {
+                    let opening = ["", "", "", "/", "!", "\\!"][below(6)];
+                    let line: Vec<&str> =
+                        (0..=below(3)).map(|_| parts[below(parts.len())]).collect();
+                    format!("{opening}{}{}", line.join("/"), ["", "/"][below(2)])
+                })
+                .collect();
+            let Ok(lists) = Lists::new(&include, &[]) else {
+                continue;
+            };
+            for _ in 0..30 {
+                let path: Vec<&str> = (0..=below(4)).map(|_| names[below(names.len())]).collect();
+                let path = path.join("/");
+                let left = path
+                    .match_indices('/')
+                    .map(|(at, _)| &path[..at])
+                    .find(|directory| !lists.enters(directory));
+                if lists.takes(&path) {
+                    taken += 1;
+                    assert_eq!(left, None, "{include:?} takes {path:?}");
+                }
+                unentered += usize::from(left.is_some_and(|left| !left.contains('.')));
+            }
+        }
+        assert!(taken > 1_000 && unentered > 1_000, "{taken}, {unentered}");
     }
 
     #[test]

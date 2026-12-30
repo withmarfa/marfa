@@ -223,6 +223,31 @@ fn a_save_whose_directory_moved_after_a_stopped_write_is_put_back_where_it_went(
 }
 
 #[cfg(debug_assertions)]
+#[test]
+fn a_save_is_put_back_in_a_directory_moved_to_where_the_lists_take_nothing() {
+    let settings = serde_json::json!({ "query": {}, "include": ["/Projects/"] });
+    let (dir, folder) = super::test_support::scanned_folder_with(settings, None);
+    let root = dir.path().canonicalize().unwrap();
+    stopped_after_the_exchange(&folder, &root);
+    std::fs::create_dir(root.join("Other")).unwrap();
+    std::fs::rename(root.join("Projects"), root.join("Other/Projects")).unwrap();
+    let lists = folder.settings().unwrap().lists().unwrap();
+    assert!(!lists.enters("Other"));
+
+    let status = kept_in_status(&folder);
+    assert_eq!(status.len(), 1, "{status:?}");
+    assert!(
+        status[0].starts_with("Other/Projects/.marfa-kept-"),
+        "{status:?}"
+    );
+    let report = folder.scan().unwrap();
+    let moved = root.join("Other/Projects");
+    assert_eq!(std::fs::read(moved.join("Roadmap.md")).unwrap(), SAVED);
+    assert!(reserved_in(&moved).is_empty());
+    assert!(kept_flags(&report).is_empty(), "{:?}", report.flagged);
+}
+
+#[cfg(debug_assertions)]
 fn kept_in_status(folder: &Folder) -> Vec<String> {
     folder
         .status()

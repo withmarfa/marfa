@@ -599,6 +599,8 @@ mod tests {
             "Repos/marfa/target/debug/build.o",
             "Sandbox/Xcode Builds/App/Info.plist",
             ".marfa/core.sqlite-wal",
+            "_tmp",
+            "_tmp/clone/file.rs",
         ] {
             assert!(!reached(relative), "{relative}");
         }
@@ -606,7 +608,13 @@ mod tests {
 
     #[test]
     fn a_path_that_is_gone_is_reached_unless_both_lists_exclude_it() {
-        let (lists, root) = (record_lists(), Path::new("/folder"));
+        let lines = |names: [&str; 2]| names.map(str::to_string);
+        let lists = Lists::new(
+            &lines(["/Notes/", "*.md"]),
+            &lines(["/Repos/", "/Sandbox/"]),
+        )
+        .unwrap();
+        let root = Path::new("/folder");
         let reached = |relative: &str| !unreached(&lists, root, &root.join(relative));
         for relative in ["_tmp/clone/file.rs", "README.md"] {
             assert!(reached(relative), "{relative}");

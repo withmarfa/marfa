@@ -1105,6 +1105,11 @@ impl Folder {
 
     fn walked(&self, lists: &Lists) -> Walked {
         let mut walked = Walked::default();
+        // Only a walk finds a file set aside once its directory moved, wherever it went.
+        let all = matches!(self.aside_astray(), Ok(true))
+            .then(|| lists.entering_all())
+            .flatten();
+        let lists = all.as_ref().unwrap_or(lists);
         walk(&self.root, &self.root, &self.root_dir, lists, &mut walked);
         walked.files.sort();
         walked

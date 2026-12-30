@@ -1366,7 +1366,7 @@ When a write crashes before replacing an unchanged existing file, the CLI MUST r
 
 ### `folder-files/write-crash-temporary-cleanup`
 
-When a crashed writer is no longer running, a device MUST remove its abandoned temporary files at the next scan.
+When a crashed writer is no longer running, a device MUST remove its abandoned temporary files from the directories it walks at the next scan.
 
 **Tests:** `device/folders-identity.test.ts › keeps a file a crash cut off writing as its own, and sends nothing for it`.
 

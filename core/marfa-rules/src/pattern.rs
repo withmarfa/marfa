@@ -15,6 +15,8 @@ pub struct Line {
     pub index: usize,
     pub is_whitelist: bool,
     pub is_only_dir: bool,
+    /// The folded names every path the line matches begins with. Empty where it can match in any directory.
+    pub start: Vec<String>,
 }
 
 /// One form of a list: each line's regex beside what the line says.
@@ -220,6 +222,7 @@ fn compile(index: usize, line: &str) -> std::result::Result<Option<(String, Line
         .allow_unclosed_class(true)
         .build()
         .map_err(|error| error.kind().to_string())?;
+    let start = actual.split('/').map_while(literal_name).collect();
     let regex = by_character(glob.regex());
     Ok(Some((
         regex,
@@ -227,8 +230,22 @@ fn compile(index: usize, line: &str) -> std::result::Result<Option<(String, Line
             index,
             is_whitelist,
             is_only_dir,
+            start,
         },
     )))
+}
+
+fn literal_name(name: &str) -> Option<String> {
+    let mut literal = String::new();
+    let mut chars = name.chars();
+    while let Some(ch) = chars.next() {
+        literal.push(match ch {
+            '*' | '?' | '[' | '{' => return None,
+            '\\' => chars.next()?,
+            ch => ch,
+        });
+    }
+    Some(crate::names::folded(&literal))
 }
 
 /// As globset builds its own: a wildcard crosses a newline in a name, and a

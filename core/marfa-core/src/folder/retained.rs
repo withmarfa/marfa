@@ -1916,45 +1916,48 @@ mod tests {
 
     #[test]
     fn a_text_the_person_chose_to_keep_stays_listed_until_its_directory_leaves_the_folder() {
-        let (dir, folder) = scanned_folder();
-        let root = dir.path();
-        std::fs::create_dir(root.join("Work")).unwrap();
-        let place = folder.place_dir("Work").unwrap();
-        let at = landing::identity(&place.metadata().unwrap());
-        let mut retained = landing::keep_text(&place, "Note.md", b"mine\n").unwrap();
-        retained.since -= landing::RETAINED_FOR + 60;
-        let name = retained.kept.clone();
-        super::super::state::set_retained(
-            &folder.core.conn().unwrap(),
-            &super::super::state::Retained {
-                dir: "Work".into(),
-                dir_at: at,
-                aside: "Work".into(),
-                aside_at: at,
-                retained,
-                base: None,
-            },
-        )
-        .unwrap();
-        let listed = || -> Vec<String> {
-            let kept = folder.kept_files().unwrap();
-            kept.into_iter().map(|file| file.path).collect()
-        };
+        for include in [&[] as &[&str], &["/Work/"]] {
+            let settings = serde_json::json!({ "query": {}, "include": include });
+            let (dir, folder) = super::super::test_support::scanned_folder_with(settings, None);
+            let root = dir.path();
+            std::fs::create_dir(root.join("Work")).unwrap();
+            let place = folder.place_dir("Work").unwrap();
+            let at = landing::identity(&place.metadata().unwrap());
+            let mut retained = landing::keep_text(&place, "Note.md", b"mine\n").unwrap();
+            retained.since -= landing::RETAINED_FOR + 60;
+            let name = retained.kept.clone();
+            super::super::state::set_retained(
+                &folder.core.conn().unwrap(),
+                &super::super::state::Retained {
+                    dir: "Work".into(),
+                    dir_at: at,
+                    aside: "Work".into(),
+                    aside_at: at,
+                    retained,
+                    base: None,
+                },
+            )
+            .unwrap();
+            let listed = || -> Vec<String> {
+                let kept = folder.kept_files().unwrap();
+                kept.into_iter().map(|file| file.path).collect()
+            };
 
-        std::fs::rename(root.join("Work"), root.join("Archive")).unwrap();
-        folder.scan().unwrap();
-        assert_eq!(listed(), [format!("Archive/{name}")]);
-        assert_eq!(
-            std::fs::read(root.join("Archive").join(&name)).unwrap(),
-            b"mine\n"
-        );
+            std::fs::rename(root.join("Work"), root.join("Archive")).unwrap();
+            folder.scan().unwrap();
+            assert_eq!(listed(), [format!("Archive/{name}")]);
+            assert_eq!(
+                std::fs::read(root.join("Archive").join(&name)).unwrap(),
+                b"mine\n"
+            );
 
-        let away = tempfile::tempdir().unwrap();
-        std::fs::rename(root.join("Archive"), away.path().join("Archive")).unwrap();
-        let report = folder.scan().unwrap();
-        assert_eq!(listed(), Vec::<String>::new());
-        let said = &report.flagged[0].reason;
-        assert!(said.contains("no longer in the folder"), "{said}");
+            let away = tempfile::tempdir().unwrap();
+            std::fs::rename(root.join("Archive"), away.path().join("Archive")).unwrap();
+            let report = folder.scan().unwrap();
+            assert_eq!(listed(), Vec::<String>::new());
+            let said = &report.flagged[0].reason;
+            assert!(said.contains("no longer in the folder"), "{said}");
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -430,6 +430,21 @@ impl Folder {
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     }
 
+    pub(super) fn aside_astray(&self) -> Result<bool> {
+        let conn = self.core.conn()?;
+        let absent = |row: state::Retained| {
+            let kept = joined(&row.aside, &row.retained.kept);
+            row.retained.chosen()
+                && !row.outside()
+                && self.root_dir.entry_kind(Path::new(&kept)).is_err()
+        };
+        Ok(state::displaced(&conn)?
+            .into_iter()
+            .flatten()
+            .any(|row| self.displaced_away(&row))
+            || state::retained(&conn)?.into_iter().flatten().any(absent))
+    }
+
     pub(super) fn displaced_paths(&self) -> Result<HashSet<String>> {
         Ok(state::displaced(&*self.core.conn()?)?
             .into_iter()
