@@ -16,6 +16,7 @@ import {
   createTestContext,
   trackFolder,
   trackItem,
+  trackKey,
 } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { requireBinary } from "./harness.js";
@@ -78,13 +79,14 @@ function write(folder: CliFolder, path: string, text: string): void {
 async function directory(
   id: string,
   files: Record<string, string> = {},
+  key = apiKey,
 ): Promise<CliFolder> {
   const base = tempFolder("marfa-restored-");
   bases.push(base);
   const folder = new CliFolder(join(base, "folder"), {
     binary: requireBinary(),
     url: apiUrl,
-    key: apiKey,
+    key,
     registry: join(base, "folders.json"),
   });
   mkdirSync(folder.dir);
@@ -202,6 +204,49 @@ it("brings back a deleted file whose item changed elsewhere before the deletion 
   expect([again.scan.deleted, again.drain.answered]).toEqual([0, 0]);
   expect(value(await first.device().queue())).toEqual([]);
   expect(filesOf(first)).toEqual(files);
+});
+
+it("calls no item trashed whose deletion waits for a working credential, and trashes it once there is one", async () => {
+  const minted = answered(
+    await client.createKey({
+      label: `${ctx.source}-revoked`,
+      source: `${ctx.source}-revoked`,
+      type_permissions: { "*": "write" },
+      edge_permissions: { "*": "write" },
+      metadata_permissions: { "*": "read" },
+    }),
+  );
+  trackKey(ctx, minted.id);
+  const folder = await serverFolder();
+  const first = await directory(folder, { [PATH]: PLAN }, minted.key);
+  const id = (await placed(folder, PATH)).from_id;
+  rmSync(join(first.dir, PATH));
+  value(await first.push());
+  await pastTheGrace();
+  expect((await client.revokeKey(minted.id)).ok).toBe(true);
+
+  const pushed = value(await first.push());
+  expect(pushed.exit).toBe(3);
+  expect(pushed.scan).toMatchObject({ missing: 1, deleted: 0, trashed: [] });
+  expect(pushed.drain.flagged).toEqual([
+    {
+      path: PATH,
+      flag: "not_trashed",
+      item: id,
+      reason:
+        "the deletion of its item waits until a working credential is kept, so the item was not trashed",
+    },
+  ]);
+  expect(answered(await client.getItem(id)).item.state).toBe("active");
+
+  const again = new CliFolder(first.dir, {
+    binary: requireBinary(),
+    url: apiUrl,
+    key: apiKey,
+    registry: join(dirname(first.dir), "folders.json"),
+  });
+  value(await again.push());
+  expect((await client.getItem(id)).status).toBe(404);
 });
 
 it("writes the file of an item restored and then archived at its earlier path once the folder holds it again", async () => {

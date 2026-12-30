@@ -249,11 +249,13 @@ impl Folder {
                     Err(error) if super::pull::unchecked_copy(&error) => None,
                     Err(error) => return Err(error),
                 };
+                let mut drain = self.unchecked(&error)?;
+                scan.untrash(&mut drain);
                 return Ok(SyncReport {
                     hydrated,
                     settings,
                     scan,
-                    drain: self.unchecked(&error)?,
+                    drain,
                     beneath: None,
                     rebuilt,
                     catch_up: Err(error),
@@ -378,11 +380,17 @@ impl Folder {
                         .any(|ahead| waiting.contains(ahead.as_str()))
             })
             .count();
+        let credential_ended = matches!(error, CoreError::Unauthorized { .. })
+            || matches!(error, CoreError::CopyExpired { reason, .. } if reason == "credential_ended");
+        let flagged = match credential_ended {
+            true => self.deletes_waiting()?,
+            false => Vec::new(),
+        };
         Ok(Drained {
             report,
             gave_way: 0,
             withdrawn: HashSet::new(),
-            flagged: Vec::new(),
+            flagged,
             judging: Judging::default(),
         })
     }

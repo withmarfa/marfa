@@ -932,11 +932,11 @@ When a folder command that waited under `folder-sync/command-rate-limit-waits` f
 
 ### `folder-sync/command-rate-limit-gives-up`
 
-If the server's rate limit ends the work of a folder command three times in a row with no write answered, no file written and the working copy no further on, then the CLI MUST end the command with exit 3.
+If the server's rate limit ends the work of a folder command three times in a row with no write answered other than by a refusal for a missing grant, no file written and the working copy no further on, then the CLI MUST end the command with exit 3.
 
-**Reason:** a request that only asks the server who it is can be all that a window lets through, so an answer alone is no progress, and a command that waited for ever would hide that.
+**Reason:** a request that only asks the server who it is can be all that a window lets through, and a write that lacks a grant is sent and refused again each time (`queue-and-verdicts/blocked-retried-itself`), so an answer alone is no progress, and a command that waited for ever would hide that.
 
-**Tests:** `cli/folder-rate-limit.test.ts › gives up after three turns in a row that get nothing through, and says what is left`, `device/folders.test.ts › ends 3 and says so while a rate limit leaves writes undelivered, and counts them waiting`.
+**Tests:** `cli/folder-rate-limit.test.ts › gives up after three turns in a row that get nothing through, and says what is left`, `device/folders.test.ts › ends 3 and says so while a rate limit leaves writes undelivered, and counts them waiting`, `device/folders-identity.test.ts › gives up where a rate limit goes on refusing the read after a deletion refused %s`.
 
 ### `folder-sync/command-rate-limit-left`
 

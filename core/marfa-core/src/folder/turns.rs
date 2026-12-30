@@ -9,7 +9,7 @@ use super::{
     SendReport, SettingsFileReport, Settled, SyncReport, Synced,
 };
 use crate::error::CoreError;
-use crate::model::HydrateReport;
+use crate::model::{BlockedReason, HydrateReport};
 use crate::{Result, store};
 
 /// A limit the server set on this device's requests, which ended the step that met it.
@@ -118,7 +118,7 @@ impl Turn for SyncReport {
     }
 
     fn got_through(&self) -> bool {
-        self.drain.report.answered > 0 || self.pull.as_ref().is_some_and(Turn::got_through)
+        self.drain.got_through() || self.pull.as_ref().is_some_and(Turn::got_through)
     }
 
     fn absorb(&mut self, later: Self) {
@@ -145,7 +145,7 @@ impl Turn for SendReport {
     }
 
     fn got_through(&self) -> bool {
-        self.drain.report.answered > 0
+        self.drain.got_through()
     }
 
     fn absorb(&mut self, later: Self) {
@@ -282,6 +282,14 @@ impl SettingsFileReport {
 }
 
 impl Drained {
+    // Every drain sends a write again that lacks a grant, so its refusal is no progress.
+    fn got_through(&self) -> bool {
+        let lacks = BlockedReason::CredentialRefused.as_str();
+        let verdicts = self.report.verdicts.iter();
+        let refused = verdicts.filter(|verdict| verdict.reason.as_deref() == Some(lacks));
+        self.report.answered > refused.count()
+    }
+
     fn limited(&self) -> Option<Limited> {
         self.report
             .limited
