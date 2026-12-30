@@ -29,9 +29,8 @@ updates:
     labels:
       - "dependencies"
     ignore:
-      # typescript-eslint declares `typescript: >=4.8.4 <6.1.0`, so a TypeScript major would lose lint.
-      # Lift it when `npm view typescript-eslint peerDependencies` shows a
-      # range admitting 7.x, and only once lint passes on the new compiler.
+      # typescript-eslint 8 declares `typescript: >=4.8.4 <6.1.0`, and one TypeScript serves the whole workspace.
+      # Look again when `npm view typescript-eslint peerDependencies` admits 7.
       - dependency-name: "typescript"
         update-types:
           - "version-update:semver-major"

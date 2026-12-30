@@ -101,7 +101,7 @@ describe("the dependency checks", () => {
       installs(release.jobs["require-no-advisories"]),
     ];
     expect(all[0]).toHaveLength(1);
-    expect(all[0]?.[0]).toMatch(/cargo-deny@0\.20$/);
+    expect(all[0]?.[0]).toMatch(/cargo-deny@0\.22$/);
     expect(all[1]).toEqual(all[0]);
     expect(all[2]).toEqual(all[0]);
   });
