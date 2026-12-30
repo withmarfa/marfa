@@ -639,7 +639,7 @@ export const SHARDS: readonly Shard[] = [
     module: false,
     statuses: true,
   }),
-  ...split("device", 8, "rust-contract-device", {
+  ...split("device", 10, "rust-contract-device", {
     binary: true,
     module: true,
   }),
