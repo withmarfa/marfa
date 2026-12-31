@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::Semaphore;
 use tower::ServiceExt;
 
 const CALLER: &str = "203.0.113.9:4000";
@@ -1103,14 +1103,15 @@ async fn a_trash_plan_that_grows_between_the_check_and_the_commit_trashes_nothin
 struct Files {
     port: u16,
     arrived: Arc<AtomicUsize>,
-    release: Arc<Notify>,
+    // One permit lets one `/hold` answer, also one whose request is still being read.
+    release: Arc<Semaphore>,
 }
 
 async fn files() -> Files {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let arrived = Arc::new(AtomicUsize::new(0));
-    let release = Arc::new(Notify::new());
+    let release = Arc::new(Semaphore::new(0));
     let (counted, freed) = (arrived.clone(), release.clone());
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
@@ -1138,7 +1139,7 @@ async fn files() -> Files {
                         let _ = stream.write_all(whole("hello").as_bytes()).await;
                     }
                     "/hold" => {
-                        freed.notified().await;
+                        freed.acquire().await.unwrap().forget();
                         let _ = stream.write_all(whole("hello").as_bytes()).await;
                     }
                     "/moved" => {
@@ -1378,9 +1379,7 @@ async fn a_fifth_fetch_at_once_is_refused_busy_and_the_four_finish() {
     assert_eq!(fifth.code(), "file_not_fetched");
     assert_eq!(fifth.value["error"]["reason"], "busy");
     assert_eq!(server.contacted(), 4);
-    for _ in 0..4 {
-        server.release.notify_one();
-    }
+    server.release.add_permits(4);
     for fetch in held {
         let done = fetch.await.unwrap();
         assert!(!done.failed, "{}", done.value);
@@ -1412,7 +1411,7 @@ async fn a_fetch_whose_key_is_revoked_while_it_runs_is_still_audited_and_stores_
         .local(Method::DELETE, &format!("/keys/{id}"), None)
         .await;
     assert!(revoked.status.is_success(), "{}", revoked.body);
-    server.release.notify_one();
+    server.release.add_permits(1);
     let refused = fetching.await.unwrap();
     assert_eq!(refused.code(), "unauthorized", "{}", refused.value);
     let entries = instance.audited("blob.fetch").await;
