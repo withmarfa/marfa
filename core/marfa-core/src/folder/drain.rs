@@ -504,9 +504,10 @@ pub(super) fn left_unsent(
             && row.kind == WriteKind::UpdateItem
             && row.item_id.as_ref() == Some(&bound.item_id)
         {
-            let carries = |field: &state::Field| basing::carries(&row.body, field);
-            let last = queued.save - 1;
-            (settled.writes).replace_refused(&state::Change::Edit, last, carries);
+            let writes = &mut settled.writes;
+            writes.replace_refused(&state::Change::Edit, queued.save - 1, |field| {
+                basing::carries(&row.body, field)
+            });
         }
     }
     if shows(&settled) {
