@@ -360,7 +360,7 @@ describe("a file fetched from an address", () => {
 
   it("stores what the host compressed as the file it is, and counts the size after it is decompressed", async () => {
     const door = await newDoor();
-    const small = ["gzip", "GZIP", "x-gzip"].map(
+    const small = ["gzip", "GZIP", "x-gzip", "X-Gzip"].map(
       (coding) => [coding, unique(`compressed ${coding}`)] as const,
     );
     const large = "x".repeat(MAX_BYTES + 1);
