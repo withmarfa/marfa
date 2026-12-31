@@ -233,6 +233,34 @@ fn workbook_dates_carry_their_system() {
 }
 
 #[test]
+fn a_letter_in_a_number_format_does_not_make_a_date() {
+    for format in ["EUR #,##0.00", "0 kg", "G/通用格式"] {
+        let mut parts = parts_of(
+            &[("Budget", vec![vec![X::T("cost")], vec![X::D(1250.0)]])],
+            false,
+            &[],
+        );
+        let (_, styles) = parts
+            .iter_mut()
+            .find(|(name, _)| name == "xl/styles.xml")
+            .unwrap();
+        *styles = styles
+            .replace(
+                "<cellXfs",
+                &format!(r#"<numFmts count="1"><numFmt numFmtId="164" formatCode="{format}"/></numFmts><cellXfs"#),
+            )
+            .replace(r#"numFmtId="14""#, r#"numFmtId="164""#);
+        assert!(styles.contains(r#"xf numFmtId="164""#));
+        let sheet = open(&package(&parts), Format::Xlsx).unwrap();
+        assert_eq!(
+            sheet.records[0].cells[0],
+            Cell::Float(1250.0),
+            "the format {format}"
+        );
+    }
+}
+
+#[test]
 fn workbook_formulas_errors_and_blank_rows() {
     let bytes = workbook(
         &[(

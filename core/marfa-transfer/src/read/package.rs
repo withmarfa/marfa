@@ -17,7 +17,7 @@ use crate::read::{Budget, Limits, filled, hashed};
 
 type Zip<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
-// calamine 0.41 empties its buffer before each event it reads, but not inside these: it holds all that is between their tags at once, comments and other tags with the text.
+// calamine 0.39 empties its buffer before each event it reads, but not inside these: it holds all that is between their tags at once, comments and other tags with the text.
 const READ_WHOLE: [&str; 2] = ["t", "definedName"];
 
 const ROOT_LINKS: &str = "_rels/.rels";
@@ -40,7 +40,7 @@ fn from_zip(error: &ZipError) -> Refusal {
     }
 }
 
-// The parts `Xlsx::new` reads in calamine 0.41, and what it keeps of each.
+// The parts `Xlsx::new` reads in calamine 0.39, and what it keeps of each.
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Strings,

@@ -87,7 +87,17 @@ updates:
       - dependency-name: "notify"
         update-types:
           - "version-update:semver-major"
-      # calamine 0.41 and object_store 0.14 read with quick-xml 0.42, and ours must be theirs.
+      # From 0.40, calamine takes an amount for a date where its number format holds a letter such as the `E` of `EUR` (tafia/calamine#883, #922).
+      # calamine 0.39 reads with cfb 0.16. Look again when a release of calamine carries both fixes.
+      - dependency-name: "calamine"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      - dependency-name: "cfb"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      # calamine 0.39 and object_store 0.14 read with quick-xml 0.42, and ours must be theirs.
       - dependency-name: "quick-xml"
         update-types:
           - "version-update:semver-minor"
