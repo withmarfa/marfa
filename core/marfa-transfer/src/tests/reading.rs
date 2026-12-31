@@ -829,3 +829,74 @@ fn a_workbook_with_the_other_parts_excel_writes_reads_as_its_cells() {
     assert_eq!(sheet.records[0].cells[0], text("Rioja"));
     assert!(matches!(sheet.records[0].cells[1], Cell::Date(_)));
 }
+
+// The cells of the first column below its header, of a sheet whose styles 1 on have these number formats.
+fn with_formats(codes: &[&str], cells: &[&str]) -> Vec<Cell> {
+    let mut rows = vec![vec![X::T("code"), X::T("beside")]];
+    rows.extend(
+        cells
+            .iter()
+            .map(|cell| vec![X::Raw((*cell).into()), X::Raw(r#"<c r="@" s="1"/>"#.into())]),
+    );
+    let mut parts = parts_of(&[("Codes", rows)], false, &[]);
+    let ids = 164..164 + codes.len();
+    let formats: String = ids
+        .clone()
+        .zip(codes)
+        .map(|(id, code)| format!(r#"<numFmt numFmtId="{id}" formatCode="{code}"/>"#))
+        .collect();
+    let styles: String = ids.map(|id| format!(r#"<xf numFmtId="{id}"/>"#)).collect();
+    let at = parts
+        .iter()
+        .position(|(name, _)| name == "xl/styles.xml")
+        .unwrap();
+    if codes.is_empty() {
+        parts.remove(at);
+    } else {
+        parts[at].1 = format!(
+            r#"<styleSheet><numFmts>{formats}</numFmts><cellXfs><xf numFmtId="0"/>{styles}</cellXfs></styleSheet>"#
+        );
+    }
+    let sheet = open(&package(&parts), Format::Xlsx).unwrap();
+    sheet
+        .records
+        .into_iter()
+        .map(|mut record| record.cells.remove(0))
+        .collect()
+}
+
+#[test]
+fn a_number_keeps_the_format_that_shows_its_leading_zeros() {
+    let zeros = |number| Cell::Formatted(number, "00000".into());
+    let cells = with_formats(
+        &["00000", "0.00"],
+        &[
+            r#"<c r="@" s="1"><v>2134</v></c>"#,
+            r#"<c r="@"><v>2134</v></c>"#,
+            r#"<c r="@" s="1"><v>94110</v></c>"#,
+            r#"<c r="@" s="2"><v>2134</v></c>"#,
+            r#"<c r="@" s="1"><f>2000+1</f><v>2001</v></c>"#,
+            r#"<c r="@" s="1" t="str"><v>ab</v></c>"#,
+            r#"<c r="@" s="9"><v>2134</v></c>"#,
+            r#"<c r="@" s="x"><v>2134</v></c>"#,
+            r#"<c r="@" s="1"><v>7</v></c>"#,
+        ],
+    );
+    assert_eq!(
+        cells,
+        [
+            zeros(2134.0),
+            Cell::Float(2134.0),
+            Cell::Float(94110.0),
+            Cell::Float(2134.0),
+            zeros(2001.0),
+            text("ab"),
+            Cell::Float(2134.0),
+            Cell::Float(2134.0),
+            zeros(7.0),
+        ]
+    );
+    // The witness is the first cell above.
+    let unstyled = with_formats(&[], &[r#"<c r="@" s="1"><v>2134</v></c>"#]);
+    assert_eq!(unstyled, [Cell::Float(2134.0)]);
+}
