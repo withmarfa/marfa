@@ -37,12 +37,8 @@ const publishedStep = stepNamed(
 );
 const imageStep = stepNamed("Tag the server image");
 
-const COMMIT = "c".repeat(40);
-const OTHER = "d".repeat(40);
-
 interface Release {
   isDraft: boolean;
-  targetCommitish: string;
   assets: string[];
 }
 
@@ -88,7 +84,6 @@ function inFolder(
           RUNNER_TEMP: directory,
           VERSION: "0.1.0",
           IMAGE: "ghcr.io/withmarfa/marfa-server",
-          GITHUB_SHA: COMMIT,
           GITHUB_RUN_ID: "42",
           GITHUB_WORKSPACE: ROOT,
           GITHUB_OUTPUT: output,
@@ -119,7 +114,6 @@ function draft(release: Release | "none"): Outcome {
       ? `echo "release not found" >&2; exit 1`
       : `case "$*" in
   *isDraft*) echo ${String(release.isDraft)} ;;
-  *targetCommitish*) echo ${release.targetCommitish} ;;
   *assets*) printf '%s\\n' ${release.assets.map((name) => `"${name}"`).join(" ")} ;;
 esac`;
   return inFolder(
@@ -140,18 +134,18 @@ describe("the draft of a release", () => {
     expect(draftStep).toContain("gh release create");
   });
 
-  it("is created for the commit the run builds", () => {
+  it("is created for the tag, naming no commit GitHub would refuse", () => {
     const result = draft("none");
     expect(result.status, result.said).toBe(0);
     expect(result.writes).toHaveLength(1);
     expect(result.writes[0]).toContain("release create v0.1.0");
-    expect(result.writes[0]).toContain(`--target ${COMMIT}`);
+    expect(result.writes[0]).toContain("--verify-tag");
+    expect(result.writes[0]).not.toContain("--target");
   });
 
-  it("is given only the files it lacks when it was made for this commit", () => {
+  it("is given only the files it lacks", () => {
     const result = draft({
       isDraft: true,
-      targetCommitish: COMMIT,
       assets: ["marfa-0.1.0-checksums.txt"],
     });
     expect(result.status, result.said).toBe(0);
@@ -160,28 +154,6 @@ describe("the draft of a release", () => {
       "release upload v0.1.0 artifacts/marfa-0.1.0-linux-x86_64.tar.gz",
     ]);
   });
-
-  it.each([
-    ["another commit", OTHER],
-    [
-      "a branch name, as a draft made before the commit was recorded holds",
-      "main",
-    ],
-  ])(
-    "is refused, with nothing uploaded, when it was made for %s",
-    (_, made) => {
-      const result = draft({
-        isDraft: true,
-        targetCommitish: made,
-        assets: [],
-      });
-      expect(result.status).toBe(1);
-      expect(result.writes).toEqual([]);
-      expect(result.said).toContain(`was made for ${made}`);
-      expect(result.said).toContain(`this run builds ${COMMIT}`);
-      expect(result.said).toContain("gh release delete v0.1.0");
-    },
-  );
 });
 
 const PROOF = "marfa-0.1.0-checksums.txt.sigstore.json";
