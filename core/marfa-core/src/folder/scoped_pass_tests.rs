@@ -481,7 +481,7 @@ fn edit_then_pass(
     passes
         .hearing_ready(folder, &[rewrite(dir, "n001.md")], |touched| {
             let uncovered = listening.unwatched();
-            listening.ready(touched);
+            listening.ready(false, touched);
             folder.count_unwatched(listening, telling);
             folder.look_at_unwatched(
                 listening,

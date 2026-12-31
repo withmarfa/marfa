@@ -603,7 +603,7 @@ impl Folder {
                 tell(WatchEvent::Busy { passes }).map_err(WatchError::Told)?;
             }
             let uncovered = listening.unwatched();
-            if let Some(unwatched) = listening.ready(&mut touched)
+            if let Some(unwatched) = listening.ready(full, &mut touched)
                 && let Some(said) = unwatchable(&unwatched)
             {
                 tell(WatchEvent::WatcherFailed(said)).map_err(WatchError::Told)?;
