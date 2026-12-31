@@ -2057,7 +2057,7 @@ it("warns at the exact JSON-encoded size boundary including escaped text", async
   ).toEqual(["at.md", "escaped.md"]);
 });
 
-it("keeps confirmed missing files unsure while another registered folder is unavailable", async () => {
+it("keeps confirmed missing files unsure while another registered folder is unavailable, and asks again once it can be read", async () => {
   harness = await folderHarness("contract-b-confirm-unsure", {
     items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
     settings: tight,
@@ -2093,28 +2093,18 @@ it("keeps confirmed missing files unsure while another registered folder is unav
     renameSync(away, second.dir);
   }
   const rescanned = await harness.folder.scan();
-  expect(rescanned.ok && rescanned.value.paused).toBe(0);
+  expect(rescanned.ok && rescanned.value.paused).toBe(3);
   expect(rescanned.ok && rescanned.value.trashed).toEqual([]);
   const held = await harness.folder.held();
-  expect(held.ok && held.value.held.map((f) => f.path).sort()).toEqual([
-    "Note 0.md",
-    "Note 1.md",
-    "Note 2.md",
-  ]);
+  expect(held.ok && held.value.held).toEqual([]);
   const before = await harness.folder.device().queue();
   expect(
     before.ok && before.value.filter((r) => r.kind === "delete_item"),
   ).toEqual([]);
-  const trashed = await harness.folder.trashHeld([
-    "Note 0.md",
-    "Note 1.md",
-    "Note 2.md",
-  ]);
-  expect(trashed.ok && trashed.value.trashed.sort()).toEqual([
-    "Note 0.md",
-    "Note 1.md",
-    "Note 2.md",
-  ]);
+  const confirmed = await harness.folder
+    .device()
+    .root<{ deleted: number }>(["folders", "confirm", harness.dir]);
+  expect(confirmed.ok && confirmed.value.deleted).toBe(3);
   const queued = await harness.folder.device().queue();
   expect(
     queued.ok && queued.value.filter((r) => r.kind === "delete_item"),

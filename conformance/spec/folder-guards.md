@@ -442,13 +442,13 @@ When a paused disk removal is confirmed but an unavailable peer directory preven
 
 **Reason:** the person confirmed a delete, not a move. The file waits for that directory (`folder-files/missing-file-held`), and counts toward a removal again once the directory can be read (`folder-guards/removal-found-elsewhere`), so a large removal asks once more.
 
-**Tests:** `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable`.
+**Tests:** `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable, and asks again once it can be read`.
 
 ### `folder-guards/confirm-uncertain-file-unsure-count`
 
 When a paused disk removal is confirmed but an unavailable peer directory prevents ruling out a move, a device MUST report the file in `unsure`.
 
-**Tests:** `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable`.
+**Tests:** `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable, and asks again once it can be read`.
 
 ### `folder-guards/confirm-deletes-queued`
 
