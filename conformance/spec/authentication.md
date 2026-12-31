@@ -324,7 +324,7 @@ When the server refuses a passkey assertion sent to `POST /auth/confirm` for a p
 
 When the server records a refused confirmation in the audit log, the server MUST record the browser session that sent it as the entry's `actor`.
 
-**Reason:** Unlike a sign-in, a confirmation comes from a signed-in session, and `events/audit-actor-snapshot` names the sign-in that acted.
+**Reason:** A confirmation always comes from a signed-in session, and `events/audit-actor-snapshot` names the sign-in that acted.
 
 **Tests:** `compliance/confirm-sign-in.test.ts › records a refused confirmation in the audit log as a refused password sign-in, with its reason`, `› records a refused passkey confirmation in the audit log as a refused passkey sign-in`.
 
