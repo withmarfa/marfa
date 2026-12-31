@@ -56,7 +56,8 @@ deny = [
 ]
 skip-tree = [
     { crate = "webauthn-rs", reason = "pins older RustCrypto, rand, thiserror and base64 releases" },
-    { crate = "object_store", reason = "pins parking_lot 0.13, while tokio uses 0.12" },
+    { crate = "string_cache", reason = "pins parking_lot 0.12, while object_store uses 0.13" },
+    { crate = "image", reason = "its png pins miniz_oxide 0.8, while flate2 uses 0.9" },
     { crate = "sigstore-verify", reason = "0.17 pins jiff 0.2, which it reads instants with and looks no zone up in" },
 ]
 
