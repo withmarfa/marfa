@@ -308,6 +308,7 @@ fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| !value.is_null())
 }
 
+#[derive(Default)]
 struct Part {
     // None for the version the copy holds.
     base: Option<At>,
@@ -366,22 +367,19 @@ impl Changed {
         self.parts.is_empty()
     }
 
-    // The edits to queue, those of the item first: at least one of the item where the save changes more of it than properties.
-    pub(super) fn edits(mut self, held: &Item, print: Option<&str>, beside: bool) -> Vec<Edited> {
+    // The edits to queue, those of the item first: at least one of the item where the save changes more of it than properties. The last `alone` are empty.
+    pub(super) fn edits(
+        mut self,
+        held: &Item,
+        print: Option<&str>,
+        (beside, alone): (bool, usize),
+    ) -> Vec<Edited> {
         let current = || (held.version, print.map(str::to_string));
         if beside && self.parts.first().is_none_or(|part| part.copy.is_some()) {
-            self.parts.insert(
-                0,
-                Part {
-                    base: None,
-                    copy: None,
-                    behind: None,
-                    properties: Map::new(),
-                    clears: Vec::new(),
-                    read: Map::new(),
-                },
-            );
+            self.parts.insert(0, Part::default());
         }
+        self.parts
+            .extend(std::iter::repeat_with(Part::default).take(alone));
         let apart: Vec<_> = (0..self.parts.len())
             .map(|at| match &self.parts[at] {
                 part if part.copy.is_some() => self.fields(part).collect(),
@@ -434,6 +432,19 @@ pub(super) struct Edited {
     // What each field is changed from. None where that is what the copy holds.
     pub(super) read: Option<Map<String, Value>>,
     pub(super) apart: BTreeMap<String, Apart>,
+}
+
+impl Edited {
+    pub(super) fn on(base: At, properties: Map<String, Value>) -> Edited {
+        Edited {
+            base,
+            copy: None,
+            properties,
+            clears: Vec::new(),
+            read: None,
+            apart: BTreeMap::new(),
+        }
+    }
 }
 
 pub(super) struct Save<'a> {
@@ -794,7 +805,7 @@ pub(super) fn carries(body: &Value, field: &Field) -> bool {
         Field::Property(name) | Field::Removed(name) => {
             crate::store::replaces_properties(body) || named_by(body).contains(name)
         }
-        Field::Type | Field::Tier | Field::OccurredAt => true,
+        line => body.get(line.name()).is_some(),
     }
 }
 
@@ -804,7 +815,7 @@ pub(super) fn changed_by(conn: &Connection, row: &QueuedWrite) -> Result<BTreeSe
     let mut fields: BTreeSet<Field> = set.map(Field::Property).collect();
     fields.extend(edit.clears.into_iter().map(Field::Removed));
     let own = Field::OWN.into_iter();
-    fields.extend(own.filter(|line| row.body.get(line.name()).is_some()));
+    fields.extend(own.filter(|line| carries(&row.body, line)));
     Ok(fields)
 }
 

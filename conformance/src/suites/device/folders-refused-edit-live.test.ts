@@ -1,4 +1,10 @@
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CliFolder } from "../../device/cli-adapter.js";
@@ -20,7 +26,7 @@ async function noteIn(
   const client = w.client();
   const made = await client.createFolder({
     title: label,
-    query: { types: ["core.note"] },
+    query: { types: ["core.note", "core.bookmark", "core.task"] },
     defaults: { type: "core.note" },
   });
   expect(made.ok, JSON.stringify(made.error)).toBe(true);
@@ -46,6 +52,7 @@ async function noteIn(
   const edits = () => w.writes.filter((w) => w.line === `PATCH /items/${id}`);
   return {
     folder,
+    path,
     shown,
     replace,
     status,
@@ -82,6 +89,27 @@ const VALUE = {
   refuses: (body: Record<string, unknown>) =>
     (body.properties as Record<string, unknown> | undefined)?.kind === "bad",
 };
+const TYPE = {
+  field: "type",
+  from: "type: core.note\n",
+  to: "type: core.bookmark\n",
+  corrected: "type: core.task\n",
+  refuses: (body: Record<string, unknown>) => body.type === "core.bookmark",
+};
+const TIME = {
+  field: "time",
+  from: "title: Note\n",
+  to: "title: Note\noccurred_at: 2026-01-01T00:00:00.000Z\n",
+  corrected: "title: Note\noccurred_at: 2026-02-01T00:00:00.000Z\n",
+  refuses: (body: Record<string, unknown>) =>
+    body.occurred_at === "2026-01-01T00:00:00.000Z",
+};
+const TIER = {
+  field: "tier",
+  from: "tier: library\n",
+  to: "tier: feed\n",
+  refuses: (body: Record<string, unknown>) => body.tier === "feed",
+};
 
 describe("a note that shows what the server refused", () => {
   it.each([
@@ -89,6 +117,7 @@ describe("a note that shows what the server refused", () => {
     { ...VALUE, settled: "taken out" },
     { ...VALUE, settled: "taken out over a value it never showed" },
     { ...VALUE, settled: "given to the item by another client" },
+    { ...TYPE, settled: "taken out" },
   ])(
     "keeps a refused $field in the file, and says so, until it is $settled",
     async ({ from, to, refuses, settled }) => {
@@ -140,6 +169,118 @@ describe("a note that shows what the server refused", () => {
       await note.changeElsewhere({ body: "last\n" });
       value(await note.folder.push());
       expect(note.shown()).toContain("last");
+    },
+    TIMEOUT,
+  );
+
+  it.each([TYPE, TIME, TIER])(
+    "sends a refused $field again in an edit of its own with a save that changes the frontmatter, and not with a save of the text alone",
+    async ({ from, to, refuses }) => {
+      let lacks = true;
+      const note = await noteIn("folder-refused-line", (body) => {
+        const { url } = (body.properties ?? {}) as Record<string, unknown>;
+        if (url !== undefined) lacks = false;
+        return refuses(body) && lacks;
+      });
+      const refusedAlone = async (text: string, tries: number) => {
+        const before = note.edits().length;
+        value(await note.folder.push());
+        const sent = note.edits().slice(before);
+        expect(sent.filter((edit) => refuses(edit.body)).length).toBe(tries);
+        expect((await note.item()).properties.body).toBe(text);
+        expect(await note.status()).toMatchObject({
+          status: "held",
+          flag: "refused",
+        });
+      };
+      note.connect(true);
+      note.replace(from, to);
+      await refusedAlone("one\n", 1);
+      note.replace("one\n", "one\ntwo\n");
+      await refusedAlone("one\ntwo\n", 0);
+      note.replace("two\n", "two\nthree\n");
+      note.replace("title: Note\n", "title: Note\nsaved: today\n");
+      await refusedAlone("one\ntwo\nthree\n", 1);
+
+      note.replace("saved: today\n", "url: https://example.com\n");
+      value(await note.folder.push());
+      const item = await note.item();
+      expect(refuses({ ...item }), "the line never landed").toBe(true);
+      expect(item.properties).toMatchObject({ url: "https://example.com" });
+      expect((await note.status())?.flag).toBeUndefined();
+    },
+    TIMEOUT,
+  );
+
+  it.each([TYPE, TIME])(
+    "sends a corrected $field from a file whose item another client changed since",
+    async ({ from, to, corrected, refuses }) => {
+      const note = await noteIn("folder-refused-behind", refuses);
+      note.connect(true);
+      note.replace(from, to);
+      value(await note.folder.push());
+      await note.changeElsewhere({ body: "theirs\n" });
+      value(await note.folder.push());
+      expect(note.shown(), "the witness: it is behind").not.toContain("theirs");
+      expect((await note.status())?.flag).toBe("refused");
+
+      note.replace(to, corrected);
+      value(await note.folder.push());
+      expect(await note.status()).toMatchObject({ status: "in_step" });
+      expect(note.shown()).toContain(corrected.split("\n").at(-2));
+      expect(note.shown()).toContain("theirs");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends a refused type together with a property that only the new type takes",
+    async () => {
+      let refuses = true;
+      const note = await noteIn(
+        "folder-refused-together",
+        (body) => refuses && TYPE.refuses(body),
+      );
+      note.connect(true);
+      note.replace(TYPE.from, "type: core.task\n");
+      value(await note.folder.push());
+      note.replace("type: core.task\n", TYPE.to);
+      value(await note.folder.push());
+      expect((await note.status())?.flag, "the witness").toBe("refused");
+
+      refuses = false;
+      note.replace("title: Note\n", "title: Note\npriority: someday\n");
+      value(await note.folder.push());
+      expect(await note.item()).toMatchObject({
+        type: "core.bookmark",
+        properties: { priority: "someday" },
+      });
+      expect((await note.status())?.flag).toBeUndefined();
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "leaves a note deleted whose type the server refused, after a later save of its text landed",
+    async () => {
+      const note = await noteIn("folder-refused-deleted", TYPE.refuses);
+      note.connect(true);
+      note.replace(TYPE.from, TYPE.to);
+      value(await note.folder.push());
+      note.replace("one\n", "one\ntwo\n");
+      value(await note.folder.push());
+      expect((await note.item()).properties.body).toBe("one\ntwo\n");
+      expect((await note.status())?.flag, "the witness").toBe("refused");
+
+      rmSync(note.path);
+      value(await note.folder.push());
+      expect(existsSync(note.path), "the deleted note came back").toBe(false);
+      await note.changeElsewhere({ body: "theirs\n" });
+      value(await note.folder.push());
+      expect(note.shown(), "the witness of a change made elsewhere").toContain(
+        "theirs",
+      );
+      expect((await note.status())?.flag).toBeUndefined();
     },
     TIMEOUT,
   );

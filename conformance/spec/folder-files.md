@@ -2014,6 +2014,14 @@ When a person deletes a bound file whose edit the server refused, a device MUST 
 
 **Tests:** `device/folders-held-links.test.ts › trashes the item of a deleted file whose edit the server refused`, `› writes back a deleted file whose edit the server refused when another device archives its item`, `device/folders-refused-bytes-live.test.ts › leaves a picture, $name, deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes`, `› writes back a picture renamed and then deleted, rather than trash bytes it never showed`.
 
+### `folder-files/missing-refused-line-unchanged`
+
+When a person deletes a bound file with a `type`, `tier` or `occurred_at` line that the server refused, a device MUST retain the journaled deletion while the item has not changed in other content the file showed.
+
+**Reason:** a later save of the text lands and moves the item's version, so the refused line can't be told from a change made elsewhere by the version (`folder-files/missing-refused-edit-unchanged`).
+
+**Tests:** `device/folders-refused-edit-live.test.ts › leaves a note deleted whose type the server refused, after a later save of its text landed`.
+
 ### `folder-files/missing-refused-edit-revived`
 
 When a pull writes back a missing file that held a refused edit, tag, state or edge line, a device MUST stop flagging the file `refused` for that change.

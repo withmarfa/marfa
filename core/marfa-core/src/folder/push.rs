@@ -79,6 +79,16 @@ impl OwnChanges {
             && self.state.is_none()
             && self.occurred_at.is_none()
     }
+
+    fn lines(&self) -> impl Iterator<Item = Field> {
+        let changed = [
+            self.r#type.is_some(),
+            self.tier.is_some(),
+            self.occurred_at.is_some(),
+        ];
+        let lines = Field::OWN.into_iter().zip(changed);
+        lines.filter_map(|(line, changed)| changed.then_some(line))
+    }
 }
 
 /// A version a save is based on, with the fingerprint it names.
@@ -253,6 +263,7 @@ fn own_changes(
     record: Option<&shown::TagRecord>,
     file_line: Option<i64>,
     (taken_from_copy, names_original): (&BTreeSet<String>, bool),
+    asks_again: Option<&state::Bound>,
 ) -> OwnRead {
     let now = fields::Own::of(held);
     let proven = record.is_some_and(|record| record.at(file_line).is_some());
@@ -271,46 +282,66 @@ fn own_changes(
             _ => Unsent::Unknown,
         },
     };
-    if behind {
-        let shown = record.map_or(&now, shown::TagRecord::agreed);
-        return OwnRead {
-            changes: OwnChanges::default(),
-            base: None,
-            tags: lines.tags.clone(),
-            state: lines.state,
-            flag: unproven().flag(&differing(lines, shown)),
-        };
-    };
     // With no record, the fields that move the version stand as held, and no tag or state line is proven.
-    let none = BTreeSet::new();
-    let (base, moved, states, dropped) = match record {
-        Some(record) => (
-            record.agreed().clone(),
-            record.at(file_line),
-            record.states_at(file_line),
-            record.dropped(),
-        ),
-        None => (now.clone(), None, None, &none),
-    };
+    let mut base = record.map_or(&now, shown::TagRecord::agreed).clone();
+    let refused = |line: Field| asks_again.is_some_and(|bound| bound.writes.refuses(&line));
+    if refused(Field::Type) {
+        base.r#type.clone_from(&now.r#type);
+    }
+    if refused(Field::Tier) {
+        base.tier = now.tier;
+    }
+    if refused(Field::OccurredAt) {
+        base.occurred_at.clone_from(&now.occurred_at);
+    }
+    // folder-documents/refused-line-sent-again: a file with a refused line is never written, so it can't catch up with its item first.
+    let sends = |line| !behind || refused(line);
     let mut changes = OwnChanges::default();
     let mut agreed = base.clone();
     let mut unsent = Vec::new();
-    if let Some(named) = lines.r#type.clone().filter(|named| *named != base.r#type) {
+    if let Some(named) = lines.r#type.clone()
+        && named != base.r#type
+        && sends(Field::Type)
+    {
         agreed.r#type = named.clone();
         changes.r#type = (named != now.r#type).then_some(named);
     }
-    if let Some(tier) = lines.tier.filter(|tier| Some(*tier) != base.tier) {
+    if let Some(tier) = lines.tier
+        && Some(tier) != base.tier
+        && sends(Field::Tier)
+    {
         agreed.tier = Some(tier);
         changes.tier = (Some(tier) != now.tier).then_some(tier);
     }
-    if let Some(time) = lines
-        .occurred_at
-        .clone()
-        .filter(|time| *time != base.occurred_at)
+    if let Some(time) = lines.occurred_at.clone()
+        && time != base.occurred_at
+        && sends(Field::OccurredAt)
     {
         agreed.occurred_at = time.clone();
         changes.occurred_at = (time != now.occurred_at).then_some(time);
     }
+    let saved = |agreed: fields::Own| {
+        let changed = record.filter(|record| *record.agreed() != agreed);
+        changed.map(|record| record.saved(agreed))
+    };
+    if behind {
+        return OwnRead {
+            changes,
+            tags: lines.tags.clone(),
+            state: lines.state,
+            flag: unproven().flag(&differing(lines, &agreed)),
+            base: saved(agreed),
+        };
+    }
+    let none = BTreeSet::new();
+    let (moved, states, dropped) = match record {
+        Some(record) => (
+            record.at(file_line),
+            record.states_at(file_line),
+            record.dropped(),
+        ),
+        None => (None, None, &none),
+    };
     let tags = lines.tags.clone().unwrap_or_default();
     // As for edge lines, only a change the server does not already hold is judged.
     for tag in tags.iter().filter(|tag| !base.tags.contains(tag)) {
@@ -354,9 +385,7 @@ fn own_changes(
         changes,
         tags: Some(tags),
         state: Some(state),
-        base: record
-            .filter(|_| agreed != base)
-            .map(|record| record.saved(agreed)),
+        base: saved(agreed),
         flag: why.flag(&unsent),
     }
 }
@@ -854,6 +883,10 @@ impl Folder {
             ),
             false => (record.tags, BTreeSet::new()),
         };
+        let asks_again = bound.filter(|bound| {
+            let shown = bound.presentation.as_ref();
+            shown.is_some_and(|shown| *shown.front() != document.front)
+        });
         let own = own_changes(
             &read.lines,
             &standing,
@@ -861,6 +894,7 @@ impl Folder {
             tags.as_ref(),
             file.line,
             (&taken_from_copy, names_original),
+            asks_again,
         );
         if let Some(reason) = &own.flag {
             flagged.push(Flagged {
@@ -872,18 +906,23 @@ impl Folder {
             });
         }
         let changes = own.changes;
+        // folder-documents/refused-line-alone
+        let (alone, beside): (Vec<Field>, Vec<Field>) = changes
+            .lines()
+            .partition(|line| bound.is_some_and(|bound| bound.writes.refuses(line)));
         let mut properties = read.properties;
+        // The text, where the type that goes alone keeps it in another property.
+        let mut moved = Map::new();
         let body = Value::String(document.body.clone());
         let into = fields::body_field(catalog, changes.r#type.as_deref().unwrap_or(&held.r#type));
         let from = fields::body_field(catalog, &held.r#type);
-        if into != from {
-            if properties.get(into).is_none_or(blank) {
-                properties.insert(into.into(), body.clone());
-            }
-            properties.insert(from.into(), body);
-        } else {
-            properties.insert(into.into(), body);
+        if into != from && properties.get(into).is_none_or(blank) {
+            match alone.contains(&Field::Type) {
+                true => moved.insert(into.into(), body.clone()),
+                false => properties.insert(into.into(), body.clone()),
+            };
         }
+        properties.insert(from.into(), body);
         // A title line left as it was is no edit, whatever title the item holds now.
         let deferred = match retitle {
             Some(retitle) => document
@@ -1045,21 +1084,22 @@ impl Folder {
                     )
                     .map(|()| false);
             }
-            let beside =
-                changes.r#type.is_some() || changes.tier.is_some() || changes.occurred_at.is_some();
-            if !sends_none || beside {
+            let first = !sends_none || !beside.is_empty();
+            if first || !alone.is_empty() {
                 edits = match changed {
-                    Some(changed) => changed.edits(&held, print.as_deref(), beside),
-                    None => vec![basing::Edited {
-                        copy: None,
-                        base: standing.base().map_or((held.version, None), |base| {
+                    Some(changed) => {
+                        let lines = (!beside.is_empty(), alone.len());
+                        changed.edits(&held, print.as_deref(), lines)
+                    }
+                    None => {
+                        let base = standing.base().map_or((held.version, None), |base| {
                             (base.version, base.print.clone())
-                        }),
-                        properties,
-                        clears: Vec::new(),
-                        read: None,
-                        apart: Default::default(),
-                    }],
+                        });
+                        let apart = alone.iter().map(|_| Map::new());
+                        let sent = first.then_some(properties).into_iter().chain(apart);
+                        sent.map(|sent| basing::Edited::on(base.clone(), sent))
+                            .collect()
+                    }
                 };
                 // Edges go before a retype: the server holds a retype to every edge still standing.
                 if changes.r#type.is_some() && bound.is_some() {
@@ -1113,7 +1153,19 @@ impl Folder {
             let reread = !fresh && retitle.is_none();
             let before = queued.len();
             tx.execute_batch("SAVEPOINT folder_save")?;
-            for (at, edited) in edits.into_iter().enumerate() {
+            let rest = edits.len().saturating_sub(alone.len());
+            let mut joined = false;
+            for (at, mut edited) in edits.into_iter().enumerate() {
+                let carries = |line: Field| match alone.iter().position(|alone| *alone == line) {
+                    Some(nth) => at == rest + nth,
+                    None => at == 0,
+                };
+                if at == rest {
+                    if joined {
+                        continue;
+                    }
+                    edited.properties.append(&mut moved);
+                }
                 let (base_version, mut base_print) = edited.base;
                 let to = edited.copy.as_ref().map_or(item_id, |copy| &copy.item);
                 if edited.copy.is_some() && base_print.is_none() {
@@ -1122,17 +1174,29 @@ impl Folder {
                 let mut edit = Edit {
                     properties: edited.properties,
                     base_version: Some(base_version),
-                    replace_properties: whole,
+                    replace_properties: whole && at < rest,
                     clear_properties: edited.clears,
+                    r#type: changes.r#type.clone().filter(|_| carries(Field::Type)),
+                    tier: changes.tier.filter(|_| carries(Field::Tier)),
+                    occurred_at: (changes.occurred_at.clone())
+                        .filter(|_| carries(Field::OccurredAt)),
                     ..Edit::default()
                 };
-                if at == 0 {
-                    edit.r#type.clone_from(&changes.r#type);
-                    edit.tier = changes.tier;
-                    edit.occurred_at.clone_from(&changes.occurred_at);
-                }
                 tx.execute_batch("SAVEPOINT folder_edit")?;
-                let id = match crate::update_in(tx, to, &edit, AS_READ, crate::Body::Folder) {
+                let mut taken = crate::update_in(tx, to, &edit, AS_READ, crate::Body::Folder);
+                // The item's type may not take what the type that goes alone asks for.
+                if at < rest
+                    && edited.copy.is_none()
+                    && alone.contains(&Field::Type)
+                    && taken.as_ref().is_err_and(local_admission_refusal)
+                {
+                    tx.execute_batch("ROLLBACK TO folder_edit")?;
+                    edit.r#type.clone_from(&changes.r#type);
+                    edit.properties.append(&mut moved);
+                    joined = true;
+                    taken = crate::update_in(tx, to, &edit, AS_READ, crate::Body::Folder);
+                }
+                let id = match taken {
                     Err(error) if local_admission_refusal(&error) => {
                         tx.execute_batch("ROLLBACK TO folder_edit; RELEASE folder_edit")?;
                         let held_for = Hold::refused_locally(&error);
@@ -2069,6 +2133,7 @@ mod tests {
             Some(&record),
             Some(2),
             (&BTreeSet::new(), false),
+            None,
         );
         assert_eq!(
             moved.changes.occurred_at.as_deref(),
@@ -2082,6 +2147,7 @@ mod tests {
                 Some(&record),
                 Some(2),
                 (&BTreeSet::new(), false),
+                None,
             );
             assert!(quiet.changes.is_empty(), "{same:?} was sent as a change");
             assert_eq!(quiet.flag, None);
@@ -2098,6 +2164,7 @@ mod tests {
             None,
             Some(1),
             (&BTreeSet::new(), false),
+            None,
         );
         assert!(consumed.changes.is_empty());
         assert!(
@@ -2118,6 +2185,7 @@ mod tests {
             None,
             Some(1),
             (&BTreeSet::new(), false),
+            None,
         );
         assert!(behind.changes.is_empty());
         assert!(
@@ -2149,6 +2217,7 @@ mod tests {
             Some(&record),
             Some(2),
             (&taken, false),
+            None,
         );
         assert!(refused.changes.added.is_empty());
         assert!(
@@ -2165,6 +2234,7 @@ mod tests {
             Some(&record),
             Some(2),
             (&BTreeSet::new(), false),
+            None,
         );
         assert_eq!(added.changes.added, vec!["kept".to_string()]);
     }
@@ -2182,6 +2252,7 @@ mod tests {
             Some(&record),
             Some(2),
             (&BTreeSet::new(), false),
+            None,
         );
         assert_eq!(added.changes.added, vec!["refused".to_string()]);
         let saved = added.base.expect("the save changed what the file agrees");
@@ -2197,6 +2268,7 @@ mod tests {
             Some(&saved),
             Some(2),
             (&BTreeSet::new(), false),
+            None,
         );
         assert_eq!(mended.changes.added, vec!["good".to_string()]);
         assert!(mended.changes.removed.is_empty());
@@ -2211,6 +2283,7 @@ mod tests {
             Some(&saved),
             Some(2),
             (&BTreeSet::new(), false),
+            None,
         );
         assert!(behind.changes.removed.is_empty());
         assert!(
@@ -2238,6 +2311,7 @@ mod tests {
             Some(&unproven),
             Some(2),
             (&BTreeSet::new(), false),
+            None,
         );
         assert!(waiting.changes.is_empty());
         assert_eq!(
@@ -2253,6 +2327,7 @@ mod tests {
             Some(&unproven),
             Some(1),
             (&BTreeSet::new(), false),
+            None,
         );
         assert!(older.flag.is_some_and(|flag| {
             flag.contains("this file is older than the item in Marfa. Make the changes in Marfa.")
@@ -2276,6 +2351,7 @@ mod tests {
                 record.as_ref(),
                 Some(1),
                 (&BTreeSet::new(), false),
+                None,
             )
             .changes
         };
@@ -2307,6 +2383,7 @@ mod tests {
                 Some(&proven),
                 Some(2),
                 (&BTreeSet::new(), names_original),
+                None,
             )
         };
         let original = named(true);
