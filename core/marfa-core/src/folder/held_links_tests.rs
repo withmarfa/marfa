@@ -588,3 +588,26 @@ fn a_flagged_file_goes_with_its_item_to_the_bin_unless_an_edit_of_it_is_unsent()
         assert_eq!(left, edited.then_some(text), "{edited} {scanned}");
     }
 }
+
+#[test]
+fn a_held_files_status_says_that_an_item_it_links_to_is_in_the_bin() {
+    let (dir, folder, _server, [_, real]) = pulled_beside_a_flagged_link();
+    let file = dir.path().join("A.md");
+    let text = std::fs::read_to_string(&file).unwrap() + "mine\n";
+    std::fs::write(&file, &text).unwrap();
+    folder.scan().unwrap();
+    trashed_elsewhere(&folder, &real);
+    folder.pull().unwrap();
+    assert!(!dir.path().join("Real.md").exists(), "the witness");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    let status = folder.status().unwrap();
+    let file = status.files.into_iter().find(|file| file.path == "A.md");
+    let file = file.unwrap();
+    assert_eq!((file.status, file.flag), ("held", Some("edges")));
+    let reason = file.reason.unwrap();
+    assert!(
+        reason.contains("“Real”, which it links to, is in the bin")
+            && !reason.contains("was taken out"),
+        "{reason}"
+    );
+}

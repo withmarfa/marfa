@@ -2076,7 +2076,7 @@ If an edge line is invalid, then a device MUST flag the file `edges` with the re
 
 While a file flagged `edges` holds bytes that the folder did not write, and either has an edge line in its frontmatter with a value that no edge was made for, or no longer shows, in its text or in an edge line, a `references` edge of its item that the device's record of the file's links and embeds names, a device MUST NOT write its item's changes into the file.
 
-**Reason:** each is a change of the person's that the server doesn't have. A pull writes the lines of the edges that the item holds, so it would take out a line that only this file has, and would put back a link that the person took out and whose edge `folder-documents/body-unresolved-keeps-edges` keeps.
+**Reason:** each is a change of the person's that the server doesn't have. A pull writes the lines of the edges that the item holds, so it would take out a line that only this file has, and would put back a link that the person took out and whose edge `folder-documents/body-unresolved-keeps-edges` keeps. When in doubt, the file is held. A link by an old title of a renamed item no longer shows its edge once an app changed the text around it. Neither does a link by the name of an item in the bin, and the status then says that the item is in the bin.
 
 **Tests:** `device/folders-held-links.test.ts › writes nothing over a note whose own edge line names no item, and counts it as a held file until its line is taken out`, `device/folders-held-links.test.ts › writes nothing over a note whose link or edge line was taken out, until its other link names an item`.
 
