@@ -45537,7 +45537,7 @@ export interface operations {
                      * @example 2027-01-01T00:00:00.000Z
                      */
                     expires_at?: string | null;
-                    /** @description Can't change. To give a key another source, create a new key and revoke this one. */
+                    /** @description Can't change: an update that names it returns `400 validation_error`. To give a key another source, create a new key and revoke this one. */
                     source?: string;
                     /** @description `true` to refuse the update if it would give the key more: a permission, map entry or claimed source it doesn't hold, a later `expires_at` or none, or an `enforcement_override` other than its own. Defaults to `false`. */
                     narrow_only?: boolean;
