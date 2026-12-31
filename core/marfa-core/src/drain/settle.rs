@@ -10,7 +10,7 @@ use super::read_back::{
 };
 use super::report::DrainVerdict;
 use super::send::unavailable;
-use super::unshown::{Base, Properties, decide_edits_behind, place};
+use super::unshown::{Base, Properties, decide_edits_behind, hides_words, place};
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::Answer;
@@ -436,7 +436,7 @@ pub(super) fn holds(conn: &rusqlite::Connection, id: &str, at: &AnsweredAt<'_>) 
             }
         }
     }
-    Ok(true)
+    Ok(!hides_words(conn, id, item)?)
 }
 
 pub(crate) fn against_its_own(
@@ -451,6 +451,12 @@ pub(crate) fn against_its_own(
         return Ok(false);
     };
     let read: serde_json::Value = serde_json::from_str(&read)?;
+    if read["type"]
+        .as_str()
+        .is_some_and(|r#type| r#type != answer.item.r#type)
+    {
+        return Ok(false);
+    }
     let body: serde_json::Value = serde_json::from_str(&store::payload_of(conn, &row.id)?)?;
     let null = serde_json::Value::Null;
     let mut kept = 0;

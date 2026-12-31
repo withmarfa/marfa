@@ -711,6 +711,75 @@ fn waiting_writes_are_found_through_the_indexes() {
 }
 
 #[test]
+fn a_look_for_a_waiting_write_costs_the_same_however_many_were_sent() {
+    let steps = |sent: i64, subject: Subject| {
+        let conn = conn();
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO queue (id, kind, item_id, idempotency_key, payload, sent, verdict,
+                                last_sent_seq, queued_at)
+               SELECT 'write-' || i, iif(i % 2, 'create_item', 'update_item'), 'item-' || i,
+                      'key-' || i, json_object('title', 'note ' || i), 1,
+                      iif(i % 3, 'accepted', NULL), i, '2026-01-01T00:00:00Z'
+                 FROM n",
+            [sent],
+        )
+        .unwrap();
+        let mut look = conn
+            .prepare(&restored::sent_write_waiting(subject))
+            .unwrap();
+        assert!(!look.exists(params!["other", None::<String>]).unwrap());
+        look.get_status(rusqlite::StatementStatus::VmStep)
+    };
+    for subject in [Subject::Item, Subject::Edge] {
+        assert_eq!(steps(10, subject), steps(2_000, subject), "{subject:?}");
+    }
+}
+
+#[test]
+fn an_edit_sent_as_a_conflicted_copy_waits_under_the_copy_s_id() {
+    let conn = conn();
+    let edit = enqueue(
+        &conn,
+        &NewWrite {
+            kind: WriteKind::UpdateItem,
+            item_id: Some("original"),
+            to_id: None,
+            edge_id: None,
+            namespace: None,
+            tag: None,
+            blob: None,
+            base_version: Some(1),
+            payload: "{}",
+            depends_on: &[],
+        },
+    )
+    .unwrap();
+    restored::keep_recovery(&conn, &edit.id, "original", None).unwrap();
+    let copy: String = conn
+        .query_row("SELECT copy_id FROM recoveries", [], |row| row.get(0))
+        .unwrap();
+    let waits = || {
+        let found = conn
+            .prepare(&restored::sent_write_waiting(Subject::Item))
+            .unwrap()
+            .exists(params![copy, None::<String>])
+            .unwrap();
+        assert_eq!(
+            restored::asked_of_the_log(&conn).unwrap().contains(&copy),
+            found
+        );
+        found
+    };
+    mark_sent(&conn, &edit.id).unwrap();
+    assert!(!waits(), "sent as an edit of the original");
+    restored::set_phase(&conn, &edit.id, restored::Phase::Copy).unwrap();
+    assert!(waits());
+    mark_unsent(&conn, &edit.id).unwrap();
+    assert!(!waits(), "not sent");
+}
+
+#[test]
 fn named_writes_are_found_through_the_index_on_their_id() {
     let conn = conn();
     let plan = conn
