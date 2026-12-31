@@ -58,6 +58,7 @@ marfa-transfer.workspace = true
 marfa-proof.workspace = true
 marfa-telemetry.workspace = true
 marfa-tls.workspace = true
+# axum 0.8.9 pins `=0.8.4`, and a CORS preflight must route as axum does. Look again when axum moves.
 matchit = "0.8"
 nix = { version = "0.32", default-features = false, features = ["net"] }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }

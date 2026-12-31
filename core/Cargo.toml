@@ -45,6 +45,7 @@ marfa-transfer = { path = "marfa-transfer" }
 marfa-telemetry = { path = "marfa-telemetry" }
 marfa-tls = { path = "marfa-tls" }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
+# 9.0.1 frees a watch's context twice where macOS refuses its stream, which ends the process (notify-rs/notify#1143). Look again at the next release.
 notify = "8"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
