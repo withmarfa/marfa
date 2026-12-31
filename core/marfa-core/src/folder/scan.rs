@@ -4311,6 +4311,9 @@ impl Folder {
                 .map_err(|_| CoreError::Store("the kept look's record was poisoned".into()))? =
                 Some(crate::clock::now());
         }
+        if full && !paused && away.is_empty() && scan.waits.is_empty() {
+            peers.drop_removed(&mut report.unsure)?;
+        }
         Ok(true)
     }
 

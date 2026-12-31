@@ -388,6 +388,8 @@ impl Peer {
                     "the folder {} cannot be read until its next push, pull, scan or watch upgrades its saved state to this build's shape",
                     self.root.display()
                 ))
+            } else if self.remembered && super::forget::left_by_removal(&self.root) {
+                Some(removed_reason(&self.root))
             } else if self.remembered {
                 Some(format!(
                     "the folder {} cannot be reached, and the registry no longer lists it; if its volume is not mounted, mount it, and if it is gone, `folders forget` it",
@@ -726,6 +728,35 @@ impl<'a> Peers<'a> {
             )),
             None => Ok(()),
         }
+    }
+
+    // folder-files/removed-folder-dropped. One step, so no stop leaves a file undecided that nothing counts the folder for.
+    pub(super) fn drop_removed(&self, said: &mut Vec<super::Unsure>) -> Result<()> {
+        let mut gone = state::list(&*self.of.core.conn()?, state::REMOVED_FOLDERS)?;
+        if gone.is_empty() || self.doubt.is_some() || self.unreadable().is_some() {
+            return Ok(());
+        }
+        let listed = self.all().iter().filter(|peer| !peer.remembered);
+        let listed: Vec<_> = listed.map(|peer| peer.root.display().to_string()).collect();
+        gone.retain(|dir| !listed.contains(dir));
+        let conn = self.of.core.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        if let Some(first) = gone.first() {
+            let reason = removed_reason(Path::new(first));
+            let on = gone.iter().map(PathBuf::from).collect();
+            let kept = state::Kept::Unsure(state::Unsure::on(&reason, on));
+            let mut rows = state::journaled(&tx)?;
+            rows.retain(|row| !row.held() || row.looked_for());
+            for row in rows {
+                state::journal_keep(&tx, &row.path, &row.item_id, Some(&kept))?;
+                if !row.held() {
+                    said.push(super::Unsure::why(&row.path, &reason));
+                }
+            }
+            super::forget::drop_remembered(&tx, &gone)?;
+        }
+        state::set_list(&tx, state::REMOVED_FOLDERS, &[])?;
+        Ok(tx.commit()?)
     }
 
     pub(super) fn withheld(&self) -> Option<state::Unsure> {
@@ -1304,6 +1335,14 @@ impl<'a> Peers<'a> {
             ),
         }
     }
+}
+
+// Said while the folder counts and of a file held as it stops, so it is true of both.
+fn removed_reason(dir: &Path) -> String {
+    format!(
+        "the folder {0} no longer syncs, and the file may have moved there; `marfa folders remove {0}` stops files that go missing later from waiting for it",
+        dir.display()
+    )
 }
 
 // Of two records of one file, the later one has the greater.

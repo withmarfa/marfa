@@ -94,6 +94,11 @@ pub enum FoldersCommand {
     /// `folders list` shows. Where that path is gone, passes through a link,
     /// or holds state the registry does not show to be the directory's own, the
     /// directory is only taken off the list and nothing is deleted.
+    ///
+    /// Another folder on this computer waits for the directory until its next
+    /// full sync ends, and then holds each file that is missing, which may have
+    /// moved there. Run the command again for a folder that it says still
+    /// waits, or for a directory removed earlier.
     Remove {
         /// The directory.
         dir: PathBuf,
@@ -682,7 +687,9 @@ fn run_command(
                 Err(error) => (None, Some(error.to_string())),
             };
             let (server, renew) = Session::split(session);
-            match Folder::remove_at_asking(&dir, server, renew).map_err(asked(&dir))? {
+            let (removal, counting) =
+                Folder::remove_at_asking(&dir, server, renew).map_err(asked(&dir))?;
+            match removal {
                 Removal::Deleted {
                     dir,
                     folder,
@@ -714,6 +721,8 @@ fn run_command(
                                 CopyReport::Kept { .. } => "kept",
                             },
                             "report_kept": report.kept_because(),
+                            "folders": counting.folders,
+                            "not_changed": counting.not_read,
                         }),
                         json,
                         || {
@@ -726,7 +735,7 @@ fn run_command(
                                     printable(copy)
                                 ));
                             }
-                            said
+                            said + &counting_said(&counting)
                         },
                     )
                 }
@@ -742,6 +751,8 @@ fn run_command(
                         "reason": reason,
                         "folder": folder,
                         "copy": copy,
+                        "folders": counting.folders,
+                        "not_changed": counting.not_read,
                     }),
                     json,
                     || {
@@ -750,14 +761,14 @@ fn run_command(
                             dir.display(),
                             printable(&reason)
                         );
-                        if let Some(copy) = &copy {
+                        if let (Some(folder), Some(copy)) = (&folder, &copy) {
                             said.push_str(&format!(
                                 "\nIf the copy it held is gone, its status report may still count in the folder's health. To withdraw it, run `marfa folders withdraw {} {}` with a credential for the folder's server.",
-                                printable(&folder),
+                                printable(folder),
                                 printable(copy)
                             ));
                         }
-                        said
+                        said + &counting_said(&counting)
                     },
                 ),
             }
@@ -2822,6 +2833,25 @@ struct FolderStatus<'a> {
     watch_stopped: Option<&'a str>,
     watch_usage: Option<&'a new_build::WatchUsage>,
     watch_access: Option<&'a macos_access::Kept>,
+}
+
+fn counting_said(counting: &marfa_core::Remembered) -> String {
+    let (removed, mut said) = (shown_path(&counting.dir), String::new());
+    for folder in &counting.folders {
+        said.push_str(&format!(
+            "\n{0} stops waiting for {removed} once its next full sync ends. {1} held file(s) there wait for you, and so does any other file missing by then. Files that you moved into {removed} are among them: run `marfa folders held {0}`.",
+            shown_path(&folder.dir),
+            folder.held.len()
+        ));
+    }
+    for left in &counting.not_read {
+        said.push_str(&format!(
+            "\n{} still waits for {removed}: {}. Once that is settled, run `marfa folders remove {removed}` again, or `marfa folders forget {removed}` if it is gone for good.",
+            shown_path(&left.dir),
+            printable(&left.reason)
+        ));
+    }
+    said
 }
 
 fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentChanges) -> String {

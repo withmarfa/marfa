@@ -489,7 +489,7 @@ impl From<marfa_core::Removal> for FolderRemoval {
                 dir: dir.display().to_string(),
                 removed: false,
                 reason: Some(reason),
-                folder: Some(folder),
+                folder,
                 unsent: 0,
                 files: Vec::new(),
                 report_kept: copy
@@ -987,7 +987,7 @@ guarded! {
         /// Follows no symbolic link, and takes a path through one only where it is the path the registry lists. Where that path is gone, passes through a link, or holds state the registry does not show to be the folder's own, the folder is only taken off the registry. A watch that holds the folder then ends with `Removed` or `Unlisted`.
         pub fn remove(&self, dir: String) -> Result<FolderRemoval, MarfaError> {
             marfa_core::Folder::remove_at_asking(&dir, self.server(), self.renew())
-                .map(FolderRemoval::from)
+                .map(|(removal, _)| FolderRemoval::from(removal))
                 .map_err(asked(&dir))
         }
 

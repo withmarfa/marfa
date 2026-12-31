@@ -423,12 +423,17 @@ impl Folder {
 
     /// As `remove_at`, but where another process holds the folder, asks it to let go and waits up to `HANDOVER_WAIT`.
     /// With a `server`, first asks it to drop this copy's status report, renewing a refused token with `renew`; the folder is removed whatever it answers.
+    /// Also answers which `folders` stop counting it after their next whole pass, each with the held files that wait on it, and in `not_read` which go on counting it, each with why.
     pub fn remove_at_asking(
         dir: impl AsRef<Path>,
         server: Option<Server>,
         renew: Option<Renew>,
-    ) -> Result<Removal> {
-        Folder::remove_waiting(dir.as_ref(), server, renew, Some(super::HANDOVER_WAIT))
+    ) -> Result<(Removal, super::Remembered)> {
+        let wait = super::HANDOVER_WAIT;
+        let removal = Folder::remove_waiting(dir.as_ref(), server, renew, Some(wait))?;
+        let (Removal::Deleted { dir, .. } | Removal::Unlisted { dir, .. }) = &removal;
+        let counting = Folder::stop_counting(dir, wait);
+        Ok((removal, counting))
     }
 
     /// Whether `dir` holds a folder's store, read without opening it.
@@ -472,6 +477,19 @@ impl Folder {
         let root = registry::named(dir)?;
         match registry::listed_at(&root, &listed) {
             Some(entry) => Folder::remove_listed(entry, server, renew, wait),
+            // Removed before, and still counted, or named by a held file, in another folder.
+            None if !held(&root)
+                && !Folder::remembered_by(root.clone(), false, listed)
+                    .folders
+                    .is_empty() =>
+            {
+                Ok(Removal::Unlisted {
+                    dir: root,
+                    reason: "it was removed before".into(),
+                    folder: None,
+                    copy: None,
+                })
+            }
             None => {
                 super::access::allowed(&root)?;
                 let folder =
@@ -534,7 +552,7 @@ impl Folder {
         Ok(Removal::Unlisted {
             dir: entry.dir,
             reason,
-            folder: entry.folder,
+            folder: Some(entry.folder),
             copy: entry.store,
         })
     }
@@ -557,10 +575,11 @@ pub enum Removal {
     /// Only the registry entry for this directory went, and nothing was
     /// deleted, for the reason given. `copy` is the store the registry listed,
     /// whose status report `marfa folders withdraw` drops once that copy is gone.
+    /// `folder` is `None` where an earlier removal took the entry.
     Unlisted {
         dir: PathBuf,
         reason: String,
-        folder: String,
+        folder: Option<String>,
         copy: Option<String>,
     },
 }

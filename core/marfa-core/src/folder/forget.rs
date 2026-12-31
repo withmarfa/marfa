@@ -107,6 +107,14 @@ impl Folder {
         if !listed {
             nothing_stands(&dir)?;
         }
+        Ok(Folder::remembered_by(dir, listed, entries))
+    }
+
+    pub(super) fn remembered_by(
+        dir: PathBuf,
+        listed: bool,
+        entries: Vec<Registered>,
+    ) -> Remembered {
         let mut shown = Remembered {
             dir,
             listed,
@@ -136,7 +144,36 @@ impl Folder {
                 }),
             }
         }
-        Ok(shown)
+        shown
+    }
+
+    // folder-files/removed-folder-dropped. Answers the folders marked, and in `not_read` those that go on counting it.
+    pub(super) fn stop_counting(dir: &Path, wait: Duration) -> Remembered {
+        let mut counting = Folder::remembered_by(dir.to_path_buf(), false, registry::listing());
+        let (folders, left) = (&mut counting.folders, &mut counting.not_read);
+        folders.retain(|holder| {
+            let marked = change_in(holder, dir, wait, |tx, _| {
+                if !left_by_removal(dir) {
+                    return Ok(Err("no directory with files in it can be read there".into()));
+                }
+                let (mut removed, path) = (
+                    state::list(tx, state::REMOVED_FOLDERS)?,
+                    dir.display().to_string(),
+                );
+                if !removed.contains(&path)
+                    && remembered_in(tx)?.iter().any(|other| other.dir == dir)
+                {
+                    removed.push(path);
+                }
+                Ok(Ok(state::set_list(tx, state::REMOVED_FOLDERS, &removed)?))
+            });
+            left.extend(marked.err().map(|why| NotRead {
+                dir: holder.dir.clone(),
+                reason: why.reason(dir),
+            }));
+            left.last().is_none_or(|left| left.dir != holder.dir)
+        });
+        counting
     }
 
     /// Forgets the directory in each folder `shown` names and releases the held
@@ -215,6 +252,13 @@ fn occupied_reason(dir: &Path, what: &str) -> String {
         "{} {what} now, so it may still be the folder or hold a file moved into it, and nothing in this folder was changed; unmount its volume, or remove what is there or make it readable, then forget it again",
         dir.display()
     )
+}
+
+// A removal can leave an empty `.marfa`, which counts as something there.
+pub(super) fn left_by_removal(dir: &Path) -> bool {
+    Directory::open(dir).is_ok_and(|root| admitted_root(&root).is_ok())
+        && !Folder::is_at(dir)
+        && occupied(dir).is_some()
 }
 
 fn occupied(dir: &Path) -> Option<String> {
@@ -430,6 +474,72 @@ fn forget_in(
     target: &Path,
     wait: Duration,
 ) -> std::result::Result<Changed, Left> {
+    change_in(holder, target, wait, |tx, written| {
+        if let Some(what) = occupied(target) {
+            return Ok(Err(occupied_reason(target, &what).into()));
+        }
+        drop_remembered(tx, &[target.display().to_string()])?;
+        let mut changed = Changed::default();
+        for WaitingHold {
+            file,
+            still_waits_on: shown_waits,
+        } in &holder.held
+        {
+            let Some(row) = state::journaled_at(tx, &file.path, &file.item)? else {
+                continue;
+            };
+            let Some(state::Kept::Unsure(unsure)) = row.kept else {
+                continue;
+            };
+            if row.missing_since != file.missing_since || !unsure.waits_on(target) {
+                continue;
+            }
+            let rest = without(&unsure, target);
+            if rest.is_empty() && !shown_waits.is_empty() {
+                if !changed.not_released.contains(&file.path) {
+                    changed.not_released.push(file.path.clone());
+                }
+            } else if rest.is_empty() {
+                state::journal_keep(tx, &file.path, &file.item, None)?;
+                if !changed.released.contains(&file.path) {
+                    changed.released.push(file.path.clone());
+                }
+            } else {
+                let narrowed = state::Unsure {
+                    reason: if unsure.unanswered {
+                        unanswered_reason(&rest)
+                    } else {
+                        narrowed_reason(&rest, written)
+                    },
+                    waits_on: Some(rest.clone()),
+                    unanswered: unsure.unanswered,
+                    away: None,
+                };
+                state::journal_keep(
+                    tx,
+                    &file.path,
+                    &file.item,
+                    Some(&state::Kept::Unsure(narrowed)),
+                )?;
+                let still = StillHeld {
+                    path: file.path.clone(),
+                    still_waits_on: rest,
+                };
+                if !changed.still_held.contains(&still) {
+                    changed.still_held.push(still);
+                }
+            }
+        }
+        Ok(Ok(changed))
+    })
+}
+
+fn change_in<T>(
+    holder: &Remembering,
+    target: &Path,
+    wait: Duration,
+    change: impl FnOnce(&Connection, &[Registered]) -> Result<std::result::Result<T, Left>>,
+) -> std::result::Result<T, Left> {
     let registry_read =
         || listed().map_err(|error| because("the folder registry cannot be read")(&error));
     let entry = registry_read()?
@@ -455,7 +565,7 @@ fn forget_in(
     }
     let core = Core::open_claimed(&state_dir, &label, None, Arc::new(lock))
         .map_err(|error| because("its saved state cannot be opened")(&error))?;
-    (|| -> Result<std::result::Result<Changed, Left>> {
+    (|| -> Result<std::result::Result<T, Left>> {
         let (folder, store, _) = bound_store(&core, &state_dir)?;
         if folder.as_deref() != Some(holder.folder.as_str()) || store != holder.store {
             return Ok(Err(NOT_SHOWN.into()));
@@ -468,69 +578,11 @@ fn forget_in(
             if written.iter().any(|entry| entry.dir == target) {
                 return Ok(Err(Left::Listed));
             }
-            if let Some(what) = occupied(target) {
-                return Ok(Err(occupied_reason(target, &what).into()));
-            }
             let tx = conn.unchecked_transaction()?;
-            let others = remembered_in(&tx)?;
-            let kept: Vec<&Registered> =
-                others.iter().filter(|other| other.dir != target).collect();
-            if kept.len() != others.len() {
-                let json = serde_json::to_string(&kept)
-                    .map_err(|error| CoreError::Store(error.to_string()))?;
-                store::meta_set(&tx, META_OTHERS, &json)?;
-            }
-            let mut changed = Changed::default();
-            for WaitingHold {
-                file,
-                still_waits_on: shown_waits,
-            } in &holder.held
-            {
-                let Some(row) = state::journaled_at(&tx, &file.path, &file.item)? else {
-                    continue;
-                };
-                let Some(state::Kept::Unsure(unsure)) = row.kept else {
-                    continue;
-                };
-                if row.missing_since != file.missing_since || !unsure.waits_on(target) {
-                    continue;
-                }
-                let rest = without(&unsure, target);
-                if rest.is_empty() && !shown_waits.is_empty() {
-                    if !changed.not_released.contains(&file.path) {
-                        changed.not_released.push(file.path.clone());
-                    }
-                } else if rest.is_empty() {
-                    state::journal_keep(&tx, &file.path, &file.item, None)?;
-                    if !changed.released.contains(&file.path) {
-                        changed.released.push(file.path.clone());
-                    }
-                } else {
-                    let narrowed = state::Unsure {
-                        reason: if unsure.unanswered {
-                            unanswered_reason(&rest)
-                        } else {
-                            narrowed_reason(&rest, written)
-                        },
-                        waits_on: Some(rest.clone()),
-                        unanswered: unsure.unanswered,
-                        away: None,
-                    };
-                    state::journal_keep(
-                        &tx,
-                        &file.path,
-                        &file.item,
-                        Some(&state::Kept::Unsure(narrowed)),
-                    )?;
-                    let still = StillHeld {
-                        path: file.path.clone(),
-                        still_waits_on: rest,
-                    };
-                    if !changed.still_held.contains(&still) {
-                        changed.still_held.push(still);
-                    }
-                }
-            }
+            let changed = match change(&tx, written)? {
+                Ok(changed) => changed,
+                Err(left) => return Ok(Err(left)),
+            };
             // The checks above read the state directory, not the open file,
             // which can move out of it while the registry is awaited.
             if crate::lock::moved(&tx)? {
@@ -545,6 +597,13 @@ fn forget_in(
         }
     })()
     .map_err(|error| Left::Because(because("it could not be changed")(&error)))?
+}
+
+pub(super) fn drop_remembered(conn: &Connection, gone: &[String]) -> Result<()> {
+    let mut others = remembered_in(conn)?;
+    others.retain(|other| !gone.contains(&other.dir.display().to_string()));
+    let json = serde_json::to_string(&others).map_err(|why| CoreError::Store(why.to_string()))?;
+    store::meta_set(conn, META_OTHERS, &json)
 }
 
 fn remembered_in(conn: &Connection) -> Result<Vec<Registered>> {
