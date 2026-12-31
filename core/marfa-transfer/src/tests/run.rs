@@ -3,10 +3,10 @@ use serde_json::{Value, json};
 
 use super::server::{Fault, Item, Row, Server};
 use super::*;
-use crate::import::LISTED_BYTES;
+use crate::import::{LISTED, LISTED_BYTES};
 use crate::run::MAX_ROW_BATCH_BYTES;
 use crate::sheet::{NOTE, SHOWN};
-use crate::{Method, Report};
+use crate::{Method, Report, Step};
 
 fn id(n: u64) -> String {
     format!("01900000-0000-7000-8000-{n:012x}")
@@ -906,7 +906,7 @@ fn an_entry_skipped_is_not_reported_unknown_with_the_written_ones() {
         idempotency_key: None,
         delay_secs: 0,
         most_values: None,
-        outline_keeps: None,
+        among: None,
     };
     let crate::Answer::Reply { body, .. } = server.handle(&request) else {
         panic!("no answer");
@@ -2265,4 +2265,30 @@ fn a_long_reason_is_cut_shorter_once_the_reasons_held_fill_the_lists() {
         assert_eq!(failures.note(&reason(at)).chars().count(), NOTE);
     }
     assert_eq!(failures.note(&reason(fitting)).chars().count(), SHOWN + 1);
+}
+
+#[test]
+fn an_import_into_a_new_table_saves_only_the_refused_rows_that_a_report_lists() {
+    let text: String = std::iter::once("Wine,Vintage\nRioja,2019\n".to_string())
+        .chain((0..3 * LISTED).map(|n| format!("W{n},soon\n")))
+        .collect();
+    let options = Options {
+        kinds: [("Vintage".to_string(), "number".to_string())].into(),
+        ..Options::default()
+    };
+    let table = Target::NewTable {
+        title: "Cellar".into(),
+    };
+    let import = plan(&text, table, options).unwrap();
+    let mut server = Server::new();
+    let mut machine = Machine::with_ids(import, true, Box::new(Counter(0)));
+    let mut step = machine.start();
+    let mut saves = Vec::new();
+    while let Step::Send(request) = step {
+        if !request.reads() {
+            saves.push(machine.progress().records.len());
+        }
+        step = machine.feed(server.handle(&request));
+    }
+    assert_eq!(saves, [0, LISTED + 1], "the table, then its one row");
 }

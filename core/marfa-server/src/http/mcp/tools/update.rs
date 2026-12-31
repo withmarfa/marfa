@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use marfa_rules::time;
@@ -152,17 +153,21 @@ fn same_time(a: Option<&str>, b: Option<&str>) -> bool {
     matches!((time::read(a), time::read(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-fn conflicting_fields(
-    arguments: &Map<String, Value>,
-    base: &Value,
-    current: &Value,
-) -> Vec<String> {
-    let empty = Map::new();
-    let before = base
+fn set_properties<'a>(
+    arguments: &'a Map<String, Value>,
+    base: &'a Value,
+) -> impl Iterator<Item = (&'a String, &'a Value)> {
+    arguments
         .get("properties")
         .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    let now = current
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| base["properties"].get(key.as_str()) != Some(*value))
+}
+
+fn changed_properties(arguments: &Map<String, Value>, base: &Value) -> BTreeSet<String> {
+    let empty = Map::new();
+    let before = base
         .get("properties")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
@@ -170,9 +175,7 @@ fn conflicting_fields(
         .get("properties")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    let mut changed: std::collections::BTreeSet<String> = sent
-        .iter()
-        .filter(|(key, value)| before.get(*key) != Some(*value))
+    let mut changed: BTreeSet<String> = set_properties(arguments, base)
         .map(|(key, _)| key.clone())
         .collect();
     if arguments.get("properties_mode").and_then(Value::as_str) == Some("replace") {
@@ -188,9 +191,24 @@ fn conflicting_fields(
             changed.insert(key);
         }
     }
-    let mut fields: Vec<String> = changed
+    changed
+}
+
+fn conflicting_fields(
+    arguments: &Map<String, Value>,
+    base: &Value,
+    current: &Value,
+    left_behind: &[String],
+) -> Vec<String> {
+    let property = |value: &Value, key: &str| {
+        value
+            .get("properties")
+            .and_then(|properties| properties.get(key))
+            .cloned()
+    };
+    let mut fields: Vec<String> = changed_properties(arguments, base)
         .into_iter()
-        .filter(|key| now.get(key) != before.get(key))
+        .filter(|key| left_behind.contains(key) || property(current, key) != property(base, key))
         .collect();
     let tier = |value: &Value| {
         value
@@ -256,7 +274,27 @@ async fn stale_answer(
                 "Marfa holds no snapshot of version {version} that this credential can read, so which fields changed since is not known."
             ),
         ),
-        Some(base) => stop.with("conflicting_fields", json!(conflicting_fields(arguments, &base, current))),
+        Some(base) => {
+            let type_of = |value: &Value| {
+                value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let left_behind = app.catalog_handle().load().rules.text_left_behind(
+                &type_of(&base),
+                &type_of(current),
+                set_properties(arguments, &base),
+            );
+            match left_behind {
+                Ok(left_behind) => stop.with(
+                    "conflicting_fields",
+                    json!(conflicting_fields(arguments, &base, current, &left_behind)),
+                ),
+                Err(error) => Stop::refused(write::ruled(error)),
+            }
+        }
     }
 }
 
@@ -493,7 +531,10 @@ mod tests {
         let base = json!({ "properties": { "title": "a", "body": "b", "keep": 1 } });
         let current = json!({ "properties": { "title": "changed", "body": "b", "keep": 1 } });
         let sent = arguments(json!({ "properties": { "title": "mine", "body": "b2", "keep": 1 } }));
-        assert_eq!(conflicting_fields(&sent, &base, &current), vec!["title"]);
+        assert_eq!(
+            conflicting_fields(&sent, &base, &current, &[]),
+            vec!["title"]
+        );
     }
 
     #[test]
@@ -505,7 +546,10 @@ mod tests {
             "properties_mode": "replace",
             "clear_properties": ["b"],
         }));
-        assert_eq!(conflicting_fields(&sent, &base, &current), vec!["a", "b"]);
+        assert_eq!(
+            conflicting_fields(&sent, &base, &current, &[]),
+            vec!["a", "b"]
+        );
     }
 
     #[test]

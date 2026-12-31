@@ -883,12 +883,29 @@ fn remove(conn: &Connection, row: &QueuedWrite, put: bool) -> Result<(), CoreErr
     let_go_of_kept(conn, &kept)
 }
 
+/// Values recorded again without a type stay with the type recorded before.
 pub fn record_read(conn: &Connection, id: &str, read: &Value) -> Result<(), CoreError> {
+    let read = match read_type(conn, id)? {
+        Some(r#type) if read.get("type").is_none() => {
+            let mut read = read.clone();
+            read["type"] = r#type.into();
+            read.to_string()
+        }
+        _ => read.to_string(),
+    };
     conn.execute_cached(
         "UPDATE queue SET read = ?2 WHERE id = ?1",
-        params![id, read.to_string()],
+        params![id, read],
     )?;
     Ok(())
+}
+
+/// The type the copy showed the item with. `None` where an earlier release queued the write.
+pub fn read_type(conn: &Connection, id: &str) -> Result<Option<String>, CoreError> {
+    let read: Option<Value> = read_of(conn, id)?
+        .map(|read| serde_json::from_str(&read))
+        .transpose()?;
+    Ok(read.and_then(|read| Some(read["type"].as_str()?.to_string())))
 }
 
 pub fn read_of(conn: &Connection, id: &str) -> Result<Option<String>, CoreError> {

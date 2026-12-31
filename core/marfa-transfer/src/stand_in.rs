@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use marfa_rules::filter::{FilterExpression, FilterField, FilterNode, FilterValue};
+use marfa_rules::filter::Literal;
 use marfa_rules::number::{same_object, same_value};
 use marfa_rules::rows::MAX_OPERATIONS;
 use serde_json::{Map, Value, json};
 
-use crate::link::{LINK_MARK, holds};
+use crate::import::same_time;
+use crate::json::{report_json, report_of};
+use crate::link::LINK_MARK;
 use crate::read::values_in;
-use crate::run::{Answer, IdSource, Machine, Method, Report, Request, Step, outline};
+use crate::run::{Among, Answer, IdSource, Machine, Method, Report, Request, Step, outline};
 
 #[derive(Clone)]
 pub struct Row {
@@ -161,12 +163,52 @@ impl IdSource for Counter {
     }
 }
 
+// What a server saves before each write, and what it reads back after a restart.
+#[derive(Default)]
+pub struct Kept {
+    report: Value,
+    records: BTreeMap<usize, Value>,
+}
+
+impl Kept {
+    pub fn save(&mut self, machine: &mut Machine) {
+        let progress = machine.progress();
+        self.report = progress.report;
+        for (index, said) in progress.records {
+            match said {
+                Some(said) => self.records.insert(index, said),
+                None => self.records.remove(&index),
+            };
+        }
+    }
+
+    pub fn whole(&self) -> Value {
+        let records = self.records.values().cloned().map(Some);
+        report_of(self.report.clone(), records).unwrap()
+    }
+}
+
 pub fn drive(machine: &mut Machine, server: &mut Server) -> Report {
-    let mut step = machine.start();
+    let step = machine.start();
+    drive_on(machine, server, step)
+}
+
+pub fn drive_on(machine: &mut Machine, server: &mut Server, mut step: Step) -> Report {
+    let mut kept = Kept::default();
     for _ in 0..100_000 {
         match step {
             Step::Done(report) => return *report,
-            Step::Send(request) => step = machine.feed(server.handle(&request)),
+            Step::Send(request) => {
+                if !request.reads() {
+                    kept.save(machine);
+                    assert_eq!(
+                        kept.whole(),
+                        report_json(&machine.report(), true),
+                        "what was saved in steps is not the report"
+                    );
+                }
+                step = machine.feed(server.handle(&request));
+            }
         }
     }
     panic!("the import never finished");
@@ -208,23 +250,26 @@ fn edge_json(edge: &Edge) -> Value {
     })
 }
 
-fn selects(filter: &FilterExpression, item: &Item) -> bool {
-    filter.conditions.iter().any(|node| {
-        let FilterNode::Condition(condition) = node else {
-            return false;
-        };
-        let FilterField::Property { name } = &condition.field else {
-            return false;
-        };
-        let wanted = match &condition.value {
-            Some(FilterValue::Text(text)) => json!(text),
-            Some(FilterValue::Number(value)) => json!(value),
-            Some(FilterValue::Bool(flag)) => json!(flag),
-            Some(FilterValue::Relative(_) | FilterValue::List(_)) | None => return false,
-        };
-        item.properties
-            .get(name)
-            .is_some_and(|held| holds(held, &wanted, true))
+pub fn holds(property: &Value, wanted: &Value, datetime: bool) -> bool {
+    match (property, wanted) {
+        (Value::Array(members), _) => members
+            .iter()
+            .any(|member| !member.is_array() && holds(member, wanted, datetime)),
+        (Value::String(a), Value::String(b)) if datetime => same_time(a, b),
+        _ => same_value(property, wanted),
+    }
+}
+
+fn selects(among: &Among, item: &Item) -> bool {
+    let wanted = |value: &Literal| match value {
+        Literal::Text(text) => json!(text),
+        Literal::Number(value) => json!(value),
+        Literal::Bool(flag) => json!(flag),
+        Literal::Relative(_) | Literal::Null => panic!("not a name: {value:?}"),
+    };
+    item.properties.get(&among.field).is_some_and(|held| {
+        let mut values = among.values.iter();
+        values.any(|value| holds(held, &wanted(value), true))
     })
 }
 
@@ -350,7 +395,10 @@ impl Server {
             let bytes = serde_json::to_vec(body).unwrap();
             if values_in(&bytes) > most {
                 return Answer::TooLarge {
-                    outline: outline(&bytes, request.outline_keeps.as_deref()),
+                    outline: outline(
+                        &bytes,
+                        request.among.as_ref().map(|among| among.field.as_str()),
+                    ),
                 };
             }
         }
@@ -936,15 +984,16 @@ impl Server {
         let source = query(request, "source");
         let kind = query(request, "type");
         let state = query(request, "state").unwrap_or("active");
-        // A filter the import did not write is not read, and selects every item.
-        let filter = query(request, "filter").and_then(|text| FilterExpression::decode(text).ok());
         let all: Vec<&Item> = self
             .items
             .values()
             .filter(|item| state == "any" || state.split(',').any(|wanted| wanted == item.state))
             .filter(|item| source.is_none_or(|wanted| item.source.as_deref() == Some(wanted)))
             .filter(|item| kind.is_none_or(|wanted| item.type_id == wanted))
-            .filter(|item| filter.as_ref().is_none_or(|filter| selects(filter, item)))
+            .filter(|item| {
+                let among = request.among.as_ref();
+                among.is_none_or(|among| selects(among, item))
+            })
             .collect();
         let from: usize = query(request, "cursor").map_or(0, |cursor| cursor.parse().unwrap());
         let size = query(request, "limit")

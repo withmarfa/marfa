@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::{StatusCode, Uri};
 use marfa_rules::filter::Today;
 use marfa_rules::query::{SortDirection, SortField, list_entry, refuse_states, type_entries};
@@ -16,7 +16,8 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::Many;
 use crate::app::query::{
-    Ask, By, Filter, Listing, Search, Sort, States, list, search as run_search, stats as run_stats,
+    Among, Ask, By, Filter, Listing, Search, Sort, States, list, search as run_search,
+    stats as run_stats,
 };
 use crate::app::refusal::{Code, Refusal, Result};
 
@@ -285,6 +286,7 @@ fn ask_of(params: &Params, default: States, taken: Taken) -> Result<Ask> {
         tier: tier_of(params)?,
         tags,
         filter: filter_of(params, taken)?,
+        among: None,
         beneath: beneath_of(params)?,
         occurred_after: params.time("occurred_after")?,
         occurred_before: params.time("occurred_before")?,
@@ -365,12 +367,19 @@ fn refuse_order_beside_updated_after(sort: &Sort, sent_sort: Option<&str>) -> Re
     Ok(())
 }
 
-pub async fn items(State(app): State<Arc<App>>, caller: Caller, taken: Taken, uri: Uri) -> Answer {
+pub async fn items(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    taken: Taken,
+    among: Option<Extension<Among>>,
+    uri: Uri,
+) -> Answer {
     caller.require_reach()?;
     let params = Params::read(&uri, &ITEMS_QUERY, true)?;
+    let among = among.map(|Extension(among)| among);
     Ok(text_answer(
         StatusCode::OK,
-        items_from(&app, &caller, &params, true, taken).await?,
+        items_from(&app, &caller, &params, among, true, taken).await?,
     ))
 }
 
@@ -378,10 +387,12 @@ pub(super) async fn items_from(
     app: &App,
     caller: &Caller,
     params: &Params,
+    among: Option<Among>,
     mapped: bool,
     taken: Taken,
 ) -> Result<String> {
     let mut ask = ask_of(params, active(), taken)?;
+    ask.among = among;
     let include = many_of(params)?;
     ask.hidden = include.hidden;
     let sent_sort = params.one("sort")?;

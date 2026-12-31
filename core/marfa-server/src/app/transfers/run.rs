@@ -6,7 +6,9 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use marfa_transfer::json::{Plan, preview_json, report_json};
 use marfa_transfer::read::{self, Format, Limits, ReadOptions};
-use marfa_transfer::{Answer, Formats, Import, Machine, Method, Options, Request, Step, Target};
+use marfa_transfer::{
+    Answer, Formats, Import, Machine, Method, Options, Progress, Request, Step, Target,
+};
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
@@ -688,7 +690,7 @@ pub(super) fn get(path: String, query: Vec<(String, String)>) -> Request {
         idempotency_key: None,
         delay_secs: 0,
         most_values: None,
-        outline_keeps: None,
+        among: None,
     }
 }
 
@@ -862,15 +864,17 @@ async fn resolve(acting: &Acting<'_>, ask: &Ask) -> std::result::Result<(Target,
 }
 
 // False when a cancel was recorded: nothing was saved and the write must not go out.
-async fn save(app: &App, id: &str, sent: i64, report: Value) -> Result<bool> {
+async fn save(app: &App, id: &str, sent: i64, progress: Progress) -> Result<bool> {
     if app.faults.fail(FAIL_TRANSFER_PROGRESS, None) {
         return Err(crate::db::io_refusal());
     }
-    let (id, report, at) = (id.to_string(), Arc::new(report), app.clock.stamp());
+    let (id, progress, at) = (id.to_string(), Arc::new(progress), app.clock.stamp());
     patiently(app, || {
-        let (id, report, at, faults) = (id.clone(), report.clone(), at.clone(), app.faults.clone());
-        app.db.write(Write::own(), move |tx| {
-            let marked = store::mark_in_flight(tx, &id, sent, &report, &at)?;
+        let (id, at, faults) = (id.clone(), at.clone(), app.faults.clone());
+        let progress = progress.clone();
+        // The write this comes before commits later in the same log, so a power cut that loses this loses that write too.
+        app.db.write(Write::own().unsynced(), move |tx| {
+            let marked = store::mark_in_flight(tx, &id, sent, &progress, &at)?;
             faults.hold_writing(HOLD_TRANSFER_PROGRESS);
             Ok(marked)
         })
@@ -1097,8 +1101,7 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         let writing = is_write(&request);
         let caller = if writing {
             sent += 1;
-            let marked = report_json(&machine.report(), true);
-            match save(app, id, sent, marked).await {
+            match save(app, id, sent, machine.progress()).await {
                 Ok(true) => {}
                 Ok(false) => return stopped_by(app, id, machine, Cut::Canceled, None).await,
                 Err(refusal) => {

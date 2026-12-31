@@ -1,11 +1,11 @@
 use marfa_rules::catalog::Catalog as Rules;
-use marfa_rules::filter::Today;
+use marfa_rules::filter::{Literal, Today};
 use marfa_rules::recurrence::Zone;
 use marfa_rules::wire::WireType;
 use rusqlite::{Connection, params, params_from_iter};
 use serde_json::{Value, json};
 
-use super::compile::{Ask, Filter, selection};
+use super::compile::{Among, Ask, Filter, selection};
 use super::order::property_key;
 use super::reach::Reach;
 use crate::app::catalog::Catalog;
@@ -65,6 +65,14 @@ fn catalog_of(corpus: &Value) -> Catalog {
 }
 
 fn selected_ids(db: &Connection, catalog: &Catalog, text: &str) -> Vec<String> {
+    let ask = Ask {
+        filter: Some(Filter::read(text.to_string(), &Today::on(0, Zone::UTC)).unwrap()),
+        ..Ask::default()
+    };
+    asked_ids(db, catalog, &ask)
+}
+
+fn asked_ids(db: &Connection, catalog: &Catalog, ask: &Ask) -> Vec<String> {
     let reach = Reach::testing(
         &[
             "acme.task",
@@ -76,11 +84,7 @@ fn selected_ids(db: &Connection, catalog: &Catalog, text: &str) -> Vec<String> {
         &[],
         &[],
     );
-    let ask = Ask {
-        filter: Some(Filter::read(text.to_string(), &Today::on(0, Zone::UTC)).unwrap()),
-        ..Ask::default()
-    };
-    let selected = selection(&reach, &ask, catalog, false).unwrap();
+    let selected = selection(&reach, ask, catalog, false).unwrap();
     let mut statement = db
         .prepare(&format!(
             "SELECT i.id FROM items i WHERE {} ORDER BY i.id",
@@ -140,4 +144,99 @@ fn the_ordered_items_are_filtered_and_sorted_as_the_working_copy_does() {
             assert_eq!(json!(found), *ids, "{} {direction}", case["by"]);
         }
     }
+}
+
+#[test]
+fn a_property_among_many_values_selects_what_an_or_of_eq_selects() {
+    let held_values = [
+        json!("a"),
+        json!("A"),
+        json!(""),
+        json!(" a"),
+        json!("5"),
+        json!("5.0"),
+        json!("true"),
+        json!("1"),
+        json!("null"),
+        json!("{\"b\":1}"),
+        json!("[1]"),
+        json!("é"),
+        json!("e\u{301}"),
+        json!("a\u{0}b"),
+        json!("a\\\"b"),
+        json!(5),
+        json!(5.0),
+        json!(5.5),
+        json!(-0.0),
+        json!(0),
+        json!(1),
+        json!(0.1),
+        json!(1e300),
+        json!(9_007_199_254_740_993_i64),
+        json!(9_007_199_254_740_992_i64),
+        json!(true),
+        json!(false),
+        json!(null),
+        json!({ "b": 1 }),
+        json!([]),
+        json!([1]),
+        json!(["a", 5, true, null]),
+        json!([["a"], { "b": 1 }]),
+        json!(["5", "x"]),
+        json!("2026-05-05"),
+        json!("2026-05-05T00:00:00Z"),
+        json!("2026-05-05T01:00:00+01:00"),
+        json!("2026-05-05T00:00Z"),
+        json!("2026-05-05T00:00:00.000Z"),
+        json!("2026-02-31T00:00:00Z"),
+        json!(["2026-05-05T02:00:00+02:00"]),
+    ];
+    let mut items: Vec<Value> = held_values
+        .iter()
+        .enumerate()
+        .map(|(at, value)| json!({ "id": format!("i{at:02}"), "type": "acme.note", "properties": { "p": value } }))
+        .collect();
+    items.push(json!({ "id": "none", "type": "acme.note", "properties": { "q": "a" } }));
+    let db = held(&json!(items), &Value::Null);
+    let catalog = Catalog::shipped();
+    let literal = |value: &Value| match value {
+        Value::String(text) => Some(Literal::Text(text.clone())),
+        Value::Number(number) => number.as_f64().map(Literal::Number),
+        Value::Bool(flag) => Some(Literal::Bool(*flag)),
+        _ => None,
+    };
+    let among = |values: Vec<Literal>| {
+        let ask = Ask {
+            among: Some(Among {
+                name: "p".into(),
+                values: values.into(),
+            }),
+            ..Ask::default()
+        };
+        asked_ids(&db, &catalog, &ask)
+    };
+    let eq = |value: &Literal| {
+        let text = match value {
+            Literal::Text(text) => {
+                format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+            }
+            Literal::Number(number) => number.to_string(),
+            other => other.text(),
+        };
+        selected_ids(&db, &catalog, &format!("properties.p eq {text}"))
+    };
+    let values: Vec<Literal> = held_values.iter().filter_map(literal).collect();
+    let mut every = std::collections::BTreeSet::new();
+    for value in &values {
+        let wanted = eq(value);
+        assert!(!wanted.is_empty(), "{value:?} finds the item that holds it");
+        assert_eq!(among(vec![value.clone()]), wanted, "{value:?}");
+        every.extend(wanted);
+    }
+    assert!(every.len() < items.len(), "some item is found by none");
+    let every: Vec<String> = every.into_iter().collect();
+    assert_eq!(among(values.clone()), every);
+    let texts = (0..5000).map(|at| Literal::Text(format!("absent {at}")));
+    assert_eq!(among(texts.chain(values).collect()), every);
+    assert!(among(vec![]).is_empty());
 }
