@@ -150,8 +150,7 @@ fn plural(count: i64, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-const NO_DESTINATION_SETTINGS: [&str; 5] = [
-    BACKUP_PATH.entry.key,
+const OBJECT_STORE_SETTINGS: [&str; 4] = [
     OBJECT_STORE_BUCKET.entry.key,
     OBJECT_STORE_ENDPOINT.entry.key,
     OBJECT_STORE_ACCESS_KEY_ID.entry.key,
@@ -179,7 +178,8 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
                  everything with it. Choose a folder on another disk, or connect an object store."
                     .to_string(),
             )
-            .changing(NO_DESTINATION_SETTINGS),
+            .changing([BACKUP_PATH.entry.key])
+            .changing(OBJECT_STORE_SETTINGS),
         );
     }
     // Told whatever else the destination is doing, so a refused store does not hide it.
@@ -221,6 +221,10 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
         };
         let waiting = backups["copies_waiting"].as_u64().unwrap_or(0);
         let (error, settings) = plain(error);
+        let settings = match fault {
+            StoreFault::Unmarked => OBJECT_STORE_SETTINGS.to_vec(),
+            _ => settings,
+        };
         let error = error.trim_end_matches('.');
         let mut description = match waiting {
             0 => format!("{error}."),
@@ -332,6 +336,7 @@ fn unwell(name: &str, status: &str, reason: &str) -> Concern {
         reason => plain(reason),
     };
     let advice = match (name, status) {
+        ("disk", _) if reason.contains("can never be met") => "",
         ("disk", _) if !settings.is_empty() => {
             " Free some space on the server's disk, or lower the reserve."
         }
@@ -1447,6 +1452,22 @@ mod tests {
     use super::*;
     use crate::settings::registry;
     use crate::settings::{Environment, Settings};
+
+    #[test]
+    fn a_reserve_the_disk_can_never_meet_asks_for_no_free_space() {
+        let concern = unwell(
+            "disk",
+            "degraded",
+            "the reserve is more than the volume holds, so it can never be met; lower \
+             disk_reserve_bytes, or set it to 0",
+        );
+        assert_eq!(
+            concern.description,
+            "The reserve is more than the volume holds, so it can never be met; lower the disk \
+             reserve, or set it to 0."
+        );
+        assert_eq!(concern.settings, ["disk_reserve_bytes"]);
+    }
 
     #[test]
     fn a_held_signing_secret_says_to_clear_it_before_setting_a_new_one() {
