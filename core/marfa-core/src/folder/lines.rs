@@ -706,6 +706,7 @@ impl Folder {
         }
 
         let mut unattached: Vec<String> = Vec::new();
+        let mut taken_out: Vec<String> = Vec::new();
         let mut lines: Vec<Line> = Vec::new();
         let mut kept: BTreeSet<Line> = BTreeSet::new();
         let mut unmade: BTreeSet<Line> = BTreeSet::new();
@@ -807,6 +808,17 @@ impl Folder {
             let mut removes: Vec<&Edge> = Vec::new();
             for edge in current.iter().copied() {
                 let other = other_of(edge);
+                if !may_remove && had.contains(&other) && !wanted.contains(&other) {
+                    // An embed that no file answers can still be in the text.
+                    let mut seen = unshown(&other)
+                        || work.had_embeds.contains(&other) && !embed_reasons.is_empty();
+                    for raw in links {
+                        seen = seen || names(&*self.core.conn()?, catalog, item_id, raw, &other)?;
+                    }
+                    if !seen {
+                        taken_out.push(other.clone());
+                    }
+                }
                 if !droppable(&other) {
                     continue;
                 }
@@ -974,7 +986,16 @@ impl Folder {
             }
             found
         };
-        let links = kept_too(named, &work.had_links);
+        let mut links = kept_too(named, &work.had_links);
+        for id in taken_out {
+            if !reasons.is_empty() {
+                let title = self.title_or_id(&id, catalog)?;
+                reasons.push(format!("the link to “{title}” was taken out, and Marfa removes it once every link in the file names an item or is taken out too"));
+            }
+            if !links.contains(&id) {
+                links.push(id);
+            }
+        }
         let embedded = kept_too(embedded, &work.had_embeds);
         let mut unsent = Vec::new();
         let removed = kept
@@ -1175,12 +1196,14 @@ impl Folder {
     }
 }
 
-// folder-documents/edges-flag-own-line: a pull writes only the lines of edges the item holds, so a line no edge was made of is in the file alone.
+// folder-documents/edges-flag-own-line
 pub(super) fn text_held(conn: &Connection, bound: &state::Bound) -> Result<bool> {
-    let shown = match (&bound.held, &bound.presentation) {
-        (None, _) => return Ok(false),
-        (Some(held), Some(shown)) if held.links() => shown,
-        _ => return Ok(true),
+    let Some(held) = &bound.held else {
+        return Ok(false);
+    };
+    let host = crate::store::item_by_id(conn, &bound.item_id)?;
+    let (true, Some(shown), Some(host)) = (held.links(), &bound.presentation, host) else {
+        return Ok(true);
     };
     // The folder wrote these bytes, whatever has become of a name in them since.
     if bound.written_hash.as_ref() == Some(&bound.content_hash) {
@@ -1207,11 +1230,21 @@ pub(super) fn text_held(conn: &Connection, bound: &state::Bound) -> Result<bool>
             }
         }
     }
+    let embeds = embeds::shown_in(conn, &host, &bound.path, shown.body(), &catalog)?;
+    for id in references_of(conn, &host.id)? {
+        let mut stands = !(bound.links.contains(&id) || bound.embeds.contains(&id))
+            || embeds.iter().any(|embed| embed.item.as_ref() == Some(&id))
+            || bound.lines.iter().any(|line| {
+                line.edge_type == LINK_EDGE && line.end == End::From && line.other == id
+            });
+        for raw in text::links(shown.body()) {
+            stands = stands || names(conn, &catalog, &host.id, &raw, &id)?;
+        }
+        if !stands {
+            return Ok(true);
+        }
+    }
     Ok(false)
-}
-
-fn flagged(bound: Option<&state::Bound>) -> Option<&state::Bound> {
-    bound.filter(|bound| bound.held.as_ref().is_some_and(super::Hold::links))
 }
 
 fn references_of(conn: &Connection, item_id: &str) -> Result<Vec<String>> {
@@ -1222,34 +1255,19 @@ fn references_of(conn: &Connection, item_id: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-// folder-documents/edges-flag-link-removed: the items whose links were taken out of the file while their edges stay.
-pub(super) fn links_removed(
-    conn: &Connection,
-    bound: Option<&state::Bound>,
-    shown: &[String],
-) -> Result<Vec<String>> {
-    let Some(bound) = flagged(bound) else {
-        return Ok(Vec::new());
-    };
-    let mut removed = references_of(conn, &bound.item_id)?;
-    removed.retain(|id| {
-        (bound.links.contains(id) || bound.embeds.contains(id))
-            && !shown.contains(id)
-            && !bound.lines.iter().any(|line| {
-                line.edge_type == LINK_EDGE && line.end == End::From && line.other == *id
-            })
-    });
-    Ok(removed)
+fn names(conn: &Connection, catalog: &Catalog, host: &str, raw: &str, id: &str) -> Result<bool> {
+    let name = Typed::new(raw).name;
+    Ok(recorded_link(conn, host, raw, &[id.to_string()])?.is_some()
+        || resolve::answers_to(conn, catalog, &BoundFiles, &name, id)?)
 }
 
-// folder-documents/edges-flag-new-text: the hold of a flagged file once a pull has written `item` into it.
+// folder-documents/edges-flag-new-text
 pub(super) fn links_waiting(
     conn: &Connection,
     bound: Option<&state::Bound>,
     (item, catalog): (&Item, &Catalog),
-    removed: &[String],
 ) -> Result<Option<super::Hold>> {
-    if flagged(bound).is_none() {
+    if !bound.is_some_and(|bound| bound.held.as_ref().is_some_and(super::Hold::links)) {
         return Ok(None);
     }
     let mut standing = references_of(conn, &item.id)?;
@@ -1259,17 +1277,13 @@ pub(super) fn links_waiting(
         .get(fields::body_field(catalog, &item.r#type));
     let mut reasons = Vec::new();
     for raw in text::links(body.and_then(Value::as_str).unwrap_or_default()) {
-        let name = Typed::new(&raw).name;
-        let mut made = recorded_link(conn, &item.id, &raw, &standing)?.is_some();
+        let mut made = false;
         for id in &standing {
-            made = made || resolve::answers_to(conn, catalog, &BoundFiles, &name, id)?;
+            made = made || names(conn, catalog, &item.id, &raw, id)?;
         }
         if !made {
             reasons.push(format!("[[{raw}]] in its body {LOOKED_UP}"));
         }
-    }
-    if reasons.is_empty() && !removed.is_empty() {
-        reasons.push("a link taken out of its body is removed at the next scan".into());
     }
     Ok((!reasons.is_empty()).then(|| super::Hold::EdgesWaiting(reasons.join("; "))))
 }

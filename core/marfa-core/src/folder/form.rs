@@ -412,7 +412,7 @@ impl Folder {
             None,
             catalog,
             edge_types,
-            (names, None, Some(bound)),
+            (names, None, &bound.lines),
         )?;
         let Ok(text) = rendered.text else {
             return Ok(false);

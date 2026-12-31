@@ -151,7 +151,7 @@ impl Folder {
                 None,
                 catalog,
                 edge_types,
-                (&names, None, Some(bound)),
+                (&names, None, &bound.lines),
             )?;
             return Ok(rendered
                 .text
@@ -168,7 +168,7 @@ impl Folder {
             line,
             catalog,
             edge_types,
-            (&names, None, Some(bound)),
+            (&names, None, &bound.lines),
         )?;
         let agrees = rendered
             .text

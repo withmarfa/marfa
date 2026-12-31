@@ -492,7 +492,7 @@ impl Folder {
             file.line,
             catalog,
             edge_types,
-            (names, Some(&document), None),
+            (names, Some(&document), &[]),
         )?;
         Ok(rendered
             .text
@@ -526,7 +526,7 @@ impl Folder {
             file.line,
             catalog,
             edge_types,
-            (names, typed.as_ref(), None),
+            (names, typed.as_ref(), &[]),
         )?;
         Ok(rendered
             .text

@@ -1448,7 +1448,11 @@ impl Folder {
                     Some(item.version),
                     catalog,
                     rendering.edge_types,
-                    (rendering.names, typed.as_ref(), bound.as_ref()),
+                    (
+                        rendering.names,
+                        typed.as_ref(),
+                        bound.as_ref().map_or(&[][..], |bound| &bound.lines),
+                    ),
                 )?;
                 rendering.context.borrow().check(&*self.core.conn()?)?;
                 let text = match rendered.text {
@@ -1463,18 +1467,12 @@ impl Folder {
                         return Ok(PlacementWrite::Refused);
                     }
                 };
-                let held = lines::links_waiting(
-                    &*self.core.conn()?,
-                    bound.as_ref(),
-                    (item, catalog),
-                    &rendered.removed,
-                )?;
-                let mut links = rendered.links;
-                links.extend(rendered.removed);
+                let held =
+                    lines::links_waiting(&*self.core.conn()?, bound.as_ref(), (item, catalog))?;
                 (
                     text.into_bytes(),
                     (
-                        links,
+                        rendered.links,
                         rendered.embeds,
                         rendering.awaited(&*self.core.conn()?, &want, rendered.unanswered)?,
                         held,
@@ -2955,7 +2953,7 @@ impl Folder {
             line,
             catalog,
             edge_types,
-            (names, previous.as_ref(), Some(bound)),
+            (names, previous.as_ref(), &bound.lines),
         )?;
         let Ok(text) = rendered.text else {
             return Ok(false);
@@ -3205,7 +3203,7 @@ impl Folder {
                     Some(line),
                     rendering.catalog,
                     rendering.edge_types,
-                    (rendering.names, Some(typed), Some(bound)),
+                    (rendering.names, Some(typed), &bound.lines),
                 )?
                 .text
                 .is_ok_and(|text| state::hash(text.as_bytes()) == bound.content_hash)
@@ -3338,7 +3336,7 @@ impl Folder {
             line,
             rendering.catalog,
             rendering.edge_types,
-            (rendering.names, Some(&document), Some(bound)),
+            (rendering.names, Some(&document), &bound.lines),
         )?;
         Ok(rendered.text.as_ref().is_ok_and(|text| {
             bound.presentation.as_ref().is_some_and(|agreed| {

@@ -480,39 +480,66 @@ fn a_change_elsewhere_reaches_a_file_only_a_body_link_flags() {
 }
 
 #[test]
-fn a_link_taken_out_ends_its_edge_once_text_from_elsewhere_has_no_link_left() {
-    let (dir, folder, _server) = online_folder(nothing_found());
-    std::fs::write(dir.path().join("Real.md"), "real\n").unwrap();
-    std::fs::write(dir.path().join("A.md"), "See [[Real]] and [[Nobody]].\n").unwrap();
-    folder.scan().unwrap();
-    let item = landed(&folder, "A.md");
-    landed(&folder, "Real.md");
-    let edge = folder.core.edges_from(&item).unwrap();
-    let edge = edge.into_iter().find(|edge| edge.edge_type == LINK_EDGE);
-    let edge = edge.unwrap().id;
-    let answered = || {
-        let conn = folder.core.conn().unwrap();
-        conn.execute("DELETE FROM queue", []).unwrap();
-        let mut bound = state::bound_at(&conn, "A.md").unwrap().unwrap();
-        bound.writes.queued.clear();
-        state::bind(&conn, &bound).unwrap();
-    };
-    answered();
-    std::fs::write(dir.path().join("A.md"), "See [[Nobody]].\n").unwrap();
-    folder.scan().unwrap();
-    landed(&folder, "A.md");
-    answered();
+fn a_link_or_line_taken_out_holds_its_note_until_every_link_names_an_item() {
+    for (text, shown) in [
+        ("See [[Real]] and [[Nobody]].\n", "[[Real]] and "),
+        (
+            "---\nreferences: \"[[Real]]\"\n---\nSee [[Nobody]].\n",
+            "references: \"[[Real]]\"\n",
+        ),
+    ] {
+        let (dir, folder, _server) = online_folder(nothing_found());
+        std::fs::write(dir.path().join("Real.md"), "real\n").unwrap();
+        std::fs::write(dir.path().join("A.md"), text).unwrap();
+        folder.scan().unwrap();
+        let item = landed(&folder, "A.md");
+        landed(&folder, "Real.md");
+        let edge = folder.core.edges_from(&item).unwrap();
+        let edge = edge.into_iter().find(|edge| edge.edge_type == LINK_EDGE);
+        let edge = edge.unwrap().id;
+        let answered = || {
+            let conn = folder.core.conn().unwrap();
+            conn.execute("DELETE FROM queue", []).unwrap();
+            let mut bound = state::bound_at(&conn, "A.md").unwrap().unwrap();
+            bound.writes.queued.clear();
+            state::bind(&conn, &bound).unwrap();
+        };
+        answered();
+        folder.pull().unwrap();
+        let written = std::fs::read_to_string(dir.path().join("A.md")).unwrap();
+        assert!(written.contains("marfa_version: 1"), "{written}");
+        let own = written.replace(shown, "");
+        std::fs::write(dir.path().join("A.md"), &own).unwrap();
+        folder.scan().unwrap();
+        landed(&folder, "A.md");
+        answered();
 
-    changed_elsewhere(&folder, &item, "No link.\n");
-    folder.pull().unwrap();
-    let found = std::fs::read_to_string(dir.path().join("A.md")).unwrap();
-    assert!(found.contains("No link."), "{found}");
-    assert!(!found.contains("references"), "{found}");
-    assert_eq!(queued_edge_writes(&folder), []);
-    folder.scan().unwrap();
-    let writes = queued_edge_writes(&folder);
-    assert_eq!(writes.len(), 1, "{writes:?}");
-    assert_eq!((writes[0].0, &writes[0].1), ("delete", &edge));
-    let status = folder.status().unwrap();
-    assert!(status.files.iter().all(|file| file.flag.is_none()));
+        changed_elsewhere(&folder, &item, "See [[Nobody]]. More.\n");
+        for _ in 0..2 {
+            folder.pull().unwrap();
+            let found = std::fs::read_to_string(dir.path().join("A.md")).unwrap();
+            assert_eq!(found, own, "{text}");
+            assert_eq!(queued_edge_writes(&folder), [], "{text}");
+            let status = folder.status().unwrap();
+            let file = status.files.into_iter().find(|file| file.path == "A.md");
+            let file = file.unwrap();
+            assert_eq!((file.status, file.flag), ("held", Some("edges")), "{text}");
+            let reason = file.reason.unwrap();
+            assert!(
+                reason.contains("[[Nobody]]") && reason.contains("“Real” was taken out"),
+                "{text}: {reason}"
+            );
+            folder.scan().unwrap();
+        }
+
+        std::fs::write(dir.path().join("Nobody.md"), "somebody\n").unwrap();
+        folder.scan().unwrap();
+        let writes = queued_edge_writes(&folder);
+        assert!(
+            writes
+                .iter()
+                .any(|write| write.0 == "delete" && write.1 == edge),
+            "{text}: {writes:?}"
+        );
+    }
 }
