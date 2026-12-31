@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced by the scripts that prove a release archive. It makes two throwaway folders, `$state` and
-# `$control`, and removes them at the end with every program still running.
+# `$control`. At the end it stops every program still running and removes both folders.
 #
 #   need <tool>...       fails where a tool is missing
 #   boot                 starts `$state/marfa-server` and sets `$server_pid` and `$url`;
