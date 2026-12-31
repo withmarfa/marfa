@@ -440,7 +440,7 @@ When `POST /plugins` updates a plugin whose connector keeps its source, the serv
 
 ## Changing a connector's code
 
-A connector's settings, its secrets included, follow a newer version of its plugin (`plugins/settings-update-keeps`), and its host runs the code that version names. So a newer version of a plugin whose installed version has a connector, where the new connector gives another `code` or `sign_in` than the version installed, or gives one where the version installed gave none or the other way round, asks for a recent sign-in, as the acts of `keys-and-oauth/step-up-recent` do. Installing a plugin that is not installed, a newer version that adds a connector to a plugin installed without one, a newer version that keeps both, removing a plugin and assigning its connector ask for none.
+A connector's settings, its secrets included, follow a newer version of its plugin (`plugins/settings-update-keeps`), and its host runs the code that version names. So a newer version of a plugin whose installed version has a connector, where the new connector gives another `sign_in` than the version installed, or a `code` that differs in more than its `url`, or gives either one where the version installed gave none or the other way round, asks for a recent sign-in, as the acts of `keys-and-oauth/step-up-recent` do. Installing a plugin that is not installed, a newer version that adds a connector to a plugin installed without one, a newer version that keeps its `sign_in` and every member of its `code` but `url`, removing a plugin and assigning its connector ask for none.
 
 ### `plugins/code-step-up-key`
 
