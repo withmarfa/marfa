@@ -5504,7 +5504,7 @@ marfa folders directories [OPTIONS] <ID>
 
 ### marfa folders remove
 
-Make a directory stop following its folder: its own state under `.marfa` goes, and its files stay as plain files. Empty administrative directories remain. Refused while writes wait, except for a first sync still waiting to be confirmed, which this cancels, and except where another Marfa instance answers at the folder's server, which none of them can reach: the command then names each file holding a change the folder could not send, and how to send the changes there. Follows no symbolic link, and takes a path through one only where it is the path `folders list` shows. Where that path is gone, passes through a link, or holds state the registry does not show to be the directory's own, the directory is only taken off the list and nothing is deleted.
+Make a directory stop following its folder: its own state under `.marfa` goes, and its files stay as plain files. Empty administrative directories remain. Refused while writes wait, except for a first sync still waiting to be confirmed, which this cancels, and except where another Marfa instance answers at the folder's server, which none of them can reach: the command then names each file holding a change the folder could not send, and how to send the changes there. Follows no symbolic link, and takes a path through one only where it is the path `folders list` shows. Where that path is gone, passes through a link, or holds state the registry does not show to be the directory's own, the directory is only taken off the list and nothing is deleted. A missing file that another folder held because it could not read this directory is decided at that folder's next sync.
 
 ```text
 marfa folders remove [OPTIONS] <DIR>
@@ -5706,7 +5706,7 @@ marfa folders kept [OPTIONS] <DIR>
 
 List the files whose deletion the directory holds because Marfa cannot tell whether each was deleted, and settle them.
 
-A file may have moved into another folder on this computer. Or its place cannot be read: it or a directory on its path became a symbolic link, or the volume it was on is not mounted there. Those files are listed by directory, sync again once they are back, and are let go if another folder on this computer has them. Once the volume is back, a file that is not on it counts as deleted, as anywhere in the folder. After a link, a file stays held until it is back or you settle it. No scan or pull deletes a held file's item or writes the file again.
+Another folder on this computer that Marfa cannot read may have the file. The next sync that can read that folder decides it, and `folders remove` ends the wait for a folder that is gone. Or several files in other folders could be the one that is missing, and you choose. Or its place cannot be read: it or a directory on its path became a symbolic link, or the volume it was on is not mounted there. Those files are listed by directory, sync again once they are back, and are let go if another folder on this computer has them. Once the volume is back, a file that is not on it counts as deleted, as anywhere in the folder. After a link, a file stays held until it is back or you settle it. While a file is held, no scan or pull deletes its item or writes the file again.
 
 With `--trash`, the delete of each named file's item is queued, checked against the version Marfa last read, and sent at the next push, after a confirmation at a terminal or `--yes`. The item goes to the bin on every device, and a file that is back later becomes a new item. A file that one other folder Marfa can read now holds keeps its item.
 
@@ -5758,6 +5758,8 @@ marfa folders conflicts [OPTIONS] <DIR>
 
 Forget a directory that other folders on this computer remember.
 
+Only a lost list of folders needs this. Until the list shows each directory again, the other folders hold a missing file for one they remember and cannot read. `folders remove` ends that for a directory on the list.
+
 Confirm only when the directory is gone for good. If its volume is offline, mount it so Marfa can look for moved files. A held file whose hold also waits on other directories stays held, waiting on those. Forgetting the last directory a hold waits on lets the next sync decide the file again, which can send its item to the bin. The command leaves the folder registry unchanged. While the registry lists the directory, it changes nothing and exits 3: `folders remove` it first.
 
 It matches the path as spelled, made absolute, without following symbolic links: name it as `folders held` or `folders status` shows it. A trailing slash makes no difference. It reports remembered paths that differ only in case.
@@ -5768,7 +5770,7 @@ Without `--yes`, the command shows the affected folders and held files. It asks 
 
 A watch can hand a folder over while the command runs. If a folder cannot be read or claimed, is no longer listed at its path, or its store has changed or moved since the preview, or the registry listed the directory at the preview or lists it by then, or something stands there by then, the command names the folder in `not_changed` and exits 3. It releases only the held files the preview showed it would.
 
-With `--json`, the result has `dir`, `listed` (whether the registry lists the directory, read again as the folders are changed), `folders` (each with `dir`, `folder` and `held`, each held file with `path`, `item`, `missing_since`, `reason` and `still_waits_on`, the other directories that keep it held, empty where the forget releases it), `not_read`, `alike` (remembered directories that differ only in case), `declined`, `forgotten` (each with `dir`, `folder`, `released`, `still_held`, each with `path` and `still_waits_on`, and `not_released`, held files shown as staying held that wait on nothing else by now, which stay held for another `folders forget` or `folders held`) and `not_changed`.
+With `--json`, the result has `dir`, `listed` (whether the registry lists the directory, read again as the folders are changed), `folders` (each with `dir`, `folder` and `held`, each held file with `path`, `item`, `missing_since`, `reason` and `still_waits_on`, the other directories that keep it held, empty where the forget releases it), `not_read`, `alike` (remembered directories that differ only in case), `declined`, `forgotten` (each with `dir`, `folder`, `released`, `still_held`, each with `path` and `still_waits_on`, and `not_released`, held files shown as staying held that wait on nothing else by now, which stay held until the next sync decides them or `folders held`) and `not_changed`.
 
 ```text
 marfa folders forget [OPTIONS] <DIR>

@@ -41,6 +41,7 @@ import {
   deletesOf,
   heldIn,
   trashHeldFiles,
+  whileUnread,
   oneMacKeeping,
 } from "./folders-one-mac.shared.js";
 import { pastTheGrace } from "../../utils/core-waits.js";
@@ -386,7 +387,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       expect(held.ok, JSON.stringify(held)).toBe(true);
       if (!held.ok) return;
       expect(deletesOf(a.server, moved)).toBe(0);
-      expect(held.value.scan.trashed).toEqual([]);
       expect(held.value.scan.moved_away).toBe(1);
       expect(deletesOf(a.server, gone)).toBe(0);
       expect(held.value.scan.unsure.map((file) => file.path)).toEqual([
@@ -398,9 +398,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect(readFileSync(target)).toEqual(before);
     const readable = await a.folder.push();
     expect(readable.ok, JSON.stringify(readable)).toBe(true);
-    expect(deletesOf(a.server, gone)).toBe(0);
-    expect(await heldIn(a)).toEqual(["Gone.md"]);
-    await trashHeldFiles(a, ["Gone.md"]);
     expect(deletesOf(a.server, moved)).toBe(0);
     expect(deletesOf(a.server, gone)).toBe(1);
   });
@@ -447,12 +444,9 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       "a file moved to another folder on the Mac was read as a delete, and its item trashed",
     ).toBe(0);
     expect(swept.value.scan.moved_away).toBe(1);
-    // The witness: the same sweep decides a file found nowhere, which it
-    // holds, since the other folder may have let it go.
-    expect(deletesOf(a.server, deleted)).toBe(0);
-    expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
-      "Deleted.md",
-    ]);
+    // The witness: the same sweep trashes a file found nowhere.
+    expect(swept.value.scan.trashed).toEqual(["Deleted.md"]);
+    expect(deletesOf(a.server, deleted)).toBe(1);
     expect(swept.value.pull?.elsewhere).toBe(1);
     expect(
       swept.value.pull?.flagged.filter((file) => file.item === moved),
@@ -512,10 +506,11 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect(deletesOf(a.server, id)).toBe(0);
   });
 
-  it("holds a missing note found in no folder on the Mac while another folder is on it, and says why", async () => {
+  it("trashes a missing note found in no folder on the Mac and says so, and says why it waits while another folder cannot be read", async () => {
     const gone = "01a00000-0000-7000-8000-0000000016e1";
     const alsoGone = "01a00000-0000-7000-8000-0000000016e2";
     const namesake = "01a00000-0000-7000-8000-0000000016e3";
+    const last = "01a00000-0000-7000-8000-0000000016e4";
     const { a, b } = await onOneMac(
       "trash-found-nowhere",
       { query: { types: ["core.note"] } },
@@ -529,6 +524,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
               properties: { title: "Also gone", body: "a\n" },
             },
           },
+          { item: { id: last, properties: { title: "Last", body: "l\n" } } },
         ],
         "core.bookmark": [
           {
@@ -551,14 +547,12 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     const swept = await a.folder.scan();
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
-    expect(swept.value.trashed).toEqual([]);
-    expect(swept.value.moved_away).toBe(0);
-    expect(swept.value.unsure.map((file) => file.path)).toEqual(["Gone.md"]);
-    expect(swept.value.unsure[0]?.reason).toMatch(
-      /^another folder is on this computer, at .+, so Marfa cannot tell its delete from a move into it$/,
-    );
+    expect(
+      [swept.value.trashed, swept.value.moved_away, swept.value.unsure],
+      "a deleted note was kept because another folder is on the Mac",
+    ).toEqual([["Gone.md"], 0, []]);
     expect((await a.folder.push()).ok).toBe(true);
-    expect(deletesOf(a.server, gone)).toBe(0);
+    expect(deletesOf(a.server, gone)).toBe(1);
 
     rmSync(join(a.dir, "Also gone.md"));
     expect((await a.folder.push()).ok).toBe(true);
@@ -566,10 +560,21 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     const said = await a.folder.pushText();
     expect(said.ok, JSON.stringify(said)).toBe(true);
     expect(said.ok && said.value).toContain(
-      "Deletion of Also gone.md is on hold because another folder is on this computer",
+      "Also gone.md was found in no directory on this machine, so its item was trashed",
     );
-    expect(deletesOf(a.server, alsoGone)).toBe(0);
-    expect(await heldIn(a)).toEqual(["Also gone.md", "Gone.md"]);
+    expect(deletesOf(a.server, alsoGone)).toBe(1);
+
+    rmSync(join(a.dir, "Last.md"));
+    const there = realpathSync(b.dir);
+    const waits = await whileUnread(b, async () => {
+      expect((await a.folder.push()).ok).toBe(true);
+      await pastTheGrace();
+      return a.folder.pushText();
+    });
+    expect(waits.ok && waits.value).toContain(
+      `Deletion of Last.md is on hold because the folder ${there} cannot be reached`,
+    );
+    expect(deletesOf(a.server, last)).toBe(0);
   });
 
   it.each(["the folder it left", "the folder that holds it"])(
@@ -643,16 +648,14 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       expect(read(b, "Plan.md")).toContain("changed elsewhere\n");
       expect(edges.placements(b.settings.id).get(plan.id)).toBe("Plan.md");
 
-      // Gone.md is the witness: the same deletion sweep holds it while another folder is on the Mac.
+      // Gone.md is the witness: the same deletion sweep trashes it.
       rmSync(join(a.dir, "Gone.md"));
       expect((await a.folder.push()).ok).toBe(true);
       await pastTheGrace();
       const swept = await a.folder.push();
       expect(swept.ok, JSON.stringify(swept)).toBe(true);
       if (!swept.ok) return;
-      expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
-        "Gone.md",
-      ]);
+      expect(swept.value.scan.trashed).toEqual(["Gone.md"]);
       expect(
         deletesOf(a.server, plan.id),
         "the folder the item left sent a delete for it",
@@ -1114,7 +1117,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect((await b.folder.push()).ok).toBe(true);
     const moved = read(a, "Plan.md");
     renameSync(join(a.dir, "Plan.md"), join(b.dir, "Plan.md"));
-    // Gone.md is the witness: the same deletion sweep holds it while another folder is on the Mac.
+    // Gone.md is the witness: the same deletion sweep trashes it.
     rmSync(join(a.dir, "Gone.md"));
     const kept = await b.folder.push();
     expect(kept.ok && kept.value.pull?.unmatched).toBe(1);
@@ -1124,9 +1127,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
     expect(swept.value.scan.moved_away).toBe(1);
-    expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
-      "Gone.md",
-    ]);
+    expect(swept.value.scan.trashed).toEqual(["Gone.md"]);
     expect(
       swept.value.pull?.written,
       "the folder the file left wrote no file of the item it holds",
@@ -1152,7 +1153,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       deletesOf(a.server, plan.id) + deletesOf(b.server, plan.id),
       "a folder sent a delete of the item whose file the person moved",
     ).toBe(0);
-    await trashHeldFiles(a, ["Gone.md"]);
     expect(door.rows.has(gone.id)).toBe(false);
     expect(door.rows.get(plan.id)?.properties.body).toBe("the plan\n");
   });
@@ -1225,7 +1225,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     { mode: "appearing", previous: false },
     { mode: "appearing", previous: true },
   ])(
-    "adopts the item's own bytes at its path, and holds a previous file's delete for the person, while another folder keeps its file ($mode, previous file $previous)",
+    "adopts the item's own bytes at its path, and sends a previous file's delete, while another folder keeps its file ($mode, previous file $previous)",
     async ({ mode, previous }) => {
       // The bytes the fault `create-before-rename` writes.
       const bytes = Buffer.from("appeared meanwhile\n");
@@ -1326,14 +1326,9 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
             .map((row) => row.item_id)
         );
       };
-      expect(await deletes()).toEqual([]);
-      expect(await heldIn(b)).toEqual(previous ? ["photo.png"] : []);
-      if (previous) {
-        const trashed = await b.folder.trashHeld(["photo.png"]);
-        expect(trashed.ok && trashed.value.trashed).toEqual(["photo.png"]);
-        expect(await deletes()).toEqual([gone.id]);
-        expect(readFileSync(join(b.dir, "photo.png"))).toEqual(bytes);
-      }
+      expect(await deletes()).toEqual(previous ? [gone.id] : []);
+      expect(await heldIn(b)).toEqual([]);
+      expect(readFileSync(join(b.dir, "photo.png"))).toEqual(bytes);
     },
   );
 
@@ -2032,7 +2027,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     });
   });
 
-  it("holds files deleted while another folder could not be read, and writes back the items another device changed once the person keeps them", async () => {
+  it("holds files deleted while another folder could not be read, and once it can be, trashes them and writes back those another device changed", async () => {
     const changed = {
       id: "01a00000-0000-7000-8000-0000000043d1",
       properties: { title: "Changed", body: "the person's words\n" },
@@ -2116,23 +2111,10 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     const swept = await a.folder.push();
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
-    expect(swept.value.scan.trashed).toEqual([]);
-    expect(swept.value.pull?.revived).toBe(0);
-    expect(await heldIn(a)).toEqual(names);
-    for (const name of ["Changed.md", "photo.png"]) {
-      expect(existsSync(join(a.dir, name))).toBe(false);
-    }
-
-    await trashHeldFiles(a, ["Plain.md"]);
+    expect(swept.value.scan.trashed).toEqual(["Plain.md"]);
     expect(deletesOf(a.server, plain.id)).toBe(1);
-    const kept = await a.folder.keepHeld(["Changed.md", "photo.png"], {
-      writeBack: true,
-    });
-    expect(kept.ok, JSON.stringify(kept)).toBe(true);
-    expect(kept.ok && kept.value.written_back.sort()).toEqual([
-      "Changed.md",
-      "photo.png",
-    ]);
+    expect(swept.value.pull?.revived).toBe(2);
+    expect(await heldIn(a)).toEqual([]);
     for (const id of [changed.id, photo]) {
       expect(
         deletesOf(a.server, id),

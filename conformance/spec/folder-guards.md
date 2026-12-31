@@ -224,6 +224,14 @@ When a folder assesses a removal while none is paused, a device MUST pause it on
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders.test.ts › follows the settings' removal threshold`, `device/folders-contract-b.test.ts › pauses only past both default removal thresholds ($missing of $total)`, `› pauses a pass that removes more than 100 files whatever their share, judging each pass alone`.
 
+### `folder-guards/removal-found-elsewhere`
+
+When a device counts the files of a removal made on disk, a device MUST leave out each file that it finds moved to another registered directory and each that it holds under `folder-files/missing-file-held`.
+
+**Reason:** a file that moved was not removed, and one that waits for a folder is not about to go. Once that folder can be read or was removed, the files that waited for it count, so many of them ask as one removal before any goes to the bin.
+
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › asks before it trashes many deletes held for a folder that can be read again, and trashes them once confirmed`, `device/folders-one-mac-held.test.ts › restores a note another folder has only where its lists leave it out, and leaves one that folder could take`.
+
 ### `folder-guards/removal-ceiling`
 
 When a folder assesses a large removal whose file count exceeds `removal_threshold.ceiling`, defaulting to 100, a device MUST pause it, whatever share of bound files it is.
@@ -266,7 +274,7 @@ When owned files in a directory eligible for removal after their items depart ex
 
 ### `folder-guards/removal-pause-stands`
 
-While a removal is paused, a device MUST keep each of its files paused, however few are left and whatever `removal_threshold` is then set to, until a person confirms or restores the removal, `folder-files/missing-file-link-held` holds the file, or nothing is left to decide for it: the folder no longer takes its path; a file gone from the directory is back, at its path or under another name, or its item is in the bin or purged; or a scan has let go of a file whose item left elsewhere, the file is kept because the person changed it or an edit of it was refused while none waits to be sent, or that item is back in the folder.
+While a removal is paused, a device MUST keep each of its files paused, however few are left and whatever `removal_threshold` is then set to, until a person confirms or restores the removal, `folder-files/missing-file-link-held` holds the file, another registered directory holds it as the file moved (`folder-files/moved-file-not-trashed`), or nothing is left to decide for it: the folder no longer takes its path; a file gone from the directory is back, at its path or under another name, or its item is in the bin or purged; or a scan has let go of a file whose item left elsewhere, the file is kept because the person changed it or an edit of it was refused while none waits to be sent, or that item is back in the folder.
 
 **Reason:** the person has been asked, so what is left of the question waits for the answer. Files copied back from a backup arrive one after another, and a restore that stops part way has marked only some of them: a count made anew at each pass would let the rest go once few enough were left. A file that the folder's lists leave out is no part of the question, so if they take it again while it is missing, a pass judges it anew. The threshold belongs to the folder, so raising it for one computer would otherwise send a mistaken removal that waits on another.
 
@@ -431,6 +439,8 @@ If a paused disk removal is confirmed before the device has found a missing file
 ### `folder-guards/confirm-uncertain-file`
 
 When a paused disk removal is confirmed but an unavailable peer directory prevents ruling out a move, a device MUST leave the file’s item undeleted.
+
+**Reason:** the person confirmed a delete, not a move. The file waits for that directory (`folder-files/missing-file-held`), and counts toward a removal again once the directory can be read (`folder-guards/removal-found-elsewhere`), so a large removal asks once more.
 
 **Tests:** `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable`.
 

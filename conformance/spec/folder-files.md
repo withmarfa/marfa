@@ -1956,7 +1956,7 @@ When a deleted file is revived by a visible remote change, a device MUST cancel 
 
 When a deleted file is revived by a visible remote change, a device MUST count it `revived`.
 
-**Tests:** `device/folders-identity.test.ts › writes a deleted file back when another device changes its item inside the grace, and sends no delete`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and writes back the items another device changed once the person keeps them`.
+**Tests:** `device/folders-identity.test.ts › writes a deleted file back when another device changes its item inside the grace, and sends no delete`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and once it can be, trashes them and writes back those another device changed`.
 
 ### `folder-files/delete-unshown-change`
 
@@ -2276,7 +2276,7 @@ When a folder pull encounters a file at an item’s placement whose bytes it can
 
 When an unbound folder item’s placement already holds exactly its rendered bytes, a device MUST bind the existing file to that item.
 
-**Tests:** `device/folders.test.ts › takes back a file of its own the mapping had lost`, `device/folders-placement.test.ts › takes back the files it holds by placement and bytes when it is added again over them`, `device/folders-placement.test.ts › takes back an empty text file rendered from a missing body`, `device/folders-one-mac-moves.test.ts › adopts the item's own bytes at its path, and holds a previous file's delete for the person, while another folder keeps its file ($mode, previous file $previous)`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
+**Tests:** `device/folders.test.ts › takes back a file of its own the mapping had lost`, `device/folders-placement.test.ts › takes back the files it holds by placement and bytes when it is added again over them`, `device/folders-placement.test.ts › takes back an empty text file rendered from a missing body`, `device/folders-one-mac-moves.test.ts › adopts the item's own bytes at its path, and sends a previous file's delete, while another folder keeps its file ($mode, previous file $previous)`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
 
 ### `folder-files/rendered-file-adopted-bytes-unchanged`
 
@@ -2290,7 +2290,7 @@ When a device binds an existing file to an unbound item under `folder-files/rend
 
 **Reason:** the bytes at the path are the arriving item's, so the other item's file is still gone.
 
-**Tests:** `device/folders-one-mac-moves.test.ts › adopts the item's own bytes at its path, and holds a previous file's delete for the person, while another folder keeps its file ($mode, previous file $previous)`.
+**Tests:** `device/folders-one-mac-moves.test.ts › adopts the item's own bytes at its path, and sends a previous file's delete, while another folder keeps its file ($mode, previous file $previous)`.
 
 ### `folder-files/unowned-file-admitted`
 
@@ -2842,21 +2842,23 @@ When a file is saved back at a path whose binding remains after the person moved
 
 ### `folder-files/moved-file-not-trashed`
 
-When a missing file is found in another registered directory as the same file by identity, carried ID or unambiguous bytes, a device MUST release the missing file’s binding, unless `folder-files/moved-binding-kept` keeps it.
+When a missing file is found in another registered directory, at a path that directory's lists take, as the same file by identity, carried ID or unambiguous bytes, a device MUST release the missing file’s binding, unless `folder-files/moved-binding-kept` keeps it.
 
-**Tests:** `device/folders-one-mac-moves.test.ts › does not trash a file moved to another folder`, `device/folders-one-mac-gone-folders.test.ts › finds a file moved into a dot-led directory the other folder includes`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-one-mac-held.test.ts › takes a file moved in by copy and delete by the bytes the folder it left bound`, `device/folders-one-mac-held.test.ts › does not trash a file moved to another folder and saved there anew`, `device/folders-one-mac-held.test.ts › does not trash an unmatched file moved by copy and delete into a folder that holds its item`, `device/folders-one-mac-held.test.ts › follows identical files moved by identity, and makes identical copies new items`, `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and holds one found in no folder until the person trashes it`, `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`.
+**Reason:** a file found in a directory that can be read has moved, whatever another directory cannot show. A file that the other directory binds to the item is the one that moved, also once a save there has changed its bytes. A copy at a path that the other directory's lists leave out never becomes that directory's file, so it is no sign of a move.
+
+**Tests:** `device/folders-one-mac-moves.test.ts › does not trash a file moved to another folder`, `device/folders-one-mac-gone-folders.test.ts › finds a file moved into a dot-led directory the other folder includes`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-one-mac-held.test.ts › takes a file moved in by copy and delete by the bytes the folder it left bound`, `device/folders-one-mac-held.test.ts › does not trash a file moved to another folder and saved there anew`, `device/folders-one-mac-held.test.ts › does not trash an unmatched file moved by copy and delete into a folder that holds its item`, `device/folders-one-mac-held.test.ts › follows identical files moved by identity, and makes identical copies new items`, `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and trashes one found in no folder`, `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`, `device/folders-one-mac-gone-folders.test.ts › finds a file moved into a folder that cannot be read whole, while another cannot be read at all`, `device/folders-one-mac-held.test.ts › keeps the item of a file moved to another folder that then saves new bytes over it`.
 
 ### `folder-files/moved-file-not-trashed-item-preserved`
 
-When a missing file is found in another registered directory as the same file by identity, carried ID or unambiguous bytes, a device MUST NOT trash the item.
+When a missing file is found in another registered directory, at a path that directory's lists take, as the same file by identity, carried ID or unambiguous bytes, a device MUST NOT trash the item.
 
-**Tests:** `device/folders-one-mac-moves.test.ts › does not trash a file moved to another folder`, `device/folders-one-mac-gone-folders.test.ts › finds a file moved into a dot-led directory the other folder includes`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-one-mac-held.test.ts › takes a file moved in by copy and delete by the bytes the folder it left bound`, `device/folders-one-mac-held.test.ts › does not trash a file moved to another folder and saved there anew`, `device/folders-one-mac-held.test.ts › does not trash an unmatched file moved by copy and delete into a folder that holds its item`, `device/folders-one-mac-held.test.ts › follows identical files moved by identity, and makes identical copies new items`, `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and holds one found in no folder until the person trashes it`, `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`.
+**Tests:** `device/folders-one-mac-moves.test.ts › does not trash a file moved to another folder`, `device/folders-one-mac-gone-folders.test.ts › finds a file moved into a dot-led directory the other folder includes`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-one-mac-held.test.ts › takes a file moved in by copy and delete by the bytes the folder it left bound`, `device/folders-one-mac-held.test.ts › does not trash a file moved to another folder and saved there anew`, `device/folders-one-mac-held.test.ts › does not trash an unmatched file moved by copy and delete into a folder that holds its item`, `device/folders-one-mac-held.test.ts › follows identical files moved by identity, and makes identical copies new items`, `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and trashes one found in no folder`, `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`, `device/folders-one-mac-gone-folders.test.ts › finds a file moved into a folder that cannot be read whole, while another cannot be read at all`, `device/folders-one-mac-held.test.ts › keeps the item of a file moved to another folder that then saves new bytes over it`.
 
 ### `folder-files/moved-file-count`
 
-When a scan releases a missing file’s binding because it found the file in another registered directory, a device MUST count the file as `moved_away`.
+When a scan releases a missing file’s binding because it found the file in another registered directory, at a path that directory's lists take, a device MUST count the file as `moved_away`.
 
-**Tests:** `device/folders-one-mac-moves.test.ts › does not trash a file moved to another folder`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and holds one found in no folder until the person trashes it`, `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`.
+**Tests:** `device/folders-one-mac-moves.test.ts › does not trash a file moved to another folder`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and trashes one found in no folder`, `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`.
 
 ### `folder-files/moved-carried-id-utf16`
 
@@ -2868,11 +2870,11 @@ When a file in another registered directory starts with a UTF-16 byte-order mark
 
 ### `folder-files/moved-file-unique`
 
-When a file in another registered directory has a missing file's identity, carries its note's ID or has its bytes, and another file in the other registered directories has that identity or carries that ID, a file matched by its bytes alone shares them with another file there or in this directory, one of the other registered directories has a directory the device cannot list, another file there that the device cannot read could carry that ID or, for a file matched by its bytes alone, have those bytes, or the other directory binds that file as a file of its own, a device MUST NOT identify any of those files as the missing file's move.
+When a file in another registered directory has a missing file's identity, carries its note's ID or has its bytes, and another file in the other registered directories has that identity or carries that ID, a file matched by its bytes alone shares them with another file there or in this directory, or the other directory binds that file as a file of its own, a device MUST NOT identify any of those files as the missing file's move.
 
-**Reason:** a move is told only where one file, in one other folder, can be the file that went, and only one file here can be the one it was. A guess that is wrong trashes a note the person kept or joins two notes into one. A file that is the same file on the disk is still not told from a copy that carries the same ID, and a folder read in part may hold such a copy. The moved file itself, where the device cannot read it, is still told by its identity, and a file that cannot be read gives no doubt about a file matched by its identity unless it is a Markdown file that could carry the same ID. A hard link is one file at two names, so a folder that binds the other name binds this same file, not one moved into it (`folder-files/hard-link-no-identity`). Files here with the same bytes matter only where another folder has those bytes too: with no such file, the missing file is decided as one found nowhere (`folder-files/missing-file-trashed`). A file the device cannot place is held for the person (`folder-files/missing-file-held`).
+**Reason:** a move is told only where one file, in one other folder, can be the file that went, and only one file here can be the one it was. A guess that is wrong trashes a note the person kept or joins two notes into one. A file that is the same file on the disk is still not told from a copy that carries the same ID. The moved file itself, where the device cannot read it, is still told by its identity. What a folder cannot show gives no doubt about a file that is found: it counts only where none is (`folder-files/uncertain-move-deferred`). A hard link is one file at two names, so a folder that binds the other name binds this same file, not one moved into it (`folder-files/hard-link-no-identity`). Files here with the same bytes matter only where another folder has those bytes too: with no such file, the missing file is decided as one found nowhere (`folder-files/missing-file-trashed`). A file the device cannot place is held for the person (`folder-files/missing-file-held`).
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds missing notes while two other folders are on the Mac, a note copied into both of them included, until the person trashes them`, `device/folders-one-mac-held.test.ts › holds a delete whose file another folder holds as its own through a hard link`, `device/folders-one-mac-held.test.ts › holds both deletes of two files with the same bytes when another folder has one file with them`, `device/folders-one-mac-held.test.ts › holds a delete where several files in another folder have its bytes`, `device/folders-one-mac-gone-folders.test.ts › holds a delete whose file moved to another folder beside a copy of it`, `device/folders-one-mac-gone-folders.test.ts › holds a delete whose file moved into another folder that cannot be read whole`, `device/folders-one-mac-moves.test.ts › keeps an unreadable file moved to another folder before its next scan`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a missing note that neither of two other folders has, and holds those copied into both until the person settles each`, `device/folders-one-mac-held.test.ts › holds a delete whose file another folder holds as its own through a hard link`, `device/folders-one-mac-held.test.ts › holds both deletes of two files with the same bytes when another folder has one file with them`, `device/folders-one-mac-held.test.ts › holds a delete where several files in another folder have its bytes`, `device/folders-one-mac-gone-folders.test.ts › holds a delete whose file moved to another folder beside a copy of it`, `device/folders-one-mac-moves.test.ts › keeps an unreadable file moved to another folder before its next scan`.
 
 ### `folder-files/hard-link-no-identity`
 
@@ -2896,25 +2898,25 @@ When two folder queries both hold an item and each directory has its own bound f
 
 ### `folder-files/missing-file-trashed`
 
-When a missing file’s deletion grace expires in a scan that read the whole directory, the device can read its folder registry and neither lists nor remembers another directory, no other file present in the same directory is bound to its item or, under a name other than the missing file's name followed by a suffix, carries the missing file's identity or its item's ID, none of `folder-files/missing-file-link-held`, `folder-files/missing-file-volume-held` and `folder-files/missing-file-volume-waits` keeps the file, and `folder-files/missing-file-changed-revives` does not restore it, a device MUST queue deletion of its item.
+When a missing file’s deletion grace expires in a scan that read the whole directory, the device can read its folder registry, no other registered directory holds the file as `folder-files/moved-file-not-trashed` says, `folder-files/uncertain-move-deferred` does not defer the deletion, no other file present in the same directory is bound to its item or, under a name other than the missing file's name followed by a suffix, carries the missing file's identity or its item's ID, none of `folder-files/missing-file-link-held`, `folder-files/missing-file-volume-held` and `folder-files/missing-file-volume-waits` keeps the file, and `folder-files/missing-file-changed-revives` does not restore it, a device MUST queue deletion of its item.
 
-**Reason:** with no other folder on the computer, the file cannot have moved into one, so the missing file is the person's delete. The registry and the remembered directories are read again in the step that queues the deletion, so a folder added while the sweep decides holds the file instead (`folder-files/missing-file-held`). Another file here with the same bytes does not show where the file went. The files of one sweep are decided before any of them is trashed, so files deleted together are all trashed, whichever the sweep reaches first and whether they link one another. A link line in a file shows the note it names by title, and a note already trashed by the same sweep would otherwise read as a change made elsewhere.
+**Reason:** a file that is gone, and that no other folder on the computer has, was deleted. Two acts that leave nothing to find read the same way: a file moved to another folder and saved there as a new file without its ID line, and one that the other folder took and let go of before this one looked. The item is then in the bin with its history, from where one restore brings it back, and the text saved in the other folder is a note of its own. The registry and each other directory's record of the item are read again in the step that queues the deletion, so a folder added, or a file taken, while the sweep decides keeps the item. Another file here with the same bytes does not show where the file went. The files of one sweep are decided before any of them is trashed, so files deleted together are all trashed, whichever the sweep reaches first and whether they link one another. A link line in a file shows the note it names by title, and a note already trashed by the same sweep would otherwise read as a change made elsewhere.
 
-**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-one-mac-gone-folders.test.ts › trashes an unchanged file item's missing file from a scan with no server, whose bytes it no longer holds`, `device/folders-one-mac-gone-folders.test.ts › trashes a deleted file item where the Mac has no other folder, though another file in its folder has its bytes`, `device/folders-placement.test.ts › keeps the item when %s cuts off another Mac's move after the rename`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-one-mac-gone-folders.test.ts › trashes an unchanged file item's missing file from a scan with no server, whose bytes it no longer holds`, `device/folders-one-mac-gone-folders.test.ts › trashes a deleted file item where the Mac has no other folder, though another file in its folder has its bytes`, `device/folders-placement.test.ts › keeps the item when %s cuts off another Mac's move after the rename`, `device/folders-one-mac-moves.test.ts › trashes a missing note found in no folder on the Mac and says so, and says why it waits while another folder cannot be read`, `device/folders-one-mac-held.test.ts › trashes a file moved to another folder that let it go before the folder it left looked, as it does one deleted`, `device/folders-one-mac-gone-folders.test.ts › takes a copy that another folder's lists leave out for no move, and writes a note here though one is there`.
 
 ### `folder-files/missing-file-trashed-path-reported`
 
 When a scan queues deletion of a missing file's item under `folder-files/missing-file-trashed`, a device MUST name the path in the scan report’s `trashed`, unless `folder-files/refused-delete-said` or `folder-files/delete-credential-refused-said` applies in the same run.
 
-**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-one-mac-gone-folders.test.ts › trashes an unchanged file item's missing file from a scan with no server, whose bytes it no longer holds`, `device/folders-restored-live.test.ts › brings back a deleted file whose item changed elsewhere before the deletion reached the server, and says so`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a deleted note's item where the Mac has no other folder, and says so`, `device/folders-one-mac-gone-folders.test.ts › trashes an unchanged file item's missing file from a scan with no server, whose bytes it no longer holds`, `device/folders-restored-live.test.ts › brings back a deleted file whose item changed elsewhere before the deletion reached the server, and says so`, `device/folders-one-mac-moves.test.ts › trashes a missing note found in no folder on the Mac and says so, and says why it waits while another folder cannot be read`.
 
 ### `folder-files/missing-file-held`
 
 When a missing file’s deletion grace expires or a paused removal of it is confirmed, no other directory holds the moved file, and `folder-files/missing-file-trashed` does not apply, a device MUST NOT queue deletion of its item.
 
-**Reason:** the device cannot tell the person's delete from a move into another folder that has let the file go, cannot be read, or holds a file it cannot tell apart from others, and a delete sent for a move trashes the note the person kept. A note is held as any other file is: its ID line shows where it went only while another folder holds a file with that line, and a folder that let the file go, or an editor that saved it again without the line, leaves nothing to find. The person settles each held file (`folder-files/missing-file-held-trash`, `folder-files/missing-file-held-keep`).
+**Reason:** a folder that the device cannot read may have the file, and of several files elsewhere that could be it, the device cannot tell which it became. A delete sent for a move trashes the note the person kept. A hold for a folder ends once that folder can be read (`folder-files/missing-file-held-decided`) or is removed (`folder-files/removed-folder-holds-nothing`). The person can settle any held file at once (`folder-files/missing-file-held-trash`, `folder-files/missing-file-held-keep`).
 
-**Tests:** `device/folders-one-mac-moves.test.ts › holds a missing note found in no folder on the Mac while another folder is on it, and says why`, `device/folders-one-mac-held.test.ts › holds missing notes while two other folders are on the Mac, a note copied into both of them included, until the person trashes them`, `cli/folder.test.ts › holds a note moved to another folder and saved there without its ID line, and once the person trashes it keeps the file there and the item's history in the bin`, `device/folders-one-mac-held.test.ts › holds a file moved to another folder that lets it go when its item is archived, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file moved to another folder whose unmatched files are then removed, until the person keeps its item and writes it back`, `device/folders-one-mac-held.test.ts › holds a file moved to another folder that is then removed from the Mac, and trashes a file deleted for real only once the person says so`, `device/folders-one-mac-held.test.ts › holds a file item moved to another folder that then saves new bytes over it, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a note moved to another folder by copy and delete when that folder's query comes to hold it, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file an earlier release took into another folder that then takes it away when its item is archived, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file item deleted where both folders hold it, and trashes it once the person says so`, `device/folders-one-mac-gone-folders.test.ts › holds the files of a confirmed removal it cannot tell from a move while another folder is paused, until the person trashes them`, `device/folders-one-mac-gone-folders.test.ts › holds a confirmed removal of file items while another folder is on the Mac, and sends their deletes without pausing again once the person trashes them`, `cli/folder.test.ts › holds the original item of a new note moved to another folder before its ID line, and trashes it once the person says so`.
+**Tests:** `device/folders-one-mac-held.test.ts › holds a delete for a folder that cannot be read until the person removes that folder, then trashes it at the next pass`, `device/folders-one-mac-held.test.ts › trashes a missing note that neither of two other folders has, and holds those copied into both until the person settles each`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder it cannot read listed, and holds a delete until it can read it`, `device/folders-one-mac-gone-folders.test.ts › holds a confirmed removal of file items while another folder cannot be read, and sends their deletes without pausing again once the person trashes them`.
 
 ### `folder-files/missing-file-link-held`
 
@@ -2988,15 +2990,15 @@ When a scan that is not a quick pass finds, as a move under `folder-files/moved-
 
 When a device holds a missing file that the person has not kept, a device MUST name the file's path and the reason in the scan report's `unsure` and in the list `folders held` shows.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder that lets it go when its item is archived, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file moved to another folder that is then removed from the Mac, and trashes a file deleted for real only once the person says so`, `device/folder-health.test.ts › shows a held delete as held and counts it as a held file until the person settles it`, `device/folder-health.test.ts › keeps a held delete when the note's file that took its path moves away, and holds both notes once that file goes missing there too`.
+**Tests:** `device/folders-one-mac-held.test.ts › holds a delete for a folder that cannot be read until the person removes that folder, then trashes it at the next pass`, `device/folder-health.test.ts › shows a held delete as held and counts it as a held file until the person settles it`, `device/folder-health.test.ts › keeps a held delete when the note's file that took its path moves away, and holds both notes once that file goes missing there too`.
 
 ### `folder-files/missing-file-held-names-folders`
 
-When a device holds a missing file only because the computer lists or remembers another directory, a device MUST give as the reason that directory's path where it is the only one, and the number of other directories where there are more.
+When a device holds a missing file because it cannot read another directory, a device MUST give that directory's path in the reason.
 
-**Reason:** the person learns which folder the file may have gone to, and looks there before settling the hold.
+**Reason:** the person learns which folder the delete waits for, and mounts, unlocks or removes it. Where there are more, the reason names one of them.
 
-**Tests:** `device/folders-one-mac-moves.test.ts › holds a missing note found in no folder on the Mac while another folder is on it, and says why`, `device/folders-one-mac-held.test.ts › holds missing notes while two other folders are on the Mac, a note copied into both of them included, until the person trashes them`.
+**Tests:** `device/folders-one-mac-moves.test.ts › trashes a missing note found in no folder on the Mac and says so, and says why it waits while another folder cannot be read`, `device/folders-one-mac-held.test.ts › holds a delete for a folder that cannot be read until the person removes that folder, then trashes it at the next pass`.
 
 ### `folder-files/missing-file-held-status`
 
@@ -3008,25 +3010,33 @@ While a device holds a missing file, a device MUST show the file in `folders sta
 
 ### `folder-files/missing-file-held-stays`
 
-While a device holds a missing file, a device MUST NOT queue deletion of its item or write its file again in a scan or a pull.
+While the doubt a device holds a missing file for stands, a device MUST NOT queue deletion of its item or write its file again in a scan or a pull.
 
-**Reason:** a later scan knows no more than the one that held it, unless a volume is back: a folder that let the moved file go still holds no file, so nothing a scan sees makes the delete safe. Another item's file that takes the path does not settle it either, so a pull writes no file of the held item elsewhere, and that file moving on or going missing too leaves the hold with its own item. The hold ends when the person settles it other than under `folder-files/missing-file-held-keep-away` or forgets every folder it waits on (`folder-files/forget-releases-held`), a file comes back at its path, `folder-files/missing-file-volume-back` or `folder-files/missing-file-detached-moved` ends it, or its item is trashed or gone, unless `folder-files/missing-file-away-binned` keeps it.
+**Reason:** a later scan that can read no more, or finds the same files, knows no more than the one that held it. Another item's file that takes the path does not settle it either, so a pull writes no file of the held item elsewhere, and that file moving on or going missing too leaves the hold with its own item. The hold ends when a scan decides it (`folder-files/missing-file-held-decided`), the person settles it other than under `folder-files/missing-file-held-keep-away` or forgets every folder it waits on (`folder-files/forget-releases-held`), a file comes back at its path, `folder-files/missing-file-volume-back` or `folder-files/missing-file-detached-moved` ends it, or its item is trashed or gone, unless `folder-files/missing-file-away-binned` keeps it.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder that lets it go when its item is archived, until the person keeps its item`, `device/folder-health.test.ts › keeps a held delete when the note's file that took its path moves away, and holds both notes once that file goes missing there too`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and writes back the items another device changed once the person keeps them`, `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable`, `device/binding-folders-clock.test.ts › holds a delete it could not tell from a move through every later pass of a watch, until the person trashes it through the binding`, `device/folders-one-mac-held.test.ts › answers moved for a held delete whose path another note's file took once another folder holds its file, and keeps that note's file`, `device/folders-one-mac-gone-folders.test.ts › keeps a delete held for a folder no longer listed once its store is listed at another directory, until the person trashes it`.
+**Tests:** `device/folder-health.test.ts › keeps a held delete when the note's file that took its path moves away, and holds both notes once that file goes missing there too`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and once it can be, trashes them and writes back those another device changed`, `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable`, `device/binding-folders-clock.test.ts › holds a delete it could not tell from a move through every later pass of a watch, until the person trashes it through the binding`, `device/folders-one-mac-held.test.ts › answers moved for a held delete whose path another note's file took once another folder holds its file, and keeps that note's file`, `device/folders-one-mac-gone-folders.test.ts › keeps a delete held for a folder no longer listed once its store is listed at another directory, until the person trashes it`, `device/folders-one-mac-held.test.ts › trashes a missing note that neither of two other folders has, and holds those copied into both until the person settles each`.
+
+### `folder-files/missing-file-held-decided`
+
+When a scan looks again for a file held for another directory, and that directory can be read or holds it no longer, a device MUST decide the file as one whose deletion grace has expired.
+
+**Reason:** the hold was only for what the device could not see. The scan then finds the file moved, trashes its item, restores a file whose item another device changed (`folder-files/missing-file-changed-revives`), or pauses a removal that is large (`folder-guards/removal-found-elsewhere`). Every full pass looks again, and a quick pass at most once a minute; a watch does not wake for it, since a volume can be away for weeks.
+
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps a folder it cannot read listed, and holds a delete until it can read it`, `device/folders-one-mac-gone-folders.test.ts › holds a delete while another folder cannot be read whole`, `device/folders-one-mac-gone-folders.test.ts › asks before it trashes many deletes held for a folder that can be read again, and trashes them once confirmed`, `device/folders-one-mac-held.test.ts › holds a delete while a listed folder is missing, and finds the file moved there once the folder lists itself again`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and once it can be, trashes them and writes back those another device changed`.
 
 ### `folder-files/missing-file-held-unread-pass`
 
 While a device holds a missing file, when a pass cannot read the directory the file was in, a device MUST keep holding the file.
 
-**Reason:** a pass that reads less than the one that held the file knows less, so it neither settles nor ends the hold. It cannot see the file come back and go again either, so a later pass that reads the whole folder does not settle it. Only the person settles it, or a file that a pass reads at its path.
+**Reason:** a pass that reads less than the one that held the file knows less, so it neither settles nor ends the hold. It cannot see the file come back and go again either, so the hold stands until a pass that reads the whole folder decides it, the person settles it or a pass reads a file at its path.
 
-**Tests:** `device/folders-one-mac-held.test.ts › keeps a held delete through a scan that cannot read its directory`, `device/folders-one-mac-gone-folders.test.ts › keeps a confirmed removal held as unsure while the file's own directory cannot be read`, `device/folders-one-mac-gone-folders.test.ts › keeps a held delete whose file came back and went again while its directory could not be read, until the person trashes it`.
+**Tests:** `device/folders-one-mac-held.test.ts › keeps a held delete through a scan that cannot read its directory`, `device/folders-one-mac-gone-folders.test.ts › keeps a confirmed removal held as unsure while the file's own directory cannot be read`, `device/folders-one-mac-gone-folders.test.ts › keeps a held delete whose file came back and went again while its directory could not be read, and trashes it once every folder can be read`.
 
 ### `folder-files/missing-file-held-trash`
 
 When the person trashes a held file with `folders held --trash` or a binding's `trash_held`, and no other directory that can be read holds the file as a move under `folder-files/moved-file-unique`, a device MUST queue deletion of its item.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder that is then removed from the Mac, and trashes a file deleted for real only once the person says so`, `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable`, `device/folder-health.test.ts › shows a held delete as held and counts it as a held file until the person settles it`, `cli/folder.test.ts › holds the original item of a new note moved to another folder before its ID line, and trashes it once the person says so`, `device/binding-folders-clock.test.ts › holds a delete it could not tell from a move through every later pass of a watch, until the person trashes it through the binding`, `device/folders-one-mac-gone-folders.test.ts › holds a confirmed removal of file items while another folder is on the Mac, and sends their deletes without pausing again once the person trashes them`.
+**Tests:** `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable`, `device/folder-health.test.ts › shows a held delete as held and counts it as a held file until the person settles it`, `cli/folder.test.ts › holds the original item of a new note moved to another folder before its ID line, and trashes it once the person says so`, `device/binding-folders-clock.test.ts › holds a delete it could not tell from a move through every later pass of a watch, until the person trashes it through the binding`, `device/folders-one-mac-gone-folders.test.ts › holds a confirmed removal of file items while another folder cannot be read, and sends their deletes without pausing again once the person trashes them`, `device/folders-one-mac-held.test.ts › trashes a missing note that neither of two other folders has, and holds those copied into both until the person settles each`.
 
 ### `folder-files/missing-file-held-trash-moved`
 
@@ -3034,7 +3044,7 @@ When the person trashes a held file and another directory that can be read now h
 
 **Reason:** the person asked for the delete of a file they took to be gone, and the move found since shows it is not. `folders held` names the file in `moved`. A directory that cannot be read is no reason to keep a delete the person asked for, so only those read whole are looked in.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a delete when the registry it was listed in is gone, lists itself again, and finds the file moved when the person settles it`, `device/folders-one-mac-held.test.ts › holds a delete while a listed folder is missing, and finds the file moved there when the person settles it once the folder lists itself again`, `device/folders-one-mac-held.test.ts › answers moved for a held delete whose path another note's file took once another folder holds its file, and keeps that note's file`.
+**Tests:** `device/folders-one-mac-held.test.ts › answers moved for a held delete whose path another note's file took once another folder holds its file, and keeps that note's file`.
 
 ### `folder-files/missing-file-held-path-kept`
 
@@ -3048,7 +3058,7 @@ When the person settles a held file whose path another item's file has taken, a 
 
 When `folders held --trash` runs without `--yes` anywhere but at a terminal, or with `--json`, the CLI MUST NOT queue deletion of any item.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder that is then removed from the Mac, and trashes a file deleted for real only once the person says so`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a missing note that neither of two other folders has, and holds those copied into both until the person settles each`.
 
 ### `folder-files/missing-file-held-keep`
 
@@ -3056,7 +3066,7 @@ When the person keeps a held file with `folders held --keep` or a binding's `kee
 
 **Reason:** unless `folder-files/missing-file-held-keep-away` keeps them, the folder's binding and placement of the file end instead, so the item stays in Marfa as it is, wherever its file went. While the folder's query holds the item, a later pull writes its file again, as it does for any item the folder holds without a file; `--write-back` does so at once.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder that lets it go when its item is archived, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file item moved to another folder that then saves new bytes over it, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a note moved to another folder by copy and delete when that folder's query comes to hold it, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file an earlier release took into another folder that then takes it away when its item is archived, until the person keeps its item`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a missing note that neither of two other folders has, and holds those copied into both until the person settles each`.
 
 ### `folder-files/missing-file-held-keep-away`
 
@@ -3092,7 +3102,7 @@ When the person settles held files with `folders held` or a binding's `trash_hel
 
 When the person keeps a held file with `--write-back`, the folder's query holds its item, no other item's file stands at the held path and no symbolic link leads the path out of the directory, a device MUST write the item's file again at the held path.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder whose unmatched files are then removed, until the person keeps its item and writes it back`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and writes back the items another device changed once the person keeps them`.
+**Tests:** `device/folders-one-mac-held.test.ts › trashes a file moved to another folder that let it go before the folder it left looked, as it does one deleted`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and once it can be, trashes them and writes back those another device changed`.
 
 ### `folder-files/missing-file-held-write-back-kept`
 
@@ -3122,7 +3132,7 @@ When the person settles a held file and the device queues its item's deletion, f
 
 **Reason:** `folders held` no longer lists it, and no later scan decides it again. A keep ends the hold in the same step that ends the binding or records the write-back, so a failure between them leaves the file held rather than neither held nor kept.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder that lets it go when its item is archived, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file moved to another folder that is then removed from the Mac, and trashes a file deleted for real only once the person says so`, `device/folder-health.test.ts › shows a held delete as held and counts it as a held file until the person settles it`.
+**Tests:** `device/folder-health.test.ts › shows a held delete as held and counts it as a held file until the person settles it`, `device/folders-one-mac-held.test.ts › trashes a missing note that neither of two other folders has, and holds those copied into both until the person settles each`.
 
 ### `folder-files/missing-file-held-unsettled`
 
@@ -3238,13 +3248,15 @@ When a scan queues deletion of a missing file's item under `folder-files/missing
 
 When a scan holds a missing file other than as `folder-files/missing-file-directory-said` says, the CLI MUST say that the file's deletion is on hold, why, and that `folders held` settles it.
 
-**Tests:** `device/folders-one-mac-moves.test.ts › holds a missing note found in no folder on the Mac while another folder is on it, and says why`.
+**Tests:** `device/folders-one-mac-moves.test.ts › trashes a missing note found in no folder on the Mac and says so, and says why it waits while another folder cannot be read`.
 
 ### `folder-files/uncertain-move-deferred`
 
 When a missing file could be in unreadable registered directories or several files elsewhere have its bytes, a device MUST defer its deletion.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a delete where several files in another folder have its bytes`, `device/folders-one-mac-gone-folders.test.ts › holds a delete while another folder cannot be read whole`, `device/folders-one-mac-moves.test.ts › keeps an unreadable file moved to another folder before its next scan`, `device/folders-one-mac-moves.test.ts › holds a delete while the registry cannot be read, and an add writes it afresh`.
+**Reason:** a folder that cannot be read counts only where no folder that can be read has the file (`folder-files/moved-file-not-trashed`).
+
+**Tests:** `device/folders-one-mac-held.test.ts › holds a delete where several files in another folder have its bytes`, `device/folders-one-mac-gone-folders.test.ts › holds a delete while another folder cannot be read whole`, `device/folders-one-mac-moves.test.ts › keeps an unreadable file moved to another folder before its next scan`, `device/folders-one-mac-moves.test.ts › holds a delete while the registry cannot be read, and an add writes it afresh`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder it cannot read listed, and holds a delete until it can read it`.
 
 ### `folder-files/uncertain-move-deferred-unsure-reported`
 
@@ -3254,35 +3266,43 @@ When a missing file could be in unreadable registered directories or several fil
 
 ### `folder-files/unlisted-missing-deferred`
 
-While a device remembers a directory that the machine's folder registry no longer lists, which it found in an earlier pass, a device MUST NOT queue deletion of a missing file's item under `folder-files/missing-file-trashed`.
+While a device remembers a directory that the machine's folder registry has not listed since the registry lost this directory's own entry, and cannot read that directory, a device MUST NOT queue deletion of a missing file's item under `folder-files/missing-file-trashed`.
 
-**Reason:** a missing registry entry can hide a move into another folder: an unmounted volume, a directory removed from a volume that is mounted, and another volume mounted at the same path all look like that. A remembered folder that can be read is searched like a listed one, so a file found there is a move (`folder-files/moved-file-unique`), and one found in neither is held for the person (`folder-files/missing-file-held`). The registry listing the same store at another directory does not end the memory, since that directory may hold a copy of the folder's saved state: only the person ends it (`folder-files/forget-remembered`).
+**Reason:** a registry that was deleted, or replaced by an older one, lists each folder again only when that folder passes, so what it does not list may be a folder on a volume that is away. A remembered folder that can be read is searched like a listed one, so a file found there is a move. Listing the same store at another directory does not end the memory, since that directory may hold a copy of the folder's saved state: the registry listing every remembered directory again ends it, or the person does (`folder-files/forget-remembered`). A registry that lost nothing leaves out only what the person removed (`folder-files/removed-folder-holds-nothing`).
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › holds a delete as a held file while a folder no longer listed cannot be read or is gone`, `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed while another folder's state stands at its directory, and once its directory holds no state, until the person trashes it`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder remembered while a copy of its saved state is listed at another directory, and sends no delete for a file moved into it once the copy is removed and forgotten`.
+
+### `folder-files/removed-folder-holds-nothing`
+
+While the machine's folder registry has gone on listing a directory, a device MUST NOT hold a missing file of that directory for another one that the registry does not list and that cannot be read.
+
+**Reason:** `folders remove` takes a directory off the registry, and so does its next reading once the directory's saved state was deleted by hand. A file that waited only for that directory is then decided at the next pass (`folder-files/missing-file-held-decided`).
+
+**Tests:** `device/folders-one-mac-held.test.ts › holds a delete for a folder that cannot be read until the person removes that folder, then trashes it at the next pass`.
 
 ### `folder-files/remembered-unreached-advice`
 
 When a device holds a missing file because a folder the registry no longer lists cannot be read, a device MUST name `folders forget` in the hold's reason.
 
-**Reason:** mounting the volume lets the device look for moved files when the person settles the hold with `folders held`. If the folder is gone for good, the person can forget its directory.
+**Reason:** mounting the volume lets the next pass look for the file. If the folder is gone for good, the person can forget its directory.
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › holds a delete as a held file while a folder no longer listed cannot be read or is gone`, `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed whose directory is gone until the person forgets that exact directory, then sends it with no other folder on the Mac`.
 
 ### `folder-files/listed-unreached-advice`
 
-When a device holds a missing file because a listed folder cannot be read, a device MUST name `folders remove` and `folders forget` in the hold's reason.
+When a device holds a missing file because a listed folder cannot be read, a device MUST name `folders remove` in the hold's reason.
 
-**Reason:** a listed folder that is gone is taken off the registry first, and the folders that found it remember it after that (`folder-files/unlisted-missing-deferred`).
+**Reason:** removing a folder that is gone ends every hold for it (`folder-files/removed-folder-holds-nothing`).
 
-**Tests:** `device/folders-one-mac-gone-folders.test.ts › changes nothing when forgetting a directory the registry still lists and exits 3, then releases the held delete once the directory is removed and forgotten`.
+**Tests:** `device/folders-one-mac-held.test.ts › holds a delete for a folder that cannot be read until the person removes that folder, then trashes it at the next pass`, `device/folders-one-mac-gone-folders.test.ts › changes nothing when forgetting a directory the registry still lists and exits 3, then releases the held delete once the directory is removed and forgotten`.
 
 ### `folder-files/forget-remembered`
 
 When the person confirms `folders forget` for a directory, or passes what a binding's `remembering` showed to its `forget_remembered`, a device MUST stop remembering that directory in each folder shown, except a folder `folder-files/forget-left-unchanged` names.
 
-**Reason:** nothing at a remembered path tells a folder gone for good from a volume that is not mounted, so only the person, naming the directory, ends the memory.
+**Reason:** once the registry was lost, nothing at a remembered path tells a folder gone for good from a volume that is not mounted, so only the person, naming the directory, ends the memory.
 
-**Tests:** `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed whose directory is gone until the person forgets that exact directory, then sends it with no other folder on the Mac`, `device/folders-one-mac-gone-folders.test.ts › forgets a gone folder in the folders it can read, names one it cannot read and exits 3, and holds the delete it released again while another folder is listed`, `device/folders-one-mac-gone-folders.test.ts › forgets through the binding only in a folder whose store is still the one it showed, and the next sync sends the delete it released`.
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed whose directory is gone until the person forgets that exact directory, then sends it with no other folder on the Mac`, `device/folders-one-mac-gone-folders.test.ts › forgets a gone folder in the folders it can read, names one it cannot read and exits 3, and holds the delete it released again while another folder cannot be read`, `device/folders-one-mac-gone-folders.test.ts › forgets through the binding only in a folder whose store is still the one it showed, and the next sync sends the delete it released`.
 
 ### `folder-files/forget-exact-path`
 
@@ -3326,27 +3346,27 @@ If a folder cannot be read, another process does not let it go, the registry no 
 
 **Reason:** a device changes a folder only under its writer lock, in the store the person was shown, and compares the store before it opens the folder to write, so a folder whose state may differ from what the person agreed to keeps it. A watch can hold the folder while the person waits, and a volume can return or a folder be listed or moved meanwhile, so the device reads the registry as written, the folder's state directory at its listed path and the directory being forgotten again in the step that changes the folder. In that step it also checks that the store file it has open is still the one its state directory holds, since the file can be moved out of the directory while the device waits for the registry; a store moved away is not the one shown. A listed folder whose registry entry records no admitted directory, with no saved state at its path, may be a volume that is not mounted, so it is named too.
 
-**Tests:** `device/folders-one-mac-gone-folders.test.ts › forgets a gone folder in the folders it can read, names one it cannot read and exits 3, and holds the delete it released again while another folder is listed`, `device/folders-one-mac-gone-folders.test.ts › forgets through the binding only in a folder whose store is still the one it showed, and the next sync sends the delete it released`, `device/folders-one-mac-gone-folders.test.ts › names each folder as not changed when a directory removed from the registry after the preview holds a file at the confirm, and forgets it once it holds nothing`.
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › forgets a gone folder in the folders it can read, names one it cannot read and exits 3, and holds the delete it released again while another folder cannot be read`, `device/folders-one-mac-gone-folders.test.ts › forgets through the binding only in a folder whose store is still the one it showed, and the next sync sends the delete it released`, `device/folders-one-mac-gone-folders.test.ts › names each folder as not changed when a directory removed from the registry after the preview holds a file at the confirm, and forgets it once it holds nothing`.
 
 ### `folder-files/forget-left-exit`
 
 If `folders forget` names a folder it could not read or change, then the CLI MUST exit 3.
 
-**Tests:** `device/folders-one-mac-gone-folders.test.ts › forgets a gone folder in the folders it can read, names one it cannot read and exits 3, and holds the delete it released again while another folder is listed`.
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › forgets a gone folder in the folders it can read, names one it cannot read and exits 3, and holds the delete it released again while another folder cannot be read`.
 
 ### `folder-files/forget-releases-held`
 
 When a device forgets a directory the registry does not list, a device MUST stop holding each missing file it showed as released, whose hold records that directory and no other among the folders that made it unsure, and that has stayed missing since the moment shown, in each folder that forgot it.
 
-**Reason:** a held file is otherwise never decided again. A folder that no longer remembers the directory, but holds a file waiting on it, is shown and changed too. The next pass decides it as it decides any missing file past the rename grace: it sends the delete where the computer has no other folder (`folder-files/missing-file-trashed`), and holds the file again where another folder stands (`folder-files/missing-file-held`).
+**Reason:** the files are listed as held no longer from the moment the person agrees. A folder that no longer remembers the directory, but holds a file waiting on it, is shown and changed too. The next pass decides it as it decides any missing file past the rename grace: it sends the delete (`folder-files/missing-file-trashed`), or holds the file again where another folder cannot be read (`folder-files/missing-file-held`).
 
-**Tests:** `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed whose directory is gone until the person forgets that exact directory, then sends it with no other folder on the Mac`, `device/folders-one-mac-gone-folders.test.ts › forgets a gone folder in the folders it can read, names one it cannot read and exits 3, and holds the delete it released again while another folder is listed`, `device/folders-one-mac-gone-folders.test.ts › forgets through the binding only in a folder whose store is still the one it showed, and the next sync sends the delete it released`.
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed whose directory is gone until the person forgets that exact directory, then sends it with no other folder on the Mac`, `device/folders-one-mac-gone-folders.test.ts › forgets a gone folder in the folders it can read, names one it cannot read and exits 3, and holds the delete it released again while another folder cannot be read`, `device/folders-one-mac-gone-folders.test.ts › forgets through the binding only in a folder whose store is still the one it showed, and the next sync sends the delete it released`.
 
 ### `folder-files/forget-narrows-held`
 
 When a device forgets a directory the registry does not list, a device MUST keep holding each missing file it showed whose hold records another directory besides that one, with the hold recording only the others.
 
-**Reason:** each other directory the hold records may hold the file, moved there while its volume was away, and once no folder remembers that directory the hold is the only record of it. Releasing the file would let the next pass send its item to the bin without looking there. Forgetting the last directory the hold records releases it (`folder-files/forget-releases-held`).
+**Reason:** each other directory the hold records may hold the file, moved there while its volume was away, and the person has agreed to forget only one. Releasing the file would say that nothing holds it. Forgetting the last directory the hold records releases it (`folder-files/forget-releases-held`).
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps a delete held on another gone folder when the person forgets one of the two it waits on, releases none a preview showed as staying held, and sends it once both are forgotten`.
 
@@ -3354,7 +3374,7 @@ When a device forgets a directory the registry does not list, a device MUST keep
 
 When a device keeps holding a missing file under `folder-files/forget-narrows-held`, a device MUST give as the hold's reason the path of the directory the hold still records where there is one, and the number of those directories where there are more.
 
-**Reason:** the reason the hold had counts or names the directory just forgotten, so `folders held` and `folders status` would send the person to a folder that no longer matters. The new reason names `folders forget` as the step that settles it, and `folders remove` first where a directory it records is still listed.
+**Reason:** the reason the hold had counts or names the directory just forgotten, so `folders held` and `folders status` would send the person to a folder that no longer matters. The new reason names the step that ends the hold: `folders remove` for a directory that is still listed, and `folders forget` for one that is not.
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps a delete held on another gone folder when the person forgets one of the two it waits on, releases none a preview showed as staying held, and sends it once both are forgotten`.
 
@@ -3362,7 +3382,7 @@ When a device keeps holding a missing file under `folder-files/forget-narrows-he
 
 When a device forgets a directory and a missing file it showed as staying held records no other directory by then, a device MUST keep holding that file, with its hold still recording that directory.
 
-**Reason:** the person agreed only to what they were shown. Another forget can take the other directories the hold recorded while the person reads the preview, and releasing the file then would let the next pass send its item to the bin with no warning. Its hold still records the directory, so a new preview shows it as released.
+**Reason:** the person agreed only to what they were shown. Another forget can take the other directories the hold recorded while the person reads the preview, so the forget itself releases nothing they were not shown. The next pass decides the file, since no folder remembers a directory that it waits for (`folder-files/missing-file-held-decided`).
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps a delete held on another gone folder when the person forgets one of the two it waits on, releases none a preview showed as staying held, and sends it once both are forgotten`.
 
@@ -3370,7 +3390,7 @@ When a device forgets a directory and a missing file it showed as staying held r
 
 When a device keeps holding a missing file under `folder-files/forget-keeps-shown-held` and its hold records no other directory, a device MUST name its path in the folder's `not_released`.
 
-**Reason:** the person learns that the file now waits only on the directory just forgotten, and settles it with another `folders forget` or with `folders held`.
+**Reason:** the person learns that the file now waits only on the directory just forgotten, so the next pass decides it unless they settle it first with `folders held`.
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps a delete held on another gone folder when the person forgets one of the two it waits on, releases none a preview showed as staying held, and sends it once both are forgotten`.
 
@@ -3418,7 +3438,7 @@ When a device forgets a directory, a device MUST NOT queue deletion of any item.
 
 While a missing file could be in unreadable registered directories or among several files elsewhere with its bytes, a device MUST NOT write the file again.
 
-**Reason:** written again here, the moved file would read as a copy there and become a new item. Within the rename grace, the grace sweep then tells a move from a deletion (`folder-files/uncertain-move-deferred`, `folder-files/missing-file-trashed`). Past it, a file the device still cannot place is held for the person (`folder-files/missing-file-held`), who writes it back with `folders held --keep --write-back` (`folder-files/missing-file-held-write-back`).
+**Reason:** written again here, the moved file would read as a copy there and become a new item. Within the rename grace, the grace sweep then tells a move from a deletion (`folder-files/uncertain-move-deferred`, `folder-files/missing-file-trashed`). Past it, a file the device still cannot place is held (`folder-files/missing-file-held`), and the person can write it back with `folders held --keep --write-back` (`folder-files/missing-file-held-write-back`).
 
 **Tests:** `device/folders-one-mac-moves.test.ts › writes no file back for a held delete when another device changes its item`, `device/folders-one-mac-moves.test.ts › writes back no file moved to a folder it cannot read when another device changes its item inside the grace`.
 
@@ -3426,7 +3446,7 @@ While a missing file could be in unreadable registered directories or among seve
 
 While a folder watch keeps a missing file's binding past the rename grace because another directory has yet to take the file, a device MUST look for the file in the other registered directories again no later than one minute after its last look, whatever the folder's full-pass interval.
 
-**Reason:** a move waited for the next full pass, which is ten minutes by default. Looking walks every other registered directory, so a quick pass looks only once a minute and a watch at rest wakes for it then, where a look at every pass would walk them each time. A file the device holds is not looked for again by a quick pass, since only the person settles it (`folder-files/missing-file-held-stays`).
+**Reason:** a move waited for the next full pass, which is ten minutes by default. Looking walks every other registered directory, so a quick pass looks only once a minute and a watch at rest wakes for it then, where a look at every pass would walk them each time. A watch does not wake for a file it holds (`folder-files/missing-file-held-decided`).
 
 **Tests:** `device/binding-folders-clock.test.ts › releases a file another folder has yet to take within a minute of that folder taking it, with no full pass`.
 
@@ -3434,9 +3454,9 @@ While a folder watch keeps a missing file's binding past the rename grace becaus
 
 When another registered directory holds a file whose bytes can be read but are not UTF-8, a device MUST treat that directory's inventory as complete.
 
-**Reason:** The file is held on its own (`folder-documents/unreadable-no-write`), so it is no doubt about where another directory's missing file went, and a deletion of a missing file that waited on it would wait for as long as the file stays.
+**Reason:** The file is held on its own (`folder-documents/unreadable-no-write`), so it is no doubt about where another directory's missing file went, and a deletion that waited on it would wait for as long as the file stays.
 
-**Tests:** `device/folders-one-mac-gone-folders.test.ts › finds a confirmed removal's moved files while another folder holds files that are not text, and holds the rest`, `device/folders-one-mac-gone-folders.test.ts › holds a file that is not text on its own, and takes it in once it can be read`.
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › finds a confirmed removal's moved files while another folder holds files that are not text, and trashes the rest`, `device/folders-one-mac-gone-folders.test.ts › holds a file that is not text on its own, and takes it in once it can be read`.
 
 ### `folder-files/moved-arrival-bytes`
 
@@ -3444,7 +3464,7 @@ When a file that carries no ID arrives from another directory whose missing-file
 
 **Reason:** a file item's file carries nothing that names its item, so only the other directory's binding can, whatever the file's name. A pull can place a file item at a document name (`.md`, `.markdown` or `.txt`).
 
-**Tests:** `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and holds one found in no folder until the person trashes it`.
+**Tests:** `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and trashes one found in no folder`.
 
 ### `folder-files/moved-arrival-text-note`
 
@@ -3476,7 +3496,7 @@ When a file item's missing file has unambiguous bytes in a file that carries no 
 
 **Reason:** the directory that file is in takes it as the file item by those bytes (`folder-files/moved-arrival-bytes`), so a delete would trash the item that directory now holds. A note's missing Markdown file is still found only by its identity or its ID line.
 
-**Tests:** `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and holds one found in no folder until the person trashes it`.
+**Tests:** `device/folders-one-mac-held.test.ts › takes a file item at a document name moved to another folder as that item, and trashes one found in no folder`.
 
 ### `folder-files/moved-binding-kept`
 
@@ -3488,15 +3508,15 @@ While a missing file is found in another registered directory in a file that car
 
 ### `folder-files/moved-awaiting-peer`
 
-While a scan keeps a missing file’s binding under `folder-files/moved-binding-kept`, a pull leaves a missing file unwritten under `folder-files/moved-not-revived`, or another registered directory holds a file that carries the ID of an item this directory has not bound and that directory has not bound the file, a device MUST count the item as `elsewhere`.
+While a scan keeps a missing file’s binding under `folder-files/moved-binding-kept`, a pull leaves a missing file unwritten under `folder-files/moved-not-revived`, or another registered directory holds, at a path its lists take, a file that carries the ID of an item this directory has not bound and that directory has not bound the file, a device MUST count the item as `elsewhere`.
 
 **Reason:** a watch pulls at every pass while an item counts as `elsewhere`, so past the rename grace it reads where the scan found the missing file instead of looking in the other directories itself. A quick pass keeps the last scan’s finding until a minute has passed since the last look, and a full pass looks again, so a watch releases the binding within a minute of the other directory binding the file, whatever the folder's full-pass interval (`folder-files/kept-file-looked-again`).
 
-**Tests:** `device/folders-one-mac-moves.test.ts › does not trash a file moved to another folder`, `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-one-mac-moves.test.ts › makes no second item when another device changes a moved file's item inside the grace`.
+**Tests:** `device/folders-one-mac-moves.test.ts › does not trash a file moved to another folder`, `device/folders-one-mac-held.test.ts › keeps one item when a file item both folders hold moves between them and the %s folder scans first`, `device/folders-one-mac-held.test.ts › follows a move by copy and delete, by id and by bytes`, `device/folders-one-mac-moves.test.ts › makes no second item when another device changes a moved file's item inside the grace`, `device/folders-one-mac-gone-folders.test.ts › takes a copy that another folder's lists leave out for no move, and writes a note here though one is there`.
 
 ### `folder-files/moved-awaiting-peer-no-replacement`
 
-While a scan keeps a missing file’s binding under `folder-files/moved-binding-kept`, or another registered directory holds a file that carries the ID of an item this directory has not bound and that directory has not bound the file, a device MUST NOT write a replacement file.
+While a scan keeps a missing file’s binding under `folder-files/moved-binding-kept`, or another registered directory holds, at a path its lists take, a file that carries the ID of an item this directory has not bound and that directory has not bound the file, a device MUST NOT write a replacement file.
 
 **Reason:** written anew, the file would make the moved file read as a copy in the other directory.
 
@@ -3504,7 +3524,7 @@ While a scan keeps a missing file’s binding under `folder-files/moved-binding-
 
 ### `folder-files/moved-not-revived`
 
-While a missing file is found in another registered directory, by its identity, by the ID it carries or as the one file there with its bytes, a device MUST NOT write the missing file again from another device's change.
+While a missing file is found in another registered directory, at a path that directory's lists take, by its identity, by the ID it carries or as the one file there with its bytes, a device MUST NOT write the missing file again from another device's change.
 
 **Reason:** written again, the file makes the moved file read as a copy in the directory it went to, which then admits it as a second item (`folder-files/cross-folder-copy`). The change still reaches the item, since the moved file merges it once that directory binds it. A file whose folders both hold its item, each with its own file, is not a move (`folder-files/item-in-folders-delete`), and is written back under `folder-files/delete-remote-revives`.
 
@@ -3514,7 +3534,7 @@ While a missing file is found in another registered directory, by its identity, 
 
 When a file bound to an item moves to another registered directory and that directory binds no other file to the item, a device MUST bind the moved file to that item, whether or not the receiving folder's query holds it, except where `folder-files/moved-arrival-markdown-new` or `folder-files/cross-folder-hidden-item` admits the file as a new item.
 
-**Reason:** moving a file preserves its item. If the file later disappears from the receiving directory before the source can identify the move, the source holds the item for the person (`folder-files/missing-file-held`). If the original directory still has a file with the ID, the arriving file is a copy (`folder-files/cross-folder-copy`). If the server hides the item from the receiving directory, that directory admits the file as a new item (`folder-files/cross-folder-hidden-item`).
+**Reason:** moving a file preserves its item. If the file later disappears from the receiving directory before the source can identify the move, the source reads it as deleted (`folder-files/missing-file-trashed`). If the original directory still has a file with the ID, the arriving file is a copy (`folder-files/cross-folder-copy`). If the server hides the item from the receiving directory, that directory admits the file as a new item (`folder-files/cross-folder-hidden-item`).
 
 **Tests:** `device/folders-one-mac-moves.test.ts › does not trash a file moved to another folder`, `device/folders-one-mac-moves.test.ts › keeps one item, and every edit made before and after the move, of a bound file moved to another folder`, `device/folders-one-mac-moves.test.ts › tells a copy into another folder from a move`.
 
@@ -3668,6 +3688,6 @@ When two folder queries hold one item, a device MUST keep each directory’s bou
 
 When the person deletes either of two files whose folders both hold the item, a device MUST NOT take the other directory’s file as the deleted file’s move.
 
-**Reason:** each folder holds its own file of the item, so the other file is not this one moved. The other folder’s copy holds the item, so the device cannot tell the delete from a move into a folder that later lets the file go, and holds it for the person (`folder-files/missing-file-held`).
+**Reason:** each folder holds its own file of the item, so the other file is not this one moved. The delete is the person's, so the item goes to the bin (`folder-files/missing-file-trashed`), and the other folder's file goes with it, as after a delete on another computer.
 
-**Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps two folders' files for one item editable`, `device/folders-one-mac-held.test.ts › holds a file item deleted where both folders hold it, and trashes it once the person says so`.
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps two folders' files for one item editable`, `device/folders-one-mac-held.test.ts › trashes a file item deleted where both folders hold it`.

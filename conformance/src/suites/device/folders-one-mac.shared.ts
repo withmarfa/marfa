@@ -1,9 +1,8 @@
+import { chmodSync } from "node:fs";
 import { expect } from "vitest";
 import { pastTheGrace } from "../../utils/core-waits.js";
 import {
-  copyItemEvent,
   wireEdge,
-  wireItem,
   type WireEdgeOptions,
   type WireItemOptions,
 } from "../../device/marfa-answers.js";
@@ -109,40 +108,17 @@ export async function heldIn(h: FolderHarness): Promise<string[]> {
   return held.ok ? held.value.held.map((file) => file.path).sort() : [];
 }
 
-/** `Gone.md`, deleted for real, is the witness that deletes are sent: the same sweep holds it, since another folder is on the Mac. */
-export async function heldAfterMove(
-  a: FolderHarness,
-  moved: { id: string; path: string },
-  gone: string,
-  options: { seen?: boolean } = {},
-): Promise<void> {
-  if (options.seen !== true) expect((await a.folder.push()).ok).toBe(true);
-  await pastTheGrace();
-  const swept = await a.folder.push();
-  expect(swept.ok, JSON.stringify(swept)).toBe(true);
-  if (!swept.ok) return;
-  expect(
-    deletesOf(a.server, moved.id),
-    "a file moved to another folder was read as a delete once that folder let it go, and its item trashed",
-  ).toBe(0);
-  expect(swept.value.scan.unsure.map((file) => file.path)).toContain(
-    moved.path,
-  );
-  expect(await heldIn(a)).toEqual(["Gone.md", moved.path].sort());
-  const unasked = await a.folder
-    .device()
-    .root(["folders", "held", a.dir, "--trash", "Gone.md"]);
-  expect(unasked.ok, JSON.stringify(unasked)).toBe(false);
-  expect((await a.folder.push()).ok).toBe(true);
-  expect(deletesOf(a.server, gone)).toBe(0);
-  await trashHeldFiles(a, ["Gone.md"]);
-  expect(deletesOf(a.server, gone)).toBe(1);
-  expect(await heldIn(a)).toEqual([moved.path]);
-
-  const later = await a.folder.push();
-  expect(later.ok, JSON.stringify(later)).toBe(true);
-  expect(deletesOf(a.server, moved.id)).toBe(0);
-  expect(await heldIn(a)).toEqual([moved.path]);
+/** Runs `during` while the directory of `h` cannot be read, so a delete waits for it. */
+export async function whileUnread<T>(
+  h: FolderHarness,
+  during: () => Promise<T>,
+): Promise<T> {
+  chmodSync(h.dir, 0o000);
+  try {
+    return await during();
+  } finally {
+    chmodSync(h.dir, 0o755);
+  }
 }
 
 export async function trashHeldFiles(
@@ -170,21 +146,4 @@ export async function keptHeld(
   await pastTheGrace();
   expect((await a.folder.push()).ok).toBe(true);
   expect(deletesOf(a.server, moved.id)).toBe(0);
-}
-
-export function archive(
-  door: FolderDoor,
-  edges: EdgeDoor,
-  item: WireItemOptions,
-  tags: string[],
-): void {
-  door.transition(item.id, "archived");
-  edges.events.push(
-    copyItemEvent(
-      String(edges.events.length + 2),
-      "item.updated",
-      wireItem({ ...item, version: 2, state: "archived" }),
-      { tags },
-    ),
-  );
 }

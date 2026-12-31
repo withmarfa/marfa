@@ -552,12 +552,6 @@ stays because that thing is what it checks.
   registers one without the key" writes a declaration that names `provenance`
   into the store the same way, for the same reason: declaring one is refused
   now.
-- `device/folders-one-mac-held.test.ts`, "holds a file an earlier release took into
-  another folder that then takes it away when its item is archived, until the
-  person keeps its item", records in a folder's store that the folder wrote the
-  file it took in. An earlier release took a file in from another folder and
-  recorded it so, which makes a query drop remove the file. This release takes
-  no file in from another folder, so no operation makes that record.
 - `device/folders-one-mac-gone-folders.test.ts`, "forgets through the binding only in a
   folder whose store is still the one it showed, and the next sync sends the
   delete it released", replaces the folder's `.marfa` directory with a copy

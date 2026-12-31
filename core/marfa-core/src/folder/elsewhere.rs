@@ -856,7 +856,8 @@ impl<'a> Peers<'a> {
         let found = self.all().iter().any(|peer| {
             peer.folder.is_some()
                 && peer.files().iter().any(|file| {
-                    file.id.as_deref() == Some(item_id)
+                    file.taken
+                        && file.id.as_deref() == Some(item_id)
                         && peer
                             .bound()
                             .get(&file.key)

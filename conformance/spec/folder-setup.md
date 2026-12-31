@@ -1088,7 +1088,7 @@ A device MUST keep the folder registry at `MARFA_FOLDER_REGISTRY` when set, othe
 
 When a registered folder performs a pass after its registry entry disappears or its directory moves, a device MUST register the folder’s current directory again.
 
-**Tests:** `device/folders-one-mac-held.test.ts › lists a folder again where the registry lost it, a watch included`, `device/folders-one-mac-held.test.ts › holds a delete when the registry it was listed in is gone, lists itself again, and finds the file moved when the person settles it`.
+**Tests:** `device/folders-one-mac-held.test.ts › lists a folder again where the registry lost it, a watch included`, `device/folders-one-mac-held.test.ts › finds a file moved to another folder when the registry both were listed in is gone, lists itself again, and holds a delete until the person trashes it`.
 
 ### `folder-setup/nested-folder-refused`
 
@@ -1522,13 +1522,13 @@ When a registry read finds a listed folder missing or unreadable, a device MUST 
 
 **Reason:** A directory on a volume that is away cannot be found, as a deleted one cannot, and the entry is what lets another folder hold a delete for a file that may have moved into it.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a delete while a listed folder is missing, and finds the file moved there when the person settles it once the folder lists itself again`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder it cannot read listed, and holds a delete meanwhile`, `device/folders-watch-every.test.ts › says in one line which listed folders cannot be found, keeps them listed, and keeps the others in step`.
+**Tests:** `device/folders-one-mac-held.test.ts › holds a delete while a listed folder is missing, and finds the file moved there once the folder lists itself again`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder it cannot read listed, and holds a delete until it can read it`, `device/folders-watch-every.test.ts › says in one line which listed folders cannot be found, keeps them listed, and keeps the others in step`.
 
 ### `folder-setup/registry-unreadable-deletes-held`
 
 When the machine’s registry cannot be read or disappears during a folder pass, a device MUST defer deletion of missing files whose move cannot be ruled out.
 
-**Tests:** `device/folders-one-mac-moves.test.ts › holds a delete while the registry cannot be read, and an add writes it afresh`, `device/folders-one-mac-held.test.ts › holds a delete when the registry it was listed in is gone, lists itself again, and finds the file moved when the person settles it`.
+**Tests:** `device/folders-one-mac-moves.test.ts › holds a delete while the registry cannot be read, and an add writes it afresh`, `device/folders-one-mac-held.test.ts › finds a file moved to another folder when the registry both were listed in is gone, lists itself again, and holds a delete until the person trashes it`.
 
 ### `folder-setup/registry-invalid-replaced-on-add`
 

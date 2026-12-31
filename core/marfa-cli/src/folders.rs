@@ -93,7 +93,9 @@ pub enum FoldersCommand {
     /// link, and takes a path through one only where it is the path
     /// `folders list` shows. Where that path is gone, passes through a link,
     /// or holds state the registry does not show to be the directory's own, the
-    /// directory is only taken off the list and nothing is deleted.
+    /// directory is only taken off the list and nothing is deleted. A missing
+    /// file that another folder held because it could not read this directory
+    /// is decided at that folder's next sync.
     Remove {
         /// The directory.
         dir: PathBuf,
@@ -307,14 +309,18 @@ pub enum FoldersCommand {
     /// List the files whose deletion the directory holds because Marfa cannot
     /// tell whether each was deleted, and settle them.
     ///
-    /// A file may have moved into another folder on this computer. Or its
+    /// Another folder on this computer that Marfa cannot read may have the
+    /// file. The next sync that can read that folder decides it, and `folders
+    /// remove` ends the wait for a folder that is gone. Or several files in
+    /// other folders could be the one that is missing, and you choose. Or its
     /// place cannot be read: it or a directory on its path became a symbolic
     /// link, or the volume it was on is not mounted there. Those files are
     /// listed by directory, sync again once they are back, and are let go if
     /// another folder on this computer has them. Once the volume is back, a
     /// file that is not on it counts as deleted, as anywhere in the folder.
-    /// After a link, a file stays held until it is back or you settle it. No
-    /// scan or pull deletes a held file's item or writes the file again.
+    /// After a link, a file stays held until it is back or you settle it.
+    /// While a file is held, no scan or pull deletes its item or writes the
+    /// file again.
     ///
     /// With `--trash`, the delete of each named file's item is queued, checked
     /// against the version Marfa last read, and sent at the next push, after a
@@ -392,6 +398,11 @@ pub enum FoldersCommand {
     },
     /// Forget a directory that other folders on this computer remember.
     ///
+    /// Only a lost list of folders needs this. Until the list shows each
+    /// directory again, the other folders hold a missing file for one they
+    /// remember and cannot read. `folders remove` ends that for a directory
+    /// on the list.
+    ///
     /// Confirm only when the directory is gone for good. If its volume is
     /// offline, mount it so Marfa can look for moved files. A held file
     /// whose hold also waits on other directories stays held, waiting on
@@ -432,7 +443,7 @@ pub enum FoldersCommand {
     /// `declined`, `forgotten` (each with `dir`, `folder`, `released`,
     /// `still_held`, each with `path` and `still_waits_on`, and
     /// `not_released`, held files shown as staying held that wait on nothing
-    /// else by now, which stay held for another `folders forget` or
+    /// else by now, which stay held until the next sync decides them or
     /// `folders held`) and `not_changed`.
     Forget {
         /// The directory the folders remember.
@@ -1865,7 +1876,7 @@ fn forget_lines(
             }
             if !done.not_released.is_empty() {
                 lines.push(format!(
-                    "{} keeps these held deletions, which were shown as staying held and now wait on nothing else; run `folders forget` again or settle them with `folders held`:",
+                    "{} keeps these held deletions, which were shown as staying held and now wait on nothing else; the next sync decides them, unless you settle them first with `folders held`:",
                     shown_path(&done.dir)
                 ));
                 lines.extend(
@@ -1967,7 +1978,7 @@ fn describe_remembered(shown: &marfa_core::Remembered, listed: bool) -> Vec<Stri
             }
             if !released.is_empty() {
                 lines.push(format!(
-                    "  {} would reconsider {} held deletion(s). The next sync can send these items to the bin if this was the last other folder:",
+                    "  {} would reconsider {} held deletion(s). The next sync can send these items to the bin:",
                     shown_path(&folder.dir),
                     released.len()
                 ));
