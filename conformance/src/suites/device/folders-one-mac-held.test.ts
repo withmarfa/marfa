@@ -470,15 +470,16 @@ describe("folders on one Mac", () => {
         const swept = await a.folder.push();
         expect(swept.ok, JSON.stringify(swept)).toBe(true);
         if (!swept.ok) return;
-        expect(swept.value.scan.trashed).toEqual([]);
-        expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
+        // The other folder's lists leave `skip.dat` out, so no folder has it now.
+        expect(swept.value.scan.trashed.sort()).toEqual([
           files.gone[1],
+          files.skipped[1],
         ]);
         if (first === "arriving") {
-          expect(swept.value.scan.moved_away).toBe(4);
+          expect(swept.value.scan.moved_away).toBe(3);
           return;
         }
-        expect(swept.value.scan.moved_away).toBe(2);
+        expect(swept.value.scan.moved_away).toBe(1);
         expect(swept.value.pull?.elsewhere).toBe(3);
         for (const name of ["photo.bin", "notes.md", "Plan.md"]) {
           expect(
@@ -486,9 +487,6 @@ describe("folders on one Mac", () => {
             `${name} was written again before the other folder took it`,
           ).toBe(false);
         }
-        expect(readFileSync(join(a.dir, "skip.dat"))).toEqual(
-          bytesOf("skip.dat"),
-        );
       };
       const arriving = async () => {
         const pushed = await b.folder.push();
@@ -513,12 +511,15 @@ describe("folders on one Mac", () => {
         "a file item moved between two folders that both hold it became a new item",
       ).toEqual([]);
       expect(
-        [files.photo, files.notes, files.skipped].map(([id]) =>
-          deletesOf(a.server, id),
-        ),
+        [files.photo, files.notes].map(([id]) => deletesOf(a.server, id)),
         "a file item moved between two folders that both hold it was trashed",
-      ).toEqual([0, 0, 0]);
-      expect(deletesOf(a.server, files.gone[0])).toBe(1);
+      ).toEqual([0, 0]);
+      expect(
+        [files.gone, files.skipped].map(([id]) => deletesOf(a.server, id)),
+      ).toEqual([1, 1]);
+      expect(readFileSync(join(b.dir, "skip.dat"))).toEqual(
+        bytesOf("skip.dat"),
+      );
       expect(deletesOf(a.server, plan)).toBe(0);
       const placements = edges.placements(b.settings.id);
       for (const [id, name] of taken) {
