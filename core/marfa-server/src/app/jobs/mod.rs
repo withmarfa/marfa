@@ -181,7 +181,7 @@ fn not_found() -> Refusal {
 fn answer(job: &store::Job) -> Value {
     let mut out = Map::new();
     out.insert("id".into(), json!(job.id));
-    out.insert("action".into(), json!(job.queued.action.name()));
+    out.insert("action".into(), json!(job.action));
     out.insert("status".into(), json!(job.status));
     out.insert("matched".into(), json!(job.matched));
     out.insert("processed".into(), json!(job.processed));
@@ -204,7 +204,7 @@ fn answer(job: &store::Job) -> Value {
 
 fn gathered(tx: &rusqlite::Transaction<'_>, job: &store::Job) -> Result<Map<String, Value>> {
     let mut result = Map::new();
-    result.insert("action".into(), json!(job.queued.action.name()));
+    result.insert("action".into(), json!(job.action));
     result.insert("matched".into(), json!(job.matched));
     result.insert("succeeded".into(), json!(job.succeeded));
     result.insert("errored".into(), json!(job.errored));
@@ -227,7 +227,7 @@ fn gathered(tx: &rusqlite::Transaction<'_>, job: &store::Job) -> Result<Map<Stri
     if !errors.is_empty() {
         result.insert("errors".into(), Value::Array(errors));
     }
-    if job.queued.action.purges() {
+    if job.purges() {
         let blobs = store::count_notes(tx, &job.id, store::Note::Blob)?;
         result.insert("blob_hashes_referenced".into(), json!(blobs));
     }

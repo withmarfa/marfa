@@ -111,6 +111,10 @@ stays because that thing is what it checks.
   does not read, as does every test that calls its `failsClosed` or
   `readsNothing`. Installing, saving a mapping and a restore each refuse one,
   and no fault stores one.
+- `compliance/bulk-job-restart.test.ts`, "fails a job whose stored request does
+  not read, ends one that is canceled, and runs the next job", rewrites the
+  stored request of two queued jobs so that it does not read. Only a job an
+  earlier release queued could hold one, and no door or fault stores it.
 - `compliance/inbound-receipt.test.ts`, "stores a delivery after the
   registration's key is purged while a successor holds the source, and answers
   404 with nothing stored when none does", counts a key's row in the database

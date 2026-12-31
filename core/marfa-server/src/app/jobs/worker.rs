@@ -7,7 +7,7 @@ use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 use super::store::{self, Job, Note};
-use super::{Action, COMPLETED, FAILED, LISTED, gathered};
+use super::{Action, COMPLETED, FAILED, LISTED, Queued, gathered};
 use crate::app::App;
 use crate::app::access::{Caller, standing_owner};
 use crate::app::catalog::{self, Snapshot};
@@ -34,6 +34,8 @@ const NO_LONGER_AUTHENTICATES: &str = "The credential that queued this job no lo
      authenticates, so the job wrote nothing further.";
 const NO_LONGER_PURGES: &str = "The credential that queued this job no longer holds \
      items.purge, so the job purged nothing further.";
+const REQUEST_UNREAD: &str = "The job's stored request could not be read, so the job wrote \
+     nothing further. Send the bulk action again.";
 
 enum Ran {
     Done,
@@ -209,7 +211,7 @@ async fn claim(app: &App, id: &str) -> Result<bool> {
     let id = id.to_string();
     app.write(&Caller::Server, "items.bulk_action.claim", move |unit| {
         store::claim(unit.tx(), &id, &unit.at)?;
-        Ok(store::by_id(unit.tx(), &id)?.is_some_and(|job| job.status == store::RUNNING))
+        Ok(running(unit, &id)?.is_some())
     })
     .await
 }
@@ -235,48 +237,63 @@ async fn give_up(app: &App, id: &str, cause: &Refusal) -> Result<()> {
     app.write(&Caller::Server, "items.bulk_action.fail", move |unit| {
         let tx = unit.tx();
         match store::by_id(tx, &id)?.filter(store::Job::is_open) {
-            Some(job) => fail(tx, &job, &reason, &unit.at),
+            Some(job) => fail(tx, &job.id, &reason, &unit.at),
             None => Ok(()),
         }
     })
     .await
 }
 
-fn standing(unit: &Unit<'_, '_>, id: &str) -> Result<Option<(Job, Caller)>> {
+// A job whose request does not read ends here.
+fn running(unit: &Unit<'_, '_>, id: &str) -> Result<Option<(Job, Queued)>> {
     let tx = unit.tx();
     let Some(job) = store::by_id(tx, id)?.filter(|job| job.status == store::RUNNING) else {
         return Ok(None);
     };
+    match store::request(tx, id) {
+        Ok(queued) => Ok(Some((job, queued))),
+        Err(refused) if refused.unread => {
+            tracing::error!(job = %id, "A bulk-action job's stored request did not read, so the job failed");
+            fail(tx, id, REQUEST_UNREAD, &unit.at)?;
+            Ok(None)
+        }
+        Err(refused) => Err(refused),
+    }
+}
+
+fn standing(unit: &Unit<'_, '_>, id: &str) -> Result<Option<(Job, Queued, Caller)>> {
+    let tx = unit.tx();
+    let Some((job, queued)) = running(unit, id)? else {
+        return Ok(None);
+    };
     let reason = match standing_owner(tx, &store::owner(tx, &job)?, &unit.at)? {
         None => NO_LONGER_AUTHENTICATES,
-        Some(caller) if job.queued.action.purges() && !caller.purges() => NO_LONGER_PURGES,
-        Some(caller) => return Ok(Some((job, caller))),
+        Some(caller) if job.purges() && !caller.purges() => NO_LONGER_PURGES,
+        Some(caller) => return Ok(Some((job, queued, caller))),
     };
-    fail(tx, &job, reason, &unit.at)?;
+    fail(tx, id, reason, &unit.at)?;
     Ok(None)
 }
 
-fn fail(tx: &Transaction<'_>, job: &Job, reason: &str, at: &str) -> Result<()> {
-    let result = Value::Object(gathered(tx, job)?);
-    store::end(tx, &job.id, FAILED, at, Some(reason), Some(&result))
+// Ends the job whatever its row holds, since a job left open holds up every later one.
+fn fail(tx: &Transaction<'_>, id: &str, reason: &str, at: &str) -> Result<()> {
+    let result = store::by_id(tx, id)
+        .and_then(|job| job.map(|job| gathered(tx, &job)).transpose())
+        .or_else(|refused| {
+            if !refused.unread {
+                return Err(refused);
+            }
+            tracing::warn!(job = %id, error = %refused, "What a failed job had gathered did not read");
+            Ok(None)
+        })?
+        .map(Value::Object);
+    store::end(tx, id, FAILED, at, Some(reason), result.as_ref())
 }
 
 // In the write that ends the grant: approving the app again gives it the same grant ID.
 pub fn fail_for_grant(tx: &Transaction<'_>, grant_id: &str, at: &str) -> Result<()> {
     for id in store::open_of_grant(tx, grant_id)? {
-        let result = store::by_id(tx, &id)
-            .and_then(|job| job.map(|job| gathered(tx, &job)).transpose())
-            .or_else(|refused| {
-                // The grant ends whatever its jobs hold.
-                if !refused.unread {
-                    return Err(refused);
-                }
-                tracing::warn!(job = %id, error = %refused, "A job whose grant ended did not read");
-                Ok(None)
-            })?
-            .map(Value::Object);
-        let reason = Some(NO_LONGER_AUTHENTICATES);
-        store::end(tx, &id, FAILED, at, reason, result.as_ref())?;
+        fail(tx, &id, NO_LONGER_AUTHENTICATES, at)?;
     }
     Ok(())
 }
@@ -326,7 +343,7 @@ fn record_chunk(unit: &Unit<'_, '_>, job: &Job, to: i64, tally: &Tally) -> Resul
         "items.bulk_action",
         &job.id,
         Some(json!({
-            "sub_action": job.queued.action.name(),
+            "sub_action": job.action,
             "from_offset": job.processed,
             "to_offset": to,
             "succeeded_total": tally.succeeded,
@@ -356,7 +373,7 @@ async fn chunk(app: &App, id: &str, tried: &Arc<AtomicI64>) -> Result<Chunk> {
     let tried = tried.clone();
     app.write(&Caller::Server, "items.bulk_action.chunk", move |unit| {
         tried.store(0, Ordering::Release);
-        let Some((job, caller)) = standing(unit, &id)? else {
+        let Some((job, queued, caller)) = standing(unit, &id)? else {
             return Ok(Chunk::Ended);
         };
         let tx = unit.tx();
@@ -367,14 +384,14 @@ async fn chunk(app: &App, id: &str, tried: &Arc<AtomicI64>) -> Result<Chunk> {
         let held = unit.for_holder(caller, true);
         let catalog = catalog::current(&cache, tx, Snapshot::Pending)?;
         let read_only = held.read_only()?;
-        let act = job.queued.action.row();
+        let act = queued.action.row();
         let mut tally = Tally {
             succeeded: job.succeeded,
             errored: job.errored,
         };
         let mut taken = 0i64;
         let mut bytes = 0i64;
-        held.fanning(job.queued.fanout, |held| {
+        held.fanning(queued.fanout, |held| {
             for selected in &items {
                 if bytes > CHUNK_BYTES {
                     break;
@@ -430,7 +447,7 @@ async fn lost_chunk(
     let id = id.to_string();
     let cause = cause.clone();
     app.write(&Caller::Server, "items.bulk_action.chunk", move |unit| {
-        let Some((job, caller)) = standing(unit, &id)? else {
+        let Some((job, _, caller)) = standing(unit, &id)? else {
             return Ok(Chunk::Ended);
         };
         if job.processed != offset {
@@ -459,14 +476,14 @@ async fn finish(app: &App, id: &str) -> Result<()> {
     let id = id.to_string();
     let cache = app.catalog_handle();
     app.write(&Caller::Server, "items.bulk_action.finish", move |unit| {
-        let Some((job, caller)) = standing(unit, &id)? else {
+        let Some((job, queued, caller)) = standing(unit, &id)? else {
             return Ok(());
         };
         let tx = unit.tx();
         let mut result = gathered(tx, &job)?;
         if let Action::TypeMove {
             from, to, listed, ..
-        } = &job.queued.action
+        } = &queued.action
         {
             let held = unit.for_holder(caller, false);
             types::finish_move(&held, &cache, from, to, listed.as_deref(), &mut result)?;

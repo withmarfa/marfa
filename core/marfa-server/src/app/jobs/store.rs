@@ -1,7 +1,7 @@
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::Value;
 
-use super::Queued;
+use super::{Action, Queued};
 use crate::app::access::{Maker, Owner};
 use crate::app::blobs::references;
 use crate::app::clock::{Unread, readable};
@@ -36,7 +36,7 @@ impl Note {
 #[derive(Clone, Debug)]
 pub struct Job {
     pub id: String,
-    pub queued: Queued,
+    pub action: String,
     pub holder: Maker,
     pub status: String,
     pub matched: i64,
@@ -53,17 +53,16 @@ impl Job {
     pub fn is_open(&self) -> bool {
         self.status == QUEUED || self.status == RUNNING
     }
+
+    pub fn purges(&self) -> bool {
+        self.action == Action::Purge.name()
+    }
 }
 
-const JOB: &str = "SELECT id, input, key_id, grant_id, status, matched, processed, succeeded, \
+const JOB: &str = "SELECT id, action, key_id, grant_id, status, matched, processed, succeeded, \
      errored, started_at, finished_at, error, result FROM bulk_jobs";
 
-fn unreadable(column: usize, error: serde_json::Error) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, error.into())
-}
-
 fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
-    let input: String = row.get(1)?;
     let holder = match (
         row.get::<_, Option<String>>(2)?,
         row.get::<_, Option<String>>(3)?,
@@ -81,7 +80,7 @@ fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
     let result: Option<String> = row.get(12)?;
     Ok(Job {
         id: row.get(0)?,
-        queued: serde_json::from_str(&input).map_err(|error| unreadable(1, error))?,
+        action: row.get(1)?,
         holder,
         status: row.get(4)?,
         matched: row.get(5)?,
@@ -92,7 +91,15 @@ fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
         finished_at: row.get(10)?,
         error: row.get(11)?,
         result: result
-            .map(|text| serde_json::from_str(&text).map_err(|error| unreadable(12, error)))
+            .map(|text| {
+                serde_json::from_str(&text).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        12,
+                        rusqlite::types::Type::Text,
+                        error.into(),
+                    )
+                })
+            })
             .transpose()?,
     })
 }
@@ -155,7 +162,14 @@ pub fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Job>> {
     Ok(statement.query_row([id], job_of).optional()?)
 }
 
-// Read apart from the job, so a job whose scopes do not read is still ended and answered.
+// Read apart from the job, so a job whose request or scopes do not read is still ended and answered.
+pub fn request(tx: &Transaction<'_>, id: &str) -> Result<Queued> {
+    let input: String = tx
+        .prepare_cached("SELECT input FROM bulk_jobs WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))?;
+    serde_json::from_str(&input).map_err(|_| Refusal::unread("a job's request did not read"))
+}
+
 pub fn owner(tx: &Transaction<'_>, job: &Job) -> Result<Owner> {
     let held_scopes: Option<String> = tx
         .prepare_cached("SELECT held_scopes FROM bulk_jobs WHERE id = ?1")?
