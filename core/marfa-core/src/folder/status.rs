@@ -328,7 +328,7 @@ impl Folder {
                     &pull,
                     &unmatched,
                     &waiting,
-                    (&rows.items, &catalog),
+                    (&rows.items, &catalog, &edge_types),
                 )?,
                 None if added.contains(key) => FileStatus::new(key, None, "held").because(
                     "addition",
@@ -517,7 +517,7 @@ impl Folder {
         pull: &HashMap<String, bool>,
         unmatched: &HashSet<String>,
         waiting: &[QueuedWrite],
-        (items, catalog): (&Items, &Catalog),
+        (items, catalog, edge_types): (&Items, &Catalog, &EdgeTypes),
     ) -> Result<FileStatus> {
         let mut entry = FileStatus::new(&bound.path, Some(&bound.item_id), "held");
         let changed = hash.as_deref() != Some(bound.content_hash.as_str());
@@ -582,8 +582,14 @@ impl Folder {
             },
             _ => entry,
         };
-        if let Some(held) = &bound.held {
-            return Ok(over(entry.flagged(Flagged::of(&bound.path, held))));
+        let held = bound
+            .held
+            .as_ref()
+            .map(|held| Flagged::of(&bound.path, held));
+        if super::lines::text_held(&*self.core.conn()?, bound, edge_types, catalog)?
+            && let Some(held) = held
+        {
+            return Ok(over(entry.flagged(held)));
         }
         if let Some(refused) = bound
             .writes
@@ -631,10 +637,12 @@ impl Folder {
                 }
             }
         }
-        if entry.flag.is_none()
-            && let Some(refused) = bound.writes.refused.last()
-        {
-            entry = entry.because(refused_flag(refused), refused.reason.clone());
+        if entry.flag.is_none() {
+            if let Some(links) = held {
+                entry = entry.flagged(links);
+            } else if let Some(refused) = bound.writes.refused.last() {
+                entry = entry.because(refused_flag(refused), refused.reason.clone());
+            }
         }
         if !named.is_empty() {
             return Ok(waits(entry, named));

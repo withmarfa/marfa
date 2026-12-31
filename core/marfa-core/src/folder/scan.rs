@@ -1827,6 +1827,12 @@ impl Folder {
                         let unchanged = || -> Result<EdgeWork> {
                             let mut pending = self.edge_work(file, &item_id, Some(&bound))?;
                             pending.unchanged = true;
+                            // A line this device refused itself is judged as new.
+                            pending.had_lines.retain(|line| {
+                                !bound.writes.refused.iter().any(|refused| {
+                                    copy_refused(refused) && refused.change.shows_edge(line)
+                                })
+                            });
                             pending.refused_lookups = bound.writes.refused_lookups.clone();
                             Ok(pending)
                         };
@@ -2711,7 +2717,7 @@ impl Folder {
             };
             // Moving files is writing them: a scan that keeps the files leaves the save for a scan that writes, but holds one that scan would hold, since reading the moved file ends what makes it an old buffer.
             if mode == Files::Keep {
-                let reason = match self.stale_save_refusal(bound) {
+                let reason = match self.stale_save_refusal(bound)? {
                     Some(reason) => {
                         state::set_stale_wait(
                             &*self.core.conn()?,
@@ -2745,7 +2751,7 @@ impl Folder {
                     },
                 )
             };
-            if let Some(reason) = self.stale_save_refusal(bound) {
+            if let Some(reason) = self.stale_save_refusal(bound)? {
                 for item_id in self.wanting_held_path(snapshot, &file.key, &bound.item_id)? {
                     self.give_file_beside(&item_id, &file.key)?;
                 }
@@ -2857,12 +2863,12 @@ impl Folder {
                 ))
     }
 
-    fn stale_save_refusal(&self, bound: &state::Bound) -> Option<String> {
+    fn stale_save_refusal(&self, bound: &state::Bound) -> Result<Option<String>> {
         let own = |reason: &str| Some(format!("it is an old copy of {}, {reason}", bound.path));
-        if bound.held.is_some() || bound.holds_refusal() {
-            return own("which holds a change of its own; keep one of the two");
+        if lines::withholds(&*self.core.conn()?, bound)? {
+            return Ok(own("which holds a change of its own; keep one of the two"));
         }
-        match self.read(self.root.join(&bound.path)) {
+        Ok(match self.read(self.root.join(&bound.path)) {
             Ok(found) if !bound.took(&state::hash(&found)) => {
                 own("which holds an edit of its own; keep one of the two")
             }
@@ -2870,7 +2876,7 @@ impl Folder {
                 own(&format!("which could not be replaced: {error}"))
             }
             _ => None,
-        }
+        })
     }
 
     /// Every step is a rename that replaces nothing: the bound file aside, checked, the save in its place, then the aside removed.
@@ -2880,7 +2886,7 @@ impl Folder {
         bound: &state::Bound,
     ) -> Result<std::result::Result<(), String>> {
         let own = |reason: &str| Err(format!("it is an old copy of {}, {reason}", bound.path));
-        if bound.held.is_some() || bound.holds_refusal() {
+        if lines::withholds(&*self.core.conn()?, bound)? {
             return Ok(own("which holds a change of its own; keep one of the two"));
         }
         let target = self.root.join(&bound.path);

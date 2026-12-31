@@ -2524,6 +2524,7 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
                 printable(&file.reason)
             ),
             "behind"
+            | "edges"
             | marfa_core::folder::COPIED
             | marfa_core::folder::UNCOPIED
             | marfa_core::folder::NOT_TRASHED => {
@@ -2531,11 +2532,6 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
             }
             "unproven" | "judging" | marfa_core::folder::CONFLICT => format!(
                 "{} is held, not sent: {}",
-                printable(&file.path),
-                printable(&file.reason)
-            ),
-            "edges" => format!(
-                "{} is left as written: {}",
                 printable(&file.path),
                 printable(&file.reason)
             ),
@@ -3272,9 +3268,19 @@ fn describe_scan(report: &marfa_core::ScanReport) -> String {
         .iter()
         .filter(|file| file.flag == marfa_core::folder::DEFAULT_EDGE_REFUSED)
         .count();
-    let held = report.flagged.len() - behind - defaulted;
+    let unconnected = report
+        .flagged
+        .iter()
+        .filter(|file| file.flag == "edges")
+        .count();
+    let held = report.flagged.len() - behind - defaulted - unconnected;
     if held > 0 {
         line.push_str(&format!("; {held} held, not sent"));
+    }
+    if unconnected > 0 {
+        line.push_str(&format!(
+            "; {unconnected} with a link that isn't connected, the text sent"
+        ));
     }
     if defaulted > 0 {
         line.push_str(&format!(

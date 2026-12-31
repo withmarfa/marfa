@@ -2048,6 +2048,52 @@ If an edge line is invalid, then a device MUST flag the file `edges` with the re
 
 **Tests:** `device/folders-frontmatter.test.ts › changes no edge of a type whose to item it cannot resolve`, `device/folders-frontmatter.test.ts › flags a reverse-named edge stated at the wrong end, and changes nothing`, `device/folders-frontmatter.test.ts › flags a line naming too many to items for its edge type, and changes nothing`, `device/folders-frontmatter.test.ts › flags an in-folder line and a line naming its own item`, `device/folders-contract-extra-c.test.ts › leaves an invalid bare edge line untouched while a valid link queues its edge`.
 
+### `folder-documents/edges-flag-own-line`
+
+While a file is flagged `edges`, holds bytes that the folder did not write, and has a name on an edge line of its frontmatter that no edge was made for, a device MUST NOT write its item's changes into the file.
+
+**Reason:** a pull writes only the lines of edges that the item holds, so it would take out a line that only this file has.
+
+**Tests:** `device/folders-held-links.test.ts › writes nothing over a note whose own edge line names no item, and counts it as a held file until its line is taken out`.
+
+### `folder-documents/edges-flag-text-arrives`
+
+When a pull finds a change to the item of a file flagged `edges` that `folder-documents/edges-flag-own-line` does not keep, a device MUST write the change as it does into a file with no flag.
+
+**Reason:** the server has the text of the file, so the flag says only that a link has no edge. A link can name a note that is not written yet.
+
+**Tests:** `device/folders-held-links.test.ts › writes an edit made elsewhere into a note whose link names no item, and looks the links of the new text up at the next push`.
+
+### `folder-documents/edges-flag-new-text`
+
+When a pull writes new text into a file flagged `edges`, and the item has no edge for a link of that text, a device MUST flag the file `edges` with a reason that says the link waits to be looked up.
+
+**Reason:** the old reason was about the old text. The next scan looks the names up as `folder-documents/edge-lookup-retries` says.
+
+**Tests:** `device/folders-held-links.test.ts › writes an edit made elsewhere into a note whose link names no item, and looks the links of the new text up at the next push`.
+
+### `folder-documents/edges-flag-edge-gone`
+
+When a scan looks up the names of a file flagged `edges` whose bytes have not changed, a device MUST NOT create an edge that the file's edge lines showed before, or one for a body link that the item's text, as the working copy holds it, no longer has.
+
+**Reason:** another client took the edge line or the link out, and the next pull writes that into the file. Made again, the edge would come back as a line that nobody wrote. An edge line that the device itself refused was never an edge, so it is judged again.
+
+**Tests:** `device/folders-held-links.test.ts › makes no edge again that another device took out, while a link of the note names no item`.
+
+### `folder-documents/edges-flag-status`
+
+When `folders status` lists a file flagged `edges` that `folder-documents/edges-flag-own-line` does not keep, a device MUST give the file the status that it would have without the flag.
+
+**Reason:** nothing in the file waits for the person, so `held` would say that work is unsent when it is not. The flag and its reason still name the link that has no edge.
+
+**Tests:** `device/folders-held-links.test.ts › resolves a body link once its target is created on this machine, and asks nothing while the folder is quiet`, `device/folders-held-links.test.ts › writes an edit made elsewhere into a note whose link names no item, and looks the links of the new text up at the next push`.
+
+### `folder-documents/edges-flag-told`
+
+When the CLI answers `folders scan` or `folders push` in plain text for a pass that flagged a file `edges`, the CLI MUST count that file apart from the files held or not sent.
+
+**Tests:** `device/folders-held-links.test.ts › writes an edit made elsewhere into a note whose link names no item, and looks the links of the new text up at the next push`.
+
 ### `folder-documents/edge-line-no-item-edit`
 
 When a save changes only edge lines, a device MUST NOT send an item-property edit for those changes.

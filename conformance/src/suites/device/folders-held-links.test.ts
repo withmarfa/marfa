@@ -40,6 +40,7 @@ const note = (n: number, title: string): WireItemOptions => ({
   id: id(n),
   properties: { title, body: `${title}\n` },
 });
+const text = (name: string) => readFileSync(join(folder!.dir, name), "utf8");
 const put = (name: string, text: string) => {
   mkdirSync(join(folder!.dir, name, ".."), { recursive: true });
   writeFileSync(join(folder!.dir, name), text);
@@ -172,10 +173,11 @@ describe("links held until their target exists", () => {
       ["Ticket.md", "edges"],
     ]);
     expect(first.flagged[0]?.reason).toContain("matches no item");
-    expect((await fileAt("Ticket.md")).status).toBe("held");
-    expect(lastReport(folder!).problems).toEqual([
-      { code: "held_file", count: 1 },
-    ]);
+    expect(await fileAt("Ticket.md")).toMatchObject({
+      status: "in_step",
+      flag: "edges",
+    });
+    expect(lastReport(folder!).problems).toEqual([]);
 
     // The witness: the first push asked the server for the name.
     const asked = lookups();
@@ -200,6 +202,110 @@ describe("links held until their target exists", () => {
     const ticket = await fileAt("Ticket.md");
     expect(ticket.status).not.toBe("held");
     expect(ticket.flag).toBeUndefined();
+  });
+
+  it("writes an edit made elsewhere into a note whose link names no item, and looks the links of the new text up at the next push", async () => {
+    const { elsewhere } = await seed();
+    put("Ticket.md", "See [[Decision]].\n");
+    const said = await folder!.folder
+      .device()
+      .rootText(["folders", "push", folder!.dir]);
+    expect(said.ok && said.value).toContain(
+      "1 with a link that isn't connected, the text sent",
+    );
+    expect(said.ok && said.value).not.toContain("held, not sent");
+    const ticket = created("Ticket");
+    const edited = (version: number, body: string) =>
+      elsewhere(
+        { id: ticket, version, properties: { title: "Ticket", body } },
+        "item.updated",
+      );
+
+    edited(2, "See [[Decision]] and [[Plan]].\n");
+    await push();
+    expect(text("Ticket.md")).toContain("See [[Decision]] and [[Plan]].\n");
+    const waiting = await fileAt("Ticket.md");
+    expect(waiting).toMatchObject({ status: "in_step", flag: "edges" });
+    for (const name of ["Decision", "Plan"]) {
+      expect(waiting.reason).toContain(
+        `[[${name}]] in its body is looked up once the server can be asked`,
+      );
+    }
+
+    await push();
+    expect(titleCalls().at(-1)).toEqual(["Decision", "Plan"]);
+    const asked = await fileAt("Ticket.md");
+    expect(asked).toMatchObject({ status: "in_step", flag: "edges" });
+    expect(asked.reason).toContain("[[Plan]] in its body matches no item");
+
+    edited(3, "Nothing linked.\n");
+    await push();
+    expect(text("Ticket.md")).toContain("Nothing linked.\n");
+    const clear = await fileAt("Ticket.md");
+    expect(clear.status).toBe("in_step");
+    expect(clear.flag).toBeUndefined();
+  });
+
+  it("writes nothing over a note whose own edge line names no item, and counts it as a held file until its line is taken out", async () => {
+    const { elsewhere } = await seed();
+    const own = '---\nabout: "[[Decision]]"\n---\nmine\n';
+    put("Ticket.md", own);
+    await push();
+    elsewhere(
+      {
+        id: created("Ticket"),
+        version: 2,
+        properties: { title: "Ticket", body: "theirs\n" },
+      },
+      "item.updated",
+    );
+    await push();
+    expect(text("Ticket.md")).toBe(own);
+    const held = await fileAt("Ticket.md");
+    expect(held).toMatchObject({ status: "held", flag: "edges" });
+    expect(held.reason).toContain(
+      "[[Decision]] in its about line matches no item",
+    );
+    expect(lastReport(folder!).problems).toEqual([
+      { code: "held_file", count: 1 },
+    ]);
+
+    // The witness: the same change arrives once the line is gone.
+    put("Ticket.md", "mine\n");
+    await push();
+    expect(text("Ticket.md")).toContain("theirs\n");
+  });
+
+  it("makes no edge again that another device took out, while a link of the note names no item", async () => {
+    const { elsewhere, edgeElsewhere, door } = await seed();
+    put("Decision.md", "The decision.\n");
+    put("Plan.md", "The plan.\n");
+    put(
+      "Ticket.md",
+      '---\nabout: "[[Plan]]"\n---\nSee [[Decision]] and [[Nowhere]].\n',
+    );
+    await push();
+    const made = edges();
+    expect(made).toHaveLength(2);
+    // Taken in before the scan, as a watch takes changes in while no pass runs.
+    elsewhere(
+      {
+        id: created("Ticket"),
+        version: 2,
+        properties: { title: "Ticket", body: "See [[Nowhere]].\n" },
+      },
+      "item.updated",
+    );
+    for (const edge of [...door.edges.values()]) {
+      if (edge.edge_type !== "in-folder") edgeElsewhere("edge.deleted", edge);
+    }
+    const caught = await folder!.folder.device().catchUp();
+    expect(caught.ok, JSON.stringify(caught)).toBe(true);
+    await push();
+    await push();
+    expect(edges()).toEqual(made);
+    expect(text("Ticket.md")).not.toContain("about:");
+    expect(text("Ticket.md")).not.toContain("Decision");
   });
 
   it("resolves a link once its target, created on another device, is pulled in", async () => {
@@ -332,7 +438,7 @@ describe("links held until their target exists", () => {
     const second = await push();
     expect(second.created).toBe(1);
     const ticket = await fileAt("Ticket.md");
-    expect(ticket.status).toBe("held");
+    expect(ticket.status).toBe("in_step");
     expect(ticket.reason).toContain(
       "[[Denied]] in its body could not be looked up",
     );

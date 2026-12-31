@@ -1,4 +1,6 @@
-use super::test_support::{ScannedDir, commits_during, scanned_folder_with};
+use super::test_support::{
+    ScannedDir, changed_elsewhere, commits_during, landed, scanned_folder_with,
+};
 use super::*;
 use crate::scripted::{Scripted, refusal};
 
@@ -411,4 +413,68 @@ fn a_scan_that_holds_a_file_outside_the_query_ends_copy_expired_where_its_link_f
         0,
         "an id reached the other instance"
     );
+}
+
+#[test]
+fn a_change_elsewhere_reaches_a_file_only_a_body_link_flags() {
+    for (text, arrives) in [
+        ("See [[Nobody]].\n", true),
+        ("---\nchild-of: \"[[Real]]\"\n---\nSee [[Nobody]].\n", true),
+        ("---\nchild-of: \"[[Nobody]]\"\n---\nSee this.\n", false),
+        (
+            "---\nchild-of: [\"[[Real]]\", \"[[Nobody]]\"]\n---\nSee [[Nobody]].\n",
+            false,
+        ),
+    ] {
+        let (dir, folder, _server) = online_folder(nothing_found());
+        std::fs::write(dir.path().join("Real.md"), "real\n").unwrap();
+        std::fs::write(dir.path().join("A.md"), text).unwrap();
+        folder.scan().unwrap();
+        let item = landed(&folder, "A.md");
+        landed(&folder, "Real.md");
+        let status = || {
+            let status = folder.status().unwrap();
+            let file = status.files.into_iter().find(|file| file.path == "A.md");
+            let file = file.unwrap();
+            (file.status, file.flag, file.reason.unwrap_or_default())
+        };
+        folder
+            .core
+            .conn()
+            .unwrap()
+            .execute("DELETE FROM queue", [])
+            .unwrap();
+        let said = if arrives { "in_step" } else { "held" };
+        let (before, flag, reason) = status();
+        assert_eq!((before, flag), (said, Some("edges")), "{text}");
+        assert!(reason.contains("[[Nobody]]"), "{text}: {reason}");
+
+        changed_elsewhere(&folder, &item, "Changed, see [[Nobody]].\n");
+        folder.pull().unwrap();
+        let found = std::fs::read_to_string(dir.path().join("A.md")).unwrap();
+        assert_eq!(found.contains("Changed"), arrives, "{text}: {found}");
+        assert_eq!(found.contains("child-of"), text.contains("child-of"));
+
+        for _ in 0..2 {
+            let (after, flag, reason) = status();
+            assert_eq!((after, flag), (said, Some("edges")), "{text}");
+            assert!(reason.contains("[[Nobody]]"), "{text}: {reason}");
+            folder.scan().unwrap();
+        }
+        if arrives {
+            let known = || {
+                let bound = state::bound_at(&folder.core.conn().unwrap(), "A.md");
+                let bases = bound.unwrap().unwrap().bases;
+                bases.last_known().unwrap().version
+            };
+            assert_eq!(known(), 2, "{text}");
+            changed_elsewhere(&folder, &item, "Changed, see [[Nobody]].\n");
+            folder.pull().unwrap();
+            assert_eq!(known(), 3, "{text}");
+
+            changed_elsewhere(&folder, &item, "No link.\n");
+            folder.pull().unwrap();
+            assert_eq!(status(), ("in_step", None, String::new()), "{text}");
+        }
+    }
 }

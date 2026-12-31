@@ -1104,9 +1104,17 @@ When a device takes from the copy stream an `edge.created` or `edge.updated` eve
 
 **Tests:** `device/folders-refused-met.test.ts › clears once the copy takes its edge from an event after the refusal's log head, and leaves the file as it was`, `device/folders-refused-met-live.test.ts › clears once another client frees the one-to-one end and makes the line's edge, and leaves the file as it was`.
 
+### `folder-sync/refused-link-edge-met`
+
+When a pull finds that the working copy holds the edge of a file's refused `references` or `attached-to` create, and the file's frontmatter does not name the other item on a line of that type, a device MUST stop flagging the file `refused` for that edge.
+
+**Reason:** only the body asked for the edge, as when two computers connect one link and the server refuses the second because the edge is there. The server has the body's text, so no line of the person's can be lost.
+
+**Tests:** `device/folders-refused-met.test.ts › leaves its file in step once the copy takes its edge, made before the refusal, unless the file's frontmatter names the item too`.
+
 ### `folder-sync/refused-edge-line-kept`
 
-While no `edge.created` or `edge.updated` event whose ID is greater than the `details.log_head` the server named in refusing a file's edge create has made that create's edge, a device MUST keep flagging the file `refused` for that line, including where the refusal named no `details.log_head`.
+Where a file's frontmatter names the other item of its refused edge create, while no `edge.created` or `edge.updated` event whose ID is greater than the `details.log_head` the server named in refusing a file's edge create has made that create's edge, a device MUST keep flagging the file `refused` for that line, including where the refusal named no `details.log_head`.
 
 **Reason:** an edge the copy reads, or an event at or before the refusal, can be an edge a later deletion the copy has yet to take removes, and a pull that dropped the line then would lose what the person wrote.
 
@@ -1488,19 +1496,19 @@ When `folders status` flags a file `encoding` or `unreadable` and the file does 
 
 ### `folder-sync/report-held-files`
 
-When `folders status` flags a file with a flag other than `removal`, `query`, `gone`, `put_back`, `copied`, `left_in_place`, `refused`, `default_edge_refused`, `credential_refused`, `encoding` or `unreadable`, a device MUST count that file in its report under `held_file`.
+When `folders status` flags a file with a flag other than `removal`, `query`, `gone`, `put_back`, `copied`, `left_in_place`, `refused`, `default_edge_refused`, `credential_refused`, `encoding` or `unreadable`, and other than `edges` on a file it does not list as `held`, a device MUST count that file in its report under `held_file`.
 
 **Reason:** a file held for any cause the other statements do not name is one the person still has to act on. The fixtures below witness `empty`, `addition`, `outside_query`, `edges`, `dead`, `unsure` and `uncopied`; `name`, `lost` and `lists` have none.
 
-**Tests:** `device/folder-health.test.ts › counts an empty file as a held file, and a file the query leaves alone as no problem`, `› keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`, `device/folders-additions.test.ts › is held, named apart from a removal in status, and its files stay on the disk`, `device/folders-outside-query.test.ts › is held unsent and unwritten, shown in status and listed as unmatched`, `device/folders-held-links.test.ts › resolves a body link once its target is created on this machine, and asks nothing while the folder is quiet`, `device/folder-health.test.ts › shows a held delete as held and counts it as a held file until the person settles it`, `device/folders-one-mac-gone-folders.test.ts › holds a delete as a held file while a folder no longer listed cannot be read or is gone`, `device/folders-second-save-live.test.ts › goes to a new copy before the item's text takes its place, once its copy is gone from the server for good: %s`.
+**Tests:** `device/folder-health.test.ts › counts an empty file as a held file, and a file the query leaves alone as no problem`, `› keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`, `device/folders-additions.test.ts › is held, named apart from a removal in status, and its files stay on the disk`, `device/folders-outside-query.test.ts › is held unsent and unwritten, shown in status and listed as unmatched`, `device/folders-held-links.test.ts › writes nothing over a note whose own edge line names no item, and counts it as a held file until its line is taken out`, `device/folder-health.test.ts › shows a held delete as held and counts it as a held file until the person settles it`, `device/folders-one-mac-gone-folders.test.ts › holds a delete as a held file while a folder no longer listed cannot be read or is gone`, `device/folders-second-save-live.test.ts › goes to a new copy before the item's text takes its place, once its copy is gone from the server for good: %s`.
 
 ### `folder-sync/report-unproblematic-files`
 
-When `folders status` flags a file `removal`, `query`, `gone`, `put_back`, `copied` or `left_in_place`, a device MUST NOT count that file in its report under any problem code.
+When `folders status` flags a file `removal`, `query`, `gone`, `put_back`, `copied` or `left_in_place`, or lists a file flagged `edges` with a status other than `held`, a device MUST NOT count that file in its report under any problem code.
 
-**Reason:** a removal held back is counted by `folder-sync/report-paused-removals`, a file the query leaves alone is not a fault, a file whose item is already in the bin only waits for a scan to let it go, a file a stopped restore marked to be written back only waits for a pull, a file whose text a conflicted copy holds is counted by that copy, and the person settled a file left in place by keeping it on this computer alone.
+**Reason:** a removal held back is counted by `folder-sync/report-paused-removals`, a file the query leaves alone is not a fault, a file whose item is already in the bin only waits for a scan to let it go, a file a stopped restore marked to be written back only waits for a pull, a file whose text a conflicted copy holds is counted by that copy, a file whose link has no edge is in step (`folder-documents/edges-flag-status`), and the person settled a file left in place by keeping it on this computer alone.
 
-**Tests:** `device/folder-health.test.ts › counts the removals a large removal holds on disk or from a pull as paused removals and no problem`, `› counts an empty file as a held file, and a file the query leaves alone as no problem`, `› counts no problem for a file whose item is already in the bin`, `device/folders.test.ts › lets go of a file a stopped restore did not write back once its item goes to the bin, and says until then that it waits for a pull`, `device/folders-second-save-live.test.ts › goes to a conflicted copy, never over the other writer's text: %s`, `device/folders-detached.test.ts › leaves the notes kept for a symbolic link in place and names them only as held until the directory is back`.
+**Tests:** `device/folder-health.test.ts › counts the removals a large removal holds on disk or from a pull as paused removals and no problem`, `› counts an empty file as a held file, and a file the query leaves alone as no problem`, `› counts no problem for a file whose item is already in the bin`, `device/folders-held-links.test.ts › resolves a body link once its target is created on this machine, and asks nothing while the folder is quiet`, `device/folders.test.ts › lets go of a file a stopped restore did not write back once its item goes to the bin, and says until then that it waits for a pull`, `device/folders-second-save-live.test.ts › goes to a conflicted copy, never over the other writer's text: %s`, `device/folders-detached.test.ts › leaves the notes kept for a symbolic link in place and names them only as held until the directory is back`.
 
 ### `folder-sync/report-unreadable-once`
 
