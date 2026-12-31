@@ -471,7 +471,7 @@ fn a_log_a_reader_kept_from_the_file_is_truncated_once_the_reader_lets_go() {
 
 #[test]
 fn a_log_kept_by_a_reader_that_began_after_the_rewrite_is_truncated_after_a_reopen() {
-    // The reader starts after VACUUM, so the checkpoint copies the log but cannot reset it while the reader uses it. A reader that starts after a full copy ignores the log (SQLite 3.54.1, `walTryBeginRead`).
+    // The reader starts after VACUUM, so the checkpoint copies the log but cannot reset it while the reader uses it. A reader that starts after a full copy ignores the log (SQLite 3.55.0, `walTryBeginRead`).
     let dir = tempfile::tempdir().unwrap();
     let core = open(dir.path());
     core.conn()

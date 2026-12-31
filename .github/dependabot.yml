@@ -83,9 +83,38 @@ updates:
         update-types:
           - "version-update:semver-minor"
           - "version-update:semver-major"
-      # notify 9.0.0 wakes each idle macOS watch every 0.5 s (`RUNLOOP_STOP_RECHECK_SECONDS` in `fsevent.rs`).
+      # notify 9.0.1 frees a watch's context twice where macOS refuses its stream, which ends the process (notify-rs/notify#1143).
       - dependency-name: "notify"
         update-types:
+          - "version-update:semver-major"
+      # From 0.40, calamine takes an amount for a date where its number format holds a letter such as the `E` of `EUR` (tafia/calamine#883, tafia/calamine#922).
+      # calamine 0.39 reads with cfb 0.16. Look again when a release of calamine carries both fixes.
+      - dependency-name: "calamine"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      - dependency-name: "cfb"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      # calamine 0.39 and object_store 0.14 read with quick-xml 0.42, and ours must be theirs.
+      - dependency-name: "quick-xml"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      # sigstore-verify 0.18 takes jiff 1 with its default features, which `core/deny.toml` refuses.
+      - dependency-name: "sigstore-verify"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      # sigstore-verify 0.17 reads certificates and timestamps with these releases, and ours must be its own.
+      - dependency-name: "cms"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      - dependency-name: "x509-cert"
+        update-types:
+          - "version-update:semver-minor"
           - "version-update:semver-major"
   - package-ecosystem: "cargo"
     directory: "/core/bindings/swift"
@@ -112,4 +141,17 @@ updates:
       # `notify` arrives through `marfa-core`; the `/core` entry says why it stays on 8.
       - dependency-name: "notify"
         update-types:
+          - "version-update:semver-major"
+      # These arrive through `marfa-proof`; the `/core` entry says why each stays back.
+      - dependency-name: "sigstore-verify"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      - dependency-name: "cms"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      - dependency-name: "x509-cert"
+        update-types:
+          - "version-update:semver-minor"
           - "version-update:semver-major"

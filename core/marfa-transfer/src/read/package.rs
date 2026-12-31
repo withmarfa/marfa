@@ -24,7 +24,7 @@ const ROOT_LINKS: &str = "_rels/.rels";
 const DIRECTORY_ENTRY: &[u8] = b"PK\x01\x02";
 const OLDER_FORMAT: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0];
 
-// `zip` 9.9 keeps under this for an entry of the directory beside its name, extra fields and comment, which it keeps up to four times over.
+// `zip` 9.10 keeps under this for an entry of the directory beside its name, extra fields and comment, which it keeps up to four times over.
 const ENTRY: u64 = 512;
 const ENTRY_TEXT_COPIES: u64 = 4;
 

@@ -331,7 +331,7 @@ fn selection_where(
     })
 }
 
-// Not `items.id IN (...)`: SQLite 3.54.1 then walks an index on the state, the whole list.
+// Not `items.id IN (...)`: SQLite 3.55.0 then walks an index on the state, the whole list.
 const AMONG: &str = "(SELECT DISTINCT value AS named_id FROM json_each(?))
     CROSS JOIN items ON items.id = named_id";
 

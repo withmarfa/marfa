@@ -1273,7 +1273,7 @@ pub(crate) fn read_directory(
 fn tune(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("PRAGMA cache_size = -32768;")?;
     conn.set_prepared_statement_cache_capacity(256);
-    // Without it, a bound value makes each cached statement plan again at every reuse.
+    // Without it, a bound `LIMIT` makes a cached statement plan again at every reuse (SQLite 3.55.0).
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
     conn.create_scalar_function(
         OWN_DAY,

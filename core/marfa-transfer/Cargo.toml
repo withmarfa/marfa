@@ -14,9 +14,10 @@ marfa-rules.workspace = true
 csv = "1.4"
 # The same features `marfa-enrichment` asks for, so no second build of `zip`.
 zip = { version = "9.4", default-features = false, features = ["deflate"] }
+# From 0.40, a letter such as the `E` of `EUR` in a number format makes an amount a date (tafia/calamine#883, tafia/calamine#922). Look again when a release carries both fixes.
 calamine = "0.39"
 encoding_rs = "0.8"
-# The version `calamine` reads with, so both read a part alike.
+# The version `calamine` 0.39 reads with, so both read a part alike. Look again when it takes a newer one.
 quick-xml = "0.42"
 serde.workspace = true
 serde_json.workspace = true

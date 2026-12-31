@@ -287,7 +287,7 @@ pub fn direct_when_local(
     }
 }
 
-// ureq 3.6.0 takes a missing provider from the process, or panics at the first `https` request.
+// ureq 3.6.1 takes a missing provider from the process, or refuses the first `https` request.
 fn with_provider(config: ureq::config::Config) -> Result<ureq::config::Config, CoreError> {
     if config
         .tls_config()
@@ -443,7 +443,7 @@ enum Budget {
     Working,
 }
 
-/// ureq 3.6.0 fixes `timeout_recv_body` in its config before the status is known and has no way to set it afterwards. A stream gets its own transport so only a refusal can activate a whole-body deadline, with no blocked reader thread or shared connection left behind.
+/// ureq 3.6.1 fixes `timeout_recv_body` in its config before the status is known and has no way to set it afterwards. A stream gets its own transport so only a refusal can activate a whole-body deadline, with no blocked reader thread or shared connection left behind.
 #[derive(Debug)]
 struct RefusalDeadline(Arc<RwLock<Option<std::time::Instant>>>);
 
@@ -2910,7 +2910,7 @@ impl Http {
 }
 
 impl Http {
-    /// Read whole past the 10 MiB ureq 3.6.0 limits `read_to_string` to by default. Non-UTF-8 text such as a proxy's page is read with bad bytes replaced so its status still reaches the caller; JSON is read strictly.
+    /// Read whole past the 10 MiB ureq 3.6.1 limits `read_to_string` to by default. Non-UTF-8 text such as a proxy's page is read with bad bytes replaced so its status still reaches the caller; JSON is read strictly.
     fn whole(&self, body: ureq::Body) -> Result<String, CoreError> {
         body.into_with_config()
             .limit(u64::MAX)
@@ -5071,23 +5071,10 @@ mod tests {
                     }
                     Some(first.trim().to_string())
                 };
-                let Some(mut first) = head(&mut reader) else {
+                let Some(first) = head(&mut reader) else {
                     continue;
                 };
                 record.lock().unwrap().push(first.clone());
-                if first.starts_with("CONNECT ") {
-                    if reply(&first).is_empty() {
-                        continue;
-                    }
-                    stream
-                        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                        .unwrap();
-                    let Some(inner) = head(&mut reader) else {
-                        continue;
-                    };
-                    first = inner;
-                    record.lock().unwrap().push(first.clone());
-                }
                 let _ = stream.write_all(reply(&first).as_bytes());
             }
         });
@@ -5103,7 +5090,7 @@ mod tests {
         let (proxy, via_proxy) = recording_listener({
             let local = local.clone();
             move |line| {
-                if line.starts_with("CONNECT 127.0.0.1") {
+                if line.contains("127.0.0.1") {
                     String::new()
                 } else {
                     format!(
@@ -5129,7 +5116,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|line| line.starts_with("CONNECT 127.0.0.1")),
+                .any(|line| line.starts_with("GET http://127.0.0.1")),
             "{:?}",
             via_proxy.lock().unwrap()
         );
@@ -5142,7 +5129,7 @@ mod tests {
         let sent = via_proxy.lock().unwrap().clone();
         assert!(
             sent.iter()
-                .any(|line| line.starts_with("CONNECT redirect.example.test:9")),
+                .any(|line| line.starts_with("GET http://redirect.example.test:9/start")),
             "{sent:?}"
         );
         assert!(

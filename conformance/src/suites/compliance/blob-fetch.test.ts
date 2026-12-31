@@ -360,22 +360,31 @@ describe("a file fetched from an address", () => {
 
   it("stores what the host compressed as the file it is, and counts the size after it is decompressed", async () => {
     const door = await newDoor();
-    const small = unique("compressed");
+    const small = ["gzip", "GZIP", "x-gzip", "X-Gzip"].map(
+      (coding) => [coding, unique(`compressed ${coding}`)] as const,
+    );
     const large = "x".repeat(MAX_BYTES + 1);
     // The witness: what travels is inside the limit either way.
     expect(gzipSync(large).length).toBeLessThan(MAX_BYTES);
     const host = await fileHost((req, res) => {
+      const [coding, body] = small[Number(req.url?.slice(1))] ?? [
+        "gzip",
+        large,
+      ];
       res.writeHead(200, {
         "Content-Type": "text/plain",
-        "Content-Encoding": "gzip",
+        "Content-Encoding": coding,
       });
-      res.end(gzipSync(req.url === "/small" ? small : large));
+      res.end(gzipSync(body));
     });
-    const stored = await fetchFrom(door, await host.at("gzip.test", "/small"));
-    expect(stored.data).toMatchObject({
-      hash: hashOf(small),
-      size_bytes: small.length,
-    });
+    for (const [index, [coding, body]] of small.entries()) {
+      const url = await host.at("gzip.test", `/${String(index)}`);
+      const stored = await fetchFrom(door, url);
+      expect(stored.data, coding).toMatchObject({
+        hash: hashOf(body),
+        size_bytes: body.length,
+      });
+    }
     const refused = await fetchFrom(door, await host.at("gzip.test", "/large"));
     expect(refusal(refused)).toEqual(notFetched("too_large"));
     expect(await held(hashOf(large))).toBe(false);
@@ -389,7 +398,6 @@ describe("a file fetched from an address", () => {
       ["br", brotliCompressSync(body)],
       ["deflate", deflateSync(body)],
       ["gzip, br", brotliCompressSync(gzipSync(body))],
-      ["GZIP", gzipSync(body)],
       ["gzip, gzip", twice],
       [["gzip", "gzip"], twice],
       ["identity", body],

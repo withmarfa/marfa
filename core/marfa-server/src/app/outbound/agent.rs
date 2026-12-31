@@ -157,7 +157,7 @@ pub fn notice_agent(
     }))
 }
 
-/// `ureq` 3.5 holds at most 16 resolved addresses and its `push` panics past them.
+/// `ureq` 3.6 holds at most 16 resolved addresses and its `push` panics past them.
 const MOST_PINNED: usize = 16;
 
 /// So nothing between the check and the connection can look the name up again.

@@ -20,6 +20,8 @@ x509-cert = { version = "0.2", features = ["sct"] }
 serde.workspace = true
 serde_json.workspace = true
 # No default features: no TUF client and nothing that reaches a network.
+# 0.18 takes jiff 1 with its default features, which would let zone rules come from the host (`deny.toml`).
+# Look again when it takes jiff without them.
 sigstore-verify = { version = "0.17", default-features = false, features = ["aws-lc-rs"] }
 
 [dev-dependencies]

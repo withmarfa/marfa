@@ -1,4 +1,4 @@
-//! The TLS step of a `ureq` agent. `ureq` 3.6.0's own builds its verifier itself and takes no other.
+//! The TLS step of a `ureq` agent. `ureq` 3.6.1's own builds its verifier itself and takes no other.
 
 use std::io::{self, Read, Write};
 use std::sync::{Arc, OnceLock};

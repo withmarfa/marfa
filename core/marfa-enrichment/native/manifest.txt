@@ -22,7 +22,7 @@ archive leptonica 1.87.0 https://github.com/DanBloomberg/leptonica/archive/13275
 archive tesseract 5.5.6 https://github.com/tesseract-ocr/tesseract/archive/fd17c671c51d6f752f5497345b8cd789297042a6.tar.gz 4db5e15f270712bb7a86926c478a2bcf2aea4cd90f7ff20f333237742f8b3547
 
 # bblanchon/pdfium-binaries at the commit that tagged release chromium/8206.
-# Its build.sh builds PDFium; pdfium-render's `pdfium_8125` feature is the newest
+# Its build.sh builds PDFium; pdfium-render's `pdfium_8179` feature is the newest
 # API its bindings carry, and the 8206 library links against it.
 archive pdfium-binaries chromium/8206 https://github.com/bblanchon/pdfium-binaries/archive/eef255536b8752cbf8f71ea48e038a9e6d9e36f7.tar.gz e94b786d6cb9e2cf973cb34f9a20c897f0a0161762c4000b277cd17671b9ff1a
 

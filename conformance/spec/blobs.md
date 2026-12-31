@@ -266,7 +266,7 @@ When the server fetches from an address that names a port, an internationalized 
 
 ### `blobs/fetch-compressed`
 
-When the host sends the file with `gzip`, written in lower case, as its one `Content-Encoding`, the server MUST store the decompressed bytes.
+When the host sends the file with `gzip` or `x-gzip`, in any letter case, as its one `Content-Encoding`, the server MUST store the decompressed bytes.
 
 **Reason:** `Content-Encoding` says how the bytes travel, not what the file is.
 
@@ -424,7 +424,7 @@ If the file is larger than `file_fetch_max_bytes`, by the length the host declar
 
 ### `blobs/fetch-encoded`
 
-If the host sends the file in a `Content-Encoding` other than `identity` or one `gzip` written in lower case, then the server MUST refuse the fetch with reason `encoded`.
+If the host sends the file in a `Content-Encoding` other than `identity`, one `gzip` or one `x-gzip`, in any letter case, then the server MUST refuse the fetch with reason `encoded`.
 
 **Reason:** the bytes that arrive are not the file, and nothing would say so once they were stored.
 

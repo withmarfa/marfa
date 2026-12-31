@@ -12,13 +12,15 @@ workspace = true
 [dependencies]
 # The same feature set `calamine` asks for, so no second build of `zip`.
 zip = { version = "9.4", default-features = false, features = ["deflate"] }
+# The version `calamine` 0.39 reads with. Look again when it takes a newer one.
 quick-xml = "0.42"
+# From 0.40, a letter such as the `E` of `EUR` in a number format makes an amount a date (tafia/calamine#883, tafia/calamine#922). Look again when a release carries both fixes.
 calamine = "0.39"
 html5ever = "0.40"
 encoding_rs = "0.8"
 # Only the decoders whose headers give a size.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
-# Reads an Office file's compound container, to tell an encrypted one.
+# Reads an Office file's compound container, to tell an encrypted one. `calamine` 0.39 reads with 0.16: move both together.
 cfb = "0.16"
 # Only the containers, never a codec: a length comes from a header.
 symphonia = { version = "0.6.1", default-features = false, features = ["flac", "isomp4", "mp3", "ogg", "wav"] }
@@ -29,7 +31,7 @@ libc = "0.2"
 
 # Only the native feature uses these. pdfium-render links nothing itself here:
 # build.rs links the static libraries from the prefix.
-pdfium-render = { version = "0.9.5", optional = true, default-features = false, features = ["static", "pdfium_8125", "thread_safe"] }
+pdfium-render = { version = "0.9.7", optional = true, default-features = false, features = ["static", "pdfium_8179", "thread_safe"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"

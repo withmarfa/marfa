@@ -23,7 +23,8 @@ regex = "1"
 notify.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
 rusqlite = { workspace = true, features = ["functions"] }
-libsqlite3-sys = "=0.40.0"
+# Exact: `build.rs` rewrites this release's SQLite source. Move it with `rusqlite`, once the changes to `os_unix.c` are read.
+libsqlite3-sys = "=0.41.0"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -37,6 +38,7 @@ uuid.workspace = true
 yaml-rust2.workspace = true
 tempfile = "3"
 tree-sitter = "0.27"
+# 0.8.0 was less than a day old when the other crates moved. Look again from 31 December 2026, 09:53 UTC.
 tree-sitter-yaml = "0.7"
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 

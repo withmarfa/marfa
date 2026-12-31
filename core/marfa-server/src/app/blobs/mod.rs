@@ -2291,32 +2291,18 @@ mod tests {
         assert!(folder.hold().is_ok());
     }
 
-    fn refused_region() -> String {
-        let alphabet = b"aenstx01-_";
-        let mut names = vec![String::new()];
-        for _ in 0..5 {
-            names = names
-                .iter()
-                .flat_map(|name| {
-                    alphabet
-                        .iter()
-                        .map(move |letter| format!("{name}{}", *letter as char))
-                })
-                .collect();
-            if let Some(name) = names
-                .iter()
-                .find(|name| url::Url::parse(&format!("https://s3.{name}.amazonaws.com/")).is_err())
-            {
-                return name.clone();
-            }
-        }
-        panic!("the rule refused no name");
+    // Opening a store sets a deadline, which panics on a runtime with no timer.
+    fn with_no_timer<T>(work: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(work)
     }
 
-    fn signed_settings(region: String) -> ObjectStoreSettings {
+    fn signed_settings() -> ObjectStoreSettings {
         ObjectStoreSettings {
             bucket: "marfa".to_string(),
-            region,
+            region: "us-east-1".to_string(),
             endpoint: None,
             access_key_id: Some("key".to_string()),
             secret_access_key: Some(Secret::new("secret".to_string())),
@@ -2326,26 +2312,29 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_store_client_that_fails_while_attaching_is_reported_trouble() {
-        let db = database();
-        let wanted = Wanted::Bucket(signed_settings(refused_region()));
-        let folders = Folders::new("instance", Vec::new());
-        let attached = attach(&db, wanted.clone(), &folders, FOLDER_DEADLINE).await;
+    #[test]
+    fn a_store_client_that_fails_while_attaching_is_reported_trouble() {
+        let wanted = Wanted::Bucket(signed_settings());
+        let attached = with_no_timer(async {
+            let folders = Folders::new("instance", Vec::new());
+            attach(&database(), wanted.clone(), &folders, FOLDER_DEADLINE).await
+        });
         assert!(attached.s3.is_none());
         assert_eq!(attached.wanted, wanted);
         let trouble = attached.trouble.unwrap();
+        assert!(trouble.contains("client failed"), "{trouble}");
         assert!(trouble.contains("object store"), "{trouble}");
     }
 
-    #[tokio::test]
-    async fn a_store_client_that_fails_while_refilling_the_folder_is_reported_trouble() {
-        let db = database();
-        let wanted = Wanted::Bucket(signed_settings(refused_region()));
-        let attached = refilling(&db, wanted, Path::new("/blobs")).await;
+    #[test]
+    fn a_store_client_that_fails_while_refilling_the_folder_is_reported_trouble() {
+        let wanted = Wanted::Bucket(signed_settings());
+        let attached =
+            with_no_timer(async { refilling(&database(), wanted, Path::new("/blobs")).await });
         let attached = attached.map_err(|failure| failure.message).unwrap();
         assert!(attached.s3.is_none());
         let trouble = attached.trouble.unwrap();
+        assert!(trouble.contains("client failed"), "{trouble}");
         assert!(trouble.contains("object store"), "{trouble}");
     }
 
@@ -2353,7 +2342,7 @@ mod tests {
         ObjectStoreSettings {
             endpoint: Some("http://localhost:1".to_string()),
             private_allowed,
-            ..signed_settings("us-east-1".to_string())
+            ..signed_settings()
         }
     }
 

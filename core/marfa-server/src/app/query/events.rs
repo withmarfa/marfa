@@ -252,7 +252,7 @@ mod tests {
             .unwrap();
         let plan = plan.join("\n");
         assert!(
-            plan.contains("SEARCH items USING INDEX items_event_start"),
+            plan.contains("SEARCH items USING COVERING INDEX items_event_start"),
             "{plan}"
         );
         assert!(

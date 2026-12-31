@@ -623,24 +623,14 @@ describe("a redirect from the docs site", () => {
       );
     });
     const sentByProxy: string[] = [];
-    const behind = createServer((request, response) => {
+    const proxy = createServer((request, response) => {
       sentByProxy.push(`${request.method ?? ""} ${request.url ?? ""}`);
       response.writeHead(302, {
         location: `http://127.0.0.1:${String(landed.port)}/api/docs/topics`,
       });
       response.end();
     });
-    const proxy = createServer();
-    proxy.on("connect", (request, socket) => {
-      sentByProxy.push(`CONNECT ${request.url ?? ""}`);
-      if (!(request.url ?? "").startsWith("docs.example.test")) {
-        socket.destroy();
-        return;
-      }
-      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      behind.emit("connection", socket);
-    });
-    servers.push(behind, proxy);
+    servers.push(proxy);
     await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
     const through = `http://127.0.0.1:${String((proxy.address() as AddressInfo).port)}`;
 
@@ -661,8 +651,7 @@ describe("a redirect from the docs site", () => {
     // The first request went through the proxy, so it was in use, and the
     // redirect to this machine did not.
     expect(sentByProxy).toEqual([
-      "CONNECT docs.example.test:80",
-      "GET /api/docs/topics",
+      "GET http://docs.example.test/api/docs/topics",
     ]);
     expect(landed.arrivals.map((entry) => entry.url)).toEqual([
       "/api/docs/topics",

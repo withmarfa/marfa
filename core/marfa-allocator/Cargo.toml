@@ -11,9 +11,9 @@ workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rusqlite.workspace = true
-tikv-jemalloc-sys = "0.7"
-tikv-jemallocator = "0.7"
+tikv-jemalloc-sys = "0.8"
+tikv-jemallocator = "0.8"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # The counters the tests read.
-tikv-jemalloc-sys = { version = "0.7", features = ["stats"] }
+tikv-jemalloc-sys = { version = "0.8", features = ["stats"] }

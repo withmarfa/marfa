@@ -1419,7 +1419,7 @@ fn a_folders_store_that_fails_to_open_on_damage_keeps_its_log() {
 
 #[test]
 fn an_empty_file_whose_log_holds_writes_keeps_its_log() {
-    // SQLite 3.54.1 deletes a log beside an empty file at the first read of it (`pagerOpenWalIfPresent`).
+    // SQLite 3.55.0 deletes a log beside an empty file at the first read of it (`pagerOpenWalIfPresent`).
     let (_dir, path, _) = store_with(0);
     store::remove(&path).unwrap();
     empty_with_log(&path, true);

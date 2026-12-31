@@ -80,7 +80,7 @@ extern "C" fn arrived(signal: libc::c_int) {
 
 /// While one is held, `SIGINT`, `SIGTERM` and `SIGHUP` do not end the process at once: dropping the last one raises the first that arrived again, and a second request to stop ends the process without waiting for that. A signal the process ignores or handles itself is left as it is.
 ///
-/// `SA_RESTART` does not restart a socket read that has a timeout on Linux; ureq 3.6.0 retries one that has, and passes on `EINTR` from one that has none, so a request made under a hold needs a timeout.
+/// `SA_RESTART` does not restart a socket read that has a timeout on Linux; ureq 3.6.1 retries one that has, and passes on `EINTR` from one that has none, so a request made under a hold needs a timeout.
 pub struct HeldSignals(());
 
 impl HeldSignals {
