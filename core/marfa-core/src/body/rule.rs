@@ -726,16 +726,22 @@ pub(crate) fn derive_on_answer(
     Ok(())
 }
 
+/// The copy can be of another type than the item the text left (`versions/left-text-copy-type`).
 pub(crate) fn derive_from_copy(
     conn: &Connection,
     copy: &str,
-    r#type: &str,
+    item_type: &str,
     write: &str,
 ) -> Result<()> {
     let Some(read) = store::read_of(conn, write)? else {
         return Ok(());
     };
     let read: Value = serde_json::from_str(&read)?;
+    let held = store::item_by_id(conn, copy)?.map(|copy| copy.r#type);
+    let r#type = held
+        .as_deref()
+        .or(read["type"].as_str())
+        .unwrap_or(item_type);
     let catalog = crate::catalog::load(conn)?;
     match read["properties"].get(fields::body_field(&catalog, r#type)) {
         Some(old) => derive_on_answer(conn, copy, old.as_str().unwrap_or_default(), write),
@@ -1423,7 +1429,8 @@ fn lost_on_body(conn: &Connection, write: &str, host: &str) -> Result<bool> {
         return Ok(false);
     };
     let catalog = crate::catalog::load(conn)?;
-    let body = fields::body_field(&catalog, &item.r#type);
+    let r#type = store::read_type(conn, write)?.unwrap_or(item.r#type);
+    let body = fields::body_field(&catalog, &r#type);
     Ok(fields.iter().any(|field| field == body))
 }
 

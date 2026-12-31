@@ -2638,7 +2638,7 @@ When a create carrying a version above 0 is answered more than one version past 
 
 ### `queue-and-verdicts/create-merged-over-apart`
 
-When a create carrying a version above 0 is answered more than one version past it, or any version past it with `acknowledged: true`, and not as a repeat of a create that named the item's `id`, with an answer holding, for every property a later unsent edit based on version 0 and not queued exact changed, what the copy held when the edit was made, a device MUST send that edit on the version of the answer.
+When a create carrying a version above 0 is answered more than one version past it, or any version past it with `acknowledged: true`, and not as a repeat of a create that named the item's `id`, with an answer holding, for every property a later unsent edit based on version 0 and not queued exact changed, what the copy held when the edit was made, a device MUST send that edit on the version of the answer, but where `queue-and-verdicts/edit-not-on-moved-type` says otherwise.
 
 **Reason:** there it changes what the person changed, and the other device's write stands.
 
@@ -2748,7 +2748,7 @@ While an edit is blocked or dead because the server refused its conflicted copy 
 
 ### `queue-and-verdicts/keyed-create-edit-shown`
 
-When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that holds, once each later edit ahead is laid over it, for every property a later unsent edit based on version 0 changed, what the copy held when the edit was made or what the copy showed of an item under that key when the create was queued, a device MUST send that edit on the version the answer names, an edit queued exact among them.
+When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that holds, once each later edit ahead is laid over it, for every property a later unsent edit based on version 0 changed, what the copy held when the edit was made or what the copy showed of an item under that key when the create was queued, a device MUST send that edit on the version the answer names, an edit queued exact among them, but where `queue-and-verdicts/edit-not-on-moved-type` says otherwise.
 
 **Reason:** the edit then replaces only what the copy showed. An answer that changed nothing carries `acknowledged: true` for another writer's item as for a repeat of this device's create, and version 1 of another writer's item is one the copy never showed and the server may have thinned. An app that saves an item again by its natural key and then edits it made the edit on the new create, which shows less than the item the copy held. The server's value beneath one of this device's own waiting writes was not shown: a catch-up can have brought it since the person wrote over it.
 
@@ -2756,7 +2756,7 @@ When this device's create carrying a natural key and no version above 0 is answe
 
 ### `queue-and-verdicts/keyed-create-edit-same`
 
-When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that holds, for every property a later unsent edit based on version 0 and not queued exact changed, the value the edit sends or one `queue-and-verdicts/keyed-create-edit-shown` names, a device MUST send that edit on the version the answer names.
+When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that holds, for every property a later unsent edit based on version 0 and not queued exact changed, the value the edit sends or one `queue-and-verdicts/keyed-create-edit-shown` names, a device MUST send that edit on the version the answer names, but where `queue-and-verdicts/edit-not-on-moved-type` says otherwise.
 
 **Reason:** the edit replaces no value with another, so an app that saves again what the server already holds leaves nothing in the queue for a person to decide.
 
@@ -2788,7 +2788,7 @@ When a create a page made is settled on a read that finds the item or edge past 
 
 ### `queue-and-verdicts/edit-on-answer`
 
-When this device's edit of an item is answered `accepted` or `merged` at version N, a device MUST send each later unsent edit of the item based on an earlier version than N on N, where N holds, for every property the later edit changed, what the copy held when the later edit was made, but where `queue-and-verdicts/exact-update-behind-own` says otherwise.
+When this device's edit of an item is answered `accepted` or `merged` at version N, a device MUST send each later unsent edit of the item based on an earlier version than N on N, where N holds, for every property the later edit changed, what the copy held when the later edit was made, but where `queue-and-verdicts/exact-update-behind-own` or `queue-and-verdicts/edit-not-on-moved-type` says otherwise.
 
 **Reason:** the item at N is then exactly what the later edit was made against: the version it read with the earlier edit laid over it. The version is the one the earlier edit was answered with, not the one the server holds when the later edit goes, so a change another device makes between the two sends is merged or conflicted as N says.
 
@@ -2801,6 +2801,14 @@ When an answer to an earlier edit of an item at version N does not hold, for a p
 **Reason:** the earlier edit was applied over another device's write that touched what the later edit changed (`versions/merge-stale`), and sent on N the later edit would be taken over content this device never read.
 
 **Tests:** `device/queue.test.ts › sends an edit on its own base where the edit ahead of it was applied over another device's write`, `› sends an edit on its own base where another device touched only the later of the two properties it changed`.
+
+### `queue-and-verdicts/edit-not-on-moved-type`
+
+If an answer gives an item at version N, moved by another writer from the type the copy showed when a later unsent edit of the item was made to one that neither declares nor inherits a `string` property the edit gives a new value, neither null nor an empty string, then a device MUST NOT send the edit on N.
+
+**Reason:** the server takes text sent on N as meant for that type, and stores it where no app shows it. Sent on the version it was made on, the text goes to a conflicted copy (`versions/left-text-keep-both`).
+
+**Tests:** `device/late-edit-after-type-move-live.test.ts › keeps text typed behind an unsent title in the conflicted note, and gives the event the title`, `› moves its own note to an event with edits made before and after the move, and makes no copy`.
 
 ### `queue-and-verdicts/edit-drops-unchanged`
 
@@ -2904,7 +2912,15 @@ When this device's edit of an item is answered `conflicted` with a conflicted co
 
 **Reason:** the server keeps the conflicted edit's values of those fields on the conflicted copy, and the later edit was made over them, so the conflicted copy is the item it continues; sent to the item it would conflict again, and the person's text would be spread over a conflicted copy for each edit. An edit said to be read on a version the copy did not show those values at is never moved, because its editor may not have read them. The copy holds no value of the type's `link_field` (`items/link-keep-both`), so an edit that changes the link from any value but none stays on the item. An edit that also changes another field, such as the title, stays an edit of the item and may make a conflicted copy of its own, because sending part of one edit to the item and part to the copy would scatter one save over two items. One said to be read goes to the copy whole, because its editor goes on naming the version it opened, and each of its saves would make a conflicted copy (`queue-and-verdicts/own-text-copy`). An edit made from a whole file goes as what it changes, so the copy keeps its other properties.
 
-**Tests:** `device/queue.test.ts › sends an edit made against the body a conflicted one set aside to the copy the server wrote, not to the item`, `› sends each edit made after a catch-up against the body a conflicted one set aside to the copy, each on the answer ahead of it`, `› sends an edit said to be read on an earlier version to the item, not to the copy a conflicted one ahead of it made`, `› sends an edit made over a conflicted one's values $kind`, `› sends the edit behind a conflicted one on its own base, not the version the conflict came back with`, `› sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/folders-second-save-live.test.ts › goes to the one copy with every save made before the server answered, send-only: %s`, `device/open-editor-live.test.ts › keeps every save of an editor that goes on naming the version it opened in one conflicted copy`.
+**Tests:** `device/queue.test.ts › sends an edit made against the body a conflicted one set aside to the copy the server wrote, not to the item`, `› sends each edit made after a catch-up against the body a conflicted one set aside to the copy, each on the answer ahead of it`, `› sends an edit said to be read on an earlier version to the item, not to the copy a conflicted one ahead of it made`, `› sends an edit made over a conflicted one's values $kind`, `› sends the edit behind a conflicted one on its own base, not the version the conflict came back with`, `› sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/folders-second-save-live.test.ts › goes to the one copy with every save made before the server answered, send-only: %s`, `device/open-editor-live.test.ts › keeps every save of an editor that goes on naming the version it opened in one conflicted copy`, `device/late-edit-after-type-move-live.test.ts › keeps all that an open editor goes on typing in the one conflicted note`.
+
+### `queue-and-verdicts/copy-of-earlier-type`
+
+When the server answers this device's edit with a conflicted copy of another type than the item's (`versions/left-text-copy-type`) and this device's slice takes the copy's type, a device MUST hold the copy once it has caught up, whether or not its slice takes the item's type.
+
+**Reason:** another device moved the item to a type without the text's field, and the copy is the one place where the person's words show.
+
+**Tests:** `device/late-edit-after-type-move-live.test.ts › keeps text typed on a closed note in a conflicted note that the device lists, where another device moved the note to an event`, `› holds the conflicted note where the device takes notes and no events`.
 
 ### `queue-and-verdicts/edit-apart-as-stands`
 
@@ -3098,7 +3114,7 @@ While an update moving an item to another type or tier waits, a device MUST show
 
 When a move is answered, or refused and read back, a device MUST hold the item as the server's answer or read gives it.
 
-**Tests:** `device/queue.test.ts › holds an item moved within the slice to its answer`, `› holds a refused move to the item the server reads back`.
+**Tests:** `device/queue.test.ts › holds an item moved within the slice to its answer`, `› holds a refused move to the item the server reads back`, `device/late-edit-after-type-move-live.test.ts › lands its own move of the text to the event's field where another device moved the type alone`.
 
 ### `queue-and-verdicts/move-out-lets-go`
 
