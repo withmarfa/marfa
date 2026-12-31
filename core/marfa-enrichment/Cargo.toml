@@ -30,7 +30,7 @@ libc = "0.2"
 
 # Only the native feature uses these. pdfium-render links nothing itself here:
 # build.rs links the static libraries from the prefix.
-pdfium-render = { version = "0.9.5", optional = true, default-features = false, features = ["static", "pdfium_8125", "thread_safe"] }
+pdfium-render = { version = "0.9.7", optional = true, default-features = false, features = ["static", "pdfium_8179", "thread_safe"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"
