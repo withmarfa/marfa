@@ -310,7 +310,7 @@ When an Excel cell holds a time, the server MUST read it as the nearest whole mi
 
 ### `transfers/workbook-zeros`
 
-When a whole number in an Excel cell goes to text or to a key, and the section of its number format for that number has no condition and holds two or more zeros and otherwise only fixed characters, the server MUST read the number as the text the spreadsheet shows.
+When a whole number in an Excel cell goes to text or to a key, no section of its number format has a condition, and the section for that number holds two or more zeros and otherwise only fixed characters, the server MUST read the number as the text the spreadsheet shows.
 
 **Reason:** a spreadsheet often keeps a postal code or a product code as a number, with its leading zeros only in a format such as `00000` or `000-00-0000`. Without them it is another code, and as a key it finds another record.
 

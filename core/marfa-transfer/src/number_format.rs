@@ -5,6 +5,9 @@ use marfa_rules::number;
 // Excel takes no longer format code.
 const LONGEST: usize = 255;
 
+// Stands for the number as it is, and may have fixed characters around it.
+const GENERAL: &str = "General";
+
 // From here a workbook no longer keeps every digit of a whole number.
 const DIGITS_END: f64 = 1e15;
 
@@ -175,10 +178,21 @@ fn quoted(rest: &mut Chars<'_>, end: char) -> (String, bool) {
     (text, false)
 }
 
+fn general(after_first: &Chars<'_>) -> bool {
+    after_first
+        .as_str()
+        .get(..GENERAL.len() - 1)
+        .is_some_and(|rest| rest.eq_ignore_ascii_case(&GENERAL[1..]))
+}
+
 fn sections(code: &str) -> Vec<Section> {
     let mut all = Vec::new();
     let mut section = Section::new();
-    let mut rest = code.chars();
+    let end = code
+        .char_indices()
+        .nth(LONGEST)
+        .map_or(code.len(), |(at, _)| at);
+    let mut rest = code[..end].chars();
     // What follows an exponent or a fraction bar shows other digits.
     let mut whole_ended = false;
     while let Some(c) = rest.next() {
@@ -231,6 +245,11 @@ fn sections(code: &str) -> Vec<Section> {
                 section.exact = false;
                 whole_ended = true;
             }
+            'G' | 'g' if general(&rest) => {
+                rest.nth(GENERAL.len() - 2);
+                section.placeholders = true;
+                section.exact = false;
+            }
             c => {
                 let plain = "$-+():^&'~{}<>= ".contains(c) || !c.is_ascii() && !c.is_alphanumeric();
                 section.exact &= plain;
@@ -240,7 +259,7 @@ fn sections(code: &str) -> Vec<Section> {
     }
     all.push(section);
     all.retain(|section| !section.for_text);
-    if code.chars().nth(LONGEST).is_some() {
+    if end < code.len() {
         for section in &mut all {
             section.exact = false;
         }
@@ -361,6 +380,8 @@ mod tests {
             (0.05, "00%"),
             (612_345_678.0, "0#########"),
             (612_345_678.0, r"\0#########"),
+            (7_911_123_456.0, r#""0"General"#),
+            (2134.0, r"\0\0General;@"),
             (42.0, "00000_)"),
             (42.0, "* 00000"),
             (42.0, "K0000"),
@@ -383,6 +404,8 @@ mod tests {
     fn a_format_that_shows_no_leading_zeros_leaves_the_number() {
         for code in [
             "General",
+            r#"General" kg""#,
+            r#""2026-"GENERAL"#,
             "0",
             "0.00",
             "#,##0",
