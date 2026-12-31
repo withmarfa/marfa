@@ -742,7 +742,7 @@ pub fn release_tracking_instance_changes(
     Ok(true)
 }
 
-/// An answer to `attempt` the server did not replay was applied after every covered write's release.
+/// An answer to `attempt` the server did not replay was given after every covered write's release.
 pub(crate) fn readmit_attempt(conn: &Connection, attempt: &str) -> Result<(), CoreError> {
     for key in meta_keys(conn, "dead_effect/")? {
         let Some(json) = meta_get(conn, &key)? else {

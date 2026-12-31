@@ -104,6 +104,35 @@ it.each([
   TIMEOUT,
 );
 
+it.each(["reason", "ID"] as const)(
+  "shows a note taken out of the bin again where its blocked move there is released by %s before the restore is sent",
+  async (by) => {
+    const w = await world("undone-bin-released");
+    const id = await changedNote(w);
+    const moved = value(await w.device.deleteItem(id));
+    await synced(w.device);
+    expect(await settled(w.device, moved)).toEqual(CONFLICT);
+    // The witness: the blocked move alone hides the note.
+    expect(await shows(w.device, id)).toBe(false);
+
+    const undone = value(await w.device.restoreItem(id));
+    // By ID the move goes onto the version its refusal showed, so only a later edit blocks it again.
+    if (by === "ID") {
+      const { data } = await w.client().getItem(id);
+      await theirEdit(w, { id, version: data.item.version });
+    }
+    const target =
+      by === "ID" ? { id: moved.id } : { reason: "conflict_unresolved" };
+    value(await w.device.release(target));
+    await synced(w.device);
+    expect(await settled(w.device, moved)).toEqual(CONFLICT);
+    expect(await settled(w.device, undone)).toEqual(MET);
+    expect(await shows(w.device, id)).toBe(true);
+    expect(await serverShows(w, id)).toBe(true);
+  },
+  TIMEOUT,
+);
+
 it(
   "shows a note taken out of the bin again before any of it was sent, with no server reachable",
   async () => {

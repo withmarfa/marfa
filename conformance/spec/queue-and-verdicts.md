@@ -2588,7 +2588,7 @@ When the server refuses a restore of an item, or a transition of it from `trashe
 
 **Reason:** the person took the item out of the bin after they put it there. The server refuses that where it never took the earlier move, since the item is not in the bin (`items/restore-live`, `items/transition-from`), so a copy that laid the earlier move over it would hide an item its person asked to keep. The earlier move keeps its verdict and body, as under `queue-and-verdicts/blocked-covered-effects`.
 
-**Tests:** `device/undone-bin-live.test.ts › shows a note taken out of the bin again after its move there was blocked, by a %s and a %s`, `› shows a note taken out of the bin again before any of it was sent, with no server reachable`, `› shows a note taken out of the bin again after the answer to its move there was lost, which the server %s`, `› keeps a note out of sight once it is moved into the bin again after it was taken out`, `› shows a note and its child once the note is taken out of the bin again after its move there was blocked`.
+**Tests:** `device/undone-bin-live.test.ts › shows a note taken out of the bin again after its move there was blocked, by a %s and a %s`, `› shows a note taken out of the bin again where its blocked move there is released by %s before the restore is sent`, `› shows a note taken out of the bin again before any of it was sent, with no server reachable`, `› shows a note taken out of the bin again after the answer to its move there was lost, which the server %s`, `› keeps a note out of sight once it is moved into the bin again after it was taken out`, `› shows a note and its child once the note is taken out of the bin again after its move there was blocked`.
 
 ### `queue-and-verdicts/laid-transition-from`
 
