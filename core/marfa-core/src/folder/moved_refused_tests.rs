@@ -124,7 +124,7 @@ fn a_restore_leaves_a_note_with_a_refused_change_to_the_folder_it_moved_to() {
 }
 
 #[test]
-fn a_moved_note_with_no_change_refused_alone_is_let_go_at_the_first_look() {
+fn a_moved_note_is_let_go_at_the_first_look_only_with_nothing_unsent() {
     type Before = fn(&Synced);
     let cases: [(&str, Before); 3] = [
         ("nothing unsent", |_| {}),
@@ -141,8 +141,37 @@ fn a_moved_note_with_no_change_refused_alone_is_let_go_at_the_first_look() {
         let [from, to, _third] = folders();
         before(&from);
         std::fs::rename(path(&from), path(&to)).unwrap();
-        assert_eq!(looked_past_the_grace(&from).moved_away, 1, "{what}");
+        let unsent = edits(&from) > 0;
+        assert_eq!(
+            looked_past_the_grace(&from).moved_away,
+            usize::from(!unsent),
+            "{what}"
+        );
+        let arriving = unsent.then_some(state::Kept::Arriving);
+        assert_eq!(kept(&from.1, "note.md"), arriving, "{what}");
     }
+}
+
+#[test]
+fn a_create_with_no_answer_stays_with_the_folder_its_file_left() {
+    let (_registry, _own) = registry::tests::own_registry();
+    let [from, to, _third] = folders();
+    let [there, here] = [&from, &to].map(|folder| folder.0.path().join("new.txt"));
+    std::fs::write(&there, "words\n").unwrap();
+    from.1.scan().unwrap();
+    let item = bound_item(&from.1, "new.txt").unwrap();
+    let mut taken = from.1.core.get(&item).unwrap().unwrap().as_wire();
+    taken.version = 1;
+    let conn = to.1.core.conn().unwrap();
+    crate::store::upsert_item(&conn, &taken, None, &Default::default()).unwrap();
+    drop(conn);
+
+    std::fs::rename(there, here).unwrap();
+    to.1.scan().unwrap();
+    assert_eq!(bound_item(&to.1, "new.txt"), Some(item.clone()));
+    assert_eq!(queued_kinds(&to.1, WriteKind::CreateItem), 0);
+    assert!(to.1.core.get(&item).unwrap().is_some());
+    assert_eq!(queued_kinds(&from.1, WriteKind::CreateItem), 1);
 }
 
 #[test]
@@ -168,11 +197,7 @@ fn a_note_moved_on_is_taken_as_the_last_folder_knew_it() {
         }
         on(&second, &third);
         third.1.scan().unwrap();
-        assert_eq!(
-            edits(&third),
-            usize::from(!between),
-            "between {between}, renamed {renamed}"
-        );
+        assert_eq!(edits(&third), 1, "between {between}, renamed {renamed}");
     }
 }
 

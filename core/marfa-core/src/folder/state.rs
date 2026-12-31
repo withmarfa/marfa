@@ -79,6 +79,9 @@ pub struct Writes {
     /// The embeds of the document that no bound file answered when its edges were last worked out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub awaited: Vec<Awaited>,
+    /// The requests a file that left waits for, on their way to the folder it is in; never recorded.
+    #[serde(skip)]
+    pub(crate) repeats: Vec<crate::store::Repeat>,
 }
 
 /// What an embed names, as `marfa_rules::resolve::read_as` reads it.
@@ -242,6 +245,11 @@ impl Bound {
     /// Whether the file's bytes, or what they say, are still to be sent.
     pub fn untaken(&self) -> bool {
         self.content_hash == UNTAKEN || self.writes.misread
+    }
+
+    /// Whether the item may lack a change of the file, as `drain::left_unsent` gives the binding of one that left.
+    pub(super) fn carries_unsent(&self) -> bool {
+        self.content_hash == UNTAKEN || !self.writes.repeats.is_empty()
     }
 
     /// Whether bytes of this hash are the recorded ones, with nothing in them still to be sent.

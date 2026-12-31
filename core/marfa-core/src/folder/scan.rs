@@ -1745,14 +1745,15 @@ impl Folder {
                         if let Some(other) = self.replaced_at(&file.key, &item_id)? {
                             self.give_file_beside(&other, &file.key)?;
                         }
+                        let writes = self.take_over(&theirs.writes);
+                        let Some(writes) = removal_waits.of(writes, &file.key, report)? else {
+                            continue;
+                        };
                         // Written bytes and own lines are judged against this folder's render, not the other's.
                         let bound = state::Bound {
                             path: file.key.clone(),
                             identity: file.recorded_mark(),
-                            writes: state::Writes {
-                                misread: theirs.writes.misread,
-                                ..state::Writes::default()
-                            },
+                            writes,
                             written_hash: None,
                             ..theirs
                         };
@@ -3360,6 +3361,13 @@ impl Folder {
                     waiting.insert(at, reason);
                 }
                 None if self.core.get(&theirs.item_id)?.is_some() => {
+                    let writes = match self.take_over(&theirs.writes) {
+                        Err(error) if removal_holds(&error) => {
+                            waiting.insert(at, error.to_string());
+                            continue;
+                        }
+                        writes => writes?,
+                    };
                     taken.insert(theirs.item_id.clone());
                     claims[at] = Some(Claim {
                         left: None,
@@ -3367,10 +3375,7 @@ impl Folder {
                         bound: Some(state::Bound {
                             edit_line: None,
                             held: theirs.held.clone().filter(|_| theirs.unproven()),
-                            writes: state::Writes {
-                                misread: theirs.writes.misread,
-                                ..state::Writes::default()
-                            },
+                            writes,
                             ..theirs
                         }),
                     });
@@ -3404,6 +3409,26 @@ impl Folder {
             }
         }
         Ok((claims, waiting, replaced))
+    }
+
+    // folder-files/moved-unsent-change: queues the requests that wait where the file was, and gives what its binding here keeps.
+    fn take_over(&self, theirs: &state::Writes) -> Result<state::Writes> {
+        let held = match theirs.repeats.as_slice() {
+            [] => HashSet::new(),
+            repeats => self
+                .core
+                .queueing(|tx| crate::store::queue_repeats(tx, repeats))?,
+        };
+        let mut writes = state::Writes {
+            save: theirs.save,
+            queued: theirs.queued.clone(),
+            linked: theirs.linked.clone(),
+            misread: theirs.misread,
+            ..state::Writes::default()
+        };
+        writes.queued.retain(|write| held.contains(&write.id));
+        writes.linked.retain(|id| held.contains(id));
+        Ok(writes)
     }
 
     // With its carrying file gone, a file that names no item where a carried item was bound is that item's, saved anew.
@@ -4421,13 +4446,13 @@ impl Folder {
             let holds = self.holds(item_id, settings, &sweep.members);
             let catalog = crate::catalog::load(&*self.core.conn()?)?;
             let file_item = bytes_of(&item, &catalog).is_some();
-            let refused = match &bound {
-                Some(bound) => super::drain::left_refused(&*self.core.conn()?, bound)?.is_some(),
+            let unsent = match &bound {
+                Some(bound) => super::drain::left_unsent(&*self.core.conn()?, bound)?.is_some(),
                 None => false,
             };
             let lost = match (&bound, &journaled) {
                 (Some(bound), _) => Lost {
-                    refused,
+                    unsent,
                     ..Lost::from(bound)
                 },
                 (None, Some(row)) => Lost::from(row),
@@ -4436,7 +4461,7 @@ impl Folder {
                     item_id,
                     identity: None,
                     content_hash: None,
-                    refused: false,
+                    unsent: false,
                 },
             };
             let among = if trash { Among::Readable } else { Among::Every };

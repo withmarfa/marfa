@@ -625,6 +625,24 @@ pub fn put_back(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// `whole` names the edge types the copy takes whichever items it holds.
+pub(crate) fn lay_edge_create(
+    conn: &Connection,
+    row: &QueuedWrite,
+    whole: &[String],
+) -> Result<(), CoreError> {
+    let (id, draft) = crate::model::EdgeDraft::from_payload(&payload_of(conn, &row.id)?)?;
+    if edge_ends(conn, &id)?.is_none()
+        && super::takes_edge(conn, &draft.from_id, &draft.edge_type, whole)?
+    {
+        let mut wire = draft.wire(&id);
+        wire.created_at.clone_from(&row.queued_at);
+        wire.updated_at.clone_from(&row.queued_at);
+        upsert_edge(conn, &wire)?;
+    }
+    Ok(())
+}
+
 pub fn lay_waiting_edge_writes_over(conn: &Connection, edge_id: &str) -> Result<(), CoreError> {
     let waiting = current_edge_writes(conn, edge_id)?;
     let mut damaged = Unreadable::Keep(HashMap::new());

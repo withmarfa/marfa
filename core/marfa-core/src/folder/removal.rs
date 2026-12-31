@@ -405,10 +405,10 @@ impl Folder {
             // folder-guards/restore-moved-elsewhere
             if bound.content_hash != PUT_BACK {
                 let file_item = super::bytes_of(&item, &catalog).is_some();
-                // Known as refused, so a file that moved with a refused change is waited for, and its binding kept.
-                let refused = super::drain::left_refused(&*self.core.conn()?, &bound)?.is_some();
+                // Known as unsent, so a file that moved with such a change is waited for, and its binding kept.
+                let unsent = super::drain::left_unsent(&*self.core.conn()?, &bound)?.is_some();
                 let lost = Lost {
-                    refused,
+                    unsent,
                     ..Lost::from(&bound)
                 };
                 let look = peers.moved_to(&lost, member, file_item, Among::Every);
@@ -422,7 +422,7 @@ impl Folder {
                         ),
                     ));
                     let conn = self.core.conn()?;
-                    if arriving || refused {
+                    if arriving || unsent {
                         state::journal_missing(&conn, path, &bound.item_id)?;
                         let kept = Some(&state::Kept::Arriving);
                         state::journal_keep(&conn, path, &bound.item_id, kept)?;
