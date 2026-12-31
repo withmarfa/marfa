@@ -232,7 +232,7 @@ impl App {
         }
         let others: Vec<(Store, &Held)> = holders
             .iter()
-            .filter(|held| held.store_id != store_id && held.written)
+            .filter(|held| held.store_id != store_id && held.vouches())
             .filter_map(|held| Some((self.blobs.store(&held.store_id)?, held)))
             .collect();
         let answers = join_all(
@@ -275,7 +275,7 @@ impl App {
                 // A store detached, or a copy rewritten, since its proof no longer counts.
                 let still = holders
                     .iter()
-                    .filter(|held| held.store_id != dropped && held.written)
+                    .filter(|held| held.store_id != dropped && held.vouches())
                     .filter(|held| proved.contains(&(held.store_id.clone(), held.object.clone())))
                     .count();
                 if (still as u64) < min_copies {
