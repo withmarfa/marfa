@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use super::bases::{Bases, Generation, Mapped};
 use super::basing;
 use super::lines::{Unmade, Unsent};
+use super::state::Field;
 use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Hold, Item, ItemState, Kept, Map, Names, Path, Resolver, Result, Retitle, Scanned,
@@ -900,7 +901,11 @@ impl Folder {
         if let Some(retitle) = retitle {
             properties.insert(retitle.field.clone(), Value::String(retitle.title.clone()));
         } else if let Some(deferred) = &deferred {
-            properties.remove(&deferred.field);
+            let named = Field::Property(deferred.field.clone());
+            match bound.is_some_and(|bound| bound.writes.refuses(&named)) {
+                true => properties.insert(deferred.field.clone(), title_of(&file.key).into()),
+                false => properties.remove(&deferred.field),
+            };
         }
         let changed = match bound {
             Some(bound) if shows_latest => basing::changed(
@@ -1225,12 +1230,7 @@ impl Folder {
                 }
             }
             writes.queued.extend(sent_in(save, queued));
-            let agrees = unchanged
-                && changes.r#type.is_none()
-                && changes.tier.is_none()
-                && changes.occurred_at.is_none();
             writes.refused.retain(|refused| match &refused.change {
-                state::Change::Edit => !agrees,
                 state::Change::AddTag(tag) => {
                     own.tags.as_ref().is_none_or(|tags| tags.contains(tag))
                 }
@@ -1238,7 +1238,8 @@ impl Folder {
                     own.tags.as_ref().is_none_or(|tags| !tags.contains(tag))
                 }
                 state::Change::State(state) => own.state.is_none_or(|shown| shown == *state),
-                state::Change::Edge { .. }
+                state::Change::Edit
+                | state::Change::Edge { .. }
                 | state::Change::DefaultEdge { .. }
                 | state::Change::InitialPlacement => true,
             });

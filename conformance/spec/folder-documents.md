@@ -1104,9 +1104,17 @@ While an item is in the bin and its file holds a refused state change, a device 
 
 ### `folder-documents/refused-edit-replaced`
 
-When a later save lands an edit replacing a refused edit, on the item or in a conflicted copy, a device MUST release the file's refusal hold.
+When the server refuses an edit of a file, a device MUST hold the file as refused until each field that the edit set or removed is settled: a later edit that carries the field lands, on the item or in a conflicted copy, or, for a `type`, `tier` or `occurred_at` line, any later edit does, the file shows the field as the item holds it, the file no longer shows a field that the edit set, or it shows again one that the edit removed.
 
-**Tests:** `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`, `› keeps the next save of a $kind as a conflicted copy and lets the file go, renamed first: $renamed`.
+**Reason:** the server refuses an edit whole, so every field it changed is still unsent. A later edit of the text alone says nothing about a property that the server refused.
+
+**Tests:** `device/folders-refused-edit-live.test.ts › keeps a refused $field in the file, and says so, until it is $settled`, `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`, `› keeps the next save of a $kind as a conflicted copy and lets the file go, renamed first: $renamed`.
+
+### `folder-documents/refused-edit-status`
+
+While a file shows a change that the server refused, a device MUST NOT report the file's status as `in_step`.
+
+**Tests:** `device/folders-refused-edit-live.test.ts › keeps a refused $field in the file, and says so, until it is $settled`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-documents/refused-edit-released`
 

@@ -206,6 +206,7 @@ fn flag_line(folder: &Folder, path: &str, change: state::Change) {
     bound.writes.refused.push(state::Refused {
         write: None,
         code: None,
+        fields: Default::default(),
         change,
         save: 1,
         reason: format!("{CONSTRAINT}: one-to-one"),
@@ -511,6 +512,7 @@ fn a_refused_create_a_files_flag_shows_stays_with_its_reason() {
         before.writes.refused.push(state::Refused {
             write: None,
             code: None,
+            fields: Default::default(),
             change: state::Change::Edge {
                 line: on_source,
                 shown: true,

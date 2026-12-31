@@ -1432,6 +1432,7 @@ fn a_refused_line_of_a_carried_item_clears_when_its_edge_is_made_later() {
     record.bound.writes.refused.push(state::Refused {
         write: None,
         code: None,
+        fields: Default::default(),
         change: state::Change::Edge { line, shown: true },
         save: 1,
         reason: "refused".into(),

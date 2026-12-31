@@ -602,12 +602,17 @@ fn take_off_answered(
                         }
                     }
                 }
+                let fields = match change {
+                    state::Change::Edit => basing::changed_by(conn, row)?,
+                    _ => BTreeSet::new(),
+                };
                 let refused = default_edges::explained(state::Refused {
                     reason: match message {
                         Some(message) => format!("{code}: {message}"),
                         None => code,
                     },
                     code: said.reason.clone(),
+                    fields,
                     write: Some(row.id.clone()),
                     change,
                     save,
@@ -623,8 +628,7 @@ fn take_off_answered(
             ) => {
                 bound
                     .writes
-                    .refused
-                    .retain(|refused| refused.save >= save || !change.supersedes(&refused.change));
+                    .replace_refused(&change, save - 1, |field| basing::carries(&row.body, field));
             }
             Some(crate::model::Verdict::Dead) => continue,
             _ => continue,

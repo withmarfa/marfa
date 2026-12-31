@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 
 use crate::Seen;
 
+use super::basing;
 use super::beneath::PendingBeneath;
 use super::default_edges::default_edges_of;
 use super::detached::{self, Places, Unread, Volumes};
@@ -1614,6 +1615,13 @@ impl Folder {
                 other => other,
             };
             if let Some(Claim {
+                bound: Some(bound), ..
+            }) = &mut claim
+                && bound.writes.refused_edit()
+            {
+                basing::end_refused(&*self.core.conn()?, bound, file, (catalog, edge_types))?;
+            }
+            if let Some(Claim {
                 item_id,
                 bound: Some(bound),
                 ..
@@ -1848,7 +1856,9 @@ impl Folder {
                         let recorded = file.recorded_mark();
                         if bound.identity != recorded
                             || by_path.get(file.key.as_str()).is_none_or(|row| {
-                                row.item_id != item_id || row.writes.renamed_from.is_some()
+                                row.item_id != item_id
+                                    || row.writes.renamed_from.is_some()
+                                    || row.writes.refused != bound.writes.refused
                             })
                         {
                             let conn = self.core.conn()?;
