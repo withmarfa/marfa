@@ -62,8 +62,8 @@ matchit = "0.8"
 nix = { version = "0.31", default-features = false, features = ["net"] }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
 percent-encoding = "2"
-# The version object_store reads listings with.
-quick-xml = { version = "0.41", features = ["overlapped-lists", "serialize"] }
+# The version object_store 0.14 reads listings with. Look again when it takes a newer one.
+quick-xml = { version = "0.42", features = ["overlapped-lists", "serialize"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "logs", "metrics"] }
 opentelemetry-http = { version = "0.33", default-features = false }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-json", "trace", "logs", "metrics"] }

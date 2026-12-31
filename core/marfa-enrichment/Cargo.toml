@@ -12,14 +12,15 @@ workspace = true
 [dependencies]
 # The same feature set `calamine` asks for, so no second build of `zip`.
 zip = { version = "9.4", default-features = false, features = ["deflate"] }
+# The version `calamine` 0.41 reads with. Look again when it takes a newer one.
 quick-xml = "0.42"
-calamine = "0.39"
+calamine = "0.41"
 html5ever = "0.40"
 encoding_rs = "0.8"
 # Only the decoders whose headers give a size.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 # Reads an Office file's compound container, to tell an encrypted one.
-cfb = "0.16"
+cfb = "0.17"
 # Only the containers, never a codec: a length comes from a header.
 symphonia = { version = "0.6.1", default-features = false, features = ["flac", "isomp4", "mp3", "ogg", "wav"] }
 thiserror.workspace = true
