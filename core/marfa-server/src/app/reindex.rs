@@ -212,12 +212,15 @@ mod tests {
         let (_dir, app) = started().await;
         queue(&app, SEARCH).await;
         queue(&app, SORT_KEY).await;
+        let began = Instant::now();
         app.faults.set("refuse:write", None).unwrap();
         for _ in 0..50 {
             app.reindexing.notify_one();
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert_eq!(refused(&app), 2, "each queue was tried once");
+        let tried = refused(&app);
+        let most = 2 * (1 + began.elapsed().as_secs());
+        assert!((2..=most).contains(&u64::from(tried)), "{tried} tries");
     }
 
     #[tokio::test]

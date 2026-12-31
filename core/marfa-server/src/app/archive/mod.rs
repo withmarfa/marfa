@@ -1196,6 +1196,8 @@ mod tests {
         "instance",
         "plugin_connectors",
         "read_only_generation",
+        // A write of rows also updates their item, which counts.
+        "table_rows",
         "table_summaries",
     ];
 
@@ -1215,6 +1217,10 @@ mod tests {
         VALUES ('p', 1, '{}', '2026-01-01T00:00:00.000Z');
         INSERT INTO plugin_connectors (plugin, source, id, created_at, updated_at)
         VALUES ('p', 'p', 'install', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+        INSERT INTO table_summaries (seq, item_seq, table_name, row_count, bytes, last_batch, changed_at)
+        VALUES (1, 1, 'lines', 1, 2, '', '2026-01-01T00:00:00.000Z');
+        INSERT INTO table_rows (table_seq, id, updated_at, batch, body)
+        VALUES (1, '01a2cd11-e45a-7232-a23d-454ad16862f5', '2026-01-01T00:00:00.000Z', 0, jsonb('{}'));
     ";
 
     #[tokio::test]
