@@ -1964,7 +1964,14 @@ async fn any_stored_object_store_setting_that_does_not_read_attaches_no_store_an
         let told = store_concerns(&restarted).await;
         assert_eq!(told.len(), 1, "{key}: {told:?}");
         let description = told[0]["description"].as_str().unwrap();
-        assert_eq!(told[0]["settings"], json!([key]), "{description}");
+        let to_set = match key {
+            // Changing either removes the stored secret.
+            "object_store_bucket" | "object_store_endpoint" => {
+                json!([key, "object_store_secret_access_key"])
+            }
+            _ => json!([key]),
+        };
+        assert_eq!(told[0]["settings"], to_set, "{description}");
         assert!(!description.contains(key), "{key}: {description}");
         assert!(!description.contains(&value), "{key}: {description}");
     }
