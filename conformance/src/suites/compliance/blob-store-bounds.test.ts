@@ -160,6 +160,7 @@ describe("a replication run that is bounded by count", () => {
         verified: 1,
         struck: 0,
         bytes: sizeOf.get(copy.hash),
+        unreadable: 0,
         unreachable: 0,
       });
       const now = await stamped();
@@ -296,6 +297,7 @@ describe("an integrity run that is bounded by bytes", () => {
         verified: 1,
         struck: 0,
         bytes: 300,
+        unreadable: 0,
         unreachable: 0,
       });
       expect(await unverified(big)).toBe(left);
@@ -322,6 +324,7 @@ describe("an integrity run that is bounded by bytes", () => {
       verified: 2,
       struck: 0,
       bytes: 200,
+      unreadable: 0,
       unreachable: 0,
     });
     expect(await unverified(first)).toBe(0);
@@ -332,6 +335,7 @@ describe("an integrity run that is bounded by bytes", () => {
       verified: 2,
       struck: 0,
       bytes: 2,
+      unreadable: 0,
       unreachable: 0,
     });
     expect(await unverified(second)).toBe(0);
@@ -344,12 +348,12 @@ describe("an integrity run while the disk store cannot be reached", () => {
     async ({ signal }) => {
       const { server, operator, working } = await boot(
         "blob-store-unreachable-others",
-        { MARFA_TEST_TUNING: "blob_integrity_batch=3" },
+        { MARFA_TEST_TUNING: "blob_integrity_batch=9" },
       );
       const hashes: string[] = [];
-      for (const label of ["one", "two", "three"]) {
+      for (const label of ["one", "two", "three", "four", "five", "six"]) {
         const upload = await working.uploadBlob(
-          bytesOf(`blob ${label} of three`, 100),
+          bytesOf(`blob ${label} of six`, 100),
           "text/plain",
         );
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
@@ -360,15 +364,16 @@ describe("an integrity run while the disk store cannot be reached", () => {
       const disk = stores.find((store) => store.kind === "disk")!;
       const s3 = stores.find((store) => store.kind === "s3")!;
 
-      // The bucket has this long too, and the held disk never answers.
+      // The bucket has this long too, and no read of the held disk ends. The run has room for three tries of the disk and the bucket's six copies, and for none of the disk's other three.
       await server.setFault("store-check-deadline=5000");
       await server.setFault("hold:blob-read");
       try {
         const run = await runJob(operator, "blob-integrity", signal);
         expect(run.result).toEqual({
-          verified: 3,
+          verified: 6,
           struck: 0,
-          bytes: 300,
+          bytes: 600,
+          unreadable: 3,
           unreachable: 1,
         });
       } finally {
@@ -495,6 +500,7 @@ describe("an integrity run over the object store's copies", () => {
         verified: 7,
         struck: 3,
         bytes: 10 * size,
+        unreadable: 0,
         unreachable: 0,
       });
 

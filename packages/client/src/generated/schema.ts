@@ -7300,7 +7300,7 @@ export interface components {
          */
         AttentionConcern: {
             /**
-             * @description health: degraded or down; job: run failed; connector: failing or silent; folder: sync issues; key: expiring; webhook: failing; backup: needs a look; setting: secret to set; clock: ahead or behind; fault: recent; file: damaged; unavailable: no answer.
+             * @description health: degraded or down; job: run failed; connector: failing or silent; folder: sync issues; key: expiring; webhook: failing; backup: trouble; setting: secret to set; clock: wrong; fault: recent; file: damaged or unreadable; unavailable: no answer.
              * @enum {string}
              */
             kind: "health" | "job" | "connector" | "folder" | "key" | "webhook" | "backup" | "setting" | "clock" | "fault" | "file" | "unavailable";
