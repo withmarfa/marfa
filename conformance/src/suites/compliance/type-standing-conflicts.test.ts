@@ -26,7 +26,7 @@ const CASES: Case[] = [
     name: "a field in another shape",
     parentFields: { count: { type: "integer" } },
     held: { count: { type: "string" } },
-    declaresItself: { count: { type: "integer" } },
+    declaresItself: { count: { type: "integer", description: "Its own." } },
     adds: { other: { type: "string" } },
     refusedAs: "inheritance_violation",
   },
@@ -65,7 +65,9 @@ const CASES: Case[] = [
     name: "a second thumbnail",
     parentFields: { picture: { type: "thumbnail" } },
     held: { preview: { type: "thumbnail" } },
-    declaresItself: { picture: { type: "thumbnail" } },
+    declaresItself: {
+      picture: { type: "thumbnail", description: "Its own." },
+    },
     adds: { other: { type: "string" } },
     elsewhere: { cover: { type: "thumbnail" } },
     refusedAs: "invalid_schema",
@@ -190,6 +192,19 @@ describe("a replacement of a type above one that holds what its chain would refu
         fields: {},
       });
       expect(back.status, JSON.stringify(back.error)).toBe(200);
+    },
+  );
+
+  it.each(NAMED)(
+    "takes the type written back as it was read, for %s",
+    async (_name, index) => {
+      const { middle } = ids(index);
+      const read = await client.getType(middle);
+      expect(Object.keys(read.data.fields)).toEqual(
+        Object.keys(CASES[index]!.parentFields),
+      );
+      const written = await client.replaceType(middle, read.data as never);
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
     },
   );
 

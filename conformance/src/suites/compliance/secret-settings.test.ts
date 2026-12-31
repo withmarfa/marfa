@@ -14,7 +14,12 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { archiveLines } from "../../utils/archive.js";
-import { attentionOf, ownerOf, textUnder } from "../../utils/backups.js";
+import {
+  attentionOf,
+  expectPlainWords,
+  ownerOf,
+  textUnder,
+} from "../../utils/backups.js";
 import {
   bootFreshServer,
   bootRefused,
@@ -306,6 +311,10 @@ describe("a secret setting", () => {
           "posthog_host",
           "posthog_project_token",
         ]);
+        for (const concern of concerns) {
+          expect(concern.settings).toEqual([concern.reference]);
+          expectPlainWords(concern);
+        }
 
         const mended = await clientsFor(target).operator.patchConfig({
           posthog_host: `https://${randomUUID()}.example.test`,

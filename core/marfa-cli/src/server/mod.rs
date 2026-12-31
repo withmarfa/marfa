@@ -4,6 +4,7 @@ mod backups;
 mod docker;
 mod envfile;
 mod files;
+pub(crate) mod here;
 mod install;
 pub(crate) mod launchd;
 mod lifecycle;
@@ -438,10 +439,14 @@ impl Serving {
     pub fn dir(&self) -> &std::path::Path {
         &self.folder.dir
     }
+
+    fn socket(&self) -> PathBuf {
+        native::Layout::new(&self.folder.dir).socket()
+    }
 }
 
-pub fn serving(origin: &str) -> Option<Serving> {
-    let asked = url::Url::parse(origin).ok()?;
+// The default folder and the folder of each service on this machine, and whether each is the default.
+fn install_folders() -> Vec<(Folder, bool)> {
     let default = Folder::new(&DirArgs { dir: None })
         .ok()
         .map(|folder| folder.dir);
@@ -453,8 +458,17 @@ pub fn serving(origin: &str) -> Option<Serving> {
             dirs.push(folder.dir);
         }
     }
-    for dir in dirs {
-        let folder = Folder { dir };
+    dirs.into_iter()
+        .map(|dir| {
+            let is_default = default.as_ref() == Some(&dir);
+            (Folder { dir }, is_default)
+        })
+        .collect()
+}
+
+pub fn serving(origin: &str) -> Option<Serving> {
+    let asked = url::Url::parse(origin).ok()?;
+    for (folder, default) in install_folders() {
         let Ok(Some((state, _))) = folder.state() else {
             continue;
         };
@@ -466,11 +480,10 @@ pub fn serving(origin: &str) -> Option<Serving> {
             .and_then(|address| url::Url::parse(address).ok())
             .is_some_and(|address| address.origin() == asked.origin());
         if on_this_port || at_its_address {
-            let is_default = default.as_ref() == Some(&folder.dir);
             return Some(Serving {
                 folder,
                 state,
-                default: is_default,
+                default,
             });
         }
     }

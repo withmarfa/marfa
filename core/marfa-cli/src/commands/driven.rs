@@ -415,7 +415,7 @@ fn socket_only_commands_require_a_socket_without_sending_http() {
         let argv = command_line(&server.url, &leaf.words, &[], &file).unwrap();
         let result = crate::run(crate::Cli::try_parse_from(argv).unwrap());
         assert!(
-            matches!(result, Err(crate::error::CliError::Usage(ref message)) if message.contains("requires --socket PATH"))
+            matches!(result, Err(crate::error::CliError::Usage(ref message)) if message.contains("--socket PATH"))
         );
     }
     assert!(server.take().is_empty());

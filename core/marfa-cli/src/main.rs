@@ -643,7 +643,39 @@ fn keychain_profile_refusal(command: &Command, named: &Named) -> Result<(), CliE
     }
 }
 
-fn run(cli: Cli) -> Result<Exit, CliError> {
+fn finds_its_socket(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Setup {
+            command: owner::SetupCommand::Status
+                | owner::SetupCommand::Code
+                | owner::SetupCommand::Open { .. }
+        }
+    )
+}
+
+fn socket_on_this_machine(cli: &Cli) -> Result<std::path::PathBuf, CliError> {
+    let names_another = cli.url.is_some()
+        || cli.key.is_some()
+        || cli.profile.is_some()
+        || SERVER_VARIABLES.iter().any(|name| set(name));
+    if names_another {
+        return Err(CliError::Usage(
+            "this command acts on a Marfa on this machine through its private socket, so it takes none of --url, --key, --profile, MARFA_API_URL, MARFA_API_KEY and MARFA_PROFILE; leave them out, or name the socket with --socket PATH"
+                .into(),
+        ));
+    }
+    let args: Vec<_> = std::env::args_os().collect();
+    server::here::socket(&args)
+}
+
+const SERVER_VARIABLES: [&str; 3] = ["MARFA_API_URL", "MARFA_API_KEY", profiles::ENVIRONMENT];
+
+fn set(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| !value.is_empty())
+}
+
+fn run(mut cli: Cli) -> Result<Exit, CliError> {
     test_hooks::panic_if_asked();
     if cli.allow_http || cleartext::allowed_by_environment() {
         cleartext::allow();
@@ -653,11 +685,7 @@ fn run(cli: Cli) -> Result<Exit, CliError> {
     }
     marfa_core::http::on_write(writing::announce);
     let out = Printer { json: cli.json };
-    if cli.socket.is_some()
-        && ["MARFA_API_URL", "MARFA_API_KEY", profiles::ENVIRONMENT]
-            .iter()
-            .any(|name| std::env::var(name).is_ok_and(|value| !value.is_empty()))
-    {
+    if cli.socket.is_some() && SERVER_VARIABLES.iter().any(|name| set(name)) {
         return Err(CliError::Usage(
             "--socket cannot be combined with MARFA_API_URL, MARFA_API_KEY or MARFA_PROFILE; unset them first"
                 .into(),
@@ -673,16 +701,20 @@ fn run(cli: Cli) -> Result<Exit, CliError> {
             &cli.command,
             Command::Owner {
                 command: owner::OwnerCommand::Recover(_)
-            } | Command::Setup {
-                command: owner::SetupCommand::Status
-                    | owner::SetupCommand::Code
-                    | owner::SetupCommand::Open { .. }
             }
         )
     {
-        return Err(CliError::Usage(
-            "this operation requires --socket PATH".into(),
+        let args: Vec<_> = std::env::args_os().collect();
+        return Err(server::here::must_name(
+            "recovering replaces the owner's password",
+            &args,
         ));
+    }
+    if finds_its_socket(&cli.command) {
+        match &cli.socket {
+            Some(socket) => server::here::answers(socket)?,
+            None => cli.socket = Some(socket_on_this_machine(&cli)?),
+        }
     }
     if let Command::Types { command } = &cli.command
         && command.is_offline()

@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { expect } from "vitest";
 import { MarfaClient } from "../client/api.js";
 import { tar } from "./archive.js";
 import { controlRequest } from "./control-request.js";
@@ -214,6 +215,23 @@ export interface Concern {
   reference: string;
   title: string;
   description: string;
+  settings?: string[];
+}
+
+const FOR_A_PROGRAM =
+  /`|\b(?:GET|POST|PUT|PATCH|DELETE) \/|\/(?:config|plugins|webhooks)\b|\bmarfa(?:-connector-host)? [a-z]|\b(?:backup_(?:path|interval_seconds)|object_store_[a-z_]+|disk_reserve_bytes|heartbeat_url|posthog_[a-z_]+|otel_[a-z_]+)\b/;
+
+/** Holds a description to `instance/attention-plain-words`. */
+export function expectPlainWords(concern: Concern): void {
+  // The witness: the pattern sees each thing it is there to refuse.
+  for (const wrong of [
+    "send PATCH /config",
+    "run marfa backups run",
+    "set backup_path",
+  ]) {
+    expect(wrong).toMatch(FOR_A_PROGRAM);
+  }
+  expect(concern.description, concern.reference).not.toMatch(FOR_A_PROGRAM);
 }
 
 export async function attentionOf(server: FreshServer): Promise<Concern[]> {

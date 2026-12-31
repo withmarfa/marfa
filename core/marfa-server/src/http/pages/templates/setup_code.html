@@ -11,8 +11,9 @@
 <details>
 <summary>Can’t find it?</summary>
 {% call parts::box_of_rows() %}{% call parts::command_row("Make a new code, where Marfa runs", "marfa setup code") %}{% endcall %}
-{% call parts::command_row("Or open a link instead of typing it", "marfa setup open") %}{% endcall %}{% endcall %}
-<p class="hint">Only the newest code works.</p>
+{% call parts::command_row("Or open a link instead of typing it", "marfa setup open") %}{% endcall %}
+{% call parts::command_row("In Docker, run it in Marfa’s container", "docker exec CONTAINER marfa setup code") %}{% endcall %}{% endcall %}
+<p class="hint">Only the newest code works. If a command can’t find Marfa, it says what to add.</p>
 </details>
 {% call parts::actions() %}<button type="submit" class="btn primary">Continue</button>{% endcall %}
 </form>

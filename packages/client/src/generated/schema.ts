@@ -1023,7 +1023,7 @@ export interface paths {
         put?: never;
         /**
          * Install a plugin
-         * @description Installs a plugin's bundle in one write and records the plugin on each type. Needs `schema.write`, write on each type and edge type name, and `connectors.manage` for a `connector`; a recent sign-in to change its `code` or `sign_in`.
+         * @description Installs a plugin's bundle in one write and records the plugin on each type. Needs `schema.write`, write on each type and edge type name, and `connectors.manage` for a `connector`; a recent sign-in to change its `sign_in`, or `code` beyond `url`.
          */
         post: operations["installPlugin"];
         delete?: never;
@@ -7280,7 +7280,7 @@ export interface components {
          *           "kind": "backup",
          *           "reference": "parts_damaged",
          *           "title": "Parts of backups are damaged",
-         *           "description": "1 part in the backup folder does not hold the bytes its name gives or cannot be read. A restore of a backup that names one is refused. The next backup stores again each damaged part it names; `marfa backups run` takes one now. A part that only older backups name stays damaged until those backups are gone."
+         *           "description": "1 part in the backup folder does not hold the bytes its name gives or cannot be read. A backup that needs one can't be restored. Take a backup now to store again each damaged part it needs. A part that only older backups need stays damaged until those backups are gone."
          *         }
          *       ]
          *     }
@@ -7295,7 +7295,7 @@ export interface components {
          *       "kind": "backup",
          *       "reference": "parts_damaged",
          *       "title": "Parts of backups are damaged",
-         *       "description": "1 part in the backup folder does not hold the bytes its name gives or cannot be read. A restore of a backup that names one is refused. The next backup stores again each damaged part it names; `marfa backups run` takes one now. A part that only older backups name stays damaged until those backups are gone."
+         *       "description": "1 part in the backup folder does not hold the bytes its name gives or cannot be read. A backup that needs one can't be restored. Take a backup now to store again each damaged part it needs. A part that only older backups need stays damaged until those backups are gone."
          *     }
          */
         AttentionConcern: {
@@ -7308,8 +7308,10 @@ export interface components {
             reference: string;
             /** @description A short name for the concern. */
             title: string;
-            /** @description What needs attention or remains unknown. */
+            /** @description What is wrong and what the owner can do, in plain words. It names no operation, command or setting's key, except in an error a connector reported. */
             description: string;
+            /** @description The settings to change to clear the concern, by the keys `GET /config/settings` lists, in the order to set them. Present only when the description says to change a setting. A list can offer alternatives, such as a backup folder or an object store. */
+            settings?: string[];
         };
         /** @description An error response. */
         InvalidPropertiesOrMissingRequiredFieldOrUnknownTypeOrValidationErrorRefusal: {
@@ -25826,7 +25828,7 @@ export interface operations {
             };
             /**
              * @description - `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.
-             *     - `insufficient_user_authentication`: you are an app changing a type's guidance or a connector's `code` or `sign_in`, and your owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
+             *     - `insufficient_user_authentication`: you are an app changing a type's guidance or a connector's code or `sign_in`, and your owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
              */
             401: {
                 headers: {
@@ -25844,7 +25846,7 @@ export interface operations {
              * @description - `forbidden`: a missing `details.required_scope`, a reserved `details.namespace`, or guidance from an app-made key.
              *     - `type_not_permitted`: no write on a bundle type, an outside parent not shipped or under `common`, or an item `details.edge_type` could trash.
              *     - `edge_type_not_permitted`: no write on a bundle edge type.
-             *     - `app_sign_in_required`: a key changing a connector's `code` or `sign_in`.
+             *     - `app_sign_in_required`: a key changing a connector's code or `sign_in`.
              */
             403: {
                 headers: {
@@ -52462,9 +52464,16 @@ export interface operations {
                      *       "data": [
                      *         {
                      *           "kind": "backup",
-                     *           "reference": "parts_damaged",
-                     *           "title": "Parts of backups are damaged",
-                     *           "description": "1 part in the backup folder does not hold the bytes its name gives or cannot be read. A restore of a backup that names one is refused. The next backup stores again each damaged part it names; `marfa backups run` takes one now. A part that only older backups name stays damaged until those backups are gone."
+                     *           "reference": "no_backup_destination",
+                     *           "title": "No backups are kept",
+                     *           "description": "Marfa has nowhere to keep backups, so a lost or damaged disk would take everything with it. Choose a folder on another disk, or connect an object store.",
+                     *           "settings": [
+                     *             "backup_path",
+                     *             "object_store_bucket",
+                     *             "object_store_endpoint",
+                     *             "object_store_access_key_id",
+                     *             "object_store_secret_access_key"
+                     *           ]
                      *         }
                      *       ]
                      *     }

@@ -61,6 +61,10 @@ fn row(tx: &Transaction<'_>, name: &str) -> Result<Option<Installed>> {
     held.map(read_row).transpose()
 }
 
+pub(super) fn bundle_of(tx: &Transaction<'_>, name: &str) -> Result<Option<Obj>> {
+    Ok(row(tx, name)?.map(|held| held.manifest))
+}
+
 type Stored = (
     String,
     String,
@@ -363,9 +367,16 @@ fn changes_code_or_sign_in(held: &Installed, bundle: &Obj) -> bool {
     let (Some(before), Some(after)) = (connector_of(&held.manifest), connector_of(bundle)) else {
         return false;
     };
-    ["code", "sign_in"]
-        .iter()
-        .any(|key| before.get(*key) != after.get(*key))
+    code_apart_from_address(before) != code_apart_from_address(after)
+        || before.get("sign_in") != after.get("sign_in")
+}
+
+fn code_apart_from_address(connector: &Obj) -> Option<Value> {
+    let mut code = connector.get("code")?.clone();
+    if let Some(members) = code.as_object_mut() {
+        members.remove("url");
+    }
+    Some(code)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

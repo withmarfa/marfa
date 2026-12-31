@@ -166,12 +166,24 @@ describe("a key holding schema.write and connectors.manage", () => {
 
     const changes: [string, Record<string, unknown>][] = [
       ["another code", { code: code("1.1.0", "b") }],
+      ["another digest at the same address", { code: code("1.0.0", "b") }],
+      [
+        "another size at the same digest",
+        { code: { ...code("1.0.0", "a"), size: 8192 } },
+      ],
       ["no code", { code: undefined }],
       [
         "another scope",
         { sign_in: { ...SIGN_IN, scopes: [...SIGN_IN.scopes, "openid"] } },
       ],
       ["no sign-in", { sign_in: undefined }],
+      [
+        "a new address with another scope",
+        {
+          code: code("1.1.0", "a"),
+          sign_in: { ...SIGN_IN, scopes: [...SIGN_IN.scopes, "openid"] },
+        },
+      ],
     ];
     for (const [what, extra] of changes) {
       const refused = await owner.installPlugin(held1.version("1.1.0", extra));
@@ -207,6 +219,58 @@ describe("a key holding schema.write and connectors.manage", () => {
       "a code where none was",
     );
     expect((await held(added.name)).connector).not.toHaveProperty("code");
+  });
+
+  it("takes a newer version that gives its connector's code a new address and keeps its digest, with no sign-in asked, and keeps each setting and secret", async () => {
+    const moved = plugin();
+    await installed(owner, moved.version("1.0.0"), 201);
+    const set = await owner.setConnectorSettings(moved.name, {
+      client_id: "kept-client",
+      api_key: `key-${fresh()}`,
+    });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    const before = await owner.getConnectorSettings(moved.name);
+
+    const newer = await owner.installPlugin(
+      moved.version("1.1.0", { code: code("1.1.0", "a") }),
+    );
+    expect(newer.status, JSON.stringify(newer.error)).toBe(200);
+    expect(newer.data.outcome).toBe("updated");
+    expect((await held(moved.name)).connector).toHaveProperty(
+      "code",
+      code("1.1.0", "a"),
+    );
+    const after = await owner.getConnectorSettings(moved.name);
+    expect(after.data.settings).toEqual(before.data.settings);
+    expect(await apiKeySet(moved.name)).toBe(true);
+  });
+
+  it("is refused other code for a connector after a version that leaves out its connector, or after its code was taken away", async () => {
+    const gone = plugin();
+    await installed(owner, gone.version("1.0.0"), 201);
+    const set = await owner.setConnectorSettings(gone.name, {
+      api_key: `key-${fresh()}`,
+    });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+
+    const without = await owner.installPlugin(
+      gone.version("1.1.0", {}, { connector: undefined }),
+    );
+    expect(without.status, JSON.stringify(without.error)).toBe(409);
+    expect(without.error?.error.code).toBe("plugin_narrows");
+
+    // Only the owner can take the code away, so the key's next version still meets the check.
+    await installed(local, gone.version("1.1.0", { code: undefined }), 200);
+    for (const digit of ["b", "a"]) {
+      expectKeyRefused(
+        await owner.installPlugin(
+          gone.version("1.2.0", { code: code("1.2.0", digit) }),
+        ),
+        `code ${digit} where the version installed has none`,
+      );
+    }
+    expect((await held(gone.name)).version).toBe("1.1.0");
+    expect(await apiKeySet(gone.name)).toBe(true);
   });
 
   it("installs a plugin with a connector, takes a newer version that keeps its connector's code and sign-in, and takes a version that adds a connector, with no sign-in asked", async () => {
@@ -266,16 +330,16 @@ describe("an app's token holding schema.write and connectors.manage", () => {
     await server.advanceClock(16 * MINUTE);
     const before = await held(moved.name);
     const refused = await app.installPlugin(
-      moved.version("1.2.0", { code: code("1.2.0", "c") }),
+      moved.version("1.2.0", { code: code("1.1.0", "c") }),
     );
-    expectChallenged(refused, "another code");
+    expectChallenged(refused, "another digest at the same address");
     await expectMatchesSchema("POST", "/plugins", 401, refused.error);
     expect(await held(moved.name)).toEqual(before);
 
-    // The witness: the same token, now stale, still takes a version that keeps the code.
+    // The witness: the same token, now stale, still takes the same code at a new address.
     await installed(
       app,
-      moved.version("1.2.0", { code: code("1.1.0", "b") }),
+      moved.version("1.2.0", { code: code("1.2.0", "b") }),
       200,
     );
   });

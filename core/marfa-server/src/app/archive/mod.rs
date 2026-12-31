@@ -357,9 +357,10 @@ fn unrestorable(refused: &checks::Refused) -> Refusal {
 fn enforcement_unreadable() -> Refusal {
     Refusal::new(
         Code::EnforcementUnreadable,
-        "No archive was sent, because this instance's enforcement settings do not read. Set them \
-         again with PATCH /config, then export again.",
+        "No archive was sent, because this instance's enforcement settings can't be read. Set \
+         them again, then export again.",
     )
+    .with_detail("setting", "enforcement")
 }
 
 // Archives that select their rows at once. Each writes its files meanwhile, so while the blob
