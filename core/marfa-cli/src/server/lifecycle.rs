@@ -1467,7 +1467,7 @@ mod tests {
         let words = put_back_by(None, Path::new("/usr/local/bin/marfa"), false, dir);
         assert!(
             words.contains("The release that last ran on this install cannot be told")
-                && words.contains("`marfa server restart --dir '/srv/marfa'`")
+                && words.contains("`marfa server upgrade --dir '/srv/marfa'`")
                 && !words.contains("MARFA_VERSION")
                 && !words.contains("<release>"),
             "{words}"

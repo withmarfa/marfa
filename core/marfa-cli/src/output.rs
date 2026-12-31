@@ -2262,7 +2262,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_occurrence_leads_with_when_it_falls() {
-        let text = describe(&json!({
+        let text = describe(&super::named(&json!({
             "data": [{
                 "starts_at": "2026-01-02T09:00:00Z",
                 "ends_at": "2026-01-02T10:00:00Z",
@@ -2271,7 +2271,7 @@ pub(crate) mod tests {
             "next_cursor": null,
             "window": {},
             "scan": {},
-        }))
+        })))
         .unwrap();
         assert_eq!(
             text,
@@ -2309,26 +2309,26 @@ pub(crate) mod tests {
 
     #[test]
     fn a_search_hit_leads_with_its_score() {
-        let text = describe(&json!({
+        let text = describe(&super::named(&json!({
             "data": [{
                 "item": {"id": "n1", "type": "core.note", "properties": {"title": "Wombat"}},
                 "relevance_score": 1.5,
             }],
             "next_cursor": null,
-        }))
+        })))
         .unwrap();
         assert_eq!(
             text,
             "score    id  type       title\n  1.500  n1  core.note  Wombat"
         );
-        let text = describe(&json!({
+        let text = describe(&super::named(&json!({
             "data": [{
                 "item": {"id": "c1", "type": "core.conversation", "properties": {"title": "Chat"}},
                 "relevance_score": 1.0,
                 "row": {"table": "messages", "id": "r1", "column": "text"},
             }],
             "next_cursor": null,
-        }))
+        })))
         .unwrap();
         assert_eq!(
             text,
@@ -2445,7 +2445,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_person_is_called_by_its_name() {
-        let text = describe(&json!({
+        let text = describe(&super::named(&json!({
             "data": [{
                 "id": "p1",
                 "type": "core.entity.person",
@@ -2453,7 +2453,7 @@ pub(crate) mod tests {
                 "properties": {"name": "Ada"},
             }],
             "next_cursor": null,
-        }))
+        })))
         .unwrap();
         assert_eq!(
             text,

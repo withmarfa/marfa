@@ -1438,18 +1438,32 @@ fn a_restart_nothing_reads_starts_the_server_again() {
 }
 
 #[test]
-fn a_docker_upgrade_is_not_ended_by_progress_nothing_reads() {
-    let rig = Rig::new("unread-upgrade");
-    rig.installed(&["--access", "local"]);
+fn a_docker_install_is_not_ended_by_progress_nothing_reads() {
+    let rig = Rig::new("unread-install");
     fs::write(rig.state.join("talks"), "").unwrap();
+    let port = rig.port.to_string();
     let (code, _) = rig.marfa_unread(
-        &["upgrade", "--release", "0.0.93", "--wait-seconds", "5"],
+        &[
+            "install",
+            "--docker",
+            "--release",
+            "0.0.92",
+            "--access",
+            "local",
+            "--port",
+            &port,
+            "--yes",
+            "--wait-seconds",
+            "5",
+        ],
         true,
     );
     assert_eq!(code, 0, "{}", rig.log());
-    assert!(rig.file(".env").contains("MARFA_RELEASE=0.0.93\n"));
+    assert!(answers(rig.port));
     // The witness: a reader of standard error is given what Docker says.
-    let (code, _, stderr) = rig.marfa(&["upgrade", "--release", "0.0.94", "--wait-seconds", "5"]);
+    let witness = Rig::new("unread-install-read");
+    fs::write(witness.state.join("talks"), "").unwrap();
+    let (code, _, stderr) = witness.install(&["--access", "local"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stderr.contains("layer pulled"), "{stderr}");
 }
