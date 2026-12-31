@@ -834,8 +834,15 @@ pub(crate) fn queue_update(
                 .collect()
         }),
     };
+    let shown_as = match &over {
+        Some(over) => over.r#type.as_ref(),
+        None => Some(&held.r#type),
+    };
     let read = read.map(|properties| {
         let mut read = serde_json::json!({ "properties": properties });
+        if let Some(r#type) = shown_as {
+            read["type"] = r#type.as_str().into();
+        }
         if as_read {
             read["as_read"] = true.into();
         }

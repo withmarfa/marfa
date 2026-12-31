@@ -101,7 +101,9 @@ pub(crate) fn send_links_to_copy(
         return Ok(Vec::new());
     };
     let catalog = crate::catalog::load(conn)?;
-    let body = super::fields::body_field(&catalog, &answer.item.r#type);
+    let r#type = crate::store::read_type(conn, &row.id)?;
+    let r#type = r#type.as_deref().unwrap_or(&answer.item.r#type);
+    let body = super::fields::body_field(&catalog, r#type);
     if !holds.contains(body) {
         return Ok(Vec::new());
     }

@@ -469,9 +469,9 @@ pub(crate) fn take_filled_edges(conn: &Connection) -> Result<(), CoreError> {
 const KEYED_CREATES: &str = "SELECT payload ->> 'source_id' FROM queue INDEXED BY queue_sent_seq
   WHERE last_sent_seq > 0 AND sent = 1 AND kind = 'create_item'";
 
-// An edit sent to be kept as a conflicted copy names the item it was made of, and the copy's ID in its body.
-const COPIES_SENT: &str = "SELECT payload ->> 'id' FROM queue INDEXED BY queue_sent_seq
-  WHERE last_sent_seq > 0 AND sent = 1 AND kind = 'update_item'";
+// An edit sent to be kept as a conflicted copy names the item it was made of. Its recovery names the copy, until the answer.
+const COPIES_SENT: &str = "SELECT copy_id FROM recoveries CROSS JOIN queue ON queue.id = write_id
+  WHERE phase = 'copy' AND sent = 1 AND kind = 'update_item'";
 
 /// Finds a sent write to the row `?1` that waits for its answer, one that makes it, or a create under its `source_id`, `?2`.
 pub(super) fn sent_write_waiting(subject: Subject) -> String {
@@ -483,7 +483,7 @@ pub(super) fn sent_write_waiting(subject: Subject) -> String {
         "SELECT 1 FROM queue WHERE {column} = ?1 AND sent = 1 AND {WAITING}
          UNION ALL {KEYED_CREATES} AND {WAITING}
            AND ?2 IS NOT NULL AND payload ->> 'source_id' = ?2
-         UNION ALL {COPIES_SENT} AND {WAITING} AND payload ->> 'id' = ?1
+         UNION ALL {COPIES_SENT} AND {WAITING} AND copy_id = ?1
          LIMIT 1"
     )
 }

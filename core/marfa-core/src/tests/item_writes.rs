@@ -32,7 +32,7 @@ fn an_edit_records_what_it_read_only_on_the_version_held() {
         serde_json::from_str(&store::read_of(&conn, &held.id).unwrap().unwrap()).unwrap();
     assert_eq!(
         read,
-        serde_json::json!({ "properties": { "body": "held", "notes": null } })
+        serde_json::json!({ "type": "core.note", "properties": { "body": "held", "notes": null } })
     );
     let earlier = queue_update(&conn, &catalog, "row", &edit(3), &[], Based::AsRead).unwrap();
     assert_eq!(store::read_of(&conn, &earlier.id).unwrap(), None);
@@ -103,7 +103,7 @@ fn a_clear_removes_only_the_properties_it_names_and_sends_them() {
     .unwrap();
     assert_eq!(
         read,
-        serde_json::json!({ "properties": { "notes": "to clear", "never-held": null } })
+        serde_json::json!({ "type": "core.note", "properties": { "notes": "to clear", "never-held": null } })
     );
 }
 

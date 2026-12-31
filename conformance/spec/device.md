@@ -9286,7 +9286,7 @@ When the write a body's edges were made from is answered `conflicted` on the bod
 
 **Reason:** the server kept another body on the item and wrote this one to a conflicted copy (`queue-and-verdicts/success-conflicted`), so the edges this body asked for are not the item's: a link taken out of the losing body would delete an edge the kept body names. The server draws the edges of a conflicted copy with the copy.
 
-**Tests:** `device/body-edges-live.test.ts › sends no edge write whose body lost to another device's, and keeps the edge the kept body names`, `device/behind-a-create-live.test.ts › draws a link in text that became a conflicted copy from the copy alone`.
+**Tests:** `device/body-edges-live.test.ts › sends no edge write whose body lost to another device's, and keeps the edge the kept body names`, `device/behind-a-create-live.test.ts › draws a link in text that became a conflicted copy from the copy alone`, `device/late-edit-after-type-move-live.test.ts › draws no link from the event for text that went to a conflicted note`.
 
 ### `device/body-edge-followed-copy`
 
@@ -9400,7 +9400,7 @@ When an edit sent to a conflicted copy (`queue-and-verdicts/edit-follows-copy`, 
 
 **Reason:** the server draws a conflicted copy's edges only as it makes the copy, and the text is the conflicted copy's from then on.
 
-**Tests:** `device/body-edges-live.test.ts › draws the links of text sent to a conflicted copy from that copy`.
+**Tests:** `device/body-edges-live.test.ts › draws the links of text sent to a conflicted copy from that copy`, `device/late-edit-after-type-move-live.test.ts › draws a link typed behind text that conflicted from the conflicted note alone`.
 
 ### `device/body-older-version`
 

@@ -956,7 +956,7 @@ When a stale write carries or clears a property of any name, the server MUST jud
 
 ### `versions/merge-stale`
 
-When `PATCH /items/{id}` names a version the item no longer holds, whose snapshot the credential may read, and the write carries no change to a field that has changed since, the server MUST apply the write's changes over the current item where the result meets its type and takes no link another item holds.
+When `PATCH /items/{id}` names a version the item no longer holds, whose snapshot the credential may read, and the write carries no change to a field that has changed since and none that `versions/left-text-collides` or `versions/left-text-type-gone` counts as a collision, the server MUST apply the write's changes over the current item where the result meets its type and takes no link another item holds.
 
 **Tests:** `correctness/merge-policy.test.ts › non-conflicting writes from two clients both apply (different fields)`, `correctness/item-versioning.test.ts › merges a stale write on an item field nobody else changed`, `› merges a stale write that collides on nothing, writes a snapshot of the item it merged over, and leaves the history as it was on one that collides`.
 
@@ -994,7 +994,7 @@ When a stale `PATCH /items/{id}` under `properties_mode: replace` leaves out a p
 
 When a stale `PATCH /items/{id}` names in `clear_properties` a property that nobody changed since the version it names, the server MUST remove that property.
 
-**Tests:** `correctness/clear-properties.test.ts › clears a property nobody changed since, keeping what others wrote`, `device/clear-properties-live.test.ts › lands a queued clear over another writer's change to a different property`.
+**Tests:** `correctness/clear-properties.test.ts › clears a property nobody changed since, keeping what others wrote`, `device/clear-properties-live.test.ts › lands a queued clear over another writer's change to a different property`, `sync/late-edit-after-type-move.test.ts › merges a write that empties the text, since it hides no words`, `device/late-edit-after-type-move-live.test.ts › lands its own move of the text to the event's field where another device moved the type alone`.
 
 ### `versions/merge-clear-unread`
 
@@ -1025,6 +1025,82 @@ When a stale `PATCH /items/{id}` carries only `tier`, `occurred_at` or `source_i
 **Reason:** a type may gain a required field while items that lack it stand, and a write that touches no property does not bring them to it.
 
 **Tests:** `correctness/item-versioning.test.ts › holds a stale write to the type only where it carries properties or a move`.
+
+## Text the item's type no longer declares
+
+A person can edit text on one device after another device moved the item to a type that has no such field. Landed on the item, the words would sit in a property that no app shows for the type.
+
+### `versions/left-text-collides`
+
+If a stale `PATCH /items/{id}` that names no `conflict=auto` gives a new value, neither null nor an empty string, to a property that the type the item had at the version the write names declares or inherits as a `string`, of any `format`, and that the item's present type neither declares nor inherits, then the server MUST answer `409 version_conflict` naming that property in `conflicting_fields`, whether or not another writer changed it since.
+
+**Reason:** the declaration decides what is text, not the value, so a status, a date, a `url` or a list is none. The words would be stored where nobody sees them, and nothing would say so. The writer still holds them, and learns from `current.type` that the item moved. A write that empties the property hides no words, so it merges like any other change.
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › is refused naming the field, whether the text was left in it or moved out of it`.
+
+### `versions/left-text-keep-both`
+
+When a stale `PATCH /items/{id}?conflict=auto` changes a text property as `versions/left-text-collides` describes one, the server MUST resolve that property under `keep_both_copies`, whatever the `merge_policy` of either type says.
+
+**Reason:** the server cannot tell whether the text moved to another field, or was rewritten on the way, so laying the late text over that field could replace another person's words.
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › goes to a conflicted copy of the earlier type under conflict=auto, and leaves the item's own text`, `› keeps the text apart whatever the earlier type's policy says`, `device/late-edit-after-type-move-live.test.ts › keeps text typed on a closed note in a conflicted note that the device lists, where another device moved the note to an event`.
+
+### `versions/left-text-copy-type`
+
+When a stale `PATCH /items/{id}?conflict=auto` that changes a text property as `versions/left-text-collides` describes one writes a conflicted copy, the server MUST give the copy the type the item had at the version the write names.
+
+**Reason:** a copy of the item's present type would hide the words again.
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › goes to a conflicted copy of the earlier type under conflict=auto, and leaves the item's own text`, `› is judged by the type the item holds now, after a move away and back`.
+
+### `versions/left-text-copy-properties`
+
+When a stale `PATCH /items/{id}?conflict=auto` that changes a text property as `versions/left-text-collides` describes one writes a conflicted copy, the server MUST give the copy the properties of the version the write names with every change of the write over them, but for a value of the `link_field` of the copy's type.
+
+**Reason:** the copy is what the person was editing, and the present item's properties belong to another type. A copy a resolution writes holds no link (`items/link-keep-both`).
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › lands the write's other changes on the item, and gives the copy all of them`, `› is kept apart when the write replaces every property, with the clears the write makes on the copy`.
+
+### `versions/left-text-others-land`
+
+When a stale `PATCH /items/{id}?conflict=auto` changes a text property as `versions/left-text-collides` describes one and other fields, the server MUST settle each other field on the item as it does for a write that changes only those.
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › lands the write's other changes on the item, and gives the copy all of them`.
+
+### `versions/left-text-no-copy`
+
+If a stale `PATCH /items/{id}?conflict=auto` changes a text property as `versions/left-text-collides` describes one, and the server cannot write the conflicted copy, because the credential may not write the type the copy would have under the item's `source`, because that type refuses the copy's properties, or because the copy would lose a change to its link, then the server MUST answer `409 version_conflict` naming that property in `conflicting_fields`, and write nothing.
+
+**Reason:** the edit itself is one the credential may make, so a refusal that names the copy's type would tell the client nothing it can act on. The writer keeps the words.
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › is refused under conflict=auto to a credential that may only read the earlier type`, `› is refused under conflict=auto where the earlier type refuses the copy`, `› is refused under conflict=auto where the copy would lose a change to its link`.
+
+### `versions/left-text-type-gone`
+
+If a stale `PATCH /items/{id}`, with or without `conflict=auto`, gives a new value, neither null nor an empty string, to a property that the item's present type neither declares nor inherits, and the type the item had at the version the write names is no longer registered, then the server MUST answer `409 version_conflict` naming that property in `conflicting_fields`.
+
+**Reason:** nothing says any longer which of that type's properties were text, and no copy of the type can be written.
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › is refused under conflict=auto where the earlier type is gone, for any field the item's type does not declare`.
+
+### `versions/left-text-create`
+
+If `POST /items` names a natural key that a live item holds and a version the item no longer holds, and changes a text property as `versions/left-text-collides` describes one, then the server MUST answer `409 version_conflict` naming that property in `conflicting_fields`.
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › refuses the text from a create by natural key and from a bulk entry, and lands neither`.
+
+### `versions/left-text-bulk`
+
+If a `POST /items/bulk` entry under `mode: upsert` names a stale `version` and changes a text property as `versions/left-text-collides` describes one, then the server MUST refuse the entry `version_conflict`.
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › refuses the text from a create by natural key and from a bulk entry, and lands neither`.
+
+### `versions/left-other-merges`
+
+When a stale `PATCH /items/{id}` changes a property that the item's present type neither declares nor inherits and that nobody else changed since the version it names, and the type the item had at that version is registered and declares the property as no `string`, the server MUST apply the change over the current item.
+
+**Tests:** `sync/late-edit-after-type-move.test.ts › lands a value that is not text, though the item's type does not declare it`.
 
 ## A version no snapshot covers
 
@@ -1122,7 +1198,7 @@ If `POST /items` names a natural key that a live item holds, a version the item 
 
 ### `versions/create-stale-merges`
 
-When `POST /items` names a natural key that a live item holds and a version the item no longer holds, and the create carries no change to a field that has changed since, the server MUST apply it over the current item where the result meets its type and takes no link another item holds.
+When `POST /items` names a natural key that a live item holds and a version the item no longer holds, and the create carries no change to a field that has changed since and none that `versions/left-text-create` refuses, the server MUST apply it over the current item where the result meets its type and takes no link another item holds.
 
 **Tests:** `sync/idempotency.test.ts › a create naming a stale version on an existing item merges where nothing collides`.
 
@@ -1184,7 +1260,7 @@ If a `POST /items/bulk` entry under `mode: upsert` names a natural key that a li
 
 ### `versions/bulk-merge`
 
-When a `POST /items/bulk` entry under `mode: upsert` names a stale `version` whose snapshot the credential may read and changes no field another writer changed since, the server MUST merge it and report it `updated`, on a page under `atomic: false`, where the result meets its type and takes no link another item holds.
+When a `POST /items/bulk` entry under `mode: upsert` names a stale `version` whose snapshot the credential may read, changes no field another writer changed since and makes no change that `versions/left-text-bulk` refuses, the server MUST merge it and report it `updated`, on a page under `atomic: false`, where the result meets its type and takes no link another item holds.
 
 **Tests:** `compliance/version-order.test.ts › merges an entry that collides on nothing, and refuses one that collides as errored with its code and message`.
 
@@ -1322,13 +1398,13 @@ A rule in this section and the next holds for every conflicted copy the server w
 
 ### `versions/copy-written`
 
-When the server answers `200` to a stale `PATCH /items/{id}?conflict=auto` that collided on a `keep_both_copies` property, the server MUST have written the losing value to a new item of the item's type, tagged `conflicted-copy`.
+When the server answers `200` to a stale `PATCH /items/{id}?conflict=auto` that collided on a `keep_both_copies` property, the server MUST have written the losing value to a new item tagged `conflicted-copy`, of the item's type or, for text that type does not declare, of the type `versions/left-text-copy-type` gives.
 
 **Tests:** `sync/conflict.test.ts › keeps both copies in one write where the type says to`.
 
 ### `versions/copy-judged`
 
-When the server writes a conflicted copy, the server MUST judge the copy's properties as a create of the item's type, and store each value as that judgment answers it.
+When the server writes a conflicted copy, the server MUST judge the copy's properties as a create of the copy's type, and store each value as that judgment answers it.
 
 **Reason:** the copy is a new item, so a `url` is stored without the whitespace around it (`types/url-stored`) as it is on any create. A status word the stale write leaves alone is kept in the copy (`types/status-write-refused`), as an update keeps it.
 
@@ -1336,7 +1412,7 @@ When the server writes a conflicted copy, the server MUST judge the copy's prope
 
 ### `versions/copy-refused`
 
-If a stale `PATCH /items/{id}?conflict=auto` would write a conflicted copy holding a value its type's field refuses, then the server MUST answer `400 invalid_properties` and write neither the copy nor the change.
+If a stale `PATCH /items/{id}?conflict=auto` would write a conflicted copy of the item's type holding a value a field of that type refuses, then the server MUST answer `400 invalid_properties` and write neither the copy nor the change.
 
 **Reason:** a value the type refuses on a create is refused in the copy as much, and the stale write's other changes do not land without the value the person meant to keep.
 
@@ -1546,7 +1622,7 @@ When `POST /items` names `conflicted_copy_of` with an `id` that no item holds, o
 
 ### `versions/copy-asked-edges-type`
 
-When the server writes a conflicted copy that `POST /items` asks for of a type other than the original's, the server MUST NOT give it an edge whose type does not take the copy's type at the copy's end.
+When the server writes a conflicted copy of a type other than the original's, the server MUST NOT give it an edge whose type does not take the copy's type at the copy's end.
 
 **Reason:** the copy takes the original's edges where it may hold them (`versions/copy-edges-own`), as it takes none that cardinality withholds (`versions/copy-edges-cardinality`). Leaving an edge off keeps the content the person wrote, where refusing the copy for it would leave that content blocked.
 
