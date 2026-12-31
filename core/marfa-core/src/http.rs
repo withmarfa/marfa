@@ -5071,23 +5071,10 @@ mod tests {
                     }
                     Some(first.trim().to_string())
                 };
-                let Some(mut first) = head(&mut reader) else {
+                let Some(first) = head(&mut reader) else {
                     continue;
                 };
                 record.lock().unwrap().push(first.clone());
-                if first.starts_with("CONNECT ") {
-                    if reply(&first).is_empty() {
-                        continue;
-                    }
-                    stream
-                        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                        .unwrap();
-                    let Some(inner) = head(&mut reader) else {
-                        continue;
-                    };
-                    first = inner;
-                    record.lock().unwrap().push(first.clone());
-                }
                 let _ = stream.write_all(reply(&first).as_bytes());
             }
         });
