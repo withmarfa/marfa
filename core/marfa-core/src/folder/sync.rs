@@ -429,10 +429,10 @@ impl Folder {
         server: Option<Server>,
         renew: Option<Renew>,
     ) -> Result<(Removal, super::Remembered)> {
-        let wait = super::HANDOVER_WAIT;
-        let removal = Folder::remove_waiting(dir.as_ref(), server, renew, Some(wait))?;
+        let removal =
+            Folder::remove_waiting(dir.as_ref(), server, renew, Some(super::HANDOVER_WAIT))?;
         let (Removal::Deleted { dir, .. } | Removal::Unlisted { dir, .. }) = &removal;
-        let counting = Folder::stop_counting(dir, wait);
+        let counting = Folder::stop_counting(dir, super::HANDOVER_WAIT);
         Ok((removal, counting))
     }
 
@@ -477,7 +477,6 @@ impl Folder {
         let root = registry::named(dir)?;
         match registry::listed_at(&root, &listed) {
             Some(entry) => Folder::remove_listed(entry, server, renew, wait),
-            // Removed before, and still counted, or named by a held file, in another folder.
             None if !held(&root)
                 && !Folder::remembered_by(root.clone(), false, listed)
                     .folders

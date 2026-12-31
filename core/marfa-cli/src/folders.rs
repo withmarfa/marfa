@@ -95,10 +95,9 @@ pub enum FoldersCommand {
     /// or holds state the registry does not show to be the directory's own, the
     /// directory is only taken off the list and nothing is deleted.
     ///
-    /// Another folder on this computer waits for the directory until its next
-    /// full sync ends, and then holds each file that is missing, which may have
-    /// moved there. Run the command again for a folder that it says still
-    /// waits, or for a directory removed earlier.
+    /// Each other folder here waits for the directory until its next full sync
+    /// ends, then holds every file that is missing. Run the command again for
+    /// a folder that it says still waits, or for a directory removed earlier.
     Remove {
         /// The directory.
         dir: PathBuf,
