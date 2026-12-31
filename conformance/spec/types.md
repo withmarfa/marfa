@@ -768,11 +768,11 @@ When the server refuses a replacement under `types/child-shape-reparented`, the 
 
 ### `types/child-shape-standing-kept`
 
-When a replacement of a type does not declare a field that a type below it declares in a shape `types/child-shape` refuses, and that type below already declared it in that shape against the types above the replaced type, the server MUST NOT refuse the replacement for that conflict, whether the replacement keeps the parent or gives the type another parent that gives the field the same shape.
+When a replacement of a type does not declare a field that a type below it declares in a shape `types/child-shape` refuses, or gives it exactly as the type inherits it (`types/inherited-not-stored`), and that type below already declared it in that shape against the types above the replaced type, the server MUST NOT refuse the replacement for that conflict, whether the replacement keeps the parent or gives the type another parent that gives the field the same shape.
 
 **Reason:** the owner has to be able to edit or move the types between a conflict and its source before the source registers again. The same holds for a status word (`types/status-word-reparented`) and a thumbnail (`types/thumbnail-one-reparented`).
 
-**Tests:** `compliance/type-standing-conflicts.test.ts › takes a move between parents that give the same, and a relabel, for %s`, `› takes a replacement that declares something no type below holds, for %s`, `› refuses a replacement that declares what the type below declares, for %s`.
+**Tests:** `compliance/type-standing-conflicts.test.ts › takes a move between parents that give the same, and a relabel, for %s`, `› takes the type written back as it was read, for %s`, `› takes a replacement that declares something no type below holds, for %s`, `› refuses a replacement that declares what the type below declares, for %s`.
 
 ### `types/child-range`
 
@@ -787,6 +787,40 @@ The server MUST let a subtype add a `minimum` or a `maximum` to an inherited `nu
 If a type would give a `number` or `integer` field a `minimum` below, or a `maximum` above, the one a type in its chain gives it, or no `minimum` or `maximum` where that type gives one, or a replacement of a type would leave a subtype's range looser than the type's own, then the server MUST answer `400 inheritance_violation` naming the field.
 
 **Tests:** `compliance/field-rules.test.ts › takes a child that tightens an inherited range, and refuses one that loosens it`, `› refuses a parent replacement that leaves a child's range looser`.
+
+### `types/inherited-not-stored`
+
+When `POST /types` or `PUT /types/{id}` gives a field, or a member of `version_policy`, `merge_policy` or `retention_policy`, exactly as the type inherits it from the types above it, the server MUST answer the type on `GET /types` without that field or member, unless `types/inherited-plugin-kept` keeps it.
+
+**Reason:** `GET /types/{id}` answers what a type inherits beside what it declares, so a caller that writes back what it read sends both. Stored as the type's own, the inherited part would stop following the types above, and a newer version of the type's plugin would be refused for leaving out a field the plugin never declared (`plugins/update-only-adds`). A type that sets a field differently and is later sent the inherited one follows the types above again.
+
+**Tests:** `compliance/type-write-back.test.ts › lets its plugin's newer version install after a label changed`, `› stores no inherited field or policy member, and reads the same`, `› stores an inherited field that differs, and follows the parent again once it is sent as inherited`, `› stores only the policy members that differ`, `› compares with the nearest type above that gives the field`.
+
+### `types/inherited-by-meaning`
+
+When the server decides whether a definition gives a field exactly as the type inherits it, the server MUST treat as the same a member left out and its default, a `label` left out and the one the field reads as, a status field's `description` or `status_values` left out and the inherited one, and members given in another order.
+
+**Tests:** `compliance/type-write-back.test.ts › judges a field by what it means: a default left out or written, and members in any order`, `› stores no inherited field or policy member, and reads the same`.
+
+### `types/inherited-differs`
+
+When `POST /types` or `PUT /types/{id}` gives an inherited field that differs in any part from the one the type inherits, with a schema no other rule of this chapter refuses, the server MUST store the field as the type's own.
+
+**Tests:** `compliance/type-write-back.test.ts › stores an inherited field that differs, and follows the parent again once it is sent as inherited`, `› judges a field by what it means: a default left out or written, and members in any order`.
+
+### `types/inherited-plugin-kept`
+
+When a plugin's definition of a type gives a field, or a member of `version_policy`, `merge_policy` or `retention_policy`, exactly as the type inherits it, the server MUST keep it as the type's own when the plugin is installed and when `PUT /types/{id}` gives it so again.
+
+**Reason:** a newer version is compared with the type as stored (`plugins/update-only-adds`, `plugins/update-owner-windows`), so a declaration the server left out would read as one the owner removed.
+
+**Tests:** `compliance/type-write-back.test.ts › keeps the declaration when it is installed and when it is written back, and takes the next version`, `› keeps the declaration through a write after the plugin is removed, and installs again`, `› refuses a version that narrows it again after the owner widened it to what it inherits`.
+
+### `types/inherited-values-kept`
+
+When a replacement no longer stores a field under `types/inherited-not-stored`, the server MUST leave each item of the type as it is, at its version.
+
+**Tests:** `compliance/type-write-back.test.ts › keeps the values items hold under a field it does not store`.
 
 ### `types/listing-subtree`
 
@@ -1186,7 +1220,7 @@ When a subtype declares the status field it inherits, the server MUST take the w
 
 ### `types/status-word-redeclared`
 
-If a type would declare a word that a type in its chain already gives the same status field, in any group, then the server MUST answer `400 inheritance_violation` naming `fields.<name>.status_values`, whether the type is the subtype or the parent being replaced.
+If a type would declare a word that a type in its chain already gives the same status field, in any group, then the server MUST answer `400 inheritance_violation` naming `fields.<name>.status_values`, whether the type is the subtype or the parent being replaced, unless the definition is sent to `POST /types` or `PUT /types/{id}` and gives the whole field exactly as the type inherits it (`types/inherited-not-stored`).
 
 **Reason:** a word means one group down a chain, so a filter by group answers the same item the same way on the type and on each of its parents.
 
@@ -1491,6 +1525,14 @@ When a key holding `metadata.types:write`, without `schema.write`, sends `PUT /t
 **Reason:** each release of a connector adds fields, and these change no stored item and only how the type is presented. A status word's `description` changes nothing an item holds, as a field's does not. A type stored over a limit is replaced only with text within it (`types/limits-replace-stored`).
 
 **Tests:** `compliance/type-evolution.test.ts › adds an optional field and changes the label, description and display hints, with metadata.types:write alone`, `› admits a change to the version and to a kept field's description on metadata.types:write alone`, `› admits a change to the plural and to a kept field's labels on metadata.types:write alone`, `compliance/type-guidance.test.ts › lets a key with metadata.types:write alone change a status word's description and a guided type's description`, `compliance/type-dependency-permissions.test.ts › permits connector label and optional-field updates retaining its parent without target write permission`.
+
+### `types/evolve-write-back`
+
+If `PUT /types/{id}` gives a field, or a member of `version_policy`, `merge_policy` or `retention_policy`, exactly as the type inherits it, and the stored definition gives it so too or not at all, then the server MUST NOT refuse the replacement for it under `types/evolve-held-name` or `types/evolve-schema-change`.
+
+**Reason:** the write changes nothing the type's items meet.
+
+**Tests:** `compliance/type-write-back.test.ts › asks a key without schema.write for nothing more when the read holds inherited fields items use`.
 
 ### `types/evolve-held-name`
 
@@ -2185,6 +2227,14 @@ When `POST /types/normalize` returns a definition, the server MUST make field de
 When `POST /types/normalize` returns `type` or `registered_type`, the server MUST preserve the leaf's own inherited-field refinements, policies, roles and version without adding fields declared only by its ancestors.
 
 **Tests:** `compliance/connector-interfaces.test.ts › normalizes equivalent declarations without write authority and retains inherited refinements`.
+
+### `types/normalize-inherited`
+
+When a candidate sent to `POST /types/normalize` gives a field or a policy member that `types/inherited-not-stored` would leave out of the stored type, the server MUST leave it out of `type`.
+
+**Reason:** a connector replaces a type whose `type` and `registered_type` differ, and would otherwise do so at every start.
+
+**Tests:** `compliance/type-write-back.test.ts › normalizes a candidate as it would be stored`.
 
 ### `types/normalize-validation`
 

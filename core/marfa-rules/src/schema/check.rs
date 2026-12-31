@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use super::{
     ITEM_KIND, Obj, Registry, SchemaVerdict, early_refusal, labelled, parent_chain_fault,
-    validate_type,
+    validate_type, validate_written_type,
 };
 use crate::builtin;
 use crate::error::RuleError;
@@ -544,7 +544,12 @@ fn judge(
             early.message(),
         )]));
     }
-    match validate_type(&Value::Object(entry.body.clone()), working) {
+    let body = Value::Object(entry.body.clone());
+    let judged = match door {
+        Door::Register => validate_written_type(&body, working, None).map(|written| written.schema),
+        Door::Install => validate_type(&body, working),
+    };
+    match judged {
         Err(issues) => {
             let code = SchemaVerdict::of(&issues).code();
             Ok(Err(issues
@@ -631,6 +636,23 @@ mod tests {
         assert_eq!(verdict.problem_count(), 0, "{verdict:?}");
         assert_eq!(verdict.files.len(), 2);
         assert_eq!(verdict.files[0].id.as_deref(), Some("user.bug"));
+    }
+
+    #[test]
+    fn a_status_field_given_as_inherited_passes_in_a_type_file_and_not_in_a_plugin() {
+        let shipped = shipped_registry().unwrap();
+        let mut stage = shipped.get("core.task").unwrap()["fields"]["status"].clone();
+        let child = |stage: &Value| {
+            [definition(
+                "user.bug",
+                json!({ "parent": "core.task", "fields": { "status": stage } }),
+            )]
+        };
+        assert_eq!(check(&child(&stage)).problem_count(), 0);
+        let (installed, _) = check_plugin_type_files(&child(&stage), &shipped).unwrap();
+        assert!(installed.problem_count() > 0);
+        stage["status_values"].as_array_mut().unwrap().pop();
+        assert!(check(&child(&stage)).problem_count() > 0);
     }
 
     #[test]

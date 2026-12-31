@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use super::compat::inherited_shape_conflicts;
 use super::field::{Shape, Stray, label_issue, normalize_field, validate_field_shape};
 use super::form;
+use super::inherited::{Written, without_inherited};
 use super::registry::Ancestry;
 use super::tables::{judge_tables, stored_tables};
 use super::{
@@ -78,7 +79,7 @@ fn is_thumbnail(definition: Option<&Value>) -> bool {
     })
 }
 
-fn required_names(input: &Obj) -> Vec<String> {
+pub(super) fn required_names(input: &Obj) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut add = |name: &str| {
         if !names.iter().any(|held| held == name) {
@@ -103,8 +104,20 @@ fn required_names(input: &Obj) -> Vec<String> {
     names
 }
 
+/// Keeps every member as declared, as a plugin's type and a shipped one are stored.
 pub fn validate_type(input: &Value, registry: &Registry) -> Result<Obj, Vec<Issue>> {
-    judge_type(input, registry, None)
+    judge_type(input, registry, None, Written::whole).map(|written| written.schema)
+}
+
+/// `validate_type`, or `validate_replacing_type` where `held` is given, for a definition a person or an app writes.
+pub fn validate_written_type(
+    input: &Value,
+    registry: &Registry,
+    held: Option<&Obj>,
+) -> Result<Written, Vec<Issue>> {
+    judge_type(input, registry, held, |obj| {
+        without_inherited(&obj, registry)
+    })
 }
 
 /// `validate_type` for a type that replaces `held`: a member that keeps its type and `enum_values` as held is not refused for a list its type does not check, nor a field `held` declares for a name reserved since.
@@ -113,7 +126,7 @@ pub fn validate_replacing_type(
     registry: &Registry,
     held: &Obj,
 ) -> Result<Obj, Vec<Issue>> {
-    judge_type(input, registry, Some(held))
+    judge_type(input, registry, Some(held), Written::whole).map(|written| written.schema)
 }
 
 /// Takes any definition a client can read, whatever a registration would now refuse in it.
@@ -166,7 +179,12 @@ pub fn app_guidance_issue(definition: &Obj) -> Option<Issue> {
     })
 }
 
-fn judge_type(input: &Value, registry: &Registry, held: Option<&Obj>) -> Result<Obj, Vec<Issue>> {
+fn judge_type(
+    input: &Value,
+    registry: &Registry,
+    held: Option<&Obj>,
+    storing: impl FnOnce(Obj) -> Written,
+) -> Result<Written, Vec<Issue>> {
     let obj = input
         .as_object()
         .ok_or_else(|| vec![not_an_object(input)])?;
@@ -275,7 +293,6 @@ fn judge_type(input: &Value, registry: &Registry, held: Option<&Obj>) -> Result<
             }
         }
     }
-    let required_names = required_names(obj);
     let parent = obj
         .get("parent")
         .and_then(Value::as_str)
@@ -283,9 +300,6 @@ fn judge_type(input: &Value, registry: &Registry, held: Option<&Obj>) -> Result<
     let lineage = registry.lineage(obj);
     let ancestry = &lineage.ancestry;
     let descendants = &lineage.descendants;
-    let replaced = fields
-        .filter(|_| !descendants.is_empty())
-        .map(|fields| Replaced::new(obj, fields, &required_names, registry, ancestry));
     if let Some(fields) = fields {
         for (name, definition) in fields {
             let inherits_status = ancestry
@@ -302,6 +316,14 @@ fn judge_type(input: &Value, registry: &Registry, held: Option<&Obj>) -> Result<
                 },
             );
         }
+    }
+    let mut written = storing(obj.clone());
+    let fields = as_obj(written.schema.get("fields"));
+    let required_names = required_names(&written.schema);
+    let replaced = fields
+        .filter(|_| !descendants.is_empty())
+        .map(|fields| Replaced::new(obj, fields, &required_names, registry, ancestry));
+    if let Some(fields) = fields {
         let own: Vec<(&str, Obj)> = fields
             .iter()
             .filter_map(|(name, def)| {
@@ -322,8 +344,6 @@ fn judge_type(input: &Value, registry: &Registry, held: Option<&Obj>) -> Result<
                 .coded("inheritance_violation"),
             );
         }
-    }
-    if let Some(fields) = fields {
         validate_status_fields(
             id,
             fields,
@@ -391,14 +411,15 @@ fn judge_type(input: &Value, registry: &Registry, held: Option<&Obj>) -> Result<
     if !errors.is_empty() {
         return Err(errors);
     }
-    Ok(stored_form(
-        obj,
+    written.schema = stored_form(
+        &written.schema,
         fields,
         &required_names,
         ancestry,
         parent,
         tables,
-    ))
+    );
+    Ok(written)
 }
 
 /// What each declared type holds that a registration would refuse against the types above it, as (id, what it declares): a field in another shape, a status word a type above already gives, a second thumbnail.

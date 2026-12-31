@@ -8,6 +8,7 @@ mod evolution;
 mod field;
 mod form;
 mod icons;
+mod inherited;
 mod order_key;
 mod registration;
 mod registry;
@@ -35,6 +36,7 @@ pub use edge::{
 pub use evolution::{evolution_of, item_table_changes};
 pub use field::normalize_field;
 pub use icons::{icon_issue, is_icon_id};
+pub use inherited::Written;
 pub(crate) use order_key::{IS_DATE, utc_seconds_sql};
 pub use order_key::{
     TEXT_KEY_CLOSE, column_key_sql, datetime_instant_sql, order_column_inlinable,
@@ -56,7 +58,7 @@ pub use tables::{
 pub(crate) use type_def::version_policy_stands;
 pub use type_def::{
     app_guidance_issue, as_restored, declared_conflicts, text_issues, validate_replacing_type,
-    validate_restored_type, validate_type,
+    validate_restored_type, validate_type, validate_written_type,
 };
 pub use unread::{read_edge_keys, unread_edge_keys, unread_keys};
 

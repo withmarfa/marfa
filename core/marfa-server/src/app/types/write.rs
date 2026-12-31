@@ -3,10 +3,10 @@ use marfa_rules::grammar;
 use marfa_rules::number::{keep_forms, same_object};
 use marfa_rules::plugin::with_owner_windows;
 use marfa_rules::schema::{
-    Early, Issue, OWN_TABLE_TYPE, Obj, Registry, app_guidance_issue, as_restored, descendant_depth,
-    early_refusal, evolution_of, icon_issue, labelled, parent_chain_fault, read_back_free, resolve,
-    restored_chain_fault, validate_replacing_type, validate_restored_type, validate_type,
-    with_set_stored,
+    Early, Issue, OWN_TABLE_TYPE, Obj, Registry, Written, app_guidance_issue, as_restored,
+    descendant_depth, early_refusal, evolution_of, icon_issue, labelled, parent_chain_fault,
+    read_back_free, resolve, restored_chain_fault, validate_replacing_type, validate_restored_type,
+    validate_type, validate_written_type, with_set_stored,
 };
 use std::collections::HashSet;
 
@@ -28,6 +28,7 @@ use crate::app::instance;
 use crate::app::items;
 use crate::app::items::thinning::Policy;
 use crate::app::oauth::scope::Registries;
+use crate::app::plugins;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::tables::{self, Unkept};
 use crate::app::unit::Unit;
@@ -104,9 +105,9 @@ pub async fn register(app: &App, caller: &Caller, mut body: Obj) -> Result<Value
                     }
                 })?;
             }
-            let schema = validate_type(&Value::Object(body), &catalog.types)
+            let written = validate_written_type(&Value::Object(body), &catalog.types, None)
                 .map_err(schema_refusal)?;
-            let schema = labelled(schema);
+            let schema = labelled(written.schema);
             let id = text_of(&schema, "id")
                 .ok_or_else(|| Refusal::internal("a registered type has no id"))?
                 .to_string();
@@ -153,6 +154,25 @@ pub async fn register(app: &App, caller: &Caller, mut body: Obj) -> Result<Value
         })
         .await?;
     Ok(created)
+}
+
+// A plugin's next version is judged against what this one declares, so a write drops none of that.
+pub(super) fn as_stored(
+    tx: &Transaction<'_>,
+    catalog: &Catalog,
+    id: &str,
+    written: &Written,
+) -> Result<Obj> {
+    let origin = catalog.provenance.get(id).map(|held| &held.origin);
+    let (Some(plugin), Some(held)) = (origin.and_then(Origin::plugin), catalog.types.get(id))
+    else {
+        return Ok(written.schema.clone());
+    };
+    let bundle = plugins::bundle_of(tx, plugin)?;
+    Ok(match installed_as(catalog, bundle.as_ref(), id) {
+        Some(declared) => written.keeping_declared(&as_restored(declared, &catalog.types)),
+        None => written.keeping_restated(held),
+    })
 }
 
 pub struct Merge {
@@ -349,20 +369,26 @@ async fn replacing(
                 keep_forms(&mut definition, held);
             }
             let definition = Value::Object(definition);
-            let judged = match stored {
-                Some(held) => validate_replacing_type(&definition, &catalog.types, held),
-                None => validate_type(&definition, &catalog.types),
-            };
-            let schema = labelled(judged.map_err(schema_refusal)?);
-            let schema = match stored {
-                Some(stored) => {
-                    let read = resolve(&catalog.types, &id, false).ok().flatten();
-                    read_back_free(schema, stored, read.as_ref(), catalog.types.icon_of(&id))
+            let written = validate_written_type(&definition, &catalog.types, stored)
+                .map_err(schema_refusal)?;
+            let read = resolve(&catalog.types, &id, false).ok().flatten();
+            let settled = |schema: Obj| {
+                let schema = labelled(schema);
+                match stored {
+                    Some(stored) => {
+                        read_back_free(schema, stored, read.as_ref(), catalog.types.icon_of(&id))
+                    }
+                    None => schema,
                 }
-                None => schema,
             };
+            let schema = settled(as_stored(unit.tx(), &catalog, &id, &written)?);
             let family = with_subtypes(unit.tx(), &id)?;
-            require_evolution(unit.tx(), caller, &family, stored, &schema)?;
+            // A key without schema.write changes nothing by writing its own definition again, whatever of it the write no longer stores.
+            let judged = stored.map_or_else(
+                || schema.clone(),
+                |held| settled(written.keeping_restated(held)),
+            );
+            require_evolution(unit.tx(), caller, &family, stored, &judged)?;
             require_reach(caller, &schema, stored)?;
             caller.require_guidance(
                 stored.and_then(|held| text_of(held, "guidance")),

@@ -1510,7 +1510,7 @@ export interface paths {
         get: operations["getType"];
         /**
          * Replace a type
-         * @description Replaces a type's whole schema and returns it. A field left out is removed; items keep their values. `metadata.types:write` alone can add optional fields and change labels, descriptions, `plural`, `display_hints` and `version`.
+         * @description Replaces a type's whole schema and returns it. A field left out is removed; items keep their values. A field or policy member sent exactly as the type inherits it isn't stored as the type's own. `metadata.types:write` alone can add optional fields and change labels, descriptions, `plural`, `display_hints` and `version`.
          */
         put: operations["replaceType"];
         post?: never;
