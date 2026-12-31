@@ -18,6 +18,9 @@ use crate::app::items::{self, Many, Reader, reading, sort_keys};
 use crate::app::refusal::Result;
 use crate::db::Write;
 
+// A longer statement, such as one that binds thousands of names, is not kept for another read.
+const MOST_KEPT_SQL: usize = 16 * 1024;
+
 #[derive(Clone, Debug)]
 pub struct Listing {
     pub ask: Ask,
@@ -85,7 +88,11 @@ pub(super) fn found(tx: &Transaction<'_>, sql: &Sql, width: usize) -> Result<Vec
             },
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let rows = rows.collect::<rusqlite::Result<_>>()?;
+    if sql.text.len() > MOST_KEPT_SQL {
+        statement.discard();
+    }
+    Ok(rows)
 }
 
 pub(super) fn answered(

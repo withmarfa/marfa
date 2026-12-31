@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 use std::sync::Arc;
 
+use marfa_rules::filter::Literal;
 use marfa_rules::rows::MAX_OPERATIONS;
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,7 @@ use crate::error::Refusal;
 use crate::import::{
     Class, Existing, Field, Held, Import, Key, LISTED, LISTED_BYTES, Preview, Reason, Reasons,
 };
+use crate::json::{account_json, report_json};
 use crate::link::{
     self, Ask, Candidate, Found, HeldEdge, LINK_MARK, LinkAction, LinkBy, LinkChange, Name,
     Resolved, held_edge,
@@ -50,8 +52,14 @@ pub struct Request {
     pub delay_secs: u64,
     // The most values its answer may hold in JSON, where the answer can be asked for in smaller parts.
     pub most_values: Option<usize>,
-    // The one property an item keeps in the outline of an answer over that.
-    pub outline_keeps: Option<String>,
+    // Only the items whose field holds one of these are listed. The outline of an answer over that keeps the field.
+    pub among: Option<Arc<Among>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Among {
+    pub field: String,
+    pub values: Arc<[Literal]>,
 }
 
 impl Request {
@@ -73,7 +81,7 @@ impl Request {
             idempotency_key: None,
             delay_secs: 0,
             most_values: None,
-            outline_keeps: None,
+            among: None,
         }
     }
 
@@ -101,7 +109,7 @@ impl Request {
             idempotency_key: key,
             delay_secs: 0,
             most_values: None,
-            outline_keeps: None,
+            among: None,
         }
     }
 }
@@ -223,6 +231,13 @@ impl<T> Listed<T> {
         }
     }
 
+    fn counted(count: usize) -> Listed<T> {
+        Listed {
+            first: Vec::new(),
+            count,
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.count
     }
@@ -256,6 +271,17 @@ pub struct Undo {
     pub(crate) added_links: Vec<Arc<str>>,
     pub(crate) moved_links: Vec<MovedLink>,
     pub(crate) removed_links: Vec<RemovedLink>,
+}
+
+impl Undo {
+    fn append(&mut self, mut later: Undo) {
+        self.row_batches.append(&mut later.row_batches);
+        self.created_items.append(&mut later.created_items);
+        self.changed_items.append(&mut later.changed_items);
+        self.added_links.append(&mut later.added_links);
+        self.moved_links.append(&mut later.moved_links);
+        self.removed_links.append(&mut later.removed_links);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,7 +321,125 @@ pub struct Report {
     pub(crate) undo: Undo,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Place {
+    Created,
+    Updated,
+    Unchanged,
+    NotAttempted,
+    Refused(Reasons),
+    Changed(Arc<str>),
+    Failed(Arc<str>),
+    Unsettled(Arc<str>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Account {
+    pub(crate) place: Place,
+    pub(crate) links_not_written: Vec<Arc<str>>,
+    pub(crate) undo: Undo,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Tally {
+    places: [usize; 8],
+    links_not_written: usize,
+}
+
+const REFUSED: usize = 4;
+
+#[derive(Debug, Clone, Copy)]
+struct Counted {
+    place: usize,
+    links_not_written: usize,
+}
+
+impl Counted {
+    fn of(account: &Account) -> Counted {
+        Counted {
+            place: match account.place {
+                Place::Created => 0,
+                Place::Updated => 1,
+                Place::Unchanged => 2,
+                Place::NotAttempted => 3,
+                Place::Refused(_) => REFUSED,
+                Place::Changed(_) => 5,
+                Place::Failed(_) => 6,
+                Place::Unsettled(_) => 7,
+            },
+            links_not_written: account.links_not_written.len(),
+        }
+    }
+}
+
+impl Tally {
+    fn add(&mut self, counted: Counted) {
+        self.places[counted.place] += 1;
+        self.links_not_written += counted.links_not_written;
+    }
+
+    fn take(&mut self, counted: Counted) {
+        self.places[counted.place] -= 1;
+        self.links_not_written -= counted.links_not_written;
+    }
+
+    // The counts alone: its lists and what undoes it are empty.
+    fn report(&self) -> Report {
+        let [
+            created,
+            updated,
+            unchanged,
+            not_attempted,
+            refused,
+            changed,
+            failed,
+            unsettled,
+        ] = self.places;
+        Report {
+            created,
+            updated,
+            unchanged,
+            not_attempted,
+            refused: Listed::counted(refused),
+            changed_since_preview: Listed::counted(changed),
+            failed: Listed::counted(failed),
+            unsettled: Listed::counted(unsettled),
+            links_not_written: Listed::counted(self.links_not_written),
+            ..Report::default()
+        }
+    }
+}
+
+// What is saved before a write: the report with nothing in its lists, and all it says of each record that changed since the save before, or none where it only counts the record.
+#[derive(Debug, Clone)]
+pub struct Progress {
+    pub report: Value,
+    pub records: Vec<(usize, Option<Value>)>,
+}
+
 impl Report {
+    fn add(&mut self, position: Position, key: &Option<Arc<str>>, account: Account) {
+        let mark = |note: Arc<str>| Mark {
+            position,
+            key: key.clone(),
+            note,
+        };
+        for note in account.links_not_written {
+            self.links_not_written.push(|| mark(note));
+        }
+        match account.place {
+            Place::Created => self.created += 1,
+            Place::Updated => self.updated += 1,
+            Place::Unchanged => self.unchanged += 1,
+            Place::NotAttempted => self.not_attempted += 1,
+            Place::Refused(reasons) => self.refused.push(|| Rejected { position, reasons }),
+            Place::Changed(note) => self.changed_since_preview.push(|| mark(note)),
+            Place::Failed(note) => self.failed.push(|| mark(note)),
+            Place::Unsettled(note) => self.unsettled.push(|| mark(note)),
+        }
+        self.undo.append(account.undo);
+    }
+
     pub fn unsent(stopped: &str, not_attempted: usize) -> Report {
         Report {
             stopped: Some(stopped.into()),
@@ -386,8 +530,7 @@ impl Source {
             Source::Rows { .. } => Some(1000),
             Source::List { .. }
             | Source::Ask {
-                ask: Ask::Filter { .. },
-                ..
+                ask: Ask::Field(_), ..
             } => Some(500),
             Source::Get { .. } => Some(100),
             Source::Ask {
@@ -566,12 +709,9 @@ impl Reader {
                         let names: Vec<&str> = names.iter().map(|name| &**name).collect();
                         Request::post("/items/titles".into(), json!({ "names": names }), None)
                     }
-                    Ask::Filter { filter, .. } => {
-                        let mut query = vec![
-                            pair("type", type_id),
-                            pair("filter", filter),
-                            pair("state", "active,archived"),
-                        ];
+                    Ask::Field(_) => {
+                        let mut query =
+                            vec![pair("type", type_id), pair("state", "active,archived")];
                         paged(&mut query);
                         Request::get("/items".into(), query)
                     }
@@ -594,11 +734,11 @@ impl Reader {
         };
         request.most_values = Some(PAGE_VALUES);
         if let Source::Ask {
-            by: LinkBy::Field { name, .. },
+            ask: Ask::Field(names),
             ..
         } = &self.source
         {
-            request.outline_keeps = Some(name.clone());
+            request.among = Some(names.among.clone());
         }
         self.last = Some(Box::new(request.clone()));
         Some(request)
@@ -695,7 +835,7 @@ impl Reader {
                 self.at += self.asked;
                 self.listed = self.at >= all;
             }
-            Source::Ask { by, ask, .. } => {
+            Source::Ask { ask, .. } => {
                 let text = |value: &Value, name: &str| {
                     value
                         .get(name)
@@ -740,23 +880,17 @@ impl Reader {
                             self.found
                                 .push((key, candidate(entry, text(entry, "state")?)?));
                         }
-                        Ask::Filter { names, .. } => {
-                            let LinkBy::Field { name, definition } = by else {
-                                return Err(unreadable());
-                            };
-                            let datetime =
-                                definition.get("type").and_then(Value::as_str) == Some("datetime");
-                            let Some(property) =
-                                entry.get("properties").and_then(|held| held.get(name))
+                        Ask::Field(names) => {
+                            let Some(property) = entry
+                                .get("properties")
+                                .and_then(|held| held.get(&names.among.field))
                             else {
                                 continue;
                             };
                             let state = text(entry, "state")?;
-                            for (asked, value) in names {
-                                if link::holds(property, value, datetime) {
-                                    self.found
-                                        .push((asked.clone(), candidate(entry, state.clone())?));
-                                }
+                            for asked in names.held_by(property) {
+                                self.found
+                                    .push((asked.clone(), candidate(entry, state.clone())?));
                             }
                         }
                     }
@@ -1106,10 +1240,12 @@ pub struct Machine {
     resolved: Resolved,
     // The names that the link being looked up has still to ask for.
     asking: VecDeque<Name>,
-    // How many of the first of them are asked for alone.
-    apart: usize,
+    // In the order of their records.
     links: Vec<LinkOp>,
-    removals_read: bool,
+    // The links still to send: the additions, then the rest.
+    adding: VecDeque<usize>,
+    relinking: VecDeque<usize>,
+    additions_done: bool,
     planned: bool,
     // What a request to write items takes, and what every other request takes.
     bulk: Cap,
@@ -1120,9 +1256,26 @@ pub struct Machine {
     stopped: Option<String>,
     code: Option<&'static str>,
     failures: Failures,
-    row_batches: Vec<String>,
+    // The batch of rows that each was written in, under its first record.
+    row_batches: HashMap<usize, String>,
     made: Vec<Option<Arc<str>>>,
     after: Vec<Option<u64>>,
+    saved: Saved,
+}
+
+// What the last save said, and which records changed since.
+#[derive(Default)]
+struct Saved {
+    tally: Tally,
+    counted: Vec<Counted>,
+    in_flight: Vec<usize>,
+    changed: Vec<usize>,
+}
+
+#[derive(Default)]
+struct InFlight {
+    records: HashSet<usize>,
+    links: HashSet<usize>,
 }
 
 impl Machine {
@@ -1146,9 +1299,10 @@ impl Machine {
             pending: Pending::Idle,
             resolved: Vec::new(),
             asking: VecDeque::new(),
-            apart: 0,
             links: Vec::new(),
-            removals_read: false,
+            adding: VecDeque::new(),
+            relinking: VecDeque::new(),
+            additions_done: false,
             planned: false,
             bulk,
             plain,
@@ -1158,9 +1312,10 @@ impl Machine {
             stopped: None,
             code: None,
             failures: Failures::default(),
-            row_batches: Vec::new(),
+            row_batches: HashMap::new(),
             made: vec![None; count],
             after: vec![None; count],
+            saved: Saved::default(),
         }
     }
 
@@ -1222,13 +1377,14 @@ impl Machine {
             self.pending = Pending::Idle;
         }
         // What was sent and has no answer stays unsettled in every report after this one.
-        for index in self.in_flight() {
+        let in_flight = self.in_flight();
+        for index in in_flight.records {
             if self.fates[index] == Fate::Waiting {
-                self.fates[index] = Fate::Unsettled(IN_FLIGHT);
+                self.put(index, Fate::Unsettled(IN_FLIGHT));
             }
         }
-        for op in self.links_in_flight() {
-            self.links[op].state = Linked::Unsettled(IN_FLIGHT);
+        for op in in_flight.links {
+            self.settle(op, Linked::Unsettled(IN_FLIGHT));
         }
         self.halt(message);
         let report = self.report();
@@ -1236,19 +1392,15 @@ impl Machine {
         report
     }
 
-    fn in_flight(&self) -> Vec<usize> {
+    fn in_flight(&self) -> InFlight {
+        let mut found = InFlight::default();
         match &self.pending {
-            Pending::Write { batch, .. } => batch.indices.clone(),
-            _ => Vec::new(),
+            Pending::Write { batch, .. } => found.records.extend(&batch.indices),
+            Pending::Add { ops, .. } => found.links.extend(ops),
+            Pending::Relink { op, .. } => found.links.extend([op]),
+            _ => {}
         }
-    }
-
-    fn links_in_flight(&self) -> Vec<usize> {
-        match &self.pending {
-            Pending::Add { ops, .. } => ops.clone(),
-            Pending::Relink { op, .. } => vec![*op],
-            _ => Vec::new(),
-        }
+        found
     }
 
     fn linking_types(&self) -> Vec<Arc<str>> {
@@ -1309,9 +1461,7 @@ impl Machine {
         }
         let at = self.resolved.len() - 1;
         let link = &self.import.links[at];
-        let alone = self.apart > 0;
-        self.apart = self.apart.saturating_sub(1);
-        let Some(ask) = link::next_ask(link, &mut self.asking, alone, self.plain.most) else {
+        let Some(ask) = link::next_ask(link, &mut self.asking, self.plain.most) else {
             return self.ask_next(existing);
         };
         let source = Source::Ask {
@@ -1567,22 +1717,6 @@ impl Machine {
             }
             return self.read_on(reader, then);
         }
-        if let Source::Ask {
-            link,
-            ask: Ask::Filter { names, .. },
-            ..
-        } = &reader.source
-            && names.len() > 1
-        {
-            // An outline does not say which of several names finds its item.
-            self.apart = names.len();
-            for (text, value) in names.iter().rev() {
-                self.resolved[*link].remove(text);
-                self.asking.push_front(Name::asked(text, value));
-            }
-            reader.listed = true;
-            return self.read_on(reader, then);
-        }
         // A row has no key that an outline could give.
         let outline = outline.filter(|_| !matches!(reader.source, Source::Rows { .. }));
         let taken = match outline {
@@ -1719,11 +1853,12 @@ impl Machine {
         let (classes, links): (Vec<Class>, Vec<Vec<LinkChange>>) = classed.into_iter().unzip();
         self.classes = classes;
         for index in 0..self.classes.len() {
-            self.fates[index] = match &self.classes[index] {
+            let fate = match &self.classes[index] {
                 Class::New | Class::Changed(..) => Fate::Waiting,
                 Class::Unchanged => Fate::Unchanged,
                 Class::Refused(reasons) => Fate::Refused(reasons.clone()),
             };
+            self.put(index, fate);
             // A record whose links alone change has nothing to send as an item.
             let writes = match &self.classes[index] {
                 Class::New => true,
@@ -1737,7 +1872,7 @@ impl Machine {
                 let most = self.byte_limit();
                 if size > most {
                     let reason = Reason::new(None, None, &too_large_to_send(most));
-                    self.fates[index] = Fate::Refused(Arc::new([reason]));
+                    self.put(index, Fate::Refused(Arc::new([reason])));
                 } else {
                     let values = room::count(&operation);
                     self.sends[index] = Some(Dispatch { id, size, values });
@@ -1899,7 +2034,7 @@ impl Machine {
             let (size, held) = (send.size, send.values);
             if let Some(larger) = self.record_cap().refuses(envelope + size) {
                 let note = self.failures.note(&format!("The record is {larger}"));
-                self.fates[index] = Fate::Failed(note);
+                self.put(index, Fate::Failed(note));
                 continue;
             }
             // Each record but the first follows a comma.
@@ -1962,7 +2097,8 @@ impl Machine {
         match batch.indices[..] {
             [index] if self.record_cap().refuses(sent).is_none() => {
                 let why = format!("The record is too large to send: {message}");
-                self.fates[index] = Fate::Failed(self.failures.note(&why));
+                let note = self.failures.note(&why);
+                self.put(index, Fate::Failed(note));
             }
             _ => self.queue.push_front(batch),
         }
@@ -1975,7 +2111,7 @@ impl Machine {
 
     fn next_batch(&mut self) -> Step {
         let Some(batch) = self.queue.pop_front() else {
-            return self.next_link();
+            return self.begin_links();
         };
         let request = self.batch_request(&batch);
         self.pending = Pending::Write {
@@ -2009,19 +2145,23 @@ impl Machine {
         }
     }
 
-    fn waiting_links(&self, wanted: fn(&LinkAction) -> bool) -> Vec<usize> {
-        (0..self.links.len())
-            .filter(|at| {
-                let op = &self.links[*at];
-                op.state == Linked::Waiting && wanted(&op.change.action) && self.ready(op.index)
-            })
-            .collect()
+    // No record is written after this, so which links can go is settled.
+    fn begin_links(&mut self) -> Step {
+        for (at, op) in self.links.iter().enumerate() {
+            if op.state != Linked::Waiting || !self.ready(op.index) {
+                continue;
+            }
+            match op.change.action {
+                LinkAction::Add { .. } => self.adding.push_back(at),
+                _ => self.relinking.push_back(at),
+            }
+        }
+        self.next_link()
     }
 
     // Additions go before removals, so a link is never dropped before its replacement is there.
     fn next_link(&mut self) -> Step {
-        let adds = self.waiting_links(|action| matches!(action, LinkAction::Add { .. }));
-        let adds = self.edge_page(adds);
+        let adds = self.edge_page();
         if !adds.is_empty() {
             let request = self.add_request(&adds, 0);
             self.pending = Pending::Add {
@@ -2032,23 +2172,27 @@ impl Machine {
             };
             return Step::Send(request);
         }
-        self.keep_unreplaced();
-        let removals = self.waiting_links(|action| matches!(action, LinkAction::Remove { .. }));
-        if !removals.is_empty() && !self.removals_read {
-            self.removals_read = true;
-            let mut seen = HashSet::new();
-            let ids: Vec<Arc<str>> = removals
-                .iter()
-                .map(|at| self.item_of(self.links[*at].index))
-                .filter(|id| seen.insert(id.clone()))
-                .collect();
-            return self.read_next(
-                Reader::new(Source::Get { ids }),
-                ReadFor::Removals(HashSet::new()),
-            );
+        if !self.additions_done {
+            self.additions_done = true;
+            self.keep_unreplaced();
+            let removals = self.removals_waiting();
+            if !removals.is_empty() {
+                let mut seen = HashSet::new();
+                let ids: Vec<Arc<str>> = removals
+                    .iter()
+                    .map(|at| self.item_of(self.links[*at].index))
+                    .filter(|id| seen.insert(id.clone()))
+                    .collect();
+                return self.read_next(
+                    Reader::new(Source::Get { ids }),
+                    ReadFor::Removals(HashSet::new()),
+                );
+            }
         }
-        let next = self.waiting_links(|action| !matches!(action, LinkAction::Add { .. }));
-        if let Some(&op) = next.first() {
+        while let Some(op) = self.relinking.pop_front() {
+            if self.links[op].state != Linked::Waiting {
+                continue;
+            }
             let request = self.relink_request(op, 0);
             self.pending = Pending::Relink {
                 op,
@@ -2058,6 +2202,17 @@ impl Machine {
             return Step::Send(request);
         }
         self.drained()
+    }
+
+    fn removals_waiting(&self) -> Vec<usize> {
+        self.relinking
+            .iter()
+            .copied()
+            .filter(|at| {
+                let op = &self.links[*at];
+                op.state == Linked::Waiting && matches!(op.change.action, LinkAction::Remove { .. })
+            })
+            .collect()
     }
 
     // An old link stays where the one that was to replace it did not land.
@@ -2074,22 +2229,22 @@ impl Machine {
             })
             .map(|op| (op.index, op.change.link))
             .collect();
-        for op in &mut self.links {
-            if op.state == Linked::Waiting
-                && matches!(op.change.action, LinkAction::Remove { .. })
-                && failed.contains(&(op.index, op.change.link))
-            {
-                op.state = Linked::Failed(
-                    "The old link was kept, because the new one was not written.".into(),
-                );
-            }
-        }
+        let unreplaced: Vec<usize> = self
+            .removals_waiting()
+            .into_iter()
+            .filter(|at| {
+                let op = &self.links[*at];
+                failed.contains(&(op.index, op.change.link))
+            })
+            .collect();
+        let why = "The old link was kept, because the new one was not written.";
+        self.set_links(&unreplaced, &Linked::Failed(why.into()));
     }
 
     // A delete still takes an edge of an item in the bin, and only this read shows the item is gone.
     fn check_removals(&mut self, there: &HashSet<Arc<str>>) -> Step {
         let gone: Vec<usize> = self
-            .waiting_links(|action| matches!(action, LinkAction::Remove { .. }))
+            .removals_waiting()
             .into_iter()
             .filter(|at| !there.contains(&self.item_of(self.links[*at].index)))
             .collect();
@@ -2102,16 +2257,17 @@ impl Machine {
         self.next_link()
     }
 
-    // The first links that fit in one request. One known to fit in none is refused here.
-    fn edge_page(&mut self, ops: Vec<usize>) -> Vec<usize> {
+    // The next links to add that fit in one request. One known to fit in none is refused here.
+    fn edge_page(&mut self) -> Vec<usize> {
         let envelope = body_bytes(&Machine::edges_body(Vec::new()));
         let mut bytes = envelope;
         let mut page = Vec::new();
-        for at in ops {
+        while let Some(&at) = self.adding.front() {
             let size = self.edge_of(at).map_or(0, |edge| body_bytes(&edge));
             if let Some(larger) = self.plain.refuses(envelope + size) {
                 let note = self.failures.note(&format!("The link is {larger}"));
-                self.links[at].state = Linked::Failed(note);
+                self.settle(at, Linked::Failed(note));
+                self.adding.pop_front();
                 continue;
             }
             let full = page.len() == MAX_EDGE_PAGE || bytes + 1 + size > self.plain.most;
@@ -2120,6 +2276,7 @@ impl Machine {
             }
             bytes += size + usize::from(!page.is_empty());
             page.push(at);
+            self.adding.pop_front();
         }
         page
     }
@@ -2174,9 +2331,20 @@ impl Machine {
         request
     }
 
+    // Every change to a record goes through this or `settle`, so that the next save has it.
+    fn put(&mut self, index: usize, fate: Fate) {
+        self.fates[index] = fate;
+        self.saved.changed.push(index);
+    }
+
+    fn settle(&mut self, at: usize, state: Linked) {
+        self.links[at].state = state;
+        self.saved.changed.push(self.links[at].index);
+    }
+
     fn set_links(&mut self, ops: &[usize], state: &Linked) {
         for at in ops {
-            self.links[*at].state = state.clone();
+            self.settle(*at, state.clone());
         }
     }
 
@@ -2217,7 +2385,12 @@ impl Machine {
                     && self.plain.refuses(sent).is_none()
                 {
                     let why = format!("The link is too large to send: {message}");
-                    self.links[at].state = Linked::Failed(self.failures.note(&why));
+                    let note = self.failures.note(&why);
+                    self.settle(at, Linked::Failed(note));
+                } else {
+                    for at in ops.into_iter().rev() {
+                        self.adding.push_front(at);
+                    }
                 }
                 self.next_link()
             }
@@ -2238,7 +2411,7 @@ impl Machine {
         for (at, result) in ops.iter().zip(results) {
             let outcome = result.get("outcome").and_then(Value::as_str);
             let ours = result.get("id").and_then(Value::as_str) == Some(&*self.links[*at].id);
-            self.links[*at].state = match outcome {
+            let state = match outcome {
                 Some("created") => Linked::Done(Done::Written),
                 // An edge under the id this import minted is its own, from an earlier send.
                 Some("skipped") if ours => Linked::Done(Done::Written),
@@ -2256,6 +2429,7 @@ impl Machine {
                     }
                 }
             };
+            self.settle(*at, state);
         }
         if unknown.is_empty() {
             return self.next_link();
@@ -2277,7 +2451,7 @@ impl Machine {
     fn relinked(&mut self, answer: Answer, at: usize, tries: u8, maybe: bool) -> Step {
         let removal = matches!(self.links[at].change.action, LinkAction::Remove { .. });
         match judge(answer, tries, maybe) {
-            Sent::Ok(_) => self.links[at].state = Linked::Done(Done::Written),
+            Sent::Ok(_) => self.settle(at, Linked::Done(Done::Written)),
             Sent::Again { wait, maybe } => {
                 let request = self.relink_request(at, wait);
                 self.pending = Pending::Relink {
@@ -2289,22 +2463,23 @@ impl Machine {
             }
             Sent::Abandon(message) => return self.stop(message),
             Sent::Unsure(message) => {
-                self.links[at].state = Linked::Unsettled(NO_ANSWER);
+                self.settle(at, Linked::Unsettled(NO_ANSWER));
                 return self.stop(message);
             }
             Sent::Refused { code, .. } if code == "edge_not_found" && removal => {
-                self.links[at].state = Linked::Done(Done::Already);
+                self.settle(at, Linked::Done(Done::Already));
             }
             Sent::Refused { code, .. }
                 if code == "edge_not_found" || code == "version_conflict" =>
             {
-                self.links[at].state =
-                    Linked::Changed("The link changed after the preview, so it was left as it is.");
+                let why = "The link changed after the preview, so it was left as it is.";
+                self.settle(at, Linked::Changed(why));
             }
             Sent::Refused {
                 status, message, ..
             } => {
-                self.links[at].state = Linked::Failed(self.failures.note(&message));
+                let note = self.failures.note(&message);
+                self.settle(at, Linked::Failed(note));
                 if matches!(status, 401 | 403) {
                     return self.stop(format!("Marfa refused the import: {message}"));
                 }
@@ -2350,7 +2525,7 @@ impl Machine {
             Sent::Abandon(message) => self.stop(message),
             Sent::Unsure(message) => {
                 for index in batch.indices {
-                    self.fates[index] = Fate::Unsettled(NO_ANSWER);
+                    self.put(index, Fate::Unsettled(NO_ANSWER));
                 }
                 self.stop(message)
             }
@@ -2384,7 +2559,8 @@ impl Machine {
         }
         match at {
             Some(index) if rows && (status == 400 || status == 404 || status == 409) => {
-                self.fates[index] = Fate::Failed(self.failures.note(&message));
+                let note = self.failures.note(&message);
+                self.put(index, Fate::Failed(note));
                 let rest: Vec<usize> = batch
                     .indices
                     .into_iter()
@@ -2403,7 +2579,7 @@ impl Machine {
             _ => {
                 let note = noted(&message);
                 for index in batch.indices {
-                    self.fates[index] = Fate::Failed(note.clone());
+                    self.put(index, Fate::Failed(note.clone()));
                 }
                 self.stop(format!("Marfa refused the import: {message}"))
             }
@@ -2415,7 +2591,7 @@ impl Machine {
             let note =
                 noted("Rows kept changing while the import ran, so this one was not written.");
             for index in &batch.indices {
-                self.fates[*index] = Fate::Failed(note.clone());
+                self.put(*index, Fate::Failed(note.clone()));
             }
             return self.stop("Rows kept changing while the import ran, so it stopped.".into());
         }
@@ -2449,7 +2625,7 @@ impl Machine {
                 unchanged.contains(index) || !matches!(self.classes[*index], Class::Changed(..))
             });
         for index in edited {
-            self.fates[index] = Fate::Changed(EDITED);
+            self.put(index, Fate::Changed(EDITED));
         }
         if !rest.is_empty() {
             self.queue.push_front(Batch {
@@ -2466,12 +2642,15 @@ impl Machine {
         let results = body.get("results").and_then(Value::as_array);
         let Some(results) = results.filter(|results| results.len() == batch.indices.len()) else {
             for index in &batch.indices {
-                self.fates[*index] = Fate::Unsettled(NO_ANSWER);
+                self.put(*index, Fate::Unsettled(NO_ANSWER));
             }
             return self.stop("Marfa's answer did not match what was sent, so the last batch is not known to have been written.".into());
         };
-        if rows && let Some(made) = body.get("batch").and_then(Value::as_str) {
-            self.row_batches.push(made.to_string());
+        if rows
+            && let Some(made) = body.get("batch").and_then(Value::as_str)
+            && let Some(first) = batch.indices.first()
+        {
+            self.row_batches.insert(*first, made.to_string());
         }
         let mut unknown = Vec::new();
         for (index, result) in batch.indices.iter().zip(results) {
@@ -2479,7 +2658,7 @@ impl Machine {
                 .get("outcome")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            self.fates[*index] = if rows {
+            let fate = if rows {
                 match outcome {
                     "created" => Fate::Created,
                     "replaced" | "patched" => Fate::Updated,
@@ -2519,20 +2698,21 @@ impl Machine {
                     }
                 }
             };
-            if !rows && self.fates[*index] == Fate::Created {
+            if !rows && fate == Fate::Created {
                 self.made[*index] = result
                     .get("id")
                     .and_then(Value::as_str)
                     .map(Arc::from)
                     .or_else(|| self.sends[*index].as_ref().map(|send| send.id.clone()));
             }
+            self.put(*index, fate);
         }
         if unknown.is_empty() {
             return self.next_batch();
         }
         if batch.settles >= MAX_SETTLES {
             for index in unknown {
-                self.fates[index] = Fate::Unsettled(NO_ANSWER);
+                self.put(index, Fate::Unsettled(NO_ANSWER));
             }
             return self.stop("Marfa could not confirm the writes, so the import stopped.".into());
         }
@@ -2589,12 +2769,25 @@ impl Machine {
 
     // What it has done so far.
     pub fn report(&self) -> Report {
+        let mut report = self.outcome(Report::default());
+        let in_flight = self.in_flight();
+        for (index, record) in self.import.records.iter().enumerate() {
+            report.add(
+                record.position,
+                &record.key,
+                self.account(index, &in_flight),
+            );
+        }
+        report
+    }
+
+    fn outcome(&self, counts: Report) -> Report {
         let mut report = Report {
             stopped: self.stopped.clone(),
             code: self.code,
             table: self.table.clone(),
             table_maybe: self.maybe_table.clone(),
-            ..Report::default()
+            ..counts
         };
         if let Pending::Make { id, .. } | Pending::SettleMake { id, .. } = &self.pending {
             report.table_maybe = Some(id.clone());
@@ -2602,126 +2795,168 @@ impl Machine {
                 format!("The import was cut off while the table with id {id} was being made, so it may or may not exist.")
             });
         }
-        let in_flight: HashSet<usize> = self.in_flight().into_iter().collect();
-        let links_in_flight: HashSet<usize> = self.links_in_flight().into_iter().collect();
-        // They are held in the order of their records.
-        let mut ops = self.links.iter().enumerate().peekable();
-        for (index, (record, fate)) in self.import.records.iter().zip(&self.fates).enumerate() {
-            let mark = |note: Arc<str>| Mark {
-                position: record.position,
-                key: record.key.clone(),
-                note,
-            };
-            let mut links: Vec<(Linked, &LinkOp)> = Vec::new();
-            while let Some((at, op)) = ops.next_if(|(_, op)| op.index == index) {
-                let state = match &op.state {
-                    Linked::Waiting if links_in_flight.contains(&at) => {
-                        Linked::Unsettled(IN_FLIGHT)
-                    }
-                    state => state.clone(),
-                };
-                links.push((state, op));
+        report
+    }
+
+    // What to save before the request that is to go out, which it counts as in flight.
+    pub fn progress(&mut self) -> Progress {
+        let in_flight = self.in_flight();
+        let mut now: Vec<usize> = in_flight
+            .links
+            .iter()
+            .map(|at| self.links[*at].index)
+            .chain(in_flight.records.iter().copied())
+            .collect();
+        now.sort_unstable();
+        now.dedup();
+        let mut saved = std::mem::take(&mut self.saved);
+        let mut changed = std::mem::take(&mut saved.changed);
+        let first = saved.counted.is_empty();
+        if first {
+            changed = (0..self.fates.len()).collect();
+        } else {
+            changed.extend(&saved.in_flight);
+            changed.extend(&now);
+            changed.sort_unstable();
+            changed.dedup();
+        }
+        saved.in_flight = now;
+        let mut records = Vec::new();
+        for index in changed {
+            let account = self.account(index, &in_flight);
+            let counted = Counted::of(&account);
+            match saved.counted.get_mut(index) {
+                Some(before) => saved.tally.take(std::mem::replace(before, counted)),
+                None => saved.counted.push(counted),
             }
-            let mut written = false;
-            for (state, op) in &links {
-                if *state != Linked::Done(Done::Written) {
-                    continue;
-                }
-                written = true;
-                match &op.change.action {
-                    LinkAction::Add { .. } => report.undo.added_links.push(op.id.clone()),
-                    LinkAction::Move { edge, from, to, .. } => {
-                        report.undo.moved_links.push(MovedLink {
-                            edge: edge.clone(),
-                            from: from.clone(),
-                            to: to.clone(),
-                        });
-                    }
-                    LinkAction::Remove { from, .. } => {
-                        report.undo.removed_links.push(RemovedLink {
-                            edge_type: self.edge_type(op).to_string(),
-                            item: self.item_of(index),
-                            to: from.clone(),
-                        });
-                    }
-                }
-            }
-            let problems: Vec<String> = links
-                .iter()
-                .filter_map(|(state, op)| {
-                    let what = match state {
-                        Linked::Done(_) => return None,
-                        Linked::Waiting => "never sent",
-                        Linked::Changed(why) | Linked::Unsettled(why) => why,
-                        Linked::Failed(why) => &**why,
-                    };
-                    Some(format!("link {}: {what}", self.edge_type(op)))
-                })
-                .collect();
-            // A record whose links alone change is where its links put it.
-            if *fate == Fate::Waiting && self.links_only(index) && !links.is_empty() {
-                if written {
-                    report.updated += 1;
-                    for problem in problems {
-                        report.links_not_written.push(|| mark(problem.into()));
-                    }
-                    continue;
-                }
-                let states = || links.iter().map(|(state, _)| state);
-                let joined = || mark(noted(&problems.join(" ")));
-                if states().any(|state| matches!(state, Linked::Unsettled(_))) {
-                    report.unsettled.push(joined);
-                } else if states().any(|state| matches!(state, Linked::Failed(_))) {
-                    report.failed.push(joined);
-                } else if states().any(|state| matches!(state, Linked::Changed(_))) {
-                    report.changed_since_preview.push(joined);
-                } else if states().all(|state| matches!(state, Linked::Done(_))) {
-                    report.unchanged += 1;
-                } else {
-                    report.not_attempted += 1;
-                }
+            saved.tally.add(counted);
+            // The plan settles which records are refused, and a report lists no more of them than this.
+            if counted.place == REFUSED && saved.tally.places[REFUSED] > LISTED {
                 continue;
             }
-            if matches!(fate, Fate::Created | Fate::Updated | Fate::Unchanged) {
-                for problem in problems {
-                    report.links_not_written.push(|| mark(problem.into()));
-                }
-            }
-            match fate {
-                Fate::Waiting if in_flight.contains(&index) => {
-                    report.unsettled.push(|| mark(IN_FLIGHT.into()));
-                }
-                Fate::Waiting => report.not_attempted += 1,
-                Fate::Created => {
-                    report.created += 1;
-                    report.undo.created_items.extend(self.made[index].clone());
-                }
-                Fate::Updated => {
-                    report.updated += 1;
-                    if let Some(Class::Changed(before, changes)) = self.classes.get(index)
-                        && matches!(self.import.target, Target::Items { .. })
-                        && !changes.is_empty()
-                    {
-                        report.undo.changed_items.push(ItemVersions {
-                            id: before.id.clone(),
-                            before: before.version,
-                            after: self.after[index],
-                        });
-                    }
-                }
-                Fate::Unchanged => report.unchanged += 1,
-                Fate::Refused(reasons) => report.refused.push(|| Rejected {
-                    position: record.position,
-                    reasons: reasons.clone(),
-                }),
-                Fate::Changed(note) => {
-                    report.changed_since_preview.push(|| mark((*note).into()));
-                }
-                Fate::Failed(note) => report.failed.push(|| mark(note.clone())),
-                Fate::Unsettled(note) => report.unsettled.push(|| mark((*note).into())),
+            let record = &self.import.records[index];
+            let said = account_json(record.position, record.key.as_deref(), &account);
+            if !first || said.is_some() {
+                records.push((index, said));
             }
         }
-        report.undo.row_batches.clone_from(&self.row_batches);
-        report
+        let report = report_json(&self.outcome(saved.tally.report()), true);
+        self.saved = saved;
+        Progress { report, records }
+    }
+
+    fn account(&self, index: usize, in_flight: &InFlight) -> Account {
+        let fate = &self.fates[index];
+        let from = self.links.partition_point(|op| op.index < index);
+        let links: Vec<(Linked, &LinkOp)> = self.links[from..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, op)| op.index == index)
+            .map(|(at, op)| match &op.state {
+                Linked::Waiting if in_flight.links.contains(&(from + at)) => {
+                    (Linked::Unsettled(IN_FLIGHT), op)
+                }
+                state => (state.clone(), op),
+            })
+            .collect();
+        let mut undo = Undo::default();
+        for (_, op) in links
+            .iter()
+            .filter(|(state, _)| *state == Linked::Done(Done::Written))
+        {
+            match &op.change.action {
+                LinkAction::Add { .. } => undo.added_links.push(op.id.clone()),
+                LinkAction::Move { edge, from, to, .. } => undo.moved_links.push(MovedLink {
+                    edge: edge.clone(),
+                    from: from.clone(),
+                    to: to.clone(),
+                }),
+                LinkAction::Remove { from, .. } => undo.removed_links.push(RemovedLink {
+                    edge_type: self.edge_type(op).to_string(),
+                    item: self.item_of(index),
+                    to: from.clone(),
+                }),
+            }
+        }
+        undo.row_batches
+            .extend(self.row_batches.get(&index).cloned());
+        let problems: Vec<String> = links
+            .iter()
+            .filter_map(|(state, op)| {
+                let what = match state {
+                    Linked::Done(_) => return None,
+                    Linked::Waiting => "never sent",
+                    Linked::Changed(why) | Linked::Unsettled(why) => why,
+                    Linked::Failed(why) => &**why,
+                };
+                Some(format!("link {}: {what}", self.edge_type(op)))
+            })
+            .collect();
+        // A record whose links alone change is where its links put it.
+        if *fate == Fate::Waiting && self.links_only(index) && !links.is_empty() {
+            let any = |wanted: fn(&Linked) -> bool| links.iter().any(|(state, _)| wanted(state));
+            let joined = || noted(&problems.join(" "));
+            let place = if any(|state| *state == Linked::Done(Done::Written)) {
+                Place::Updated
+            } else if any(|state| matches!(state, Linked::Unsettled(_))) {
+                Place::Unsettled(joined())
+            } else if any(|state| matches!(state, Linked::Failed(_))) {
+                Place::Failed(joined())
+            } else if any(|state| matches!(state, Linked::Changed(_))) {
+                Place::Changed(joined())
+            } else if !any(|state| !matches!(state, Linked::Done(_))) {
+                Place::Unchanged
+            } else {
+                Place::NotAttempted
+            };
+            let links_not_written = match place {
+                Place::Updated => problems.into_iter().map(Arc::from).collect(),
+                _ => Vec::new(),
+            };
+            return Account {
+                place,
+                links_not_written,
+                undo,
+            };
+        }
+        let place = match fate {
+            Fate::Waiting if in_flight.records.contains(&index) => {
+                Place::Unsettled(IN_FLIGHT.into())
+            }
+            Fate::Waiting => Place::NotAttempted,
+            Fate::Created => {
+                undo.created_items.extend(self.made[index].clone());
+                Place::Created
+            }
+            Fate::Updated => {
+                if let Some(Class::Changed(before, changes)) = self.classes.get(index)
+                    && matches!(self.import.target, Target::Items { .. })
+                    && !changes.is_empty()
+                {
+                    undo.changed_items.push(ItemVersions {
+                        id: before.id.clone(),
+                        before: before.version,
+                        after: self.after[index],
+                    });
+                }
+                Place::Updated
+            }
+            Fate::Unchanged => Place::Unchanged,
+            Fate::Refused(reasons) => Place::Refused(reasons.clone()),
+            Fate::Changed(note) => Place::Changed((*note).into()),
+            Fate::Failed(note) => Place::Failed(note.clone()),
+            Fate::Unsettled(note) => Place::Unsettled((*note).into()),
+        };
+        let links_not_written = match place {
+            Place::Created | Place::Updated | Place::Unchanged => {
+                problems.into_iter().map(Arc::from).collect()
+            }
+            _ => Vec::new(),
+        };
+        Account {
+            place,
+            links_not_written,
+            undo,
+        }
     }
 }

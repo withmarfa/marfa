@@ -28,6 +28,7 @@ const HEADER: &[u8; 16] = b"SQLite format 3\0";
 const JOURNAL_SIZE_LIMIT: i64 = 64 * 1024 * 1024;
 /// Each checkpoint syncs the log and the file in full, so they come about every 32 MiB of log.
 const AUTOCHECKPOINT_PAGES: i64 = 8192;
+const WRITER_STATEMENTS: usize = 128;
 
 #[derive(Debug)]
 pub struct Options {
@@ -567,6 +568,7 @@ fn prepare_writer(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "foreign_keys", true)?;
     conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
     conn.pragma_update(None, "wal_autocheckpoint", AUTOCHECKPOINT_PAGES)?;
+    conn.set_prepared_statement_cache_capacity(WRITER_STATEMENTS);
     register_functions(conn)
 }
 

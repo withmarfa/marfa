@@ -1,5 +1,7 @@
 use marfa_rules::filter::sql::{self, Bind, Items, Relation, Sink};
-use marfa_rules::filter::{self, Settled, Term, Today};
+use marfa_rules::filter::{self, Literal, Settled, Term, Today};
+use std::sync::Arc;
+
 use rusqlite::types::Value;
 use serde_json::{Value as Json, json};
 
@@ -12,6 +14,11 @@ use crate::app::items::write::ruled;
 use crate::app::refusal::Result;
 
 const PARENT_OF: &str = "parent-of";
+
+const ITEMS: Items = Items {
+    alias: "i",
+    unreadable_properties: false,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct Sql {
@@ -96,6 +103,13 @@ impl Filter {
     }
 }
 
+// An item whose property equals one of the values, as `eq` in a filter compares them.
+#[derive(Clone, Debug)]
+pub struct Among {
+    pub name: String,
+    pub values: Arc<[Literal]>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Ask {
     pub types: Vec<String>,
@@ -105,6 +119,7 @@ pub struct Ask {
     pub tier: Option<String>,
     pub tags: Vec<String>,
     pub filter: Option<Filter>,
+    pub among: Option<Among>,
     pub beneath: Option<String>,
     pub occurred_after: Option<String>,
     pub occurred_before: Option<String>,
@@ -174,6 +189,10 @@ impl Ask {
             json!(self.updated_before),
         ];
         scope.extend(self.zone().map(Json::from));
+        if let Some(among) = &self.among {
+            let values: Vec<String> = among.values.iter().map(Literal::text).collect();
+            scope.push(json!([among.name, values]));
+        }
         Json::Array(scope)
     }
 }
@@ -268,6 +287,10 @@ pub fn selection_shown(
         sql.push(" AND ");
         expression(&mut sql, &filter.settled, reach, catalog)?;
     }
+    if let Some(among) = &ask.among {
+        sql.push(" AND ");
+        sql::property_among(&mut sql, &ITEMS, &among.name, &among.values);
+    }
     if let Some(root) = &ask.beneath {
         sql.push(" AND ");
         beneath(&mut sql, root, reach);
@@ -307,11 +330,7 @@ pub(super) fn expression(
     reach: &Reach,
     catalog: &Catalog,
 ) -> Result<()> {
-    let items = Items {
-        alias: "i",
-        unreadable_properties: false,
-    };
-    sql::item_filter(sql, settled, &items, &catalog.rules, |sql, relation| {
+    sql::item_filter(sql, settled, &ITEMS, &catalog.rules, |sql, relation| {
         match relation {
             Relation::Tag(value) => {
                 // `+` removes text affinity so a number never matches a tag spelled like it.
