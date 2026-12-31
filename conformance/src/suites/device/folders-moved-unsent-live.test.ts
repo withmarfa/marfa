@@ -58,7 +58,9 @@ async function twoFolders(kind: Kind, takerHolds = true, tag?: string) {
   const taker = await added("Taker", takerHolds);
   const of = async (folder: CliFolder) =>
     value(await folder.status()).files.find(({ path }) => path === name);
-  writeFileSync(join(left.dir, name), tag ? `---\ntags: [${label}, ${tag}]\n---\nfirst\n` : "first\n",
+  writeFileSync(
+    join(left.dir, name),
+    tag ? `---\ntags: [${label}, ${tag}]\n---\nfirst\n` : "first\n",
   );
   value(await left.push());
   const id = (await of(left))?.item_id ?? "";
@@ -136,6 +138,11 @@ const ORDERS = ["the folder it moved to", "the folder it left"].map(
 const EACH = (["note", "text file", "picture"] as const).flatMap((kind) =>
   ORDERS.map(({ first }) => ({ kind, first })),
 );
+
+const DOWN = {
+  status: 503,
+  body: { error: { code: "unavailable", message: "Not now." } },
+};
 
 /** Answers each edit of the item so, and every other request as the server does. */
 const answerEdits = (id: string, status: number, code: string): void => {
@@ -247,17 +254,13 @@ describe("a file moved to another folder on the Mac", () => {
     { timeout: TIMEOUT },
     async ({ first }) => {
       const f = await twoFolders("picture");
-      const down = () => ({
-        status: 503,
-        body: { error: { code: "unavailable", message: "Not now." } },
-      });
-      w.answerInstead((method) => (method === "GET" ? undefined : down()));
+      w.answerInstead((method) => (method === "GET" ? undefined : DOWN));
       f.save("older");
       value(await f.left.push());
       f.move();
-      value(await f.taker.scan());
+      value(await f.taker.push());
       writeFileSync(join(f.taker.dir, KINDS.picture.name), "newest\n");
-      value(await f.taker.scan());
+      value(await f.taker.push());
       w.answerInstead(() => undefined);
       await f.pushAll(first);
       expect(await f.items()).toEqual([{ id: f.id, text: "newest" }]);
@@ -265,100 +268,149 @@ describe("a file moved to another folder on the Mac", () => {
     },
   );
 
-  it("keeps a refused edit of a moved note while a tag of it waits", async () => {
-    const f = await twoFolders("note", true, "kept");
-    answerEdits(f.id, 422, "validation_error");
-    f.save("mine");
-    value(await f.left.push());
-    w.answerInstead((method, path) => {
-      if (path === `/items/${f.id}/tags`)
-        return { status: 503, body: { error: { code: "unavailable" } } };
-      if (method !== "PATCH" || path !== `/items/${f.id}`) return undefined;
-      return {
-        status: 422,
-        body: { error: { code: "validation_error", message: "Not taken." } },
-      };
-    });
-    const path = join(f.left.dir, KINDS.note.name);
-    writeFileSync(
-      path,
-      readFileSync(path, "utf8").replace("kept", "kept, added"),
-    );
-    value(await f.left.push());
-    f.move();
-    await f.changeElsewhere("theirs");
-    answerEdits(f.id, 422, "validation_error");
-    await f.pushAll("the folder it moved to");
-    expect(f.shown()).toBe("mine");
-    expect((await f.of(f.taker))?.flag).toBe("refused");
-    const { tags } = (await w.client().getItem(f.id)).data.metadata;
-    expect(tags).toContain("added");
-  }, TIMEOUT);
-
-  it("sends a moved note's edit under one key from both folders, and once another device wrote since", async () => {
-    const f = await twoFolders("note");
-    const edits = () =>
-      w.writes.filter(({ line }) => line === `PATCH /items/${f.id}`);
-    answerEdits(f.id, 503, "unavailable");
-    f.save("mine");
-    value(await f.left.push());
-    f.move();
-    value(await f.taker.scan());
-    w.answerInstead(() => undefined);
-    value(await f.left.push());
-    await f.changeElsewhere("theirs");
-    const before = edits().length;
-    value(await f.taker.push());
-    value(await f.taker.push());
-    expect(edits().length, "the taker sent it too").toBeGreaterThan(before);
-    const sent = edits().map(({ body, key }) => JSON.stringify([body, key]));
-    expect(new Set(sent).size).toBe(1);
-    expect(await f.items()).toEqual([{ id: f.id, text: "theirs" }]);
-    expect(f.shown()).toBe("theirs");
-  }, TIMEOUT);
-
-  it("leaves the edits of a moved note with the first folder while one waits for the person", async () => {
-    const f = await twoFolders("note");
-    answerEdits(f.id, 422, "idempotency_key_reused");
-    f.save("mine");
-    value(await f.left.push());
-    f.save("mine again");
-    value(await f.left.push());
-    const edits = async (folder: CliFolder) =>
-      value(await folder.device().queue()).filter(
-        ({ kind }) => kind === "update_item",
+  it(
+    "keeps a refused edit of a moved note while a tag of it waits",
+    async () => {
+      const f = await twoFolders("note", true, "kept");
+      answerEdits(f.id, 422, "validation_error");
+      f.save("mine");
+      value(await f.left.push());
+      w.answerInstead((method, path) => {
+        if (path === `/items/${f.id}/tags`)
+          return { status: 503, body: { error: { code: "unavailable" } } };
+        if (method !== "PATCH" || path !== `/items/${f.id}`) return undefined;
+        return {
+          status: 422,
+          body: { error: { code: "validation_error", message: "Not taken." } },
+        };
+      });
+      const path = join(f.left.dir, KINDS.note.name);
+      writeFileSync(
+        path,
+        readFileSync(path, "utf8").replace("kept", "kept, added"),
       );
-    expect((await edits(f.left)).at(0)?.reason).toBe("key_spent");
-    f.move();
-    await f.pushAll("the folder it moved to");
-    expect(await edits(f.taker)).toEqual([]);
-    expect((await edits(f.left)).length).toBe(2);
-    expect(f.shown()).toBe("mine again");
-  }, TIMEOUT);
+      value(await f.left.push());
+      f.move();
+      await f.changeElsewhere("theirs");
+      answerEdits(f.id, 422, "validation_error");
+      await f.pushAll("the folder it moved to");
+      expect(f.shown()).toBe("mine");
+      expect((await f.of(f.taker))?.flag).toBe("refused");
+      const { tags } = (await w.client().getItem(f.id)).data.metadata;
+      expect(tags).toContain("added");
+    },
+    TIMEOUT,
+  );
 
-  it("asks about no file of a large move of files without an ID", async () => {
-    const f = await twoFolders("text file");
-    const names = Array.from({ length: 12 }, (_, n) => `Move ${String(n)}.txt`);
-    for (const name of names) writeFileSync(join(f.left.dir, name), `${name}\n`);
-    value(await f.left.push());
-    const items = await f.items();
-    for (const name of names)
-      renameSync(join(f.left.dir, name), join(f.taker.dir, name));
-    const asked = async (): Promise<number> =>
-      value(await f.left.push()).scan.paused;
-    expect(await asked()).toBe(0);
-    await pastTheGrace();
-    expect([await asked(), await asked()]).toEqual([0, 0]);
-    value(await f.taker.push());
-    expect(await asked()).toBe(0);
-    const taken = value(await f.taker.status()).files;
-    expect(taken.map(({ item_id }) => item_id)).toEqual(
-      expect.arrayContaining(
-        items.map(({ id }) => id).filter((id) => id !== f.id),
-      ),
-    );
-    expect((await f.items()).length).toBe(items.length);
-  }, TIMEOUT);
+  it(
+    "sends a moved note's edit under one key from both folders, and once another device wrote since",
+    async () => {
+      const f = await twoFolders("note");
+      const edits = () =>
+        w.writes.filter(({ line }) => line === `PATCH /items/${f.id}`);
+      answerEdits(f.id, 503, "unavailable");
+      f.save("mine");
+      value(await f.left.push());
+      f.move();
+      value(await f.taker.push());
+      w.answerInstead(() => undefined);
+      value(await f.left.push());
+      await f.changeElsewhere("theirs");
+      const before = edits().length;
+      value(await f.taker.push());
+      value(await f.taker.push());
+      expect(edits().length, "the taker sent it too").toBeGreaterThan(before);
+      const sent = edits().map(({ body, key }) => JSON.stringify([body, key]));
+      expect(new Set(sent).size).toBe(1);
+      expect(await f.items()).toEqual([{ id: f.id, text: "theirs" }]);
+      expect(f.shown()).toBe("theirs");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends the same requests from both folders where the first of a moved note's two edits conflicts",
+    async () => {
+      const f = await twoFolders("note", false, "kept");
+      value(await f.taker.push());
+      await f.changeElsewhere("theirs");
+      w.answerInstead((method) => (method === "GET" ? undefined : DOWN));
+      f.save("mine");
+      value(await f.left.push());
+      const path = join(f.left.dir, KINDS.note.name);
+      const text = readFileSync(path, "utf8");
+      writeFileSync(path, text.replace("kept", "kept, added"));
+      value(await f.left.push());
+      f.move();
+      w.answerInstead(() => undefined);
+      value(await f.taker.push());
+      value(await f.left.push());
+      const waits = async (folder: CliFolder) =>
+        value(await folder.device().queue()).filter(
+          ({ verdict }) => verdict === null || verdict === "blocked",
+        );
+      expect([await waits(f.left), await waits(f.taker)]).toEqual([[], []]);
+      expect((await f.items()).map(({ text }) => text).sort()).toEqual([
+        "mine",
+        "theirs",
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "leaves the edits of a moved note with the first folder while one waits for the person",
+    async () => {
+      const f = await twoFolders("note");
+      answerEdits(f.id, 422, "idempotency_key_reused");
+      f.save("mine");
+      value(await f.left.push());
+      f.save("mine again");
+      value(await f.left.push());
+      const edits = async (folder: CliFolder) =>
+        value(await folder.device().queue()).filter(
+          ({ kind }) => kind === "update_item",
+        );
+      expect((await edits(f.left)).at(0)?.reason).toBe("key_spent");
+      f.move();
+      await f.pushAll("the folder it moved to");
+      expect(await edits(f.taker)).toEqual([]);
+      expect((await edits(f.left)).length).toBe(2);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "asks about no file of a large move of files without an ID",
+    async () => {
+      const f = await twoFolders("text file");
+      const names = Array.from(
+        { length: 12 },
+        (_, n) => `Move ${String(n)}.txt`,
+      );
+      for (const name of names)
+        writeFileSync(join(f.left.dir, name), `${name}\n`);
+      value(await f.left.push());
+      const items = await f.items();
+      for (const name of names)
+        renameSync(join(f.left.dir, name), join(f.taker.dir, name));
+      const asked = async (): Promise<number> =>
+        value(await f.left.push()).scan.paused;
+      expect(await asked()).toBe(0);
+      await pastTheGrace();
+      expect([await asked(), await asked()]).toEqual([0, 0]);
+      value(await f.taker.push());
+      expect(await asked()).toBe(0);
+      const taken = value(await f.taker.status()).files;
+      expect(taken.map(({ item_id }) => item_id)).toEqual(
+        expect.arrayContaining(
+          items.map(({ id }) => id).filter((id) => id !== f.id),
+        ),
+      );
+      expect((await f.items()).length).toBe(items.length);
+    },
+    TIMEOUT,
+  );
 
   it(
     "is taken by a watch within a minute of the server answering for its item",

@@ -126,8 +126,15 @@ pub(super) fn move_edits_behind(
             _ => return Ok(()),
         };
         let onto = at.item.filter(|_| to == version);
-        let print = at.print.as_deref().filter(|_| to == version);
-        store::move_edit_printed(conn, &id, to, onto.map(|item| &item.properties), print)?;
+        let print = if to == version {
+            at.print.clone()
+        } else if row.base_version == Some(to) {
+            store::base_fingerprint(conn, &row.id)?
+        } else {
+            None
+        };
+        let onto = onto.map(|item| &item.properties);
+        store::move_edit_printed(conn, &id, to, onto, print.as_deref())?;
     }
     Ok(())
 }
