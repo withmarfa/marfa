@@ -26,8 +26,8 @@ pub enum AppsCommand {
     },
     /// End an app's grant. Its keys and its own data stay unless asked.
     /// Requires `grants.manage`. With --remove-data, also `items.purge`; a key
-    /// also needs write on every type under the app's namespaces, and
-    /// `schema.write` while a type is registered there.
+    /// or an app's sign-in also needs write on every type under the app's
+    /// namespaces, and `schema.write` while a type is registered there.
     ///
     /// To end only what you have seen, run it with --dry-run, then again with
     /// the --confirm value the dry run printed. --remove-data without either

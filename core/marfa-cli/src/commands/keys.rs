@@ -24,11 +24,12 @@ pub enum KeysCommand {
     ///
     /// A key made through a sign-in or a key that holds `keys.manage`, as
     /// `marfa login`'s does, is the owner's: it carries no app, so it keeps working
-    /// when the app sign-in that made it is disconnected or narrowed. An
-    /// app's access token passed with `--key` or `MARFA_API_KEY` makes an
-    /// app's key. With `keys.manage`, `--claim` can name any source but one
-    /// starting `oauth:`, `restored:`, `connector-host:` or `import:`, which
-    /// the server keeps for itself.
+    /// when the app sign-in that made it is disconnected or narrowed. Another
+    /// app's data is the exception: a key made through an app reaches it only
+    /// while that app still has the access. An app's access token passed with
+    /// `--key` or `MARFA_API_KEY` makes an app's key. With `keys.manage`,
+    /// `--claim` can name any source but one starting `oauth:`, `restored:`,
+    /// `connector-host:` or `import:`, which the server keeps for itself.
     Create(KeyCreateArgs),
     /// List key metadata. Needs `keys.manage`, `keys.mint` (the keys within
     /// the caller's reach) or local authority.
@@ -238,8 +239,9 @@ pub struct KeyCreateArgs {
     #[arg(long, conflicts_with_all = ["permissions", "type_permissions", "extension_permissions", "edge_permissions", "metadata_permissions", "profile_permissions", "all_access"])]
     pub no_permissions: bool,
     /// A key that holds every permission, `*=write` in each of the five maps
-    /// and `app.*=write` in the type map, which reaches every app's own data,
-    /// asked for out loud.
+    /// and `app.*=write` in the type map for every app's own data, asked for
+    /// out loud. Made through a sign-in, it reaches other apps' data only
+    /// while that sign-in does.
     #[arg(long, conflicts_with_all = ["permissions", "type_permissions", "extension_permissions", "edge_permissions", "metadata_permissions", "profile_permissions", "no_permissions"])]
     pub all_access: bool,
 }

@@ -705,7 +705,7 @@ describe("what the approval pages say of a permission", () => {
         (r) => r.control.value === "blobs.manage",
       );
       expect(ownWords(row?.text), page).toBe(
-        "Read and manage every file Includes files of types you don’t allow.",
+        "Read and manage every file Includes files on items you don’t allow.",
       );
       expect(visibleText(html), page).toContain(
         "Admin access: read and manage every file, read the activity log",

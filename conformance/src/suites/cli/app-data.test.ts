@@ -301,7 +301,7 @@ it("makes a key with --all-access from marfa login that reads and writes another
   expect(envelope.error.message).toContain(
     "Read and edit every app’s own data",
   );
-  // The witness: the same sign-in makes a key that names everything else.
+  // The witness: the same sign-in makes a key that names `*` alone.
   await without.json(create("--type-permission", "*=write"));
 });
 

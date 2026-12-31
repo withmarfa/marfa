@@ -201,7 +201,7 @@ const POWERS: [(&str, PowerWords); 14] = [
         "blobs.manage",
         PowerWords {
             title: "Read and manage every file",
-            note: Some("Includes files of types you don’t allow."),
+            note: Some("Includes files on items you don’t allow."),
         },
     ),
     (

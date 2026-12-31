@@ -2440,9 +2440,9 @@ Where the consent screen or the device approval page offers an admin level, the 
 
 ### `keys-and-oauth/approval-files-every-type`
 
-Where the consent screen or the device approval page offers `blobs.manage`, the server MUST say on its row that it includes files of types the owner does not allow.
+Where the consent screen or the device approval page offers `blobs.manage`, the server MUST say on its row that it includes files on items the owner does not allow.
 
-**Reason:** the permission reads the contents of every file (`blobs/read-blobs-manage-or-local`), so what the owner chooses for each type on the same page does not limit it.
+**Reason:** the permission reads the contents of every file (`blobs/read-blobs-manage-or-local`), so what the owner chooses for items on the same page does not limit it.
 
 **Tests:** `compliance/approval-screens.test.ts › says on the row and in the summary of the request that blobs.manage reads every file, on both pages`.
 

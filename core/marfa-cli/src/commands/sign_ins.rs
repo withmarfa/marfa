@@ -27,8 +27,8 @@ pub enum SignInsCommand {
     /// refresh its tokens. What it wrote stays unless --remove-data is given,
     /// and so do the keys an app minted unless --revoke-keys is given.
     /// Requires `sign_ins.manage`. With --remove-data, also `items.purge`; a
-    /// key also needs write on every type under the app's namespaces, and
-    /// `schema.write` while a type is registered there.
+    /// key or an app's sign-in also needs write on every type under the app's
+    /// namespaces, and `schema.write` while a type is registered there.
     ///
     /// To end only what you have seen, run it with --dry-run, then again with
     /// the --confirm value the dry run printed. --remove-data without either

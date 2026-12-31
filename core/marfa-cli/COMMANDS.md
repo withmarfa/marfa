@@ -422,7 +422,7 @@ marfa apps narrow [OPTIONS] <ID>
 
 ### marfa apps revoke
 
-End an app's grant. Its keys and its own data stay unless asked. Requires `grants.manage`. With --remove-data, also `items.purge`; a key also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
+End an app's grant. Its keys and its own data stay unless asked. Requires `grants.manage`. With --remove-data, also `items.purge`; a key or an app's sign-in also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
 
 To end only what you have seen, run it with --dry-run, then again with the --confirm value the dry run printed. --remove-data without either asks at a terminal, and elsewhere ends nothing.
 
@@ -545,7 +545,7 @@ marfa sign-ins rename [OPTIONS] <ID> <NAME>
 
 ### marfa sign-ins end
 
-End a sign-in at once: its next request is refused, and an app can't refresh its tokens. What it wrote stays unless --remove-data is given, and so do the keys an app minted unless --revoke-keys is given. Requires `sign_ins.manage`. With --remove-data, also `items.purge`; a key also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
+End a sign-in at once: its next request is refused, and an app can't refresh its tokens. What it wrote stays unless --remove-data is given, and so do the keys an app minted unless --revoke-keys is given. Requires `sign_ins.manage`. With --remove-data, also `items.purge`; a key or an app's sign-in also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
 
 To end only what you have seen, run it with --dry-run, then again with the --confirm value the dry run printed. --remove-data without either asks at a terminal, and elsewhere ends nothing.
 
@@ -2753,7 +2753,7 @@ Mint a key. Needs `keys.mint` or local authority.
 
 The key holds exactly what the flags name. A permission, a map entry or a claim each names a part of what it holds, and a part left unnamed is held as nothing. `--all-access` names every permission, every map at its widest and every app's own data. With none named, a key sent to a server takes the caller's whole set, and through `--socket` the command is refused, since the socket's authority has no limit to take.
 
-A key made through a sign-in or a key that holds `keys.manage`, as `marfa login`'s does, is the owner's: it carries no app, so it keeps working when the app sign-in that made it is disconnected or narrowed. An app's access token passed with `--key` or `MARFA_API_KEY` makes an app's key. With `keys.manage`, `--claim` can name any source but one starting `oauth:`, `restored:`, `connector-host:` or `import:`, which the server keeps for itself.
+A key made through a sign-in or a key that holds `keys.manage`, as `marfa login`'s does, is the owner's: it carries no app, so it keeps working when the app sign-in that made it is disconnected or narrowed. Another app's data is the exception: a key made through an app reaches it only while that app still has the access. An app's access token passed with `--key` or `MARFA_API_KEY` makes an app's key. With `keys.manage`, `--claim` can name any source but one starting `oauth:`, `restored:`, `connector-host:` or `import:`, which the server keeps for itself.
 
 ```text
 marfa keys create [OPTIONS] --label <LABEL> --source <SOURCE>
@@ -2776,7 +2776,7 @@ marfa keys create [OPTIONS] --label <LABEL> --source <SOURCE>
 | `--expires-in <DURATION>` | Stop the key working this long from now: a whole number and a unit, `s`, `m`, `h`, `d` or `w`, such as `90m` or `7d`. Measured on this machine's clock. |
 | `--expires-at <TIME>` | Stop the key working at this time, as an RFC 3339 time such as `2030-01-31T12:00:00Z`. |
 | `--no-permissions` | A key that holds nothing at all, asked for out loud. |
-| `--all-access` | A key that holds every permission, `*=write` in each of the five maps and `app.*=write` in the type map, which reaches every app's own data, asked for out loud. |
+| `--all-access` | A key that holds every permission, `*=write` in each of the five maps and `app.*=write` in the type map for every app's own data, asked for out loud. Made through a sign-in, it reaches other apps' data only while that sign-in does. |
 
 ### marfa keys list
 

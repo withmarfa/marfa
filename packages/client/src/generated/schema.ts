@@ -46175,7 +46175,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: you don't have `grants.manage`, or with `remove_data` `items.purge` or `schema.write` (`details.required_scope`); or with `remove_data`, Marfa has no record of who made your key.
+             * @description - `forbidden`: you don't have `grants.manage`, or with `remove_data` `items.purge` or `schema.write` (`details.required_scope`); or with `remove_data`, the app holds a namespace and Marfa has no record of who made your key.
              *     - `type_not_permitted`: with `remove_data`, you don't have write on every type under the app's namespaces. `details.grant` names `<vendor>.*`.
              */
             403: {
@@ -48860,7 +48860,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: you don't have `sign_ins.manage`, or with `remove_data` `items.purge` or `schema.write` (`details.required_scope`); or with `remove_data`, Marfa has no record of who made your key.
+             * @description - `forbidden`: you don't have `sign_ins.manage`, or with `remove_data` `items.purge` or `schema.write` (`details.required_scope`); or with `remove_data`, the app holds a namespace and Marfa has no record of who made your key.
              *     - `type_not_permitted`: with `remove_data`, you don't have write on every type under the app's namespaces. `details.grant` names `<vendor>.*`.
              */
             403: {

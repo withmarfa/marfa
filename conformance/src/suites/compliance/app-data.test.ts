@@ -503,6 +503,19 @@ describe("an app's sign-in and the data of apps", () => {
     });
     expect((await dataOf(owner, vendor)).data).toEqual([]);
     for (const type of types) expect(await typeExists(type)).toBe(false);
+
+    const ownerHeld = freshVendor();
+    const maker = await mint(
+      ["schema.write"],
+      { "app.*": "write" },
+      {},
+      { types: "write" },
+    );
+    await registerType(maker, `${ownerHeld}.note`);
+    const note = await createItem(maker, `${ownerHeld}.note`, "no app's");
+    expect(await holder(ownerHeld)).toBeNull();
+    expect(ids(await dataOf(writer.token, ownerHeld))).toEqual([note]);
+    expect((await removed(writer.token, ownerHeld)).removed_items).toBe(1);
   });
 
   it("reaches the one app's data its approval names, and no other app's", async () => {
