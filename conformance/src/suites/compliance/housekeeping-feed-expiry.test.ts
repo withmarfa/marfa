@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
@@ -943,6 +945,68 @@ describe("a natural-key write after the job binned the item", () => {
       expect((await peek(id)).data.item.source_id ?? null).toBeNull();
     } finally {
       await mcp.close();
+    }
+  });
+
+  it("attaches the file to the new item on a save through marfa_create that names attach_to", async ({
+    signal,
+  }) => {
+    const type = await register({ feed_days: 1 }, "core.file");
+    const key = `nk/${String(Date.now())}-${String(++sequence)}`;
+    const note = await writer.createItem({
+      type: "core.note",
+      tier: "library",
+      properties: { title: "Receipts" },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    expect(note.status, JSON.stringify(note.error)).toBe(201);
+    const target = note.data.item.id;
+
+    const host = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/pdf" });
+      res.end("%PDF-1.7 receipt");
+    });
+    await new Promise<void>((resolve) =>
+      host.listen(0, "127.0.0.1", () => {
+        resolve();
+      }),
+    );
+    const mcp = await connectMcp(server.apiUrl, server.workingKey);
+    try {
+      // The file fetch refuses a loopback address, so the name resolves to a public one that reaches this host.
+      await server.setFault("resolve:receipts.test=93.184.216.34>127.0.0.1");
+      const { port } = host.address() as AddressInfo;
+      const save = {
+        type,
+        tier: "feed",
+        source_id: key,
+        url: `http://receipts.test:${String(port)}/receipt.pdf`,
+      };
+      const first = toolResult(await callTool(mcp, "marfa_create", save));
+      const id = first.id as string;
+      await clock.advance(3 * DAY_MS);
+      await expire(signal);
+      expect(await stateOf(type, id)).toBe("trashed");
+
+      const saved = toolResult(
+        await callTool(mcp, "marfa_create", { ...save, attach_to: target }),
+      );
+      expect(saved).toMatchObject({ created: true, attached_to: target });
+      expect(saved.id).not.toBe(id);
+      expect((await peek(id)).data.item.state).toBe("trashed");
+      const edges = await writer.listItemBackrefs(target, {
+        edge_type: "attached-to",
+      });
+      expect(edges.status, JSON.stringify(edges.error)).toBe(200);
+      expect(edges.data.data.map((edge) => edge.from_id)).toEqual([saved.id]);
+    } finally {
+      await mcp.close();
+      await server.clearFault();
+      host.closeAllConnections();
+      await new Promise<void>((resolve) =>
+        host.close(() => {
+          resolve();
+        }),
+      );
     }
   });
 

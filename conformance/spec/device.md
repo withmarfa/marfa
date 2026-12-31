@@ -5066,7 +5066,7 @@ If a drain's write is answered with a `3xx`, then a device MUST end the pass wit
 
 If a refusal names no contract, then a device MUST report it `unnamed_answer`, naming its status, whatever the status is.
 
-**Reason:** the server names its contract on every answer, so a refusal naming none is from something in front of it.
+**Reason:** the server names its contract on every answer to a request it reads, so a refusal naming none is from something in front of it, or from a server with no room for the connection.
 
 **Tests:** `device/contract.test.ts › hands the working copy a refusal that names no contract, as a proxy's would`, `› takes a refusal naming no contract on any read as the network's, never as the server's word`.
 

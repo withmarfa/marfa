@@ -3726,7 +3726,7 @@ If a request to an operation that `keys-and-oauth/discovery-every-origin` and `k
 
 ### `keys-and-oauth/origin-vary`
 
-The server MUST name `Origin` in the `Vary` header of every answer, a refusal and a preflight included, except an answer at `/oauth/authorize`, `/auth/consent` or `/auth/device/consent`.
+The server MUST name `Origin` in the `Vary` header of every answer to a request it reads, a refusal and a preflight included, except an answer at `/oauth/authorize`, `/auth/consent` or `/auth/device/consent`.
 
 **Reason:** Whether an answer carries `Access-Control-Allow-Origin`, and which origin it names, depends on the request's `Origin`, so a cache that serves one page's answer to another page would hand it the first page's allowance or take the second's away. The three pages that approve an app carry no cross-origin header (RFC 9700 section 2.6) and so depend on no origin.
 

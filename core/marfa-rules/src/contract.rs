@@ -30,6 +30,7 @@ pub const KEYED_WRITES: &[(&str, &str)] = &[
     ("POST", "/edges"),
     ("PATCH", "/edges/{id}"),
     ("DELETE", "/edges/{id}"),
+    ("POST", "/types/{id}/move"),
     ("POST", "/folders"),
     ("PATCH", "/folders/{id}"),
     ("POST", "/folders/{id}/revoke"),

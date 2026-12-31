@@ -692,7 +692,7 @@ If the server refuses a write with `503 write_contention`, then the server MUST 
 
 If a change has committed, then the server MUST NOT answer it with a `5xx` status.
 
-**Reason:** a `5xx` tells the caller nothing was written, so it sends the change again. No idempotency key catches it, because an operation that takes one releases it on a `5xx` and the bulk operations take none.
+**Reason:** a `5xx` tells the caller nothing was written, so it sends the change again. No idempotency key catches it, because an operation that takes one releases it on a `5xx`, and `POST /edges/bulk` takes none.
 
 **Tests:** `compliance/write-faults.test.ts › is never answered with a 5xx: a single write whose commit answer is lost answers 201 and is stored once`, `compliance/write-faults.test.ts › is never answered with a 5xx: a page under atomic: false whose commit answer is lost reports its entries created, and answers 200`, `compliance/write-faults.test.ts › is never answered with a 5xx: an edge page under atomic: false whose commit answer is lost reports its entries created`, `compliance/write-faults.test.ts › is never answered with a 5xx: an atomic page whose commit answer is lost answers 200 and is stored once`.
 
