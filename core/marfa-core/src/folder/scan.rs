@@ -4203,9 +4203,11 @@ impl Folder {
             journaled.into_iter().partition(state::Journaled::held);
         // folder-guards/removal-pause-stands, folder-guards/removal-pause-joins
         let paused = {
+            // folder-guards/removal-found-elsewhere
+            let goes = |row: &&state::Journaled| !left(row) && !row.arriving();
             let missing: BTreeSet<&str> = journaled
                 .iter()
-                .filter(|row| !left(row))
+                .filter(goes)
                 .map(|row| row.path.as_str())
                 .collect();
             let mut paths: BTreeSet<&str> = standing
@@ -4215,7 +4217,8 @@ impl Folder {
                 .collect();
             let removed = journaled
                 .iter()
-                .filter(|row| !waits(row) && !left(row))
+                .filter(goes)
+                .filter(|row| !waits(row))
                 .count();
             if !paths.is_empty() || settings.removal_threshold.exceeded(removed, of) {
                 paths.extend(missing);
@@ -4270,7 +4273,7 @@ impl Folder {
             if waits(&row)
                 || paused && !left(&row)
                 || !elapsed_past(&row.missing_since, now, RENAME_GRACE)
-                || matches!(row.kept, Some(state::Kept::Arriving)) && !look
+                || row.arriving() && !look
             {
                 continue;
             }
@@ -4490,8 +4493,7 @@ impl Folder {
             };
             let among = if trash { Among::Readable } else { Among::Every };
             // Found where that folder had no file of the item, so the file it binds to the item since is this one.
-            let arrived =
-                matches!(&journaled, Some(row) if row.kept == Some(state::Kept::Arriving));
+            let arrived = journaled.as_ref().is_some_and(state::Journaled::arriving);
             let held_here = holds && !arrived;
             let look = match (peers.moved_to(&lost, held_here, file_item, among), away) {
                 (Look::Moved, _) => Look::Moved,
@@ -4514,6 +4516,11 @@ impl Folder {
                     return Ok(Missing::Arriving);
                 }
                 Look::Unsure(unsure) => return self.hold_missing(path, item_id, unsure),
+                // It counts toward a large removal from now on.
+                Look::Nowhere if arrived && matches!(letting, Letting::Sweep | Letting::Quick) => {
+                    state::journal_restart(&*self.core.conn()?, path, item_id)?;
+                    return Ok(Missing::Changed("the folder it moved to has it no more"));
+                }
                 Look::Nowhere if bound.as_ref().is_some_and(state::Bound::unproven) => {
                     if !trash {
                         state::journal_keep(&*self.core.conn()?, path, item_id, None)?;

@@ -224,6 +224,14 @@ When a folder assesses a removal while none is paused, a device MUST pause it on
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders.test.ts › follows the settings' removal threshold`, `device/folders-contract-b.test.ts › pauses only past both default removal thresholds ($missing of $total)`, `› pauses a pass that removes more than 100 files whatever their share, judging each pass alone`.
 
+### `folder-guards/removal-found-elsewhere`
+
+When a device counts the files of a removal made on disk, a device MUST leave out each file that an earlier look found in another registered directory and whose binding it keeps under `folder-files/moved-binding-kept`.
+
+**Reason:** the other directory has the file and hasn't taken it yet, so its item is not about to go to the bin. Counted, a large move that the person had confirmed or restored would ask again at every sync. Once no other directory has the file, it counts as missing from then on, so many of them ask as one removal.
+
+**Tests:** `device/folders-moved-unsent-live.test.ts › asks once about a large move of files without an ID, and not again after a %s`.
+
 ### `folder-guards/removal-ceiling`
 
 When a folder assesses a large removal whose file count exceeds `removal_threshold.ceiling`, defaulting to 100, a device MUST pause it, whatever share of bound files it is.

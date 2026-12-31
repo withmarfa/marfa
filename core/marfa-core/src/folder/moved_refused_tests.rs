@@ -185,6 +185,44 @@ fn a_refused_line_is_known_and_sent_again_where_its_note_moved_to() {
 }
 
 #[test]
+fn a_large_move_is_asked_about_once_and_again_only_where_the_files_went() {
+    let (_registry, _own) = registry::tests::own_registry();
+    let [from, to, _third] = folders();
+    let names: Vec<String> = (0..12).map(|n| format!("move {n}.txt")).collect();
+    for name in &names {
+        std::fs::write(from.0.path().join(name), name).unwrap();
+    }
+    from.1.scan().unwrap();
+    for name in &names {
+        let item = landed(&from.1, name);
+        let item = from.1.core.get(&item).unwrap().unwrap().as_wire();
+        let conn = to.1.core.conn().unwrap();
+        crate::store::upsert_item(&conn, &item, None, &Default::default()).unwrap();
+    }
+    on_store(&from, "DELETE FROM queue");
+    for name in &names {
+        std::fs::rename(from.0.path().join(name), to.0.path().join(name)).unwrap();
+    }
+    let past = || {
+        for name in &names {
+            past_the_grace(&from.1, name);
+        }
+    };
+    assert_eq!(from.1.scan().unwrap().paused, 12);
+    past();
+    from.1.confirm(ConfirmKind::Removals, None).unwrap();
+    assert_eq!(kept(&from.1, &names[0]), Some(state::Kept::Arriving));
+    assert_eq!(from.1.scan().unwrap().paused, 0);
+
+    for name in &names {
+        std::fs::remove_file(to.0.path().join(name)).unwrap();
+    }
+    assert_eq!(from.1.scan().unwrap().deleted, 0);
+    past();
+    assert_eq!(from.1.scan().unwrap().paused, 12);
+}
+
+#[test]
 fn a_create_with_no_answer_stays_with_the_folder_its_file_left() {
     let (_registry, _own) = registry::tests::own_registry();
     let [from, to, _third] = folders();

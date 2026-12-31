@@ -1963,6 +1963,11 @@ impl Journaled {
         matches!(self.kept, Some(Kept::Unsure(_)))
     }
 
+    /// Whether another folder has the file and has not taken it yet.
+    pub fn arriving(&self) -> bool {
+        self.kept == Some(Kept::Arriving)
+    }
+
     pub fn away(&self) -> Option<&Unsure> {
         self.kept.as_ref().and_then(Kept::away)
     }

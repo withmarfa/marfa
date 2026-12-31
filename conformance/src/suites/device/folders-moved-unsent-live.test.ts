@@ -380,6 +380,41 @@ describe("a file moved to another folder on the Mac", () => {
     TIMEOUT,
   );
 
+  it.for(["confirm", "restore"] as const)(
+    "asks once about a large move of files without an ID, and not again after a %s",
+    { timeout: TIMEOUT },
+    async (answer) => {
+      const f = await twoFolders("text file");
+      const names = Array.from(
+        { length: 12 },
+        (_, n) => `Move ${String(n)}.txt`,
+      );
+      for (const name of names)
+        writeFileSync(join(f.left.dir, name), `${name}\n`);
+      value(await f.left.push());
+      const items = await f.items();
+      for (const name of names)
+        renameSync(join(f.left.dir, name), join(f.taker.dir, name));
+      const asked = async (): Promise<number> =>
+        value(await f.left.push()).scan.paused;
+      await asked();
+      await pastTheGrace();
+      expect(await asked(), "the witness").toBe(12);
+      if (answer === "confirm") value(await f.left.confirm());
+      else value(await f.left.restore());
+      expect([await asked(), await asked()]).toEqual([0, 0]);
+      value(await f.taker.push());
+      expect(await asked()).toBe(0);
+      const taken = value(await f.taker.status()).files;
+      expect(taken.map(({ item_id }) => item_id)).toEqual(
+        expect.arrayContaining(
+          items.map(({ id }) => id).filter((id) => id !== f.id),
+        ),
+      );
+      expect((await f.items()).length).toBe(items.length);
+    },
+  );
+
   it(
     "is taken by a watch within a minute of the server answering for its item",
     async ({ signal }) => {
