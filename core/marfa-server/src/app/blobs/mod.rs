@@ -63,7 +63,8 @@ pub use room::{Room, blob_shortfall, bytes_in_words, copy_shortfall, folder_shor
 use rows::Held;
 pub use rows::{
     CopyRecord, Damaged, DamagedKept, Lender, OrphanPage, Place as KeptPlace, StoreRecord,
-    archived_count, find as blob_record, held_in, kept_damaged, last_beside_disk, registered,
+    Unreadable, archived_count, find as blob_record, held_in, kept_damaged, last_beside_disk,
+    registered, unreadable_files,
 };
 pub use s3::ObjectStoreSettings;
 use s3::{Marker, S3, Unaddressable};

@@ -130,7 +130,7 @@ impl Concern {
             "backup" => "The backups need a look.",
             "clock" => "The server's clock disagrees with the time it last trusted.",
             "setting" => "A secret must be set again.",
-            "file" => "Files have no good copy, and their altered bytes are kept.",
+            "file" => "Stored files are damaged or can't be read.",
             FAULT => faults::DESCRIPTION,
             _ => "A check of what needs attention could not answer.",
         };
@@ -383,23 +383,61 @@ async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
 
 // A failed read lists none, so it never hides the other concerns.
 async fn damaged_files(app: &Arc<App>) -> Option<Concern> {
-    match app
-        .db
-        .read(|tx| blobs::kept_damaged(tx, PROBLEMS_NAMED))
-        .await
-    {
-        Ok(kept) => damaged(&kept),
+    let found = app.db.read(|tx| {
+        Ok((
+            blobs::kept_damaged(tx, PROBLEMS_NAMED)?,
+            blobs::unreadable_files(tx, PROBLEMS_NAMED)?,
+        ))
+    });
+    match found.await {
+        Ok((kept, unread)) => damaged(&kept, &unread),
         Err(refused) => {
-            tracing::warn!(error = %refused, "The kept bytes of damaged files were not read");
+            tracing::warn!(error = %refused, "The record of damaged and unreadable files was not read");
             None
         }
     }
 }
 
-fn damaged(kept: &blobs::Damaged) -> Option<Concern> {
-    if kept.files == 0 {
-        return None;
+fn counted(files: u64) -> String {
+    plural(i64::try_from(files).unwrap_or(i64::MAX), "file", "files")
+}
+
+fn named_with_more(named: &[String], files: u64) -> String {
+    let more = files.saturating_sub(named.len() as u64);
+    let mut listed = named.join("; ");
+    if more > 0 {
+        listed.push_str(&format!("; and {more} more"));
     }
+    listed
+}
+
+fn damaged(kept: &blobs::Damaged, unread: &blobs::Unreadable) -> Option<Concern> {
+    let title = match (kept.files, unread.files) {
+        (0, 0) => return None,
+        (1, 0) => "A file is damaged".to_string(),
+        (_, 0) => format!("{} are damaged", counted(kept.files)),
+        (0, 1) => "A file can't be read".to_string(),
+        (0, _) => format!("{} can't be read", counted(unread.files)),
+        (altered, unread) => format!(
+            "{} damaged, and {unread} can't be read",
+            plural(
+                i64::try_from(altered).unwrap_or(i64::MAX),
+                "file is",
+                "files are"
+            )
+        ),
+    };
+    let mut said = Vec::new();
+    if kept.files > 0 {
+        said.push(altered_said(kept));
+    }
+    if unread.files > 0 {
+        said.push(unread_said(unread));
+    }
+    Some(Concern::new("file", "damaged", title, said.join(" ")))
+}
+
+fn altered_said(kept: &blobs::Damaged) -> String {
     let mut named: Vec<String> = Vec::new();
     for file in kept.named.chunk_by(|a, b| a.hash == b.hash) {
         let places: Vec<String> = file
@@ -426,33 +464,42 @@ fn damaged(kept: &blobs::Damaged) -> Option<Concern> {
             ));
         }
     }
-    let more = kept.files.saturating_sub(named.len() as u64);
-    let mut listed = named.join("; ");
-    if more > 0 {
-        listed.push_str(&format!("; and {more} more"));
-    }
-    let files = plural(
-        i64::try_from(kept.files).unwrap_or(i64::MAX),
-        "file",
-        "files",
+    format!(
+        "The server found the bytes of {} altered and has no good copy of its own, so it kept \
+         the altered bytes where they were instead of deleting them: {}. A store named here may \
+         since have been detached or stopped answering. To give a file a good copy, upload it \
+         again. If a file isn't needed, delete every item that names it. Its kept bytes are \
+         removed after those items leave the trash, once nothing else names the file.",
+        counted(kept.files),
+        named_with_more(&named, kept.files)
+    )
+}
+
+fn unread_said(unread: &blobs::Unreadable) -> String {
+    let named: Vec<String> = unread
+        .named
+        .iter()
+        .map(|(hash, stores)| format!("file {}, in store {}", hash.as_str(), stores.join(" and ")))
+        .collect();
+    let mut said = format!(
+        "The server couldn't read {} when it last checked: {}. The disk may be failing, or the \
+         server may not be allowed to read there. Check the disk or the object store that holds \
+         each file. The server tries each file again in a later check.",
+        counted(unread.files),
+        named_with_more(&named, unread.files)
     );
-    Some(Concern::new(
-        "file",
-        "damaged",
-        if kept.files == 1 {
-            "A file is damaged".to_string()
-        } else {
-            format!("{files} are damaged")
-        },
-        format!(
-            "The server found the bytes of {files} altered and has no good copy of its own, so \
-             it kept the altered bytes where they were instead of deleting them: {listed}. A \
-             store named here may since have been detached or stopped answering. To give a file \
-             a good copy, upload it again. If a file isn't needed, delete every item that names \
-             it. Its kept bytes are removed after those items leave the trash, once nothing else \
-             names the file."
-        ),
-    ))
+    if unread.in_blob_folder {
+        said.push_str(
+            " To replace a file in the blob folder, restore it from a backup or upload it again.",
+        );
+    }
+    if unread.in_second_copies {
+        said.push_str(
+            " If a second copy in the backup folder or the object store stays unreadable, remove \
+             it there, and the server makes a new one from a copy that reads.",
+        );
+    }
+    said
 }
 
 // A failed read lists none, so it never hides the other concerns.
@@ -1479,6 +1526,46 @@ mod tests {
         }
     }
 
+    fn some_files(altered: u64, unread: u64) -> Option<Concern> {
+        let hash =
+            |letter: &str| blobs::Hash::parse(&format!("sha256:{}", letter.repeat(64))).unwrap();
+        damaged(
+            &blobs::Damaged {
+                files: altered,
+                named: vec![blobs::DamagedKept {
+                    hash: hash("a"),
+                    size: 10,
+                    store_id: "disk".into(),
+                    place: blobs::KeptPlace::File("/blobs/a".into()),
+                    found: 9,
+                }],
+            },
+            &blobs::Unreadable {
+                files: unread,
+                in_blob_folder: true,
+                in_second_copies: true,
+                named: vec![(hash("b"), vec!["disk".into(), "bucket".into()])],
+            },
+        )
+    }
+
+    #[test]
+    fn altered_and_unreadable_files_share_one_entry_that_counts_each() {
+        let entry = some_files(2, 5).unwrap();
+        assert_eq!(entry.title, "2 files are damaged, and 5 can't be read");
+        for part in [
+            "bytes of 2 files altered",
+            "couldn't read 5 files",
+            "in store disk and bucket; and 4 more.",
+        ] {
+            assert!(entry.description.contains(part), "{}", entry.description);
+        }
+        assert_eq!(
+            some_files(1, 1).unwrap().title,
+            "1 file is damaged, and 1 can't be read"
+        );
+    }
+
     fn every_concern() -> Vec<Concern> {
         let dir = tempfile::tempdir().unwrap();
         let (recorded, other) = (
@@ -1590,6 +1677,9 @@ mod tests {
                 .filter(|entry| entry.is_secret())
                 .map(|entry| secret_to_set(entry.key)),
         );
+        all.extend(some_files(1, 0));
+        all.extend(some_files(0, 1));
+        all.extend(some_files(2, 5));
         all.extend(claim_kept(&folder));
         all.extend(unlocked(&open));
         let (early, late) = (
@@ -1888,7 +1978,11 @@ mod tests {
         )
         .unwrap();
 
-        let entry = damaged(&blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap()).unwrap();
+        let entry = damaged(
+            &blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap(),
+            &blobs::Unreadable::default(),
+        )
+        .unwrap();
         assert_eq!(
             (entry.kind, entry.reference.as_str(), entry.title.as_str()),
             ("file", "damaged", "1000 files are damaged")
@@ -1916,6 +2010,12 @@ mod tests {
             [hash(kept)],
         )
         .unwrap();
-        assert!(damaged(&blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap()).is_none());
+        assert!(
+            damaged(
+                &blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap(),
+                &blobs::Unreadable::default(),
+            )
+            .is_none()
+        );
     }
 }

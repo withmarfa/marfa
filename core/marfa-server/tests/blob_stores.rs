@@ -2815,3 +2815,249 @@ async fn a_cancel_ends_a_transfer_whose_file_a_store_sends_slowly_and_frees_the_
     assert_eq!(previewed(&next).await, "previewed");
     assert!(began.elapsed() < Duration::from_secs(5));
 }
+
+// A pipe with no writer in place of a file: an open of it for reading never ends.
+struct NeverAnswers(PathBuf);
+
+impl NeverAnswers {
+    fn at(path: PathBuf) -> NeverAnswers {
+        std::fs::remove_file(&path).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        NeverAnswers(path)
+    }
+}
+
+impl Drop for NeverAnswers {
+    // Threads of the server still wait in the pipe, and the runtime ends only once they do.
+    fn drop(&mut self) {
+        use std::os::unix::fs::OpenOptionsExt;
+        while std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&self.0)
+            .is_ok()
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+fn readable(path: &Path, readable: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if readable { 0o600 } else { 0o000 };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+impl Instance {
+    // In the order a check takes files it never read.
+    async fn files(&self, count: usize) -> Vec<String> {
+        let mut hashes = Vec::new();
+        for at in 0..count {
+            hashes.push(self.stored(format!("file {at}").as_bytes()).await);
+        }
+        hashes.sort();
+        hashes
+    }
+
+    async fn check_later(&self) -> Value {
+        self.app.clock.advance(1000).unwrap();
+        self.run("blob-integrity").await
+    }
+
+    async fn unread_files(&self) -> Option<Value> {
+        file_concern(self.call(Method::GET, "/attention", None).await)
+    }
+}
+
+fn file_concern(attention: Reply) -> Option<Value> {
+    let listed = attention.body["data"].as_array().unwrap().clone();
+    let mut found = listed.into_iter().filter(|entry| entry["kind"] == "file");
+    let first = found.next();
+    assert!(found.next().is_none());
+    first
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_reads_the_other_files_when_one_never_answers() {
+    let instance = Instance::start(&[]).await;
+    let hashes = instance.files(20).await;
+    let _silent = NeverAnswers::at(instance.file(&hashes[0]));
+    instance.arm("store-check-deadline", Some("200"));
+
+    let run = instance.run("blob-integrity").await;
+    let checked = json!({
+        "verified": 19, "struck": 0, "bytes": run["bytes"], "unreadable": 1, "unreachable": 0,
+    });
+    assert_eq!(run, checked);
+    assert_eq!(instance.copies(&hashes[0]).await.len(), 1);
+    assert!(instance.unread_files().await.is_some());
+}
+
+#[tokio::test]
+async fn a_file_that_does_not_read_goes_to_the_back_of_the_order_and_is_tried_again() {
+    let instance = Instance::start(&[("MARFA_TEST_TUNING", "blob_integrity_batch=10")]).await;
+    let hashes = instance.files(20).await;
+    readable(&instance.file(&hashes[0]), false);
+
+    for (verified, unreadable) in [(9, 1), (10, 0), (9, 1)] {
+        let run = instance.check_later().await;
+        assert_eq!(run["verified"], verified, "{run}");
+        assert_eq!(run["unreadable"], unreadable, "{run}");
+    }
+}
+
+#[tokio::test]
+async fn a_store_whose_files_all_do_not_read_is_left_out_and_the_other_store_is_checked() {
+    let s3 = FakeS3::start().await;
+    let env = s3.settings(BUCKET, "blobs");
+    let instance = Instance::start(&pairs(&env)).await;
+    let hashes = instance.files(5).await;
+    instance.run("blob-replicate").await;
+    for hash in &hashes {
+        readable(&instance.file(hash), false);
+    }
+
+    let mut titles = Vec::new();
+    for _ in 0..2 {
+        let run = instance.check_later().await;
+        assert_eq!(run["verified"], 5, "{run}");
+        assert_eq!(run["struck"], 0, "{run}");
+        assert_eq!(run["unreadable"], 3, "{run}");
+        assert_eq!(run["unreachable"], 1, "{run}");
+        titles.push(instance.unread_files().await.unwrap()["title"].clone());
+    }
+    // The second run began with the two files that the first left.
+    assert_eq!(titles, ["3 files can't be read", "5 files can't be read"]);
+}
+
+#[tokio::test]
+async fn an_object_the_store_refuses_is_unreadable_and_the_store_is_still_asked() {
+    let s3 = FakeS3::start().await;
+    let env = s3.settings(BUCKET, "blobs");
+    let instance = Instance::start(&pairs(&env)).await;
+    let hashes = instance.files(4).await;
+    instance.run("blob-replicate").await;
+    let key = object_key(&s3, "blobs", &hashes[0]);
+    s3.fail_heads(&key, Some(StatusCode::FORBIDDEN));
+
+    let run = instance.check_later().await;
+    assert_eq!(run["verified"], 7, "{run}");
+    assert_eq!(run["struck"], 0, "{run}");
+    assert_eq!(run["unreadable"], 1, "{run}");
+    assert_eq!(run["unreachable"], 0, "{run}");
+    let told = instance.unread_files().await.unwrap();
+    let text = told["description"].as_str().unwrap();
+    assert!(text.contains(&hashes[0]), "{text}");
+    assert!(!text.contains("upload it again"), "{text}");
+
+    s3.answer_heads();
+    assert_eq!(instance.check_later().await["verified"], 8);
+    assert_eq!(instance.unread_files().await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_goes_away_during_a_check_makes_no_file_unreadable() {
+    let instance = Instance::start(&[]).await;
+    instance.files(6).await;
+    instance.arm("hold:blob-read", Some("3"));
+    let away = instance.dir.path().join("away");
+    let (run, ()) = tokio::join!(instance.run("blob-integrity"), async {
+        instance.when_held().await;
+        std::fs::rename(instance.folder(), &away).unwrap();
+        instance.app.faults.clear(None);
+    });
+    assert_eq!(run["verified"], 2, "{run}");
+    assert_eq!(run["struck"], 0, "{run}");
+    assert_eq!(run["unreadable"], 0, "{run}");
+    assert_eq!(run["unreachable"], 1, "{run}");
+    std::fs::rename(&away, instance.folder()).unwrap();
+    assert_eq!(instance.unread_files().await, None);
+}
+
+#[tokio::test]
+async fn a_file_deleted_while_it_is_read_is_missing_and_not_unreadable() {
+    let instance = Instance::start(&[]).await;
+    let hashes = instance.files(2).await;
+    instance.arm("damage:blob-unreadable", Some(&hashes.join(",")));
+    std::fs::remove_file(instance.file(&hashes[0])).unwrap();
+    let run = instance.run("blob-integrity").await;
+    assert_eq!(run["struck"], 1, "{run}");
+    // The witness: the same failure of a file that is there.
+    assert_eq!(run["unreadable"], 1, "{run}");
+}
+
+#[tokio::test]
+async fn an_unreadable_file_is_told_until_it_reads_is_uploaded_or_is_gone() {
+    let instance = Instance::start(&[]).await;
+    let hashes = instance.files(4).await;
+    let file = |at: usize| instance.file(&hashes[at]);
+    assert_eq!(instance.check_later().await["verified"], 4);
+    assert_eq!(instance.unread_files().await, None);
+
+    readable(&file(0), false);
+    readable(&file(2), false);
+    assert_eq!(instance.check_later().await["unreadable"], 2);
+    let told = instance.unread_files().await.unwrap();
+    assert_eq!(told["reference"], "damaged");
+    assert_eq!(told["title"], "2 files can't be read");
+    let text = told["description"].as_str().unwrap();
+    for expected in [&hashes[0], &hashes[2], "2 files", "upload it again"] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    assert!(
+        !text.contains(instance.dir.path().to_str().unwrap()),
+        "{text}"
+    );
+
+    readable(&file(0), true);
+    std::fs::remove_file(file(2)).unwrap();
+    let run = instance.check_later().await;
+    assert_eq!((&run["verified"], &run["struck"]), (&json!(3), &json!(1)));
+    assert_eq!(instance.unread_files().await, None);
+
+    let bytes = instance.fetch(&hashes[1]).await.bytes;
+    readable(&file(1), false);
+    assert_eq!(instance.check_later().await["unreadable"], 1);
+    assert!(instance.unread_files().await.is_some());
+    instance.stored(&bytes).await;
+    assert_eq!(instance.unread_files().await, None);
+    assert_eq!(instance.check_later().await["verified"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_stopped_during_a_check_still_knows_the_file_it_could_not_read() {
+    let instance = Arc::new(Instance::start(&[]).await);
+    let hashes = instance.files(5).await;
+    readable(&instance.file(&hashes[0]), false);
+    instance.arm("hold:blob-read", Some("2"));
+    let checking = instance.clone();
+    let run = tokio::spawn(async move { checking.run("blob-integrity").await });
+    instance.when_held().await;
+    run.abort();
+    instance.app.close().await;
+
+    let again = restarted(&instance, &[]).await;
+    let attention = again.call(Method::GET, "/attention", None).await;
+    assert_eq!(
+        file_concern(attention).unwrap()["title"],
+        "A file can't be read"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_with_no_copy_recorded_that_never_answers_leaves_the_others_checked() {
+    let instance = Instance::start(&[]).await;
+    let hashes = instance.files(5).await;
+    let lost = instance.file(&hashes[0]);
+    let bytes = std::fs::read(&lost).unwrap();
+    std::fs::remove_file(&lost).unwrap();
+    assert_eq!(instance.run("blob-integrity").await["struck"], 1);
+    std::fs::write(&lost, vec![b'x'; bytes.len()]).unwrap();
+    instance.arm("store-check-deadline", Some("200"));
+    instance.arm("hold:blob-read", Some("1"));
+
+    let run = instance.check_later().await;
+    assert_eq!(run["verified"], 4, "{run}");
+    assert_eq!(run["unreachable"], 0, "{run}");
+}
