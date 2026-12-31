@@ -78,6 +78,18 @@ fn stream(dictionary: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
+fn picture(gray: &GrayImage, jpeg: &[u8]) -> Vec<u8> {
+    stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {} /Height {} \
+             /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode",
+            gray.width(),
+            gray.height()
+        ),
+        jpeg,
+    )
+}
+
 fn pdf_of(contents: &[&str], media: (f64, f64), image: Option<(&GrayImage, &[u8])>) -> Vec<u8> {
     let first_page = 5;
     let kids: String = (0..contents.len())
@@ -92,18 +104,7 @@ fn pdf_of(contents: &[&str], media: (f64, f64), image: Option<(&GrayImage, &[u8]
         )
         .into_bytes(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
-        match image {
-            Some((gray, jpeg)) => stream(
-                &format!(
-                    "/Type /XObject /Subtype /Image /Width {} /Height {} \
-                     /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode",
-                    gray.width(),
-                    gray.height()
-                ),
-                jpeg,
-            ),
-            None => b"null".to_vec(),
-        },
+        image.map_or_else(|| b"null".to_vec(), |(gray, jpeg)| picture(gray, jpeg)),
     ];
     for (n, content) in contents.iter().enumerate() {
         objects.push(
@@ -417,6 +418,169 @@ fn a_hyphen_mark_at_a_line_end_joins_the_word() {
     let read = text(&pdf, PDF);
     assert!(!read.contains('\u{2}'));
     assert!(read.contains("international"), "{read:?}");
+}
+
+const LETTER: &str = "/MediaBox [0 0 612 792]";
+
+// Code 1 of the font `page_pdf` uses is a character beyond the basic plane.
+const SHEET: [&str; 5] = [
+    "Quarterly figures for the northern region",
+    "Revenue rose while the cost of freight fell",
+    "An inter-",
+    "national order arrived late in autumn \\001",
+    "Closing balance carried into the new year",
+];
+const SHEET_TEXT: &str = "Quarterly figures for the northern region\n\
+    Revenue rose while the cost of freight fell\n\
+    An international order arrived late in autumn \u{1f600}\n\
+    Closing balance carried into the new year";
+
+fn page_pdf(entries: &str, content: &str, image: Vec<u8>) -> Vec<u8> {
+    assemble(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R {entries} /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> /XObject << /Im1 7 0 R >> >> >>"
+        )
+        .into_bytes(),
+        stream("", content.as_bytes()),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>".to_vec(),
+        stream(
+            "",
+            b"1 begincodespacerange <00> <FF> endcodespacerange \
+              1 beginbfchar <01> <D83DDE00> endbfchar",
+        ),
+        image,
+    ])
+}
+
+fn text_page(entries: &str, content: &str) -> Vec<u8> {
+    page_pdf(entries, content, b"null".to_vec())
+}
+
+fn placed(turn: &str, x: i32, y: i32, line: &str) -> String {
+    format!("BT /F1 12 Tf {turn} {x} {y} Tm ({line}) Tj ET\n")
+}
+
+fn sheet(x: i32, top: i32) -> String {
+    (0..)
+        .zip(SHEET)
+        .map(|(n, line)| placed("1 0 0 1", x, top - 60 * n, line))
+        .collect()
+}
+
+// The sheet drawn turned in the page, so `/Rotate` by `degrees` stands it upright.
+fn turned_sheet(degrees: i32) -> String {
+    (0..)
+        .zip(SHEET)
+        .map(|(n, line)| {
+            let down = 100 + 60 * n;
+            match degrees {
+                90 => placed("0 1 -1 0", down, 120, line),
+                180 => placed("-1 0 0 -1", 540, down, line),
+                _ => placed("0 -1 1 0", 612 - down, 720, line),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_rotated_page_gives_the_words_of_the_same_page_without_rotation() {
+    assert_eq!(text(&text_page(LETTER, &sheet(72, 740)), PDF), SHEET_TEXT);
+    for degrees in [90, 180, 270] {
+        let rotated = format!("{LETTER} /Rotate {degrees}");
+        assert_eq!(
+            text(&text_page(&rotated, &sheet(72, 740)), PDF),
+            SHEET_TEXT,
+            "/Rotate {degrees}"
+        );
+        assert_eq!(
+            text(&text_page(&rotated, &turned_sheet(degrees)), PDF),
+            SHEET_TEXT,
+            "turned lines, /Rotate {degrees}"
+        );
+    }
+}
+
+#[test]
+fn a_page_whose_box_starts_away_from_zero_gives_all_its_text() {
+    for (boxes, x, top) in [
+        ("/MediaBox [1000 1000 1612 1792]", 1072, 1740),
+        ("/MediaBox [-306 -396 306 396]", -234, 344),
+        (
+            "/MediaBox [0 0 612 792] /CropBox [100 200 500 700]",
+            110,
+            680,
+        ),
+    ] {
+        assert_eq!(
+            text(&text_page(boxes, &sheet(x, top)), PDF),
+            SHEET_TEXT,
+            "{boxes}"
+        );
+    }
+}
+
+#[test]
+fn text_outside_the_page_is_left_out() {
+    let outside = |turn: &str| {
+        placed(turn, 72, -100, "below")
+            + &placed(turn, 700, 300, "beside")
+            + &placed(turn, 72, 40, "cropped")
+    };
+    for (rotate, content) in [
+        ("", sheet(72, 740) + &outside("1 0 0 1")),
+        ("/Rotate 90", sheet(72, 740) + &outside("1 0 0 1")),
+        ("/Rotate 90", turned_sheet(90) + &outside("0 1 -1 0")),
+    ] {
+        let read = |boxes: &str| text(&text_page(&format!("{boxes} {rotate}"), &content), PDF);
+        // The witness: a page large enough to hold every line gives them all.
+        let all = read("/MediaBox [0 -200 1000 792]");
+        for word in ["below", "beside", "cropped"] {
+            assert!(all.contains(word), "{rotate} {all:?}");
+        }
+        let page = read("/MediaBox [0 0 612 792] /CropBox [0 100 612 792]");
+        assert_eq!(page, SHEET_TEXT, "{rotate}");
+    }
+}
+
+#[test]
+fn a_character_left_out_of_a_turned_page_leaves_a_break() {
+    // The line stands just past the edge: its letters reach onto the page and
+    // its spaces, whose boxes have almost no height, don't.
+    let content = placed("0 1 -1 0", 600, 120, "alpha bravo charlie delta");
+    let entries = "/MediaBox [0 0 612 792] /CropBox [0 0 599 612] /Rotate 90";
+    assert_eq!(
+        text(&text_page(entries, &content), PDF),
+        "alpha bravo charlie delta"
+    );
+    // The `x` is set below the line, off the page, with no space beside it.
+    let content = "BT /F1 12 Tf 0 1 -1 0 603 120 Tm (some) Tj -5 Ts (x) Tj 0 Ts (young) Tj ET";
+    assert_eq!(text(&text_page(entries, content), PDF), "some\nyoung");
+}
+
+#[test]
+fn text_off_the_page_does_not_choose_how_the_page_is_read() {
+    // More turned text than the sheet holds, all beside the page.
+    let beside: String = (0..10)
+        .map(|n| placed("0 1 -1 0", 700 + 20 * n, 100, "a line that nobody can see"))
+        .collect();
+    let pdf = text_page(&format!("{LETTER} /Rotate 90"), &(sheet(72, 740) + &beside));
+    assert_eq!(text(&pdf, PDF), SHEET_TEXT);
+}
+
+#[test]
+fn a_rotated_scan_is_drawn_as_it_is_shown() {
+    // Stored a quarter turn back, which `/Rotate 90` undoes.
+    let gray = image::imageops::rotate270(&gray_of("sentence.png"));
+    let (width, height) = (gray.width() / 2, gray.height() / 2);
+    let pdf = page_pdf(
+        &format!("/MediaBox [0 0 {width} {height}] /Rotate 90"),
+        &format!("q {width} 0 0 {height} 0 0 cm /Im1 Do Q"),
+        picture(&gray, &jpeg_of(&gray)),
+    );
+    assert_eq!(read_ocr(&pdf, PDF).text, UPRIGHT);
 }
 
 #[test]
