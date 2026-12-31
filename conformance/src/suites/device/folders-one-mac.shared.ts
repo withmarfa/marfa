@@ -57,8 +57,11 @@ export function oneMacKeeping(
   }> {
     const edges = new EdgeDoor();
     for (const edge of attachments) edges.hold(edge);
+    const typeOf = (edge: WireEdgeOptions) => edge.edge_type ?? "attached-to";
     const drawn = (item: WireItemOptions): WireItemOptions => {
-      const own = attachments.filter((edge) => edge.from_id === item.id);
+      const own = attachments.filter(
+        (edge) => edge.from_id === item.id && typeOf(edge) === "attached-to",
+      );
       return own.length === 0
         ? item
         : {
@@ -77,7 +80,14 @@ export function oneMacKeeping(
         ]),
       ),
       ...(attachments.length > 0
-        ? { edges: { "attached-to": attachments } }
+        ? {
+            edges: Object.fromEntries(
+              [...new Set(attachments.map(typeOf))].map((type) => [
+                type,
+                attachments.filter((edge) => typeOf(edge) === type),
+              ]),
+            ),
+          }
         : {}),
       events: [edges.stream()],
     });
@@ -109,12 +119,12 @@ export async function heldIn(h: FolderHarness): Promise<string[]> {
   return held.ok ? held.value.held.map((file) => file.path).sort() : [];
 }
 
-/** `Gone.md`, deleted for real, is the witness that deletes are sent: the same sweep holds it, since another folder is on the Mac. */
+/** `Gone.md`, deleted for real, is the witness that deletes are sent: the same sweep trashes it, unless the other folder holds its item too or cannot be read (`goneHeld`). */
 export async function heldAfterMove(
   a: FolderHarness,
   moved: { id: string; path: string },
   gone: string,
-  options: { seen?: boolean } = {},
+  options: { seen?: boolean; goneHeld?: boolean } = {},
 ): Promise<void> {
   if (options.seen !== true) expect((await a.folder.push()).ok).toBe(true);
   await pastTheGrace();
@@ -128,14 +138,18 @@ export async function heldAfterMove(
   expect(swept.value.scan.unsure.map((file) => file.path)).toContain(
     moved.path,
   );
-  expect(await heldIn(a)).toEqual(["Gone.md", moved.path].sort());
-  const unasked = await a.folder
-    .device()
-    .root(["folders", "held", a.dir, "--trash", "Gone.md"]);
-  expect(unasked.ok, JSON.stringify(unasked)).toBe(false);
-  expect((await a.folder.push()).ok).toBe(true);
-  expect(deletesOf(a.server, gone)).toBe(0);
-  await trashHeldFiles(a, ["Gone.md"]);
+  if (options.goneHeld === true) {
+    expect(await heldIn(a)).toEqual(["Gone.md", moved.path].sort());
+    const unasked = await a.folder
+      .device()
+      .root(["folders", "held", a.dir, "--trash", "Gone.md"]);
+    expect(unasked.ok, JSON.stringify(unasked)).toBe(false);
+    expect((await a.folder.push()).ok).toBe(true);
+    expect(deletesOf(a.server, gone)).toBe(0);
+    await trashHeldFiles(a, ["Gone.md"]);
+  } else {
+    expect(swept.value.scan.trashed).toEqual(["Gone.md"]);
+  }
   expect(deletesOf(a.server, gone)).toBe(1);
   expect(await heldIn(a)).toEqual([moved.path]);
 

@@ -1773,29 +1773,15 @@ describe("a folder round trip", () => {
     };
   }
 
-  async function settleHeld(
-    folder: string,
-    settle: string[],
-  ): Promise<{ trashed: string[]; kept: string[]; written_back: string[] }> {
-    return c.cli.json(["folders", "held", folder, ...settle]);
-  }
-
-  it("holds the original item of a new note moved to another folder before its ID line, and trashes it once the person says so", async () => {
+  it("trashes the original item of a new note moved to another folder before its ID line and edited there", async () => {
     await onOwnRegistry(async () => {
       const word = unique("moved-header");
       const made = await movedBeforeItsId(
         `---\ntitle: Fresh\n---\n${word}\n`,
         word,
       );
-      expect(made.trashed).toEqual([]);
-      expect(made.held).toEqual(["Fresh.md"]);
-      expect(made.original.state).toBe("active");
-      const settled = await settleHeld(made.left, [
-        "--trash",
-        "Fresh.md",
-        "--yes",
-      ]);
-      expect(settled.trashed).toEqual(["Fresh.md"]);
+      expect(made.trashed).toEqual(["Fresh.md"]);
+      expect(made.held).toEqual([]);
       for (const folder of [made.left, made.reached, made.left]) {
         await sync(folder);
       }
@@ -1841,7 +1827,7 @@ describe("a folder round trip", () => {
     },
   );
 
-  it("holds a note moved to another folder and saved there without its ID line, and once the person trashes it keeps the file there and the item's history in the bin", async () => {
+  it("trashes a note moved to another folder and rewritten there without its ID line, and keeps the file there and the item's history in the bin", async () => {
     await onOwnRegistry(async () => {
       const since = new Date().toISOString();
       const left = await follow("rewritten-from", { types: ["core.note"] });
@@ -1872,16 +1858,7 @@ describe("a folder round trip", () => {
       await pastTheGrace();
       await sync(reached.folder);
       const swept = await sync(left.folder);
-      expect(swept.scan.trashed).toEqual([]);
-      expect(swept.scan.unsure.map((file) => file.path)).toEqual(["Plan.md"]);
-      const still = await c.cli.json<ItemEnvelope>(["items", "get", id!]);
-      expect(still.item.state).toBe("active");
-      const settled = await settleHeld(left.folder, [
-        "--trash",
-        "Plan.md",
-        "--yes",
-      ]);
-      expect(settled.trashed).toEqual(["Plan.md"]);
+      expect(swept.scan.trashed).toEqual(["Plan.md"]);
       await sync(left.folder);
 
       expect(
@@ -1956,14 +1933,7 @@ describe("a folder round trip", () => {
         await sync(reached.folder);
         const swept = await sync(left.folder);
 
-        // Another folder is on the computer, so the deleted note is held.
-        expect(swept.scan.trashed).toEqual([]);
-        expect(swept.scan.unsure.map((file) => file.path)).toEqual(["Gone.md"]);
-        expect(
-          (await settleHeld(left.folder, ["--trash", "Gone.md", "--yes"]))
-            .trashed,
-        ).toEqual(["Gone.md"]);
-        await sync(left.folder);
+        expect(swept.scan.trashed).toEqual(["Gone.md"]);
         expect(
           swept.pull.written,
           "the folder the file left wrote no file of the note it holds",

@@ -358,7 +358,7 @@ describe("folders on one Mac", () => {
     ]);
   });
 
-  it("takes a file item at a document name moved to another folder as that item, and holds one found in no folder until the person trashes it", async () => {
+  it("takes a file item at a document name moved to another folder as that item, and trashes one found in no folder", async () => {
     const files = {
       moved: ["01a00000-0000-7000-8000-0000000042a1", "notes.md"],
       copied: ["01a00000-0000-7000-8000-0000000042a2", "copied.markdown"],
@@ -424,10 +424,8 @@ describe("folders on one Mac", () => {
       "a file item moved to another folder was read as a delete, and trashed",
     ).toEqual([0, 0, 0]);
     expect(swept.value.scan.moved_away).toBe(3);
-    expect(swept.value.scan.trashed).toEqual([]);
-    expect(deletesOf(a.server, files.gone[0])).toBe(0);
-    expect(await heldIn(a)).toEqual([files.gone[1]]);
-    await trashHeldFiles(a, [files.gone[1]]);
+    expect(swept.value.scan.trashed).toEqual([files.gone[1]]);
+    expect(await heldIn(a)).toEqual([]);
     expect(deletesOf(a.server, files.gone[0])).toBe(1);
   });
 
@@ -477,10 +475,12 @@ describe("folders on one Mac", () => {
         const swept = await a.folder.push();
         expect(swept.ok, JSON.stringify(swept)).toBe(true);
         if (!swept.ok) return;
-        expect(swept.value.scan.trashed).toEqual([]);
-        expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
-          files.gone[1],
-        ]);
+        // The other folder holds nothing before its first sync.
+        const synced = first === "arriving";
+        expect(swept.value.scan.trashed).toEqual(synced ? [] : [files.gone[1]]);
+        expect(swept.value.scan.unsure.map((file) => file.path)).toEqual(
+          synced ? [files.gone[1]] : [],
+        );
         if (first === "arriving") {
           expect(swept.value.scan.moved_away).toBe(4);
           return;
@@ -511,9 +511,9 @@ describe("folders on one Mac", () => {
       const settled = await a.folder.push();
       expect(settled.ok, JSON.stringify(settled)).toBe(true);
       expect((await b.folder.push()).ok).toBe(true);
-      // The witness that deletes are sent: the person trashes the held one.
-      expect(await heldIn(a)).toEqual([files.gone[1]]);
-      await trashHeldFiles(a, [files.gone[1]]);
+      // The witness that deletes are sent.
+      if (first === "arriving") await trashHeldFiles(a, [files.gone[1]]);
+      expect(await heldIn(a)).toEqual([]);
 
       expect(
         sentCreates(a).map(
@@ -839,6 +839,7 @@ describe("folders on one Mac", () => {
 
     await heldAfterMove(a, { id: plan.id, path: "Plan.md" }, gone.id, {
       seen: true,
+      goneHeld: true,
     });
     await keptHeld(a, { id: plan.id, path: "Plan.md" });
     expect(idIn(b, "Plan.md")).toBe(plan.id);
@@ -922,7 +923,9 @@ describe("folders on one Mac", () => {
     expect(idIn(b, "Plan.md")).toBe(plan.id);
     expect(idIn(b, "Gone.md")).toBe(gone.id);
 
-    await heldAfterMove(a, { id: plan.id, path: "Plan.md" }, gone.id);
+    await heldAfterMove(a, { id: plan.id, path: "Plan.md" }, gone.id, {
+      goneHeld: true,
+    });
     await keptHeld(a, { id: plan.id, path: "Plan.md" });
     expect(idIn(b, "Plan.md")).toBe(plan.id);
   });
@@ -1014,7 +1017,7 @@ describe("folders on one Mac", () => {
     ]);
   });
 
-  it("holds missing notes while two other folders are on the Mac, a note copied into both of them included, until the person trashes them", async () => {
+  it("holds a missing note copied into two other folders until the person trashes it, and trashes one found in neither", async () => {
     const gone = "01a00000-0000-7000-8000-0000000016f1";
     const copied = "01a00000-0000-7000-8000-0000000016f2";
     let third: FolderItem | undefined;
@@ -1054,30 +1057,143 @@ describe("folders on one Mac", () => {
       expect(swept.ok, JSON.stringify(swept)).toBe(true);
       if (!swept.ok) return;
       expect([swept.value.scan.trashed, swept.value.scan.moved_away]).toEqual([
-        [],
+        ["Gone.md"],
         0,
       ]);
       const reasons = Object.fromEntries(
         swept.value.scan.unsure.map((file) => [file.path, file.reason]),
-      );
-      expect(reasons["Gone.md"]).toBe(
-        "2 other folders are on this computer, so Marfa cannot tell its delete from a move into one of them",
       );
       expect(
         reasons["Copied.md"],
         "a note found in two other folders was taken for a move into one of them",
       ).toMatch(/^2 files in other folders carry its id/);
       expect([deletesOf(a.server, gone), deletesOf(a.server, copied)]).toEqual([
-        0, 0,
+        1, 0,
       ]);
-      // The witness: the person's trash sends both deletes.
-      await trashHeldFiles(a, ["Copied.md", "Gone.md"]);
+      await trashHeldFiles(a, ["Copied.md"]);
       expect([deletesOf(a.server, gone), deletesOf(a.server, copied)]).toEqual([
         1, 1,
       ]);
     } finally {
       await c.stop();
     }
+  });
+
+  it("holds a note whose copy in another folder has a new ID and the same name and text", async () => {
+    const plan = "01a00000-0000-7000-8000-0000000460a1";
+    const { a, b } = await onOneMac(
+      "copied-with-a-new-id",
+      { query: { types: ["core.note"] } },
+      { query: { types: ["core.note"], filter: 'tags contains "b"' } },
+      {
+        "core.note": [
+          { item: { id: plan, properties: { title: "Plan", body: "p\n" } } },
+        ],
+      },
+    );
+    expect((await a.folder.pull()).ok).toBe(true);
+    const copy = read(a, "Plan.md").replace(/^marfa_id: .*\n/m, "");
+    mkdirSync(join(b.dir, "Work"));
+    put(b, "Work/Plan.md", copy);
+    expect((await b.folder.push()).ok).toBe(true);
+    expect(sentCreates(b)).toHaveLength(1);
+    rmSync(join(a.dir, "Plan.md"));
+    expect((await a.folder.push()).ok).toBe(true);
+    await pastTheGrace();
+    const swept = await a.folder.push();
+    expect(swept.ok, JSON.stringify(swept)).toBe(true);
+    if (!swept.ok) return;
+    expect(
+      deletesOf(a.server, plan),
+      "a note was trashed while another folder has its text under its name",
+    ).toBe(0);
+    expect(await heldIn(a)).toEqual(["Plan.md"]);
+    expect(swept.value.scan.unsure[0]?.reason).toContain(
+      join(realpathSync(b.dir), "Work", "Plan.md"),
+    );
+  });
+
+  it("holds a deleted note while an item beneath it has its file in another folder", async () => {
+    const [project, section, leaf] = [1, 2, 3].map(
+      (n) => `01a00000-0000-7000-8000-0000000460b${String(n)}`,
+    ) as [string, string, string];
+    const titled = (id: string, title: string) => ({
+      id,
+      properties: { title, body: `${title}\n` },
+    });
+    const { a, b } = await onOneMac(
+      "parent-deleted",
+      { query: { types: ["core.note"], filter: 'tags contains "a"' } },
+      { query: { types: ["core.note"], filter: 'tags contains "b"' } },
+      {
+        "core.note": [
+          { item: titled(project, "Project"), tags: ["a"] },
+          { item: titled(section, "Section") },
+          { item: titled(leaf, "Leaf"), tags: ["b"] },
+        ],
+      },
+      undefined,
+      [
+        [project, section],
+        [section, leaf],
+      ].map(([from_id, to_id], n) => ({
+        id: `01a00000-0000-7000-8000-0000000460c${String(n)}`,
+        from_id: from_id!,
+        to_id: to_id!,
+        edge_type: "parent-of",
+      })),
+    );
+    expect((await a.folder.pull()).ok).toBe(true);
+    expect((await b.folder.pull()).ok).toBe(true);
+    expect(existsSync(join(b.dir, "Leaf.md"))).toBe(true);
+    rmSync(join(a.dir, "Project.md"));
+    expect((await a.folder.push()).ok).toBe(true);
+    await pastTheGrace();
+    const swept = await a.folder.push();
+    expect(swept.ok, JSON.stringify(swept)).toBe(true);
+    if (!swept.ok) return;
+    expect(
+      deletesOf(a.server, project),
+      "a delete was sent that takes a note's file out of another folder",
+    ).toBe(0);
+    expect(await heldIn(a)).toEqual(["Project.md"]);
+    expect(swept.value.scan.unsure[0]?.reason).toContain(realpathSync(b.dir));
+  });
+
+  it("keeps a missing note undecided while the server does not answer, and trashes it once it does", async () => {
+    const gone = "01a00000-0000-7000-8000-0000000460d1";
+    const { a } = await onOneMac(
+      "deleted-offline",
+      { query: { types: ["core.note"] } },
+      { query: { types: ["core.bookmark"] } },
+      {
+        "core.note": [
+          { item: { id: gone, properties: { title: "Gone", body: "g\n" } } },
+        ],
+      },
+    );
+    expect((await a.folder.pull()).ok).toBe(true);
+    rmSync(join(a.dir, "Gone.md"));
+    expect((await a.folder.push()).ok).toBe(true);
+    await pastTheGrace();
+    await a.server.offline();
+    try {
+      await a.folder.push();
+      const scanned = await a.folder.scan();
+      expect(scanned.ok, JSON.stringify(scanned)).toBe(true);
+      expect(scanned.ok && scanned.value.trashed).toEqual([]);
+      const queued = await a.folder.device().queue();
+      expect(
+        queued.ok && queued.value.map((row) => row.kind),
+        "a delete was queued with no server to take it",
+      ).toEqual([]);
+      expect(await heldIn(a)).toEqual(["Gone.md"]);
+    } finally {
+      await a.server.online();
+    }
+    const swept = await a.folder.push();
+    expect(swept.ok && swept.value.scan.trashed).toEqual(["Gone.md"]);
+    expect(deletesOf(a.server, gone)).toBe(1);
   });
 
   it("holds a delete whose file another folder holds as its own through a hard link", async () => {
@@ -1153,7 +1269,7 @@ describe("folders on one Mac", () => {
   });
 
   it("keeps a held delete through a scan that cannot read its directory", async () => {
-    const { a } = await onOneMac(
+    const { a, b } = await onOneMac(
       "held-unreadable-pass",
       { query: { types: ["core.note"] } },
       { query: { types: ["core.bookmark"] } },
@@ -1168,6 +1284,9 @@ describe("folders on one Mac", () => {
       sentCreates(a).find((sent) => JSON.stringify(sent).includes("gone words"))
         ?.id,
     );
+    // Two files with its bytes, so its delete cannot be told from a move.
+    put(b, "One.txt", "gone words\n");
+    put(b, "Two.txt", "gone words\n");
     rmSync(join(sub, "Gone.txt"));
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();
@@ -1205,6 +1324,8 @@ describe("folders on one Mac", () => {
     );
     expect((await a.folder.pull()).ok).toBe(true);
     const saved = readFileSync(join(a.dir, "Gone.md"));
+    // A copy with no ID line, so its delete cannot be told from a move.
+    put(b, "Gone.md", "g\n");
     rmSync(join(a.dir, "Gone.md"));
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();

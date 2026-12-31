@@ -130,7 +130,8 @@ fn a_missing_note_goes_to_the_bin_alone_and_beside_a_folder_with_no_trace_of_it_
     let report = deleted(&a_dir, &a, &["note.md"]);
     assert!(report.trashed.is_empty(), "{report:?}");
     assert_eq!(deletes_queued(&a).len(), 1);
-    assert_eq!(kept(&a, "note.md"), None);
+    let reason = held_reason(&a, "note.md");
+    assert!(reason.contains("the server"), "{reason}");
 
     let (a, _server) = answering(a);
     let report = a.scan().unwrap();

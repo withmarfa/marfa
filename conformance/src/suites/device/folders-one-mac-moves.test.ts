@@ -447,12 +447,8 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       "a file moved to another folder on the Mac was read as a delete, and its item trashed",
     ).toBe(0);
     expect(swept.value.scan.moved_away).toBe(1);
-    // The witness: the same sweep decides a file found nowhere, which it
-    // holds, since the other folder may have let it go.
-    expect(deletesOf(a.server, deleted)).toBe(0);
-    expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
-      "Deleted.md",
-    ]);
+    // The witness: the same sweep trashes a file found nowhere.
+    expect(swept.value.scan.trashed).toEqual(["Deleted.md"]);
     expect(swept.value.pull?.elsewhere).toBe(1);
     expect(
       swept.value.pull?.flagged.filter((file) => file.item === moved),
@@ -512,7 +508,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect(deletesOf(a.server, id)).toBe(0);
   });
 
-  it("holds a missing note found in no folder on the Mac while another folder is on it, and says why", async () => {
+  it("trashes a missing note the other folder has no trace of, or has only where its lists leave it out", async () => {
     const gone = "01a00000-0000-7000-8000-0000000016e1";
     const alsoGone = "01a00000-0000-7000-8000-0000000016e2";
     const namesake = "01a00000-0000-7000-8000-0000000016e3";
@@ -535,7 +531,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
             item: {
               id: namesake,
               type: "core.bookmark",
-              properties: { title: "Gone", body: "g\n" },
+              properties: { title: "Gone", body: "a page of its own\n" },
             },
           },
         ],
@@ -548,28 +544,23 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     rmSync(join(a.dir, "Gone.md"));
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();
-    const swept = await a.folder.scan();
+    const swept = await a.folder.push();
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
-    expect(swept.value.trashed).toEqual([]);
-    expect(swept.value.moved_away).toBe(0);
-    expect(swept.value.unsure.map((file) => file.path)).toEqual(["Gone.md"]);
-    expect(swept.value.unsure[0]?.reason).toMatch(
-      /^another folder is on this computer, at .+, so Marfa cannot tell its delete from a move into it$/,
-    );
-    expect((await a.folder.push()).ok).toBe(true);
-    expect(deletesOf(a.server, gone)).toBe(0);
+    expect(swept.value.scan.trashed).toEqual(["Gone.md"]);
+    expect(swept.value.scan.moved_away).toBe(0);
+    expect(swept.value.scan.unsure).toEqual([]);
+    expect(deletesOf(a.server, gone)).toBe(1);
 
-    rmSync(join(a.dir, "Also gone.md"));
+    const left = join(b.dir, ".drafts", "Also gone.md");
+    mkdirSync(join(b.dir, ".drafts"));
+    renameSync(join(a.dir, "Also gone.md"), left);
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();
-    const said = await a.folder.pushText();
-    expect(said.ok, JSON.stringify(said)).toBe(true);
-    expect(said.ok && said.value).toContain(
-      "Deletion of Also gone.md is on hold because another folder is on this computer",
-    );
-    expect(deletesOf(a.server, alsoGone)).toBe(0);
-    expect(await heldIn(a)).toEqual(["Also gone.md", "Gone.md"]);
+    expect((await a.folder.push()).ok).toBe(true);
+    expect(deletesOf(a.server, alsoGone)).toBe(1);
+    expect(await heldIn(a)).toEqual([]);
+    expect(existsSync(left)).toBe(true);
   });
 
   it.each(["the folder it left", "the folder that holds it"])(
@@ -643,16 +634,14 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       expect(read(b, "Plan.md")).toContain("changed elsewhere\n");
       expect(edges.placements(b.settings.id).get(plan.id)).toBe("Plan.md");
 
-      // Gone.md is the witness: the same deletion sweep holds it while another folder is on the Mac.
+      // Gone.md is the witness: the same deletion sweep trashes it.
       rmSync(join(a.dir, "Gone.md"));
       expect((await a.folder.push()).ok).toBe(true);
       await pastTheGrace();
       const swept = await a.folder.push();
       expect(swept.ok, JSON.stringify(swept)).toBe(true);
       if (!swept.ok) return;
-      expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
-        "Gone.md",
-      ]);
+      expect(swept.value.scan.trashed).toEqual(["Gone.md"]);
       expect(
         deletesOf(a.server, plan.id),
         "the folder the item left sent a delete for it",
@@ -1114,7 +1103,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect((await b.folder.push()).ok).toBe(true);
     const moved = read(a, "Plan.md");
     renameSync(join(a.dir, "Plan.md"), join(b.dir, "Plan.md"));
-    // Gone.md is the witness: the same deletion sweep holds it while another folder is on the Mac.
+    // Gone.md is the witness: the same deletion sweep trashes it.
     rmSync(join(a.dir, "Gone.md"));
     const kept = await b.folder.push();
     expect(kept.ok && kept.value.pull?.unmatched).toBe(1);
@@ -1124,9 +1113,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
     expect(swept.value.scan.moved_away).toBe(1);
-    expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
-      "Gone.md",
-    ]);
+    expect(swept.value.scan.trashed).toEqual(["Gone.md"]);
     expect(
       swept.value.pull?.written,
       "the folder the file left wrote no file of the item it holds",
@@ -1152,7 +1139,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       deletesOf(a.server, plan.id) + deletesOf(b.server, plan.id),
       "a folder sent a delete of the item whose file the person moved",
     ).toBe(0);
-    await trashHeldFiles(a, ["Gone.md"]);
     expect(door.rows.has(gone.id)).toBe(false);
     expect(door.rows.get(plan.id)?.properties.body).toBe("the plan\n");
   });
