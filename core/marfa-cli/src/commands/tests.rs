@@ -3282,8 +3282,11 @@ fn all_access_names_every_permission_and_every_map_at_its_widest() {
             .collect();
         assert_eq!(permissions.len(), keys::Permission::value_variants().len());
         assert_eq!(permissions.len(), 14);
+        assert_eq!(
+            sent["type_permissions"],
+            json!({ "*": "write", "app.*": "write" })
+        );
         for map in [
-            "type_permissions",
             "extension_permissions",
             "edge_permissions",
             "metadata_permissions",

@@ -272,7 +272,7 @@ fn client_sets(
     let holder = Holder::App(client_id.to_string());
     let mut sets = Vec::new();
     for vendor in vendors::of_client(tx, client_id)? {
-        caller.require_vendor_reach(tx, &vendor, &holder)?;
+        caller.require_known_maker(&holder)?;
         let set = reached_set(tx, caller, &vendor, true)?;
         sets.push((vendor, set));
     }

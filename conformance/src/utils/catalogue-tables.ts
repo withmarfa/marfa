@@ -51,7 +51,7 @@ const PERMISSION_TEXT: Readonly<Record<string, string>> = {
   "backups.manage":
     "Listing the backups, taking one now, adopting the backup folder and restoring a backup or an archive.",
   "blobs.manage":
-    "Managing blob bytes and copies across the instance, without granting item content access.",
+    "Reading the contents of every file, whatever types the credential's maps hold, and managing file bytes and copies. It gives no access to items.",
   "config.manage":
     "Reading and replacing the instance configuration at `/config`: the enforcement levers, the cleanup-job retention overrides and the stored settings, such as the addresses, the object store, the backup destination, the heartbeat and the PostHog settings. A secret setting can be set or removed but is never read back. A `PUT` keeps unnamed secrets, except `object_store_secret_access_key` when its bucket or endpoint changes. Changing `backup_path` or an `object_store_` setting other than `object_store_secret_access_key` needs a recent sign-in, as `allow_private_addresses` does. Reading, starting and ending the instance's link to Marfa Cloud at `/cloud/link`.",
   "connectors.host":

@@ -35,6 +35,7 @@ let cookie: string;
 let owner: string;
 
 const REGISTERS = "content:write metadata.types:write";
+const MANAGES = "grants.manage sign_ins.manage items.purge schema.write";
 const BIG = 1_050;
 
 beforeAll(async () => {
@@ -143,7 +144,28 @@ function ok(got: Answer, status = 200): Record<string, unknown> {
 
 function refused(got: Answer, status: number) {
   expect(got.status, JSON.stringify(got.body)).toBe(status);
-  return got.body.error as { code: string; details?: Record<string, unknown> };
+  return got.body.error as {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+  };
+}
+
+/** The whole message is compared, so none of the vendor's types can be in it. */
+function refusedReach(
+  got: Answer,
+  vendor: string,
+  level: "read" | "write",
+  way: "sign in again asking for it" | "use a key that holds it",
+): void {
+  const error = refused(got, 403);
+  expect(error.code).toBe("type_not_permitted");
+  expect(error.message).toBe(
+    `This reaches "${level === "read" ? "Read" : "Read and edit"} ${vendor.slice("app.".length)}’s own data" (${vendor}.*:${level}), which you do not hold. To do this, ${way}.`,
+  );
+  expect(error.details).toEqual({
+    grant: { kind: "type", name: `${vendor}.*`, level },
+  });
 }
 
 /** A vendor no earlier attempt of a test used, so a retry starts from no holder. */
@@ -241,10 +263,17 @@ async function typeListed(id: string): Promise<boolean> {
   return (got.data as Array<{ id: string }>).some((type) => type.id === id);
 }
 
-async function grantOf(app: App): Promise<{ id: string; vendors: string[] }> {
+async function grantOf(
+  app: App,
+): Promise<{ id: string; vendors: string[]; scopes: string[] }> {
   const grants = ok(await answer(server.managementKey, "/grants"));
   const grant = (
-    grants.data as Array<{ id: string; client_id: string; vendors: string[] }>
+    grants.data as Array<{
+      id: string;
+      client_id: string;
+      vendors: string[];
+      scopes: string[];
+    }>
   ).find((one) => one.client_id === app.clientId);
   expect(grant, app.clientId).toBeDefined();
   return grant!;
@@ -437,25 +466,167 @@ describe("listing an app's hidden data", () => {
     expect(removal.details?.required_scope).toBe("items.purge");
     expect(ids(await dataOf(owner, vendor))).toEqual(items);
   });
+});
 
-  it("lets an app's sign-in list and remove only the data of its own vendors", async () => {
-    const own = await appWithData(
-      `${REGISTERS} grants.manage items.purge schema.write`,
-    );
-    const other = await appWithData();
+describe("an app's sign-in and the data of apps", () => {
+  it("lists and removes the data of its own vendors", async () => {
+    const own = await appWithData(`${REGISTERS} ${MANAGES}`);
     expect(ids(await dataOf(own.signed.token, own.vendor))).toEqual(own.items);
-    const listing = refused(
-      await answer(own.signed.token, `/app-vendors/${other.vendor}/data`),
-      403,
-    );
-    expect(listing.code).toBe("forbidden");
-    expect(
-      refused(await removeData(own.signed.token, other.vendor), 403).code,
-    ).toBe("forbidden");
-    expect(ids(await dataOf(owner, other.vendor))).toEqual(other.items);
-
     const taken = await removed(own.signed.token, own.vendor);
     expect(taken.removed_items).toBe(own.items.length);
+    expect(await removed(own.signed.token, own.vendor)).toMatchObject({
+      removed_items: 0,
+      removed_types: 0,
+    });
+  });
+
+  it("lists another app's data with app.*:read, and removes it with app.*:write", async () => {
+    const { vendor, items, types } = await appWithData();
+    const reader = await signedIn(`${MANAGES} app.*:read`);
+    expect(ids(await dataOf(reader.token, vendor))).toEqual(items);
+    refusedReach(
+      await removeData(reader.token, vendor),
+      vendor,
+      "write",
+      "sign in again asking for it",
+    );
+    expect(ids(await dataOf(owner, vendor))).toEqual(items);
+    for (const type of types) expect(await typeExists(type)).toBe(true);
+
+    const writer = await signedIn(`${MANAGES} app.*:write`);
+    expect(ids(await dataOf(writer.token, vendor))).toEqual(items);
+    expect(await removed(writer.token, vendor)).toEqual({
+      vendor,
+      removed_items: items.length,
+      removed_types: types.length,
+      remaining_items: 0,
+    });
+    expect((await dataOf(owner, vendor)).data).toEqual([]);
+    for (const type of types) expect(await typeExists(type)).toBe(false);
+
+    const ownerHeld = freshVendor();
+    const maker = await mint(
+      ["schema.write"],
+      { "app.*": "write" },
+      {},
+      { types: "write" },
+    );
+    await registerType(maker, `${ownerHeld}.note`);
+    const note = await createItem(maker, `${ownerHeld}.note`, "no app's");
+    expect(await holder(ownerHeld)).toBeNull();
+    expect(ids(await dataOf(writer.token, ownerHeld))).toEqual([note]);
+    expect((await removed(writer.token, ownerHeld)).removed_items).toBe(1);
+  });
+
+  it("reaches the one app's data its approval names, and no other app's", async () => {
+    const named = await appWithData();
+    const other = await appWithData();
+    const signed = await signedIn(`${MANAGES} ${named.vendor}.*:write`);
+    expect(ids(await dataOf(signed.token, named.vendor))).toEqual(named.items);
+    refusedReach(
+      await answer(signed.token, `/app-vendors/${other.vendor}/data`),
+      other.vendor,
+      "read",
+      "sign in again asking for it",
+    );
+    refusedReach(
+      await removeData(signed.token, other.vendor),
+      other.vendor,
+      "write",
+      "sign in again asking for it",
+    );
+    expect(ids(await dataOf(owner, other.vendor))).toEqual(other.items);
+    const taken = await removed(signed.token, named.vendor);
+    expect(taken.removed_items).toBe(named.items.length);
+  });
+
+  it("refuses a sign-in with *:write or content:write and no app.*, while the vendor holds data and once it holds none", async () => {
+    const { vendor, items, types } = await appWithData();
+    const everyApp = await signedIn(`${MANAGES} app.*:write`);
+    const tokens: string[] = [];
+    for (const scope of ["*:write", "content:write"]) {
+      tokens.push((await signedIn(`${MANAGES} ${scope}`)).token);
+    }
+    const refuseBoth = async () => {
+      for (const token of tokens) {
+        refusedReach(
+          await answer(token, `/app-vendors/${vendor}/data`),
+          vendor,
+          "read",
+          "sign in again asking for it",
+        );
+        refusedReach(
+          await removeData(token, vendor),
+          vendor,
+          "write",
+          "sign in again asking for it",
+        );
+      }
+    };
+    await refuseBoth();
+    expect(ids(await dataOf(owner, vendor))).toEqual(items);
+    for (const type of types) expect(await typeExists(type)).toBe(true);
+
+    // The witness: a sign-in that names app.* removes it, and then reads that nothing is left.
+    expect((await removed(everyApp.token, vendor)).removed_items).toBe(
+      items.length,
+    );
+    expect(await dataOf(everyApp.token, vendor)).toMatchObject({
+      types: [],
+      data: [],
+    });
+    expect((await removed(everyApp.token, vendor)).removed_items).toBe(0);
+    await refuseBoth();
+  });
+
+  it("takes another app's data from a key an app made once the app's grant is narrowed or ended", async () => {
+    for (const lose of ["narrow", "end"] as const) {
+      const { vendor, items } = await appWithData();
+      const maker = await signedIn(`${MANAGES} keys.mint app.*:write`);
+      const key = ok(
+        await answer(maker.token, "/keys", {
+          method: "POST",
+          body: {
+            label: "app-made",
+            source: `app-made-${randomUUID().slice(0, 8)}`,
+            type_permissions: { "app.*": "write" },
+            permissions: ["grants.manage", "items.purge", "schema.write"],
+          },
+        }),
+        201,
+      ).key as string;
+      // The witness: while the grant names app.*, the key lists the data.
+      expect(ids(await dataOf(key, vendor))).toEqual(items);
+
+      const grant = await grantOf(maker.app);
+      ok(
+        lose === "end"
+          ? await answer(owner, `/grants/${grant.id}`, { method: "DELETE" })
+          : await answer(server.managementKey, `/grants/${grant.id}`, {
+              method: "PATCH",
+              body: {
+                expected_scopes: grant.scopes,
+                scopes: grant.scopes.filter(
+                  (scope) => !scope.startsWith("app.*:"),
+                ),
+              },
+            }),
+      );
+      expect((await answer(key, "/keys/current")).status).toBe(200);
+      refusedReach(
+        await answer(key, `/app-vendors/${vendor}/data`),
+        vendor,
+        "read",
+        "use a key that holds it",
+      );
+      refusedReach(
+        await removeData(key, vendor),
+        vendor,
+        "write",
+        "use a key that holds it",
+      );
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+    }
   });
 });
 
@@ -789,19 +960,65 @@ describe("removing an app's data when it is disconnected", () => {
     expect(ids(await dataOf(owner, vendor))).toEqual(items);
   });
 
-  it("refuses an app's sign-in removing another app's data as it ends that app, and ends nothing", async () => {
-    const other = await appWithData();
-    const manager = await signedIn("grants.manage items.purge");
-    const grant = await grantOf(other.signed.app);
-    const error = refused(
-      await answer(manager.token, `/grants/${grant.id}?remove_data=true`, {
-        method: "DELETE",
-      }),
-      403,
+  it("ends another app with its data for a sign-in with app.*:write at both doors, and ends nothing for one without it", async () => {
+    const everyApp = await signedIn(`${MANAGES} app.*:write`);
+    const without = await signedIn(`${MANAGES} *:write app.*:read`);
+    for (const door of DOORS) {
+      const other = await appWithData();
+      const grant = await grantOf(other.signed.app);
+      const real = `${door}/${grant.id}?remove_data=true`;
+      for (const path of [`${real}&dry_run=true`, real]) {
+        refusedReach(
+          await answer(without.token, path, { method: "DELETE" }),
+          other.vendor,
+          "write",
+          "sign in again asking for it",
+        );
+      }
+      expect(await grantListed(other.signed.app)).toBe(true);
+      expect(ids(await dataOf(owner, other.vendor))).toEqual(other.items);
+
+      const preview = ok(
+        await answer(everyApp.token, `${real}&dry_run=true`, {
+          method: "DELETE",
+        }),
+      ) as unknown as Preview;
+      expect(preview.data).toEqual([
+        expect.objectContaining({
+          vendor: other.vendor,
+          items: other.items.length,
+        }),
+      ]);
+      expect(await grantListed(other.signed.app)).toBe(true);
+      ok(await answer(everyApp.token, real, { method: "DELETE" }));
+      expect(await grantListed(other.signed.app)).toBe(false);
+      expect((await dataOf(owner, other.vendor)).data).toEqual([]);
+    }
+  });
+
+  it("refuses remove_data to a sign-in without app.* for an app whose vendor holds nothing, and ends that app without it", async () => {
+    const vendor = freshVendor();
+    const signed = await signedIn(REGISTERS);
+    await registerType(signed.token, `${vendor}.setting`);
+    await removed(owner, vendor);
+    const grant = await grantOf(signed.app);
+    const without = await signedIn(`${MANAGES} *:write`);
+    for (const door of DOORS) {
+      refusedReach(
+        await answer(without.token, `${door}/${grant.id}?remove_data=true`, {
+          method: "DELETE",
+        }),
+        vendor,
+        "write",
+        "sign in again asking for it",
+      );
+    }
+    expect(await grantListed(signed.app)).toBe(true);
+    // The witness: the same sign-in ends the app when it asks for no removal.
+    ok(
+      await answer(without.token, `/grants/${grant.id}`, { method: "DELETE" }),
     );
-    expect(error.code).toBe("forbidden");
-    expect(await grantListed(other.signed.app)).toBe(true);
-    expect(ids(await dataOf(owner, other.vendor))).toEqual(other.items);
+    expect(await grantListed(signed.app)).toBe(false);
   });
 
   it("refuses a disconnect with remove_data while the app holds more than 1,000 items, and leaves the grant standing", async () => {
@@ -1286,14 +1503,17 @@ describe("a vendor's data and the caller's type map", () => {
   it("refuses a key whose map does not reach the vendor's types its list, its removal and remove_data, and changes nothing", async () => {
     const { vendor, signed, items, types } = await appWithData();
     const blind = await mint(["grants.manage", "items.purge", "schema.write"]);
-    const listing = refused(
+    refusedReach(
       await answer(blind, `/app-vendors/${vendor}/data`),
-      403,
+      vendor,
+      "read",
+      "use a key that holds it",
     );
-    expect(listing.code).toBe("type_not_permitted");
-    expect(JSON.stringify(listing)).not.toContain(`${vendor}.setting`);
-    expect(refused(await removeData(blind, vendor), 403).code).toBe(
-      "type_not_permitted",
+    refusedReach(
+      await removeData(blind, vendor),
+      vendor,
+      "write",
+      "use a key that holds it",
     );
     const grant = await grantOf(signed.app);
     expect(
@@ -1347,13 +1567,12 @@ describe("a vendor's data and the caller's type map", () => {
     // The witness: the key reads every type under the vendor.
     expect(ids(await dataOf(reader, vendor))).toEqual(items);
 
-    const removal = refused(await removeData(reader, vendor), 403);
-    expect(removal.code).toBe("type_not_permitted");
-    expect(removal.details?.grant).toEqual({
-      kind: "type",
-      name: `${vendor}.*`,
-      level: "write",
-    });
+    refusedReach(
+      await removeData(reader, vendor),
+      vendor,
+      "write",
+      "use a key that holds it",
+    );
     const grant = await grantOf(signed.app);
     expect(
       refused(
@@ -1366,6 +1585,41 @@ describe("a vendor's data and the caller's type map", () => {
     expect(await grantListed(signed.app)).toBe(true);
     expect(ids(await dataOf(owner, vendor))).toEqual(items);
     for (const type of types) expect(await typeExists(type)).toBe(true);
+  });
+
+  it("judges a key by its level on every type under a vendor once no type is registered or held there", async () => {
+    const vendor = freshVendor();
+    const signed = await signedIn(REGISTERS);
+    const setting = `${vendor}.setting`;
+    await registerType(signed.token, setting);
+    await createItem(signed.token, setting, "one");
+    const purging = ["grants.manage", "items.purge", "schema.write"];
+    const byType = await mint(purging, { [setting]: "write" });
+    const reader = await mint(purging, { [`${vendor}.*`]: "read" });
+    // The witness: while the vendor has the one type, a key that names it removes it.
+    expect((await removed(byType, vendor)).removed_types).toBe(1);
+
+    expect((await dataOf(reader, vendor)).types).toEqual([]);
+    for (const key of [byType, reader]) {
+      refusedReach(
+        await removeData(key, vendor),
+        vendor,
+        "write",
+        "use a key that holds it",
+      );
+    }
+    refusedReach(
+      await answer(byType, `/app-vendors/${vendor}/data`),
+      vendor,
+      "read",
+      "use a key that holds it",
+    );
+    const wider = await mint(purging, { "*": "write" });
+    expect((await removed(wider, vendor)).removed_items).toBe(0);
+    const session = await fetch(`${server.apiUrl}/app-vendors/${vendor}/data`, {
+      headers: { cookie },
+    });
+    expect(session.status).toBe(200);
   });
 
   it("refuses remove_data at DELETE /grants/{id} to a key without schema.write, and ends nothing", async () => {
@@ -1504,6 +1758,78 @@ describe("an app's hidden data over MCP and the caller's type map", () => {
   });
 });
 
+describe("another app's hidden data over MCP from a sign-in", () => {
+  it("deletes it with marfa_app_data and marfa_end_sign_in for a sign-in with app.*:write, and asks one without app.* for the scope it lacks", async () => {
+    const first = await appWithData();
+    const second = await appWithData();
+    const grant = await grantOf(second.signed.app);
+    const deletes = { vendor: first.vendor };
+    const ends = { id: grant.id, remove_data: true };
+
+    const without = await signedIn(`${MANAGES} *:write`);
+    for (const [name, args, scope] of [
+      ["marfa_app_data", deletes, `${first.vendor}.*:read`],
+      ["marfa_end_sign_in", ends, `${second.vendor}.*:write`],
+    ] as const) {
+      const challenged = await fetch(`${origin}/mcp/admin`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${without.token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      expect(challenged.status, name).toBe(403);
+      const header = challenged.headers.get("www-authenticate");
+      expect(header, name).toContain('error="insufficient_scope"');
+      expect(header, name).toContain(`scope="${scope}"`);
+      await challenged.body?.cancel();
+    }
+    expect(ids(await dataOf(owner, first.vendor))).toEqual(first.items);
+    expect(await grantListed(second.signed.app)).toBe(true);
+
+    const everyApp = await signedIn(`${MANAGES} app.*:write`);
+    const mcp = await connectMcp(
+      server.apiUrl,
+      everyApp.token,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const preview = toolResult(
+        await callTool(mcp, "marfa_app_data", deletes),
+      );
+      const done = toolResult(
+        await callTool(mcp, "marfa_app_data", {
+          ...deletes,
+          confirm: preview.confirm as string,
+        }),
+      );
+      expect(done.removed_items).toBe(first.items.length);
+      expect(done.remaining_items).toBe(0);
+
+      const ending = toolResult(await callTool(mcp, "marfa_end_sign_in", ends));
+      toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...ends,
+          confirm: ending.confirm as string,
+        }),
+      );
+    } finally {
+      await mcp.close();
+    }
+    expect((await dataOf(owner, first.vendor)).data).toEqual([]);
+    expect((await dataOf(owner, second.vendor)).data).toEqual([]);
+    expect(await grantListed(second.signed.app)).toBe(false);
+  });
+});
+
 describe("repeating a marfa_app_data confirmation", () => {
   it("answers a repeated confirmation with what it removed, and no remaining_items once a type the key cannot read is registered under the vendor", async () => {
     const vendor = freshVendor();
@@ -1513,9 +1839,7 @@ describe("repeating a marfa_app_data confirmation", () => {
     await createItem(signed.token, setting, "one");
     const narrow = await mint(
       ["grants.manage", "items.purge", "schema.write"],
-      {
-        [setting]: "write",
-      },
+      { [`${vendor}.*`]: "write", [`${vendor}.later`]: "none" },
     );
     const mcp = await connectMcp(
       server.apiUrl,
@@ -2065,7 +2389,7 @@ describe("previewing the end of an app over HTTP", () => {
       "items.purge",
       "schema.write",
     ]);
-    const manager = await signedIn("grants.manage items.purge");
+    const manager = await signedIn(MANAGES);
     const asks = `remove_data=true&dry_run=true`;
     for (const door of DOORS) {
       const at = `${door}/${grant.id}?${asks}`;
@@ -2073,10 +2397,8 @@ describe("previewing the end of an app over HTTP", () => {
       for (const [credential, status, code] of [
         [noPurge, 403, "forbidden"],
         [blind, 403, "type_not_permitted"],
-        [manager.token, 403, "forbidden"],
+        [manager.token, 403, "type_not_permitted"],
       ] as const) {
-        if (door === "/owner/sign-ins" && credential === manager.token)
-          continue;
         const error = refused(
           await answer(credential, at, { method: "DELETE" }),
           status,

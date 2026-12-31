@@ -141,6 +141,22 @@ impl Part {
         };
         format!("\"{words}\" ({})", self.scope())
     }
+
+    fn refused(&self, code: Code, then: &str) -> Refusal {
+        let refusal = Refusal::new(
+            code,
+            format!(
+                "This reaches {}, which you do not hold. {then}",
+                self.named()
+            ),
+        );
+        match self {
+            Part::Map { axis, name, level } => {
+                refusal.with_detail("grant", schema::grant(*axis, name, *level))
+            }
+            Part::Permission(_) => refusal,
+        }
+    }
 }
 
 fn source_refused(source: String) -> Refusal {
@@ -595,24 +611,19 @@ impl Caller {
             Beyond::Scope(part) => part,
             Beyond::Source(source) => return source_refused(source),
         };
-        let then = match self {
-            Caller::App { .. } => "Ask for less, or sign in again asking for it.",
-            Caller::Key(_) => "Ask for less, or use a key that holds it.",
-            Caller::Local(_) | Caller::Owner(_) | Caller::Server => "Ask for less.",
-        };
-        let refusal = Refusal::new(
-            Code::Forbidden,
-            format!(
-                "This reaches {}, which you do not hold. {then}",
-                part.named()
-            ),
-        )
-        .with_detail("required_scope", part.scope());
-        match part {
-            Part::Map { axis, name, level } => {
-                refusal.with_detail("grant", schema::grant(axis, &name, level))
-            }
-            Part::Permission(_) => refusal,
+        let then = self.way_to_hold().map_or_else(
+            || "Ask for less.".to_string(),
+            |way| format!("Ask for less, or {way}."),
+        );
+        part.refused(Code::Forbidden, &then)
+            .with_detail("required_scope", part.scope())
+    }
+
+    fn way_to_hold(&self) -> Option<&'static str> {
+        match self {
+            Caller::App { .. } => Some("sign in again asking for it"),
+            Caller::Key(_) => Some("use a key that holds it"),
+            Caller::Local(_) | Caller::Owner(_) | Caller::Server => None,
         }
     }
 
@@ -1124,6 +1135,33 @@ mod tests {
             .require_guidance(Some("Kept."), Some("Kept."), "")
             .unwrap();
         assert_eq!(unknown.maker(), crate::app::keys::Maker::Unknown);
+    }
+
+    #[test]
+    fn a_vendor_with_no_type_is_judged_by_the_entry_that_covers_all_its_types() {
+        let judged = |types: Value, under: &[&str], removing: bool| {
+            let under: Vec<String> = under.iter().map(ToString::to_string).collect();
+            app(with_map(key("k", "mine", &[], &[]), Axis::Type, types))
+                .require_vendor_types("app.acme", &under, removing, false)
+        };
+        for (types, reads, writes) in [
+            (json!({}), false, false),
+            (json!({ "app.acme.a": "write" }), false, false),
+            (json!({ "app.acme.*": "read" }), true, false),
+            (json!({ "app.*": "write" }), true, true),
+            (
+                json!({ "app.*": "write", "app.acme.*": "none" }),
+                false,
+                false,
+            ),
+        ] {
+            assert_eq!(judged(types.clone(), &[], false).is_ok(), reads, "{types}");
+            assert_eq!(judged(types.clone(), &[], true).is_ok(), writes, "{types}");
+        }
+        judged(json!({ "app.acme.a": "write" }), &["app.acme.a"], true).unwrap();
+        Caller::Local(Standing::default())
+            .require_vendor_types("app.acme", &[], true, false)
+            .unwrap();
     }
 
     #[test]

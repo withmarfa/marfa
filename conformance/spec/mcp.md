@@ -2166,7 +2166,9 @@ If the webhooks under `webhooks_dropped` do not all fit the answer of a `marfa_a
 
 ### `mcp/app-data-type-map`
 
-If a credential whose type map does not give read on every type under a vendor calls `marfa_app_data` for it, or one whose type map does not give write on every type under the vendors an app holds calls `marfa_end_sign_in` with `remove_data` set to `true` for that app, then the server MUST answer the tool error code `type_not_permitted` and delete and end nothing.
+If a key whose type map does not give read on every type under a vendor calls `marfa_app_data` for it, or one whose type map does not give write on every type under the vendors an app holds calls `marfa_end_sign_in` with `remove_data` set to `true` for that app, then the server MUST answer the tool error code `type_not_permitted` and delete and end nothing.
+
+**Reason:** an app's sign-in is asked for the scope instead (`keys-and-oauth/mcp-challenge-scope`).
 
 **Tests:** `compliance/app-data.test.ts › refuses marfa_app_data and remove_data in marfa_end_sign_in to a key whose map does not reach the vendor's types`, `› gives no confirmation in a marfa_app_data preview to a key that reads but cannot write the vendor's types, or lacks schema.write, and refuses the first remove_data in marfa_end_sign_in`.
 

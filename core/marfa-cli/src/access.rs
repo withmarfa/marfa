@@ -35,7 +35,7 @@ pub const POWERS: [(&str, &str); 14] = [
     ("instance.read", "See server health"),
     ("instance.maintain", "Run housekeeping and updates"),
     ("schema.write", "Replace or remove types"),
-    ("blobs.manage", "Manage files"),
+    ("blobs.manage", "Read and manage every file"),
     ("webhooks.manage", "Manage webhooks"),
     ("connectors.manage", "Manage connectors"),
     ("audit.read", "Read the activity log"),

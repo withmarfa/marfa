@@ -26,8 +26,8 @@ pub enum AppsCommand {
     },
     /// End an app's grant. Its keys and its own data stay unless asked.
     /// Requires `grants.manage`. With --remove-data, also `items.purge`; a key
-    /// also needs write on every type under the app's namespaces, and
-    /// `schema.write` while a type is registered there.
+    /// or an app's sign-in also needs write on every type under the app's
+    /// namespaces, and `schema.write` while a type is registered there.
     ///
     /// To end only what you have seen, run it with --dry-run, then again with
     /// the --confirm value the dry run printed. --remove-data without either
@@ -82,7 +82,8 @@ pub enum VendorsCommand {
     },
     /// What an app keeps under one of its namespaces, hidden from ordinary
     /// listings: list it, or delete it for good. An app's sign-in or a key an
-    /// app made reaches only its own namespaces.
+    /// app made reaches another app's namespace only where the owner allowed
+    /// the app every app's own data, or that namespace by name.
     Data {
         #[command(subcommand)]
         command: DataCommand,
@@ -93,7 +94,8 @@ pub enum VendorsCommand {
 pub enum DataCommand {
     /// List the namespace's types, with how many items each holds by state,
     /// and its items in every state, the bin included. Requires
-    /// `grants.manage`; a key also needs read on the namespace's types.
+    /// `grants.manage`; a key or an app's sign-in also needs read on every
+    /// type under the namespace.
     List {
         /// The namespace, such as `app.acme`.
         vendor: String,
@@ -106,8 +108,9 @@ pub enum DataCommand {
     /// before brings them back, and `marfa items restore` cannot. Items of
     /// other types that link to them stay and lose the link. The namespace
     /// stays with the app that holds it. Requires `grants.manage` and
-    /// `items.purge`; a key also needs write on every type under the
-    /// namespace, and `schema.write` while a type is registered there.
+    /// `items.purge`; a key or an app's sign-in also needs write on every type
+    /// under the namespace, and `schema.write` while a type is registered
+    /// there.
     Delete {
         /// The namespace, such as `app.acme`.
         vendor: String,

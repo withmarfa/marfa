@@ -703,6 +703,7 @@ code {
 .box .t {
   flex: 1;
   min-width: 0;
+  text-wrap: pretty;
 }
 
 .box > li.two {

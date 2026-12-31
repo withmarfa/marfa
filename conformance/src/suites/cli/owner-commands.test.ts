@@ -593,8 +593,8 @@ it("refuses a mint through the private socket that names no access, and mints ev
     await local.json<{ data: Array<Record<string, unknown>> }>(["keys", "list"])
   ).data.find((key) => key.id === wide.id)!;
   expect((held.permissions as string[]).length).toBe(14);
+  expect(held.type_permissions).toEqual({ "*": "write", "app.*": "write" });
   for (const map of [
-    "type_permissions",
     "extension_permissions",
     "edge_permissions",
     "metadata_permissions",

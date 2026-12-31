@@ -422,7 +422,7 @@ marfa apps narrow [OPTIONS] <ID>
 
 ### marfa apps revoke
 
-End an app's grant. Its keys and its own data stay unless asked. Requires `grants.manage`. With --remove-data, also `items.purge`; a key also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
+End an app's grant. Its keys and its own data stay unless asked. Requires `grants.manage`. With --remove-data, also `items.purge`; a key or an app's sign-in also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
 
 To end only what you have seen, run it with --dry-run, then again with the --confirm value the dry run printed. --remove-data without either asks at a terminal, and elsewhere ends nothing.
 
@@ -472,7 +472,7 @@ marfa apps vendors move [OPTIONS] <VENDOR> <CLIENT_ID>
 
 ### marfa apps vendors data
 
-What an app keeps under one of its namespaces, hidden from ordinary listings: list it, or delete it for good. An app's sign-in or a key an app made reaches only its own namespaces.
+What an app keeps under one of its namespaces, hidden from ordinary listings: list it, or delete it for good. An app's sign-in or a key an app made reaches another app's namespace only where the owner allowed the app every app's own data, or that namespace by name.
 
 ```text
 marfa apps vendors data [OPTIONS] <COMMAND>
@@ -480,7 +480,7 @@ marfa apps vendors data [OPTIONS] <COMMAND>
 
 ### marfa apps vendors data list
 
-List the namespace's types, with how many items each holds by state, and its items in every state, the bin included. Requires `grants.manage`; a key also needs read on the namespace's types.
+List the namespace's types, with how many items each holds by state, and its items in every state, the bin included. Requires `grants.manage`; a key or an app's sign-in also needs read on every type under the namespace.
 
 ```text
 marfa apps vendors data list [OPTIONS] <VENDOR>
@@ -498,7 +498,7 @@ marfa apps vendors data list [OPTIONS] <VENDOR>
 
 ### marfa apps vendors data delete
 
-Delete for good every item of the namespace in every state, the bin included, then its types, 1,000 items a request, saying how many have gone as it does. Run `marfa backups run` first: only a backup taken before brings them back, and `marfa items restore` cannot. Items of other types that link to them stay and lose the link. The namespace stays with the app that holds it. Requires `grants.manage` and `items.purge`; a key also needs write on every type under the namespace, and `schema.write` while a type is registered there.
+Delete for good every item of the namespace in every state, the bin included, then its types, 1,000 items a request, saying how many have gone as it does. Run `marfa backups run` first: only a backup taken before brings them back, and `marfa items restore` cannot. Items of other types that link to them stay and lose the link. The namespace stays with the app that holds it. Requires `grants.manage` and `items.purge`; a key or an app's sign-in also needs write on every type under the namespace, and `schema.write` while a type is registered there.
 
 ```text
 marfa apps vendors data delete [OPTIONS] --confirm <WORD> <VENDOR>
@@ -545,7 +545,7 @@ marfa sign-ins rename [OPTIONS] <ID> <NAME>
 
 ### marfa sign-ins end
 
-End a sign-in at once: its next request is refused, and an app can't refresh its tokens. What it wrote stays unless --remove-data is given, and so do the keys an app minted unless --revoke-keys is given. Requires `sign_ins.manage`. With --remove-data, also `items.purge`; a key also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
+End a sign-in at once: its next request is refused, and an app can't refresh its tokens. What it wrote stays unless --remove-data is given, and so do the keys an app minted unless --revoke-keys is given. Requires `sign_ins.manage`. With --remove-data, also `items.purge`; a key or an app's sign-in also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
 
 To end only what you have seen, run it with --dry-run, then again with the --confirm value the dry run printed. --remove-data without either asks at a terminal, and elsewhere ends nothing.
 
@@ -2751,9 +2751,9 @@ marfa keys [OPTIONS] <COMMAND>
 
 Mint a key. Needs `keys.mint` or local authority.
 
-The key holds exactly what the flags name. A permission, a map entry or a claim each names a part of what it holds, and a part left unnamed is held as nothing. `--all-access` names every permission and every map at its widest. With none named, a key sent to a server takes the caller's whole set, and through `--socket` the command is refused, since the socket's authority has no limit to take.
+The key holds exactly what the flags name. A permission, a map entry or a claim each names a part of what it holds, and a part left unnamed is held as nothing. `--all-access` names every permission, every map at its widest and every app's own data. With none named, a key sent to a server takes the caller's whole set, and through `--socket` the command is refused, since the socket's authority has no limit to take.
 
-A key made through a sign-in or a key that holds `keys.manage`, as `marfa login`'s does, is the owner's: it carries no app, so it keeps working when the app sign-in that made it is disconnected or narrowed. An app's access token passed with `--key` or `MARFA_API_KEY` makes an app's key. With `keys.manage`, `--claim` can name any source but one starting `oauth:`, `restored:`, `connector-host:` or `import:`, which the server keeps for itself.
+A key made through a sign-in or a key that holds `keys.manage`, as `marfa login`'s does, is the owner's: it carries no app, so it keeps working when the app sign-in that made it is disconnected or narrowed. Another app's data is the exception: a key made through an app reaches it only while that app still has the access. An app's access token passed with `--key` or `MARFA_API_KEY` makes an app's key. With `keys.manage`, `--claim` can name any source but one starting `oauth:`, `restored:`, `connector-host:` or `import:`, which the server keeps for itself.
 
 ```text
 marfa keys create [OPTIONS] --label <LABEL> --source <SOURCE>
@@ -2776,7 +2776,7 @@ marfa keys create [OPTIONS] --label <LABEL> --source <SOURCE>
 | `--expires-in <DURATION>` | Stop the key working this long from now: a whole number and a unit, `s`, `m`, `h`, `d` or `w`, such as `90m` or `7d`. Measured on this machine's clock. |
 | `--expires-at <TIME>` | Stop the key working at this time, as an RFC 3339 time such as `2030-01-31T12:00:00Z`. |
 | `--no-permissions` | A key that holds nothing at all, asked for out loud. |
-| `--all-access` | A key that holds every permission and, in each of the five maps, `*=write`, asked for out loud. |
+| `--all-access` | A key that holds every permission, `*=write` in each of the five maps and `app.*=write` in the type map for every app's own data, asked for out loud. Made through a sign-in, it reaches other apps' data only while that sign-in does. |
 
 ### marfa keys list
 

@@ -11,8 +11,10 @@ import {
   registerApp,
   signIn,
 } from "../../utils/signed-in.js";
+import { everythingOffered } from "../../utils/approval-form.js";
 import { controlRequest } from "../../utils/control-request.js";
-import { Cli, requireBinary } from "./harness.js";
+import { checkDeviceCode } from "../../utils/device-check.js";
+import { Cli, once, releaseHeld, requireBinary } from "./harness.js";
 
 // A server of its own: apps are signed in by a person.
 let server: FreshServer;
@@ -21,6 +23,7 @@ let cookie: string;
 let local: Cli;
 
 const REGISTERS = "content:write metadata.types:write";
+const MANAGES = "grants.manage items.purge schema.write";
 const BIG = 1_050;
 
 beforeAll(async () => {
@@ -36,6 +39,7 @@ beforeAll(async () => {
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
+  releaseHeld();
   await server?.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -92,7 +96,75 @@ async function appHolding(count: number): Promise<{
 
 interface Listed {
   types: Array<{ type: string; active: number }>;
-  data: unknown[];
+  data: Array<{ id: string }>;
+}
+
+/** An app the owner signed in to, driving the command line with its token. */
+async function signedIn(scope: string): Promise<Cli> {
+  const app = await registerApp(server, scope);
+  const tokens = await connect(server, origin, cookie, app, scope);
+  return new Cli(requireBinary(), server.apiUrl, tokens.access_token!);
+}
+
+/** `marfa login` with no scope named, approved for the scopes `approved` keeps. */
+async function login(approved: (scope: string) => boolean): Promise<Cli> {
+  const app = await registerApp(server, "", {
+    scope: undefined,
+    redirect_uris: undefined,
+    grant_types: [
+      "urn:ietf:params:oauth:grant-type:device_code",
+      "refresh_token",
+    ],
+    response_types: [],
+  });
+  const signedOut = new Cli(requireBinary(), server.apiUrl, undefined);
+  const child = signedOut.hold([
+    "login",
+    "--print-token",
+    "--no-browser",
+    "--client-id",
+    app.clientId,
+  ]);
+  let stdout = "";
+  let stderr = "";
+  child.stdout!.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString();
+  });
+  child.stderr!.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+  while (!stdout.includes("\n")) {
+    await new Promise((resolve) => child.stdout!.once("data", resolve));
+  }
+  const { user_code } = JSON.parse(stdout.split("\n")[0]!) as {
+    user_code: string;
+  };
+  await checkDeviceCode(server.apiUrl, origin, cookie, user_code);
+  const page = await fetch(
+    `${server.apiUrl}/auth/device/consent?user_code=${user_code}`,
+    { headers: { cookie } },
+  );
+  const answered = await fetch(`${server.apiUrl}/auth/device/consent`, {
+    method: "POST",
+    headers: {
+      cookie,
+      origin,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams([
+      ["user_code", user_code],
+      ["decision", "approve"],
+      ...everythingOffered(await page.text()).filter(
+        ([field, value]) => field !== "scopes" || approved(value),
+      ),
+    ]),
+  });
+  expect(answered.status).toBe(200);
+  expect(await once(child, "close"), stderr).toBe(0);
+  const token = JSON.parse(stdout.slice(stdout.indexOf("\n") + 1)) as {
+    access_token: string;
+  };
+  return signedOut.as(token.access_token);
 }
 
 it("lists an app's data and deletes it in pages until none is left, and refuses the delete without --confirm PURGE", async () => {
@@ -152,6 +224,85 @@ it("lists an app's data and deletes it in pages until none is left, and refuses 
     vendor,
   ]);
   expect(after).toMatchObject({ types: [], data: [] });
+});
+
+it("lists and deletes another app's data with a sign-in approved for every app's own data, and says which access one without it lacks", async () => {
+  const { vendor } = await appHolding(3);
+  const list = ["apps", "vendors", "data", "list", vendor];
+  const remove = [
+    "apps",
+    "vendors",
+    "data",
+    "delete",
+    vendor,
+    "--confirm",
+    "PURGE",
+  ];
+  const without = await signedIn(`${MANAGES} *:write`);
+  for (const [command, access] of [
+    [list, "Read"],
+    [remove, "Read and edit"],
+  ] as const) {
+    const { envelope } = await without.refused([...command]);
+    expect(envelope.error.server?.code).toBe("type_not_permitted");
+    expect(envelope.error.message).toContain(
+      `"${access} ${vendor.slice("app.".length)}’s own data"`,
+    );
+  }
+
+  const approved = await signedIn(`${MANAGES} app.*:write`);
+  expect((await approved.json<Listed>(list)).data).toHaveLength(3);
+  const deleted = await approved.run(remove);
+  expect(deleted.code, deleted.stderr).toBe(0);
+  expect(deleted.stdout).toContain(`deleted 3 items and 1 type of ${vendor}`);
+  expect(await approved.json<Listed>(list)).toMatchObject({
+    types: [],
+    data: [],
+  });
+});
+
+it("makes a key with --all-access from marfa login that reads and writes another app's item, and refuses it to a sign-in approved for all but every app's own data", async () => {
+  const { vendor } = await appHolding(1);
+  const [item] = (
+    await local.json<Listed>(["apps", "vendors", "data", "list", vendor])
+  ).data;
+  const create = (...access: string[]) => [
+    "keys",
+    "create",
+    "--label",
+    "all-access",
+    "--source",
+    `cli-all-access-${randomUUID().slice(0, 8)}`,
+    ...access,
+  ];
+
+  const everything = await login(() => true);
+  const made = await everything.json<{ key: string }>(create("--all-access"));
+  const keyed = everything.as(made.key);
+  interface Read {
+    item: { type: string; version: number; properties: { title: string } };
+  }
+  const read = await keyed.json<Read>(["items", "get", item!.id]);
+  expect(read.item.type).toBe(`${vendor}.setting`);
+  const written = await keyed.json<Read>([
+    "items",
+    "update",
+    item!.id,
+    "--version",
+    String(read.item.version),
+    "--prop",
+    "title=written with the key",
+  ]);
+  expect(written.item.properties.title).toBe("written with the key");
+
+  const without = await login((scope) => !scope.startsWith("app.*:"));
+  const { envelope } = await without.refused(create("--all-access"));
+  expect(envelope.error.server?.code).toBe("forbidden");
+  expect(envelope.error.message).toContain(
+    "Read and edit every app’s own data",
+  );
+  // The witness: the same sign-in makes a key that names `*` alone.
+  await without.json(create("--type-permission", "*=write"));
 });
 
 it("ends an app with its data with apps revoke --remove-data, and keeps it without", async () => {

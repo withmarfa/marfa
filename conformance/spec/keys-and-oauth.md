@@ -10,7 +10,7 @@ A credential holds any of these permissions, each a row of the table below, whic
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `audit.read`        | Reading the audit log.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `backups.manage`    | Listing the backups, taking one now, adopting the backup folder and restoring a backup or an archive.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `blobs.manage`      | Managing blob bytes and copies across the instance, without granting item content access.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `blobs.manage`      | Reading the contents of every file, whatever types the credential's maps hold, and managing file bytes and copies. It gives no access to items.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `config.manage`     | Reading and replacing the instance configuration at `/config`: the enforcement levers, the cleanup-job retention overrides and the stored settings, such as the addresses, the object store, the backup destination, the heartbeat and the PostHog settings. A secret setting can be set or removed but is never read back. A `PUT` keeps unnamed secrets, except `object_store_secret_access_key` when its bucket or endpoint changes. Changing `backup_path` or an `object_store_` setting other than `object_store_secret_access_key` needs a recent sign-in, as `allow_private_addresses` does. Reading, starting and ending the instance's link to Marfa Cloud at `/cloud/link`. |
 | `connectors.host`   | Reading the connector host's assignments, minting each assigned connector's key and reporting whether the host started it with the operating-system sandbox.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `connectors.manage` | Reading and administering connector registrations, their runs and their endpoints, deleting registrations and clearing a registration's retained state, making, linking and removing connector hosts, and assigning a plugin's connector to a host.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -28,7 +28,7 @@ A credential holds any of these permissions, each a row of the table below, whic
 
 ## Content reach
 
-A named permission opens the operations it names. A credential's maps govern which items it can read and write. A restore with `backups.manage` can add items and definitions outside those maps. An archive the credential sends draws an edge onto an item the restore did not add only within those maps (`archive/restore-edge-access`), and lends a file the instance held only where the archive carries its bytes or the credential had uploaded it or could read it (`blobs/restore-sent`). Adding settings also requires `config.manage` (`archive/restore-settings-permission`), and adding a connector's state, agreements or purged links requires `connectors.manage` (`archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-purged-links-permission`), and so does adding an item a connector acts on (`archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped`, `archive/restore-connector-item-owners`). Adding a plugin with a connector requires write on the type of each of the connector's kinds (`archive/restore-plugin-types`) and on each edge type the plugin brings (`archive/restore-plugin-edge-types`).
+A named permission opens the operations it names. A credential's maps govern which items it can read and write. They do not limit `blobs.manage`, which reads the contents of every file (`blobs/read-blobs-manage-or-local`). A restore with `backups.manage` can add items and definitions outside those maps. An archive the credential sends draws an edge onto an item the restore did not add only within those maps (`archive/restore-edge-access`), and lends a file the instance held only where the archive carries its bytes or the credential had uploaded it or could read it (`blobs/restore-sent`). Adding settings also requires `config.manage` (`archive/restore-settings-permission`), and adding a connector's state, agreements or purged links requires `connectors.manage` (`archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-purged-links-permission`), and so does adding an item a connector acts on (`archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped`, `archive/restore-connector-item-owners`). Adding a plugin with a connector requires write on the type of each of the connector's kinds (`archive/restore-plugin-types`) and on each edge type the plugin brings (`archive/restore-plugin-edge-types`).
 
 ### `keys-and-oauth/permissions-no-content`
 
@@ -2418,7 +2418,7 @@ Where a request names a permission that the app's standing consent does not cove
 
 Where the permissions a request names that the app's standing consent does not cover include at least one of `instance.read` and `audit.read` and at least one permission outside those two, the server MUST offer, on the consent screen and the device approval page, the admin level `read_only` in the field named `admin`.
 
-**Reason:** Read Only lets the owner grant the requested server health and activity log reads. Managing blobs also permits uploads and removal of stored copies.
+**Reason:** Read Only lets the owner grant the requested server health and activity log reads. `blobs.manage` is outside it because it reads the contents of every file (`blobs/read-blobs-manage-or-local`), and permits uploads and removal of stored copies.
 
 **Tests:** `compliance/approval-screens.test.ts › offers Read Only only where it holds some of the powers asked and not all, on both pages`, `› draws the page again and restores no power the person removed while it was open, at Full Access and at Read Only, on both pages`.
 
@@ -2437,6 +2437,14 @@ Where the consent screen or the device approval page offers an admin level, the 
 **Reason:** Custom starts from the powers Full Access gives, so a person who opens it turns off what they do not want.
 
 **Tests:** `compliance/approval-screens.test.ts › offers the permissions a request names as one admin level at Full Access, each row starting at Allow, on both pages`, `› shows Make keys and Manage every key as two choices, and in the summary of the request, on both pages`.
+
+### `keys-and-oauth/approval-files-every-type`
+
+Where the consent screen or the device approval page offers `blobs.manage`, the server MUST say on its row that it includes files on items the owner does not allow.
+
+**Reason:** the permission reads the contents of every file (`blobs/read-blobs-manage-or-local`), so what the owner chooses for items on the same page does not limit it.
+
+**Tests:** `compliance/approval-screens.test.ts › says on the row and in the summary of the request that blobs.manage reads every file, on both pages`.
 
 ### `keys-and-oauth/approval-admin-none`
 
@@ -2642,7 +2650,7 @@ The server MUST name the levels of access on the consent screen and the device a
 
 **Reason:** Access reads the same wherever a person meets it: on these pages and in the CLI's output (`cli/access-words-cli`). The words are kept in `GLOSSARY.md`, one description of access in the server builds every page that shows it, and `ci/access-words.test.ts` holds the glossary's tables to the server's words and the CLI's, which no fixture here can reach.
 
-**Tests:** `compliance/approval-screens.test.ts › offers a type asked at both levels as one control on both pages`, `› describes each permission in the same words on both pages`.
+**Tests:** `compliance/approval-screens.test.ts › offers a type asked at both levels as one control on both pages`, `› describes each permission in the same words on both pages`, `› says on the row and in the summary of the request that blobs.manage reads every file, on both pages`.
 
 ## A client's registration
 
@@ -2898,7 +2906,7 @@ If a tool call to an MCP endpoint the server serves carries an app's access toke
 
 **Reason:** RFC 6750 section 3.1: the challenge names what to ask for, so an MCP client can ask the person for more without starting over. A call that already changed something is answered with the tool's error instead (`keys-and-oauth/mcp-challenge-after-write`). An API key is not issued through sign-in, so it has no sign-in to step up, and a refusal to one stays the tool's error.
 
-**Tests:** `compliance/oauth-tokens.test.ts › challenges a tool call the token lacks a scope for with 403 insufficient_scope, naming the scope and the endpoint's metadata`, `compliance/oauth-tokens.test.ts › asks an app holding metadata.types:write alone for the namespace wildcard covering the new name, and registers it for an app holding both`, `compliance/mcp-scripted.test.ts › challenges an app's repeated save that wrote nothing when its attach lacks a scope, and answers the tool's error when the save wrote`.
+**Tests:** `compliance/oauth-tokens.test.ts › challenges a tool call the token lacks a scope for with 403 insufficient_scope, naming the scope and the endpoint's metadata`, `compliance/oauth-tokens.test.ts › asks an app holding metadata.types:write alone for the namespace wildcard covering the new name, and registers it for an app holding both`, `compliance/mcp-scripted.test.ts › challenges an app's repeated save that wrote nothing when its attach lacks a scope, and answers the tool's error when the save wrote`, `compliance/app-data.test.ts › deletes it with marfa_app_data and marfa_end_sign_in for a sign-in with app.*:write, and asks one without app.* for the scope it lacks`.
 
 ### `keys-and-oauth/mcp-challenge-after-write`
 
@@ -3288,7 +3296,7 @@ Where the limiter is on, the server MUST count every request a signed-in app mak
 
 ## An app's own data
 
-An app keeps its own data under the `app.<vendor>` namespaces it holds: the types registered there and their items, which listings leave out unless asked. The owner lists that data by the namespace and removes it, and can remove it in the write that ends the app. A removal purges the data rather than moving it to the trash, so only a backup or an export taken before brings it back.
+An app keeps its own data under the `app.<vendor>` namespaces it holds: the types registered there and their items, which listings leave out unless asked. The owner lists that data by the namespace and removes it, and can remove it in the write that ends the app. A key or an app's sign-in does the same as far as its permissions and its type map reach. A removal purges the data rather than moving it to the trash, so only a backup or an export taken before brings it back.
 
 ### `keys-and-oauth/grants-vendors`
 
@@ -3358,13 +3366,29 @@ If a credential holding `grants.manage` but not `items.purge` sends `DELETE /app
 
 **Tests:** `compliance/app-data.test.ts › refuses a credential without grants.manage with 403 naming it, and a removal without items.purge with 403 naming that`.
 
-### `keys-and-oauth/app-data-own-vendor`
+### `keys-and-oauth/app-data-any-vendor`
 
-If an app's sign-in or a key an app made sends `GET /app-vendors/{vendor}/data` or `DELETE /app-vendors/{vendor}/data` for a vendor its app does not hold, then the server MUST answer `403 forbidden` and remove nothing, whatever permissions the credential holds.
+When an app's sign-in or a key an app made sends `GET /app-vendors/{vendor}/data` or `DELETE /app-vendors/{vendor}/data`, or ends an app with `remove_data` set to `true`, the server MUST decide by the permissions and the type map the credential holds at that request, whichever app or the owner holds the vendor.
 
-**Reason:** an app may look after its own data, and another app's data is the owner's to decide on.
+**Reason:** the owner approves access to every app's own data, or to one app's by name, on the approval page, and what was approved works at every operation. A sign-in without it reaches only its own app's data (`keys-and-oauth/content-excludes-app`).
 
-**Tests:** `compliance/app-data.test.ts › lets an app's sign-in list and remove only the data of its own vendors`.
+**Tests:** `compliance/app-data.test.ts › lists and removes the data of its own vendors`, `› lists another app's data with app.*:read, and removes it with app.*:write`, `› reaches the one app's data its approval names, and no other app's`, `› takes another app's data from a key an app made once the app's grant is narrowed or ended`, `› ends another app with its data for a sign-in with app.*:write at both doors, and ends nothing for one without it`, `› deletes it with marfa_app_data and marfa_end_sign_in for a sign-in with app.*:write, and asks one without app.* for the scope it lacks`, `cli/app-data.test.ts › lists and deletes another app's data with a sign-in approved for every app's own data, and says which access one without it lacks`.
+
+### `keys-and-oauth/app-data-empty-vendor`
+
+While no type is registered under a vendor and no item's type is under it, the server MUST take the level a credential's type map gives `<vendor>.*` as its level on every type under the vendor.
+
+**Reason:** with no type to judge, a credential that reaches none of the vendor's data would otherwise be let through once that data was gone. A map that names only single types under the vendor gives `<vendor>.*` nothing, so it reaches the vendor while those types are there and not after.
+
+**Tests:** `compliance/app-data.test.ts › judges a key by its level on every type under a vendor once no type is registered or held there`, `› refuses a sign-in with *:write or content:write and no app.*, while the vendor holds data and once it holds none`, `› refuses remove_data to a sign-in without app.* for an app whose vendor holds nothing, and ends that app without it`.
+
+### `keys-and-oauth/app-data-refusal-words`
+
+If the server answers `403 type_not_permitted` to a request that lists or removes a vendor's data or ends an app with `remove_data` set to `true`, then the server MUST give in `error.message` the missing level on `<vendor>.*` in access words, followed by its scope in parentheses and by what gets it: signing in again asking for it for an app's sign-in, and using a key that holds it for a key.
+
+**Reason:** the words are those the owner reads on the approval page (`GLOSSARY.md`, Access words), as a refused mint gives them (`keys-and-oauth/mint-ceiling-words`).
+
+**Tests:** `compliance/app-data.test.ts › refuses a sign-in with *:write or content:write and no app.*, while the vendor holds data and once it holds none`, `› refuses a key whose map does not reach the vendor's types its list, its removal and remove_data, and changes nothing`, `cli/app-data.test.ts › lists and deletes another app's data with a sign-in approved for every app's own data, and says which access one without it lacks`.
 
 ### `keys-and-oauth/app-data-list-type-map`
 
@@ -3519,12 +3543,6 @@ If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `remove_data
 If a credential without `items.purge` sends `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` with `remove_data` set to `true`, then the server MUST answer `403 forbidden` with `details.required_scope` `items.purge` and end nothing.
 
 **Tests:** `compliance/app-data.test.ts › refuses remove_data to a credential without items.purge with 403 naming it, and ends nothing`.
-
-### `keys-and-oauth/remove-data-other-app`
-
-If an app's sign-in or a key an app made ends another app with `remove_data` set to `true`, then the server MUST answer `403 forbidden` and end nothing.
-
-**Tests:** `compliance/app-data.test.ts › refuses an app's sign-in removing another app's data as it ends that app, and ends nothing`.
 
 ### `keys-and-oauth/remove-data-cap`
 

@@ -2757,14 +2757,14 @@ export interface paths {
         };
         /**
          * List an app's data
-         * @description Returns each type under an `app.<vendor>` namespace with its items counted by state, and a page of those items. Requires a browser session signed in within fifteen minutes, or `grants.manage`; a key also needs read on those types.
+         * @description Returns each type under an `app.<vendor>` namespace with its items counted by state, and a page of those items. Requires a browser session signed in within fifteen minutes, or `grants.manage` with read on every type there.
          */
         get: operations["listAppVendorData"];
         put?: never;
         post?: never;
         /**
          * Delete an app's data
-         * @description Deletes for good up to 1,000 items under an `app.<vendor>` namespace, then its types once none is left. Needs a browser session signed in within fifteen minutes, or `grants.manage` and `items.purge` with write on its types and `schema.write`.
+         * @description Deletes for good up to 1,000 items under an `app.<vendor>` namespace, then its types once none is left. Needs a browser session signed in within fifteen minutes, or `grants.manage`, `items.purge`, `schema.write` and write on every type there.
          */
         delete: operations["deleteAppVendorData"];
         options?: never;
@@ -6455,7 +6455,7 @@ export interface components {
             };
         };
         /**
-         * @description A permission a credential can hold, for an operation the type, edge, extension, metadata and profile maps don't cover. `schema.write` replaces and deletes types and edge types; `keys.mint` mints keys and lists, changes and revokes those within the caller's reach; `keys.manage` lists and revokes every key, changes one without widening it, and grants any source a key may claim; `items.purge` lists and empties the trash and purges trashed items; `webhooks.manage` manages webhooks; `config.manage` reads and replaces `/config`, which holds the stored settings; secret settings are never read back; `audit.read` reads the audit log; `grants.manage` lists, narrows and revokes other apps' access; `instance.read` reads health, what needs attention, metrics, housekeeping, blob storage reports and every bulk job's status; `instance.maintain` runs housekeeping, cancels bulk jobs, updates the server and confirms the clock; `connectors.manage` administers connector registrations and their endpoints, clears their retained state, and manages connector hosts and which host runs each plugin's connector; `connectors.host` is held only by a connector host's own key, which a redeemed link gives, and reaches only that host's doors; `blobs.manage` manages every blob; `backups.manage` lists, takes and adopts backups and restores a backup or an archive; and `sign_ins.manage` lists, renames and ends sign-ins, manages the owner's passkeys and changes the owner's password.
+         * @description A permission a credential can hold, for an operation the type, edge, extension, metadata and profile maps don't cover. `schema.write` replaces and deletes types and edge types; `keys.mint` mints keys and lists, changes and revokes those within the caller's reach; `keys.manage` lists and revokes every key, changes one without widening it, and grants any source a key may claim; `items.purge` lists and empties the trash and purges trashed items; `webhooks.manage` manages webhooks; `config.manage` reads and replaces `/config`, which holds the stored settings; secret settings are never read back; `audit.read` reads the audit log; `grants.manage` lists, narrows and revokes other apps' access; `instance.read` reads health, what needs attention, metrics, housekeeping, blob storage reports and every bulk job's status; `instance.maintain` runs housekeeping, cancels bulk jobs, updates the server and confirms the clock; `connectors.manage` administers connector registrations and their endpoints, clears their retained state, and manages connector hosts and which host runs each plugin's connector; `connectors.host` is held only by a connector host's own key, which a redeemed link gives, and reaches only that host's doors; `blobs.manage` reads the contents of every file, whatever types the maps hold, and manages file bytes and copies, with no access to items; `backups.manage` lists, takes and adopts backups and restores a backup or an archive; and `sign_ins.manage` lists, renames and ends sign-ins, manages the owner's passkeys and changes the owner's password.
          * @enum {string}
          */
         Permission: "webhooks.manage" | "schema.write" | "config.manage" | "audit.read" | "items.purge" | "keys.mint" | "grants.manage" | "instance.read" | "instance.maintain" | "connectors.host" | "connectors.manage" | "blobs.manage" | "backups.manage" | "sign_ins.manage" | "keys.manage";
@@ -46099,7 +46099,7 @@ export interface operations {
             query?: {
                 /** @description Also revoke every key the app minted, and every key those keys minted, but an owner's key (`owner_key`). Omitting it, or `false`, leaves them working. */
                 revoke_keys?: boolean;
-                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, and every webhook naming those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. `false` or omitted keeps them. */
+                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, and every webhook naming those types. Needs `items.purge`, `schema.write` and write on those types. `false` or omitted keeps them. */
                 remove_data?: boolean;
                 /** @description With `true`, returns what ending would end and delete and ends nothing. It refuses as the call without it would. Not with `confirm`. Omitting it, or `false`, ends the sign-in. */
                 dry_run?: boolean;
@@ -46175,8 +46175,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: the credential lacks `grants.manage`, or with `remove_data` `items.purge` or `schema.write` (`details.required_scope`), or with `remove_data` it is an app's sign-in or a key an app made and the grant is another app's.
-             *     - `type_not_permitted`: a key or an app's sign-in lacks write on a type under the app's namespaces with `remove_data`. `details.grant` names `<vendor>.*`.
+             * @description - `forbidden`: you don't have `grants.manage`, or with `remove_data` `items.purge` or `schema.write` (`details.required_scope`); or with `remove_data`, the app holds a namespace and Marfa has no record of who made your key.
+             *     - `type_not_permitted`: with `remove_data`, you don't have write on every type under the app's namespaces. `details.grant` names `<vendor>.*`.
              */
             403: {
                 headers: {
@@ -46904,8 +46904,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: the credential lacks `grants.manage`, and `details.required_scope` names it, or it is an app's sign-in or a key an app made and another app or the owner holds the namespace.
-             *     - `type_not_permitted`: a key or an app's sign-in lacks read on a type under the namespace. `details.grant` names `<vendor>.*`.
+             * @description - `forbidden`: you don't have `grants.manage`, and `details.required_scope` names it; or an app holds the namespace and Marfa has no record of who made your key.
+             *     - `type_not_permitted`: you don't have read on every type under the namespace. An app gets it from access to every app's own data or this app's. `details.grant` names `<vendor>.*`.
              */
             403: {
                 headers: {
@@ -47053,8 +47053,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: the credential lacks `grants.manage`, `items.purge`, or `schema.write` while types are registered there (`details.required_scope`), or it is an app's sign-in or a key an app made and another app or the owner holds the namespace.
-             *     - `type_not_permitted`: a key or an app's sign-in lacks write on a type under the namespace. `details.grant` names `<vendor>.*`.
+             * @description - `forbidden`: you don't have `grants.manage`, `items.purge`, or `schema.write` while types are registered there (`details.required_scope`); or an app holds the namespace and Marfa has no record of who made your key.
+             *     - `type_not_permitted`: you don't have write on every type under the namespace. `details.grant` names `<vendor>.*`.
              */
             403: {
                 headers: {
@@ -48784,7 +48784,7 @@ export interface operations {
             query?: {
                 /** @description For an app, also revoke every key it minted but an owner's key (`owner_key`), as its `minted_by` entries show. Only an app takes it. */
                 revoke_keys?: boolean;
-                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, and every webhook naming those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. `false` or omitted keeps them. */
+                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, and every webhook naming those types. Needs `items.purge`, `schema.write` and write on those types. `false` or omitted keeps them. */
                 remove_data?: boolean;
                 /** @description With `true`, returns what ending would end and delete and ends nothing. It refuses as the call without it would. Not with `confirm`. Omitting it, or `false`, ends the sign-in. */
                 dry_run?: boolean;
@@ -48860,8 +48860,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: the credential lacks `sign_ins.manage`, or with `remove_data` `items.purge` or `schema.write` (`details.required_scope`), or with `remove_data` it is an app's sign-in or a key an app made and the ID names another app.
-             *     - `type_not_permitted`: a key or an app's sign-in lacks write on a type under the app's namespaces with `remove_data`. `details.grant` names `<vendor>.*`.
+             * @description - `forbidden`: you don't have `sign_ins.manage`, or with `remove_data` `items.purge` or `schema.write` (`details.required_scope`); or with `remove_data`, the app holds a namespace and Marfa has no record of who made your key.
+             *     - `type_not_permitted`: with `remove_data`, you don't have write on every type under the app's namespaces. `details.grant` names `<vendor>.*`.
              */
             403: {
                 headers: {
