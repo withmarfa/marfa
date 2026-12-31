@@ -974,6 +974,22 @@ When a caller lists the bin, restores an item from it or purges one, the server 
 
 **Tests:** `compliance/hidden-types.test.ts › lists an app item in the bin, and restores and purges it, as it does any item the type map reaches`.
 
+### `items/hidden-types-webhooks`
+
+If an item is of a hidden type that a webhook's `type_filter` does not ask for under `items/hidden-types-webhooks-asked`, then the server MUST NOT deliver an event about the item to that webhook.
+
+**Reason:** a webhook posts outside the instance, so an owner who asks for no type is told about their own items and not what apps keep for themselves (`items/hidden-types`). An event is judged when it is matched to the webhook and again at each attempt, so a webhook made before, a retry and a redelivery are judged alike, and an item already purged is judged by the type its event carries. An edge event is not about one item (`events/webhook-filter-edges`).
+
+**Tests:** `compliance/hidden-types.test.ts › sends a webhook no event of a hidden item unless its type_filter asks for the type`, `› sends a webhook whose type_filter names a visible type no event of a hidden subtype of it`, `› cancels a redelivery of a hidden item's event once the type_filter no longer asks for its type`.
+
+### `items/hidden-types-webhooks-asked`
+
+While a webhook's `type_filter` is a hidden type written exactly, or a pattern under `app.`, the server MUST deliver to it the events about each item of a hidden type that the filter selects and the webhook's credential may read.
+
+**Reason:** a webhook takes no `include`, so a pattern under `app.` is how an owner asks for an app's types, where a listing opens none to a wildcard (`search-and-filters/type-hidden-exact`). A pattern under `system.` asks for nothing, as in a listing.
+
+**Tests:** `compliance/hidden-types.test.ts › sends a webhook no event of a hidden item unless its type_filter asks for the type`.
+
 ### `items/get`
 
 When a key sends `GET /items/{id}` for an item it may read that is not in the bin, the server MUST answer `200` with the `item` and its `metadata`, every field as the write that made it stored it.

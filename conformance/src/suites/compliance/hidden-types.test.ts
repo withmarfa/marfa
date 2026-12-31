@@ -8,6 +8,8 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { pollUntil } from "../../utils/wait.js";
+import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 const HIDDEN = "app.acme.setting";
 const SHOWN = "user.hidden_witness";
@@ -441,5 +443,173 @@ describe("hidden app types", () => {
       idsOf(viewed.data.data).sort(),
       "the hidden item cut the view's walk short, or was listed",
     ).toEqual([root, leaf].sort());
+  });
+});
+
+describe("webhooks and hidden types", () => {
+  const EVENTS = [
+    "item.created",
+    "item.updated",
+    "metadata.changed",
+    "item.trashed",
+    "item.restored",
+    "item.purged",
+  ];
+
+  async function hook(url: string, type_filter?: string): Promise<string> {
+    const made = await owner.createWebhook({
+      url,
+      events: EVENTS,
+      type_filter,
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    return made.data.id;
+  }
+
+  async function made(
+    type: string,
+    properties: Record<string, unknown>,
+  ): Promise<MarfaItem> {
+    const answer = await owner.createItem({ type, properties });
+    expect(answer.status, JSON.stringify(answer.error)).toBe(201);
+    return answer.data.item;
+  }
+
+  // One item through every event a webhook can name about it.
+  async function lived(type: string): Promise<string> {
+    const { id, version } = await made(type, { name: "hooked" });
+    const updated = await owner.updateItem(id, {
+      version,
+      properties: { name: "changed" },
+    });
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    expect((await owner.addTags(id, ["hooked"])).status).toBe(200);
+    expect((await owner.deleteItem(id)).status).toBe(200);
+    const restored = await owner.restoreItem(id);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect((await owner.deleteItem(id)).status).toBe(200);
+    const purged = await localFetch(
+      server.controlSocket,
+      `${server.apiUrl}/items/${id}/purge?version=${String(restored.data.item.version)}`,
+      { method: "POST" },
+    );
+    expect(purged.status).toBe(200);
+    return id;
+  }
+
+  function heard(receiver: Receiver, label: string, id: string): string[] {
+    return receiver.received
+      .filter((r) => r.path === `/hook/${label}` && r.body.includes(id))
+      .map((r) => String(r.headers["x-marfa-event-type"]))
+      .sort();
+  }
+
+  it("sends a webhook no event of a hidden item unless its type_filter asks for the type", async ({
+    signal,
+  }) => {
+    const receiver = await startReceiver();
+    try {
+      const unfiltered = await hook(receiver.hookUrl("unfiltered"));
+      await hook(receiver.hookUrl("named"), HIDDEN);
+      await hook(receiver.hookUrl("pattern"), "app.acme.*");
+      await hook(receiver.hookUrl("views"), "system.view");
+
+      const hidden = await lived(HIDDEN);
+      const view = await owner.createView({ title: "hooked" });
+      expect(view.status, JSON.stringify(view.error)).toBe(201);
+      const viewId = view.data.item.id;
+      const shown = await lived(SHOWN);
+
+      const every = [...EVENTS].sort();
+      await pollUntil(
+        "every event a filter asks for",
+        () =>
+          heard(receiver, "unfiltered", shown).length >= every.length &&
+          heard(receiver, "named", hidden).length >= every.length &&
+          heard(receiver, "pattern", hidden).length >= every.length &&
+          heard(receiver, "views", viewId).length > 0
+            ? true
+            : undefined,
+        signal,
+      );
+      expect(heard(receiver, "named", hidden)).toEqual(every);
+      expect(heard(receiver, "pattern", hidden)).toEqual(every);
+      expect(heard(receiver, "views", viewId)).toEqual(["item.created"]);
+      expect(heard(receiver, "unfiltered", shown)).toEqual(every);
+      // Events are matched in the order they were logged, so once the last is delivered every earlier one was queued or passed over.
+      const log = await owner.listWebhookDeliveries(unfiltered);
+      expect(log.data.data).toHaveLength(every.length);
+      expect(heard(receiver, "unfiltered", hidden)).toEqual([]);
+      expect(heard(receiver, "unfiltered", viewId)).toEqual([]);
+    } finally {
+      await receiver.close();
+    }
+  });
+
+  it("sends a webhook whose type_filter names a visible type no event of a hidden subtype of it", async ({
+    signal,
+  }) => {
+    const subtype = `app.acme.jotting-${String(Date.now())}`;
+    const registered = await owner.registerType({
+      id: subtype,
+      parent: "core.note",
+      fields: {},
+    });
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const receiver = await startReceiver();
+    try {
+      const notes = await hook(receiver.hookUrl("notes"), "core.note");
+      await hook(receiver.hookUrl("subtype"), subtype);
+      const hidden = await made(subtype, { body: "the app's own" });
+      const shown = await made("core.note", { body: "a person's" });
+      await pollUntil(
+        "each webhook's event",
+        () =>
+          heard(receiver, "notes", shown.id).length > 0 &&
+          heard(receiver, "subtype", hidden.id).length > 0
+            ? true
+            : undefined,
+        signal,
+      );
+      const log = await owner.listWebhookDeliveries(notes);
+      expect(log.data.data).toHaveLength(1);
+      expect(heard(receiver, "notes", hidden.id)).toEqual([]);
+    } finally {
+      await receiver.close();
+    }
+  });
+
+  it("cancels a redelivery of a hidden item's event once the type_filter no longer asks for its type", async ({
+    signal,
+  }) => {
+    const refusing = await startReceiver({ status: 400 });
+    try {
+      const id = await hook(refusing.hookUrl("redelivered"), HIDDEN);
+      await made(HIDDEN, { name: "refused" });
+      const delivery = async (status: string) =>
+        (await owner.listWebhookDeliveries(id)).data.data.find(
+          (row) => row.status === status,
+        );
+      const failed = await pollUntil(
+        "the refused delivery to fail",
+        () => delivery("failed"),
+        signal,
+      );
+      const unnamed = await owner.updateWebhook(id, { type_filter: null });
+      expect(unnamed.status, JSON.stringify(unnamed.error)).toBe(200);
+      const again = await owner.rawRequest(
+        `/webhooks/${id}/deliveries/${failed.id}/redeliver`,
+        { method: "POST" },
+      );
+      expect(again.status, JSON.stringify(again.error)).toBe(202);
+      await pollUntil(
+        "the redelivery to be canceled",
+        () => delivery("canceled"),
+        signal,
+      );
+      expect(refusing.received).toHaveLength(1);
+    } finally {
+      await refusing.close();
+    }
   });
 });
