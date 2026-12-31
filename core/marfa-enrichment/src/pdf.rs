@@ -94,12 +94,11 @@ mod native {
                 break;
             }
             // A page PDFium cannot load is left out; the rest are still read.
-            let Ok(page) = pages.get(index) else {
+            let Ok(mut page) = pages.get(index) else {
                 continue;
             };
-            let layer = page
-                .text()
-                .map(|text| clean(&text.all()))
+            let layer = page_text(&mut page)
+                .map(|text| clean(&text))
                 .unwrap_or_default();
             let visible = layer.chars().filter(|c| !c.is_whitespace()).count();
             let mut text = layer;
@@ -117,6 +116,58 @@ mod native {
             sink.break_line();
         }
         Ok(cut_short)
+    }
+
+    fn page_text(page: &mut PdfPage) -> Result<String, PdfiumError> {
+        // Not `text.all()`: it reads a box from zero to the size as shown, but
+        // characters lie where the page stores them (pdfium-render 0.9.8).
+        let bounds = page.boundaries().bounding()?.bounds;
+        let rotation = page.rotation()?;
+        if rotation != PdfPageRenderRotation::None {
+            let text = page.text()?;
+            if is_turned(&text) {
+                return Ok(characters_within(&text, bounds));
+            }
+            drop(text);
+            // PDFium orders lines by the page as shown. For text stored upright
+            // that reverses them, and joins the wrong halves of hyphenated words.
+            page.set_rotation(PdfPageRenderRotation::None);
+        }
+        let read = page.text().map(|text| text.inside_rect(bounds));
+        // A scanned page is still drawn as it is shown.
+        page.set_rotation(rotation);
+        read
+    }
+
+    fn is_turned(text: &PdfPageText) -> bool {
+        let chars = text.chars();
+        let balance: i64 = chars
+            .iter()
+            .filter(|c| !c.is_generated().unwrap_or(true))
+            .map(|c| match c.angle_radians() {
+                Ok(angle) if angle.cos() < 0.5 => 1,
+                _ => -1,
+            })
+            .sum();
+        balance > 0
+    }
+
+    // PDFium's read of a box breaks a line only where the height changes, which
+    // joins the lines of turned text. Its characters carry its own line breaks.
+    // Each `unicode_value` is one UTF-16 unit, so `unicode_char` would drop both
+    // halves of a pair (PDFium chromium/8206).
+    fn characters_within(text: &PdfPageText, bounds: PdfRect) -> String {
+        let units: Vec<u16> = text
+            .chars()
+            .iter()
+            .filter(|c| {
+                c.is_generated().unwrap_or(false)
+                    || c.tight_bounds().is_ok_and(|at| at.does_overlap(&bounds))
+            })
+            .map(|c| c.unicode_value() as u16)
+            .filter(|&unit| unit != 0)
+            .collect();
+        String::from_utf16_lossy(&units)
     }
 
     /// PDFium initializes once for the whole process, and its handle is shared by every reading.
