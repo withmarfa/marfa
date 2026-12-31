@@ -87,7 +87,7 @@ updates:
       - dependency-name: "notify"
         update-types:
           - "version-update:semver-major"
-      # From 0.40, calamine takes an amount for a date where its number format holds a letter such as the `E` of `EUR` (tafia/calamine#883, #922).
+      # From 0.40, calamine takes an amount for a date where its number format holds a letter such as the `E` of `EUR` (tafia/calamine#883, tafia/calamine#922).
       # calamine 0.39 reads with cfb 0.16. Look again when a release of calamine carries both fixes.
       - dependency-name: "calamine"
         update-types:
