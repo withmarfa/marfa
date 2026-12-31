@@ -254,6 +254,8 @@ pub(super) enum Missing {
     Unwalked,
 }
 
+const UNANSWERED: &str = "the server does not answer, so Marfa decides once it does whether the file was deleted or moved to another folder";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Letting {
     Sweep,
@@ -4440,6 +4442,8 @@ impl Folder {
                 },
             };
             let among = if trash { Among::Readable } else { Among::Every };
+            // Asked before the look. A quick pass deletes nothing.
+            let sends = trash || letting == Letting::Quick || peers.server_answers();
             // Found where that folder had no file of the item, so the file it binds to the item since is this one.
             let arrived =
                 matches!(&journaled, Some(row) if row.kept == Some(state::Kept::Arriving));
@@ -4518,14 +4522,17 @@ impl Folder {
                         if let Some(missing) = put_back()? {
                             return Ok(missing);
                         }
-                        if attempts == 0
-                            && !trash
-                            && let Some(unsure) = peers.withheld()
-                        {
-                            let reason = unsure.reason.clone();
-                            let kept = state::Kept::Unsure(unsure);
-                            state::journal_keep(&*self.core.conn()?, path, item_id, Some(&kept))?;
-                            return Ok(Missing::Unsure(reason));
+                        if attempts == 0 && !trash {
+                            let archived_away = !holds && item.state == ItemState::Archived;
+                            if let Some(unsure) =
+                                peers.withheld(&lost, !file_item, archived_away)?
+                            {
+                                return self.hold_missing(path, item_id, unsure);
+                            }
+                            if !sends {
+                                state::journal_keep(&*self.core.conn()?, path, item_id, None)?;
+                                return Ok(Missing::Unsure(UNANSWERED.into()));
+                            }
                         }
                         let (seen, changed) = match decided.take() {
                             Some(decided) => decided,
@@ -4584,19 +4591,9 @@ impl Folder {
                         let deleted = if trash {
                             delete()?
                         } else {
-                            match peers.while_alone(delete)? {
+                            match peers.while_untaken(item_id, delete)? {
                                 Ok(deleted) => deleted,
-                                Err(unsure) => {
-                                    let reason = unsure.reason.clone();
-                                    let kept = state::Kept::Unsure(unsure);
-                                    state::journal_keep(
-                                        &*self.core.conn()?,
-                                        path,
-                                        item_id,
-                                        Some(&kept),
-                                    )?;
-                                    return Ok(Missing::Unsure(reason));
-                                }
+                                Err(unsure) => return self.hold_missing(path, item_id, unsure),
                             }
                         };
                         match deleted {
