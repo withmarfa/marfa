@@ -362,10 +362,13 @@ describe("the advice of a refused archive export", () => {
       details: refused!.details,
     });
     await expectMatchesSchema("POST", "/backups", 409, backup.error);
-    const concern = (await attentionOf(server)).find((held) =>
-      held.description.includes(refused!.message),
+    const concern = (await attentionOf(server)).find(
+      (held) => held.kind === "backup" && held.reference === "run",
     );
-    expect(concern).toBeDefined();
+    expect(concern?.description).toContain(
+      `Set the bulk request limit to at least ${String(refused!.details.least_value)}`,
+    );
+    expect(concern?.settings).toEqual([refused!.details.setting!]);
 
     await limitedTo(refused!.details.least_value!);
     const again = await backedUp();

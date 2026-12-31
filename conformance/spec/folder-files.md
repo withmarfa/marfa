@@ -11,7 +11,7 @@ Marfa always:
 - **Keeps a change it hasn't sent** until the server takes it or the person drops it (`queue-and-verdicts/queue-survives-restart`, `queue-and-verdicts/rehydration-keeps-queue`, `queue-and-verdicts/clear-keeps-content`, `folder-sync/pull-keeps-unsent-edit`, `folder-files/departed-unsent-edit-kept`).
 - **Keeps a copy of text it replaces:** in the file (`folder-files/write-editor-race`, `folder-files/write-displaced-put-back`), in a conflicted copy (`folder-files/unproven-different-copy`, `versions/copy-written`) or in the item's history (`versions/snapshot-written`), which the server thins as it ages (`housekeeping/thinning-policy`).
 - **Moves a deleted file's item to the bin** (`folder-files/missing-file-trashed`), or holds the file and says why (`folder-files/missing-file-held-reported`). A large removal waits for the owner (`folder-guards/removal-threshold`, `folder-guards/disk-removal-paused-deletions-unsent`).
-- **Says "in step" only when that's true** (`folder-guards/status-files`, `folder-sync/report-full-success`), and tells the owner when a directory reports that it can't sync, in `folders status` (`folder-sync/status-unavailable`) and in `marfa attention` (`folder-sync/report-unavailable`, `instance/attention-concerns`). A computer that sends no report, such as one that's off or whose sign-in ended, shows only by the age of its last one (`folder-status/read`).
+- **Says "in step" only when that's true** (`folder-guards/status-files`, `folder-sync/report-full-success`, `folder-documents/refused-edit-status`), and tells the owner when a directory reports that it can't sync, in `folders status` (`folder-sync/status-unavailable`) and in `marfa attention` (`folder-sync/report-unavailable`, `instance/attention-concerns`). A computer that sends no report, such as one that's off or whose sign-in ended, shows only by the age of its last one (`folder-status/read`).
 - **Stops a folder once it finds that its server was put back to an earlier copy,** and says how to go on (`folder-setup/restored-stops`, `folder-setup/restored-nothing-sent`, `folder-setup/restored-said`).
 
 Marfa doesn't promise:
@@ -2013,6 +2013,14 @@ When a person deletes a bound file whose edit the server refused, a device MUST 
 **Reason:** The refused edit never reached the item, and the device reads back the item in its place, so its absence from what the device would write now is no change made elsewhere. Counted as one, a pull would write the file back inside the grace and the person's delete of their own file would never stand. A refused edit spends no version, so a change another device makes to the item's properties moves its version and brings the file back under `folder-files/missing-file-changed-revives`. The server changes tags, state and edges without a version step, so they are still compared, a refused tag or state change aside. A write of the device's own that the server has not answered sits in the working copy at the version it was based on, so while one waits the whole item is compared.
 
 **Tests:** `device/folders-held-links.test.ts › trashes the item of a deleted file whose edit the server refused`, `› writes back a deleted file whose edit the server refused when another device archives its item`, `device/folders-refused-bytes-live.test.ts › leaves a picture, $name, deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes`, `› writes back a picture renamed and then deleted, rather than trash bytes it never showed`.
+
+### `folder-files/missing-refused-line-unchanged`
+
+When a person deletes a bound file with a `type`, `tier` or `occurred_at` line that the server refused, a device MUST retain the journaled deletion while the item has not changed in other content the file showed.
+
+**Reason:** a later save of the text lands and moves the item's version, so the refused line can't be told from a change made elsewhere by the version (`folder-files/missing-refused-edit-unchanged`).
+
+**Tests:** `device/folders-refused-edit-live.test.ts › leaves a note deleted whose type the server refused, after a later save of its text landed`.
 
 ### `folder-files/missing-refused-edit-revived`
 

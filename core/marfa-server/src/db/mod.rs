@@ -373,6 +373,14 @@ impl Db {
         Ok(serde_json::json!({ "writer": writer, "readers": readers }))
     }
 
+    #[cfg(test)]
+    pub async fn each_reader<T>(
+        &self,
+        look: impl Fn(&rusqlite::Connection) -> T,
+    ) -> Result<Vec<T>> {
+        self.readers.each(look).await
+    }
+
     /// Runs `watcher` on the writer's thread, with the connection, once now and after every write
     /// job, whether or not it committed. It must be quick and must not panic.
     pub async fn watch_writes(&self, watcher: Watcher) {

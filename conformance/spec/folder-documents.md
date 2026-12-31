@@ -520,7 +520,7 @@ When a file omits own-field lines the device never wrote into it, a device MUST 
 
 ### `folder-documents/behind-no-own-change`
 
-When a file's version line is missing, ahead of the copy, or behind the copy for reasons other than its own accepted edit, a device MUST NOT send its own-field changes.
+When a file's version line is missing, ahead of the copy, or behind the copy for reasons other than its own accepted edit, a device MUST NOT send its own-field changes, other than a line that `folder-documents/refused-line-sent-again` sends.
 
 **Tests:** `device/folders-frontmatter.test.ts › sends no own-field change from an old buffer, and flags the lines it would have changed`, `device/folders-frontmatter.test.ts › reads a quoted version line as the version, and a removed one as no version`.
 
@@ -1104,9 +1104,33 @@ While an item is in the bin and its file holds a refused state change, a device 
 
 ### `folder-documents/refused-edit-replaced`
 
-When a later save lands an edit replacing a refused edit, on the item or in a conflicted copy, a device MUST release the file's refusal hold.
+When the server refuses an edit of a file, a device MUST hold the file as refused until each field that the edit set or removed is settled: a later edit that carries the field lands, on the item or in a conflicted copy, the file shows the field as the item holds it, the file no longer shows a field that the edit set, or it shows again one that the edit removed.
 
-**Tests:** `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`, `› keeps the next save of a $kind as a conflicted copy and lets the file go, renamed first: $renamed`.
+**Reason:** the server refuses an edit whole, so every field it changed is still unsent. A later edit of the text alone says nothing about a property or a type that the server refused.
+
+**Tests:** `device/folders-refused-edit-live.test.ts › keeps a refused $field in the file, and says so, until it is $settled`, `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`, `› keeps the next save of a $kind as a conflicted copy and lets the file go, renamed first: $renamed`.
+
+### `folder-documents/refused-edit-status`
+
+While a file shows a change that the server refused, a device MUST NOT report the file's status as `in_step`.
+
+**Tests:** `device/folders-refused-edit-live.test.ts › keeps a refused $field in the file, and says so, until it is $settled`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
+
+### `folder-documents/refused-line-sent-again`
+
+When a save changes the frontmatter of a document whose `type`, `tier` or `occurred_at` line the server refused, a device MUST send the value that the line then gives, whatever version of the item the file shows.
+
+**Reason:** a type can be refused for a property that the document lacks, which the next save adds. A device never rewrites a file with a refused line, so the file can't catch up first with a change made elsewhere. A save of the text alone changes nothing that the server refused.
+
+**Tests:** `device/folders-refused-edit-live.test.ts › sends a refused $field again in an edit of its own with a save that changes the frontmatter, and not with a save of the text alone`, `› sends a corrected $field from a file whose item another client changed since`.
+
+### `folder-documents/refused-line-alone`
+
+When a device sends a `type`, `tier` or `occurred_at` line in place of one that the server refused, a device MUST send the line in an edit of its own, after the save's text and properties, unless it is a `type` line and the item's type doesn't take the save's properties.
+
+**Reason:** the server refuses an edit whole, so a wrong type in the same edit would keep the text of each save from the server. Properties that only the new type takes can't go before it.
+
+**Tests:** `device/folders-refused-edit-live.test.ts › sends a refused $field again in an edit of its own with a save that changes the frontmatter, and not with a save of the text alone`, `› sends a refused type together with a property that only the new type takes`.
 
 ### `folder-documents/refused-edit-released`
 

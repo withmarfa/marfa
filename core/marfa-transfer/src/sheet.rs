@@ -27,6 +27,8 @@ pub(crate) enum Cell {
     Text(String),
     Integer(i128),
     Float(f64),
+    // A number and its format's code, where the format shows it as other than its digits.
+    Formatted(f64, Arc<str>),
     Bool(bool),
     Date(Serial),
     // Boxed, so that a cell of any other kind takes less than half the room.

@@ -1100,6 +1100,34 @@ fn a_workbook_date_cell_is_an_own_time_in_the_named_zone() {
 }
 
 #[test]
+fn a_tag_and_a_key_with_no_field_take_a_number_as_its_format_shows_it() {
+    let read = |code: &str| {
+        let mut sheet = super::csv("ISBN,Tags\n1,2\n");
+        let number = crate::sheet::Cell::Formatted(42.0, code.into());
+        sheet.records[0].cells = vec![number.clone(), number];
+        let import = Import::new(sheet, shelf_books(), shelf_options("isbn")).unwrap();
+        import.records[0].clone()
+    };
+    let shown = read("00000");
+    assert_eq!(shown.key.as_deref(), Some("00042"));
+    assert_eq!(shown.tags, Some(vec!["00042".to_string()]));
+
+    let refused = read("0,000");
+    assert_eq!(refused.key, None);
+    let columns: Vec<_> = refused
+        .reasons
+        .iter()
+        .map(|reason| {
+            (
+                reason.header.as_deref(),
+                reason.message.contains("\"0,000\""),
+            )
+        })
+        .collect();
+    assert_eq!(columns, [(Some("Tags"), true), (Some("ISBN"), true)]);
+}
+
+#[test]
 fn a_key_in_every_record_is_refused_with_one_short_shared_message() {
     const ROWS: usize = 100_000;
     let mut text = String::from("Name,Vintage\n");

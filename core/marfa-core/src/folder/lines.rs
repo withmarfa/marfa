@@ -9,11 +9,10 @@ use super::shown::MovedLines;
 use super::state::{self, Awaited, Line};
 use super::{
     FILE_TYPE, Folder, LINK_EDGE, PLACEMENT_EDGE, bytes_of, fields, local_admission_refusal,
-    local_refusal_reason,
 };
-use crate::Result;
 use crate::body::resolve::{self, Names, Paths, Resolver};
 use crate::model::{Edge, EdgeDraft, EdgeEdit, EdgeOp, Item};
+use crate::{CoreError, Result};
 use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::catalog::{EdgeType, End, WrittenFrom};
@@ -228,7 +227,7 @@ pub(super) struct Outcome {
     pub unattached: Vec<String>,
     pub lines: Vec<Line>,
     pub held: Option<super::Hold>,
-    pub refused: Vec<(Line, String)>,
+    pub refused: Vec<(Line, CoreError)>,
     pub embeds: Vec<String>,
     pub awaited: Vec<Awaited>,
     pub refused_lookups: BTreeMap<String, String>,
@@ -581,7 +580,7 @@ impl Folder {
     ) -> Result<Outcome> {
         let item_id = work.item_id.as_str();
         let mut reasons: Vec<String> = Vec::new();
-        let mut refused: Vec<(Line, String)> = Vec::new();
+        let mut refused: Vec<(Line, CoreError)> = Vec::new();
         let mut unresolved = Unresolved {
             known: &work.refused_lookups,
             waiting: false,
@@ -933,7 +932,7 @@ impl Folder {
                 }
                 match (effect, result) {
                     (Effect::Created(line), Err(error)) => {
-                        refused.push((line, local_refusal_reason(&error)));
+                        refused.push((line, error));
                     }
                     (
                         Effect::Moved {
@@ -944,7 +943,7 @@ impl Folder {
                         },
                         Err(error),
                     ) => {
-                        refused.push((line, local_refusal_reason(&error)));
+                        refused.push((line, error));
                         for shown in &mut shown_by_group[group].2 {
                             if *shown == to {
                                 shown.clone_from(&from);

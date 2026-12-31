@@ -636,7 +636,7 @@ While a write or a deletion of a blob's bytes that the server stopped waiting fo
 
 ### `stores/drop-allowed`
 
-When a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs/{hash}/copies/{store}` for a copy that an attached store holds, and at least `min_copies` live copies, counted under `stores/detached-not-live` and `stores/held-not-live`, would remain, the server MUST answer `200`.
+When a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs/{hash}/copies/{store}` for a copy that an attached store holds, and at least `min_copies` live copies, counted under `stores/detached-not-live` and `stores/held-not-live`, would remain and are confirmed as `stores/drop-confirms-copies` says, the server MUST answer `200`.
 
 **Tests:** `compliance/blob-rules.test.ts › drops a copy while the minimum holds and refuses the drop that would break it`, `› answers the drop door's refusals in their order`.
 
@@ -674,11 +674,11 @@ When the server answers a drop with `409 copies_below_minimum`, the server MUST 
 
 ### `stores/drop-confirms-copies`
 
-If a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs/{hash}/copies/{store}`, and fewer than `min_copies` of the other live copies are confirmed by their stores, each asked within 15 seconds, then the server MUST answer `409 copies_below_minimum`.
+If a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs/{hash}/copies/{store}`, and fewer than `min_copies` of the other live copies, leaving out each one that the last try of `blob-integrity` counted as `unreadable` (`stores/integrity-unreadable-counted`), are confirmed by their stores, each asked within 15 seconds, then the server MUST answer `409 copies_below_minimum`.
 
-**Reason:** the copy record can name a copy its store no longer holds, such as one removed from the store by hand or lost with a disk. A drop that trusted the copy record could remove the last copy that holds the bytes. A store that fails or does not answer confirms nothing, and neither does an object store that answers with another store's marker (`stores/object-store-itself`) or for an object that does not name it (`stores/object-answer-names-store`). A copy whose object the server did not write confirms nothing either (`stores/held-not-live`).
+**Reason:** the copy record can name a copy its store no longer holds, such as one removed from the store by hand or lost with a disk. A drop that trusted the copy record could remove the last copy that holds the bytes. A store that fails or does not answer confirms nothing, and neither does an object store that answers with another store's marker (`stores/object-store-itself`) or for an object that does not name it (`stores/object-answer-names-store`). A copy whose object the server did not write confirms nothing either (`stores/held-not-live`). A store confirms a file by its size, which a disk still gives for a file it cannot read.
 
-**Tests:** `compliance/blob-rules.test.ts › refuses a drop the copy record allows when the other copy is gone from its store, and keeps the copy`.
+**Tests:** `compliance/blob-rules.test.ts › refuses a drop the copy record allows when the other copy is gone from its store, and keeps the copy`, `compliance/blob-file-unreadable.test.ts › refuses a drop while the last check could not read the only other copy, and allows it once a check reads that copy`.
 
 ### `stores/drop-held-by-backup`
 
@@ -764,7 +764,7 @@ The `blob-integrity` housekeeping job checks the copies the copy record names.
 
 ### `stores/integrity-result`
 
-When a caller authorized by `instance.maintain` or local authority runs `blob-integrity`, the server MUST answer the run's `result` as `verified`, the copies it found intact, `struck`, the copies it struck, `bytes`, the total size of the blobs whose copies it checked, counted once per copy whether it read the copy, asked the object store about it or found it missing, and of those whose bytes it read under `stores/integrity-last-copy-found` and `stores/cleanup-keeps-last`, and `unreachable`, the attached stores it could not reach or took no answer from as the store's own.
+When a caller authorized by `instance.maintain` or local authority runs `blob-integrity`, the server MUST answer the run's `result` as `verified`, the copies it found intact, `struck`, the copies it struck, `bytes`, the total size of the blobs whose copies it checked, counted once per copy whether it read the copy, asked the object store about it or found it missing, and of those whose bytes it read under `stores/integrity-last-copy-found` and `stores/cleanup-keeps-last`, `unreadable`, the copies it could not read in a store that still answered (`stores/integrity-unreadable-counted`), and `unreachable`, the attached stores it could not reach, took no answer from as the store's own, or left out under `stores/integrity-unreadable-in-a-row`.
 
 **Tests:** `compliance/blob-store-folders.test.ts › stamps each intact copy with the time of the check, and moves the stamp on the next check`, `› strikes a copy found altered or missing, counts it, keeps the bytes of the altered one and names them in attention, and removes the file of the missing one`.
 
@@ -882,6 +882,50 @@ When a run of `blob-integrity` cannot reach a store, the server MUST count the s
 
 **Tests:** `compliance/blob-store-folders.test.ts › strikes nothing, answers 503 for the blob while no store can, and serves it again when the folder returns`, `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`.
 
+### `stores/integrity-unreadable-counted`
+
+If a read of a disk copy's file, or a question to the object store about a copy, fails in a run of `blob-integrity` while the store still answers as itself and does not say that the copy is missing, then the server MUST count the copy in the run's `unreadable`.
+
+**Reason:** a disk with one bad sector, a file the server may not read or an object the store refuses says nothing of the store's other files. A disk store answers as itself while its folder and `.marfa-store` marker do, and an object store while its marker reads. The size of such a copy stays out of the run's `bytes`, so that a large file that does not read does not use up the run.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › checks a store's other files when one can't be read, counts that one, and strikes nothing`.
+
+### `stores/integrity-unreadable-no-answer`
+
+If a store leaves unanswered for 15 seconds a question from a run of `blob-integrity` whether it holds a blob, or leaves a read of a blob's bytes unfinished for 15 seconds and one second for each 262144 bytes of the blob, while the store still answers as itself, then the server MUST count the copy in the run's `unreadable`.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › counts a file whose read never ends, and checks the store's other files`.
+
+### `stores/integrity-unreadable-others`
+
+When a run of `blob-integrity` counts a copy as `unreadable`, the server MUST still check the store's other copies, except as `stores/integrity-unreadable-in-a-row` says.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › checks a store's other files when one can't be read, counts that one, and strikes nothing`, `compliance/blob-file-unreadable.test.ts › counts a file whose read never ends, and checks the store's other files`.
+
+### `stores/integrity-unreadable-keeps`
+
+When a run of `blob-integrity` counts a copy as `unreadable`, the server MUST leave the copy, its bytes and its `verified_at` as they were.
+
+**Reason:** a read that fails is not evidence that the bytes are altered or gone.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › checks a store's other files when one can't be read, counts that one, and strikes nothing`.
+
+### `stores/integrity-unreadable-in-a-row`
+
+When a run of `blob-integrity` counts as `unreadable` three copies in a row that the copy record names in one store, the server MUST ask that store nothing more in the run and count it in the run's `unreachable`.
+
+**Reason:** a store whose every read hangs would otherwise take the whole run, one wait at a time.
+
+**Tests:** `compliance/blob-store-bounds.test.ts › checks the copies of a store that can answer when another cannot be reached`, `compliance/blob-store-silent.test.ts › finishes, counts each silent store as unreachable, strikes nothing, and checks the copies once the stores answer`.
+
+### `stores/integrity-search-unreadable`
+
+When a run of `blob-integrity` cannot read files of which the copy record names no copy in a store that still answers as itself, the server MUST still check the copies the copy record names in that store.
+
+**Reason:** a run tries such files before it checks the copies, and nothing moves them back in an order, so they would otherwise leave the store out of every run.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › checks the recorded copies in every run while three files with no copy recorded can't be read`.
+
 ### `stores/integrity-unreachable-others`
 
 When a run of `blob-integrity` cannot reach one store, the server MUST still check the copies in the stores it can reach.
@@ -889,14 +933,6 @@ When a run of `blob-integrity` cannot reach one store, the server MUST still che
 **Reason:** the unreachable store's copies are never stamped, so they would otherwise stay first in the order and fill every run's 500 copies.
 
 **Tests:** `compliance/blob-store-bounds.test.ts › checks the copies of a store that can answer when another cannot be reached`.
-
-### `stores/integrity-no-answer`
-
-If an attached store leaves unanswered for 15 seconds a question from a run of `blob-integrity` whether it holds a blob, or a read of a blob's bytes, then the server MUST count the store in the run's `unreachable`.
-
-**Reason:** a store that hangs is one the run cannot reach, so its copies are left as they were (`stores/integrity-unreachable-keeps`) and the run ends rather than waiting on it.
-
-**Tests:** `compliance/blob-store-silent.test.ts › finishes, counts each silent store as unreachable, strikes nothing, and checks the copies once the stores answer`.
 
 ### `stores/integrity-delete-no-answer`
 
@@ -930,15 +966,17 @@ When a run of `blob-integrity` has struck a copy of a blob that another attached
 
 ### `stores/integrity-order`
 
-When a run of `blob-integrity` takes copies to check, the server MUST take first the copies never checked and then the least recently checked, breaking ties by hash and then by store id, across every store rather than one store after another.
+When a run of `blob-integrity` takes copies to check, the server MUST take first the copies it never tried and then the least recently tried, a try that could not read the copy included, breaking ties by hash and then by store id, across every store rather than one store after another.
 
-**Tests:** `compliance/blob-store-bounds.test.ts › checks no more copies than the batch in one run, least recently checked first and across the stores`.
+**Reason:** a copy that never reads would otherwise come first in every run.
+
+**Tests:** `compliance/blob-store-bounds.test.ts › checks no more copies than the batch in one run, least recently checked first and across the stores`, `compliance/blob-file-unreadable.test.ts › puts a file it could not read behind the files it tried less recently, and tries it again`.
 
 ### `stores/integrity-count-bound`
 
-When a run of `blob-integrity` has copies to check, the server MUST check at most 500 of them.
+When a run of `blob-integrity` has copies to check, the server MUST try at most 500 of them, those it counts as `unreadable` included.
 
-**Tests:** `compliance/blob-store-bounds.test.ts › checks no more copies than the batch in one run, least recently checked first and across the stores`.
+**Tests:** `compliance/blob-store-bounds.test.ts › checks no more copies than the batch in one run, least recently checked first and across the stores`, `compliance/blob-file-unreadable.test.ts › puts a file it could not read behind the files it tried less recently, and tries it again`.
 
 ### `stores/integrity-byte-bound`
 
@@ -1324,11 +1362,11 @@ If a store cannot delete the bytes of a copy the server dropped, struck or purge
 
 ### `stores/cleanup-keeps-last`
 
-If the bytes of a registered blob wait in a store for the retry of `stores/cleanup-retried`, and no other attached store has just answered, as itself, that it holds a copy the server wrote of the blob at the blob's size, then the server MUST leave the bytes in the store.
+If the bytes of a registered blob wait in a store for the retry of `stores/cleanup-retried`, and no other attached store has just answered, as itself, that it holds a copy the server wrote of the blob at the blob's size, leaving out a copy that the last try of `blob-integrity` counted as `unreadable` (`stores/integrity-unreadable-counted`), then the server MUST leave the bytes in the store.
 
-**Reason:** the copy record can name a copy that is gone, such as one in a bucket that was emptied or that no longer holds the store's marker, so these bytes can be the last. Whole bytes are recorded as the store's copy again, and altered ones are kept as `stores/struck-altered-kept` keeps them.
+**Reason:** the copy record can name a copy that is gone, such as one in a bucket that was emptied or that no longer holds the store's marker, or one that no longer reads, so these bytes can be the last. Whole bytes are recorded as the store's copy again, and altered ones are kept as `stores/struck-altered-kept` keeps them.
 
-**Tests:** `compliance/blob-store-bounds.test.ts › keeps whole bytes whose deletion waits when the bucket lost their other copy, whether or not it lost the store's marker too`.
+**Tests:** `compliance/blob-store-bounds.test.ts › keeps whole bytes whose deletion waits when the bucket lost their other copy, whether or not it lost the store's marker too`, `compliance/blob-file-unreadable.test.ts › keeps whole bytes whose deletion waits while the last check could not read their only other copy`.
 
 ### `stores/cleanup-isolated`
 

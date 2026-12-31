@@ -6,6 +6,7 @@ use marfa_rules::time;
 use serde_json::{Number, Value};
 
 use crate::error::Refusal;
+use crate::number_format::{self, Shown};
 use crate::sheet::{Cell, DateSystem, Serial, shown};
 
 // The most a whole number may hold and stay exact, as Marfa serves it back.
@@ -317,6 +318,12 @@ impl Convert {
 
     pub(crate) fn fits(&self, kind: &str, cells: &[&Cell], column: usize) -> bool {
         let definition = serde_json::json!({ "type": kind });
+        // Such a kind would lose the zeros.
+        if matches!(kind, "integer" | "number")
+            && cells.iter().any(|cell| matches!(cell, Cell::Formatted(..)))
+        {
+            return false;
+        }
         cells
             .iter()
             .all(|cell| self.value_in(cell, &definition, Some(column)).is_ok())
@@ -552,7 +559,7 @@ fn serial_day(serial: &Serial) -> Result<(i64, i64), String> {
 fn not_a(cell: &Cell, wanted: &str) -> String {
     let held = match cell {
         Cell::Text(_) => "text",
-        Cell::Integer(_) | Cell::Float(_) => "a number",
+        Cell::Integer(_) | Cell::Float(_) | Cell::Formatted(..) => "a number",
         Cell::Bool(_) => "a true or false",
         Cell::Date(_) => "a date",
         Cell::Json(value) if value.is_array() => "a list",
@@ -582,6 +589,15 @@ pub(crate) fn text(cell: &Cell) -> Result<Value, String> {
             digits_trusted(*value).map(|()| Value::String(number::text(*value)))
         }
         Cell::Float(value) if value.is_finite() => Ok(Value::String(number::text(*value))),
+        Cell::Formatted(value, code) => match number_format::shown(*value, code) {
+            Shown::Text(shown) => Ok(Value::String(shown)),
+            Shown::Plain => text(&Cell::Float(*value)),
+            Shown::Unknown => Err(format!(
+                "holds {}, which its number format \"{}\" shows with leading zeros in a way Marfa can't read. Write the value as text in the spreadsheet, or import the column as a number.",
+                number::text(*value),
+                shown(code)
+            )),
+        },
         Cell::Bool(flag) => Ok(Value::String(flag.to_string())),
         Cell::Date(_) => Err("holds a date, and the column holds text. Format the cell as text, or use a date column.".into()),
         other => Err(not_a(other, "text")),
@@ -648,11 +664,15 @@ fn integer(cell: &Cell) -> Result<Value, String> {
             exact(whole(source)?, source)
         }
         Cell::Integer(held) => exact(*held, &held.to_string()),
-        Cell::Float(value) if value.fract() == 0.0 && value.is_finite() => {
+        Cell::Float(value) | Cell::Formatted(value, _)
+            if value.fract() == 0.0 && value.is_finite() =>
+        {
             digits_trusted(*value)?;
             exact(*value as i128, &number::text(*value))
         }
-        Cell::Float(value) => Err(format!("{} is not a whole number.", number::text(*value))),
+        Cell::Float(value) | Cell::Formatted(value, _) => {
+            Err(format!("{} is not a whole number.", number::text(*value)))
+        }
         other => Err(not_a(other, "a whole number")),
     }
 }
@@ -700,7 +720,7 @@ fn float(cell: &Cell) -> Result<Value, String> {
     match cell {
         Cell::Text(source) => float_text(source.trim()),
         Cell::Integer(held) => exact(*held, &held.to_string()),
-        Cell::Float(value) => Number::from_f64(*value)
+        Cell::Float(value) | Cell::Formatted(value, _) => Number::from_f64(*value)
             .map(Value::Number)
             .ok_or_else(|| "is not a finite number.".to_string()),
         other => Err(not_a(other, "a number")),

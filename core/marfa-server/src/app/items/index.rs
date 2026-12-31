@@ -187,6 +187,10 @@ pub fn reindex_page(tx: &Transaction<'_>, rules: &Rules, budget: usize) -> Resul
         }
         left -= page.len();
     }
+    queued(tx)
+}
+
+pub fn queued(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx
         .prepare_cached("SELECT EXISTS (SELECT 1 FROM items_fts_stale)")?
         .query_row([], |row| row.get(0))?)

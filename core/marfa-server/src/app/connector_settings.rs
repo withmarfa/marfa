@@ -637,16 +637,20 @@ pub(crate) fn restore(
     Ok(to_set)
 }
 
-pub(crate) async fn unreadable(app: &Arc<App>) -> Result<Vec<(String, String)>> {
+pub(crate) struct UnreadableSecret {
+    pub(crate) plugin: String,
+    pub(crate) name: String,
+    pub(crate) label: String,
+}
+
+pub(crate) async fn unreadable(app: &Arc<App>) -> Result<Vec<UnreadableSecret>> {
     let sealer = app.settings.shared_sealer();
     app.db
         .read(move |tx| {
             let mut found = Vec::new();
             for record in connector_hosts::records(tx)? {
                 match unreadable_of(tx, &record, &sealer) {
-                    Ok(names) => {
-                        found.extend(names.into_iter().map(|name| (record.plugin.clone(), name)))
-                    }
+                    Ok(secrets) => found.extend(secrets),
                     Err(refused) => tracing::warn!(
                         plugin = record.plugin,
                         error = %refused,
@@ -659,12 +663,20 @@ pub(crate) async fn unreadable(app: &Arc<App>) -> Result<Vec<(String, String)>> 
         .await
 }
 
-fn unreadable_of(tx: &Transaction<'_>, record: &Record, sealer: &Sealer) -> Result<Vec<String>> {
+fn unreadable_of(
+    tx: &Transaction<'_>,
+    record: &Record,
+    sealer: &Sealer,
+) -> Result<Vec<UnreadableSecret>> {
     let held = held_of(tx, record)?;
     let mut found = Vec::new();
     for setting in held.declared.iter().filter(|setting| setting.secret) {
         if matches!(held.now(setting, sealer)?, Now::Unreadable) {
-            found.push(setting.name.clone());
+            found.push(UnreadableSecret {
+                plugin: record.plugin.clone(),
+                name: setting.name.clone(),
+                label: setting.label.clone(),
+            });
         }
     }
     Ok(found)

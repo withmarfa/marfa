@@ -17,6 +17,7 @@ import {
   backupInBucket,
   backupName,
   bucketAt,
+  expectPlainWords,
   instanceIdOf,
   ownerOf,
   partName,
@@ -36,9 +37,18 @@ import {
   replicateUntilCaughtUp,
   runJob,
 } from "../../utils/own-blob-server.js";
+import type { Concern } from "../../utils/backups.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { registerApp } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
+import {
+  connectorBundle,
+  connectorKey,
+  connectorSection,
+  fresh as unusedName,
+  linkedHost,
+  ownerKey,
+} from "../../utils/plugin-connector.js";
 import { pollUntil } from "../../utils/wait.js";
 
 // Each server has a prefix of its own, so its bucket holds only what it wrote.
@@ -744,6 +754,81 @@ describe("the backup schedule", () => {
     }
   });
 
+  it("counts a connector's setting set and cleared, and a mapping rewrite asked for and cleared, as changes a scheduled backup takes", async ({
+    signal,
+  }) => {
+    const own = ownObjectStore();
+    const server = await bootFreshServer("backups-connector", {
+      ...own,
+      MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
+    });
+    try {
+      const { operator } = clientsFor(server);
+      const { client: owner } = await ownerKey(server, [
+        "schema.write",
+        "connectors.manage",
+      ]);
+      const root = `backedup${unusedName()}`;
+      const type = `${root}.entry`;
+      const bundle = connectorBundle(root, root, root, {
+        connector: connectorSection(type, root, {
+          settings: [
+            { name: "every", label: "Every", kind: "number", required: false },
+          ],
+        }),
+      });
+      const installed = await owner.installPlugin(bundle);
+      expect(installed.status, JSON.stringify(installed.error)).toBe(201);
+      const host = await linkedHost(server, "backups host");
+      const assigned = await owner.assignConnector(root, host.id);
+      expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
+      const connector = await connectorKey(server, host, root);
+      const mapped = await owner.saveConnectorMapping(root, {
+        version: 0,
+        kinds: { entry: { target_type: type, tier: "library" } },
+      });
+      expect(mapped.status, JSON.stringify(mapped.error)).toBe(200);
+      await afterFirstScheduledBackup(server, signal);
+      const scheduled = async () =>
+        (await runJob<{ outcome: string }>(operator, "backup", signal)).result
+          .outcome;
+      await scheduled();
+
+      let rewrite: number | undefined;
+      const changes: [string, () => Promise<{ status: number }>][] = [
+        [
+          "a setting set",
+          () => owner.setConnectorSettings(root, { every: 30 }),
+        ],
+        [
+          "a setting cleared",
+          () => owner.setConnectorSettings(root, { every: null }),
+        ],
+        [
+          "a rewrite asked for",
+          async () => {
+            const asked = await owner.rewriteConnectorItems(root);
+            rewrite = asked.data?.number;
+            return asked;
+          },
+        ],
+        [
+          "a rewrite cleared",
+          () =>
+            connector.client.finishConnectorRewrite(root, { number: rewrite }),
+        ],
+      ];
+      for (const [change, make] of changes) {
+        expect(await scheduled(), `before ${change}`).toBe("unchanged");
+        const answer = await make();
+        expect(answer.status, JSON.stringify(answer)).toBe(200);
+        expect(await scheduled(), `after ${change}`).toBe("put");
+      }
+    } finally {
+      await server.stop();
+    }
+  });
+
   it("takes a scheduled backup after a batch changes rows, and skips one when nothing changed", async ({
     signal,
   }) => {
@@ -873,13 +958,34 @@ describe("the backup schedule", () => {
           title: "No backups are kept",
         }),
       ]);
-      for (const part of [
-        "backup_path",
-        "object_store_bucket",
-        "PATCH /config",
-      ]) {
+      for (const part of ["folder on another disk", "object store"]) {
         expect(concerns[0]!.description).toContain(part);
       }
+      expectPlainWords(concerns[0]!);
+      const settings = [
+        "backup_path",
+        "object_store_bucket",
+        "object_store_endpoint",
+        "object_store_access_key_id",
+        "object_store_secret_access_key",
+      ];
+      expect(concerns[0]!.settings).toEqual(settings);
+      const minted = await clientsFor(none).local.createKey({
+        label: "reads attention",
+        source: "attention-reader",
+        permissions: ["instance.read"],
+      });
+      expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+      const reader = new MarfaClient({
+        baseUrl: none.apiUrl,
+        apiKey: minted.data.key,
+      });
+      expect((await reader.patchConfig({})).status).toBe(403);
+      const read = await reader.rawRequest<{ data: Concern[] }>("/attention");
+      await expectMatchesSchema("GET", "/attention", 200, read.data);
+      expect(
+        read.data.data.find((concern) => concern.kind === "backup")?.settings,
+      ).toEqual(settings);
     } finally {
       await none.stop();
     }
@@ -894,7 +1000,8 @@ describe("the backup schedule", () => {
         "turned_off",
       ]);
       expect(concerns[0]!.title).toBe("Scheduled backups are turned off");
-      expect(concerns[0]!.description).not.toContain("backup_path");
+      expectPlainWords(concerns[0]!);
+      expect(concerns[0]!.settings).toEqual(["backup_interval_seconds"]);
     } finally {
       await off.stop();
     }

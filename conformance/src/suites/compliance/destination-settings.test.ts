@@ -16,7 +16,12 @@ import {
 } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { attentionOf, instanceIdOf, ownerOf } from "../../utils/backups.js";
+import {
+  attentionOf,
+  expectPlainWords,
+  instanceIdOf,
+  ownerOf,
+} from "../../utils/backups.js";
 import { beatReceiver } from "../../utils/beat-receiver.js";
 import {
   bootFreshServer,
@@ -592,7 +597,7 @@ describe("a stored store setting that does not read", () => {
     ).toEqual([diskId]);
     const told = await storeConcerns(server);
     expect(told).toHaveLength(1);
-    expect(told[0]!.description).toContain(unreadablePath.key);
+    expect(told[0]!.settings).toEqual([unreadablePath.key]);
     expect(told[0]!.description).not.toContain(unreadablePath.value);
     const health = await operator.rawRequest<{
       backups: Record<string, unknown>;
@@ -655,7 +660,7 @@ describe("a stored store setting that does not read", () => {
         ).not.toBeNull();
         const told = await storeConcerns(server);
         expect(told).toHaveLength(1);
-        expect(told[0]!.description).toContain(unreadable.key);
+        expect(told[0]!.settings).toEqual([unreadable.key]);
         expect(told[0]!.description).not.toContain(unreadable.value);
         expect(await backups(server)).toMatchObject({
           destination: "bucket",
@@ -722,7 +727,7 @@ describe("a stored store setting that does not read", () => {
         const { operator, local } = clientsFor(server);
         const told = await storeConcerns(server);
         expect(told).toHaveLength(1);
-        expect(told[0]!.description).toContain(unreadable.key);
+        expect(told[0]!.settings).toEqual([unreadable.key]);
         expect(told[0]!.description).not.toContain(unreadable.value);
         const absent = await operator.downloadBlob(hash);
         expect(absent.status).toBe(503);
@@ -871,7 +876,7 @@ describe("a stored store setting that does not read", () => {
         const { operator, local } = clientsFor(server);
         const told = await storeConcerns(server);
         expect(told).toHaveLength(1);
-        expect(told[0]!.description).toContain(unreadablePath.key);
+        expect(told[0]!.settings).toEqual([unreadablePath.key]);
         expect(told[0]!.description).not.toContain(unreadablePath.value);
         const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
@@ -1184,7 +1189,8 @@ describe("a stored store setting that does not read", () => {
         const { operator, local } = clientsFor(server);
         const told = await storeConcerns(server);
         expect(told).toHaveLength(1);
-        expect(told[0]!.description).toContain("object_store_path_style");
+        expectPlainWords(told[0]!);
+        expect(told[0]!.settings).toEqual(["object_store_path_style"]);
         expect(told[0]!.description).not.toContain(
           new URL(process.env.MARFA_OBJECT_STORE_ENDPOINT!).hostname,
         );
@@ -1256,7 +1262,7 @@ describe("a stored store setting that does not read", () => {
             destination: "bucket",
             reason: "destination_unusable",
           });
-          return told[0]!.description;
+          return told[0]!.settings ?? [];
         };
         for (const endpoint of [
           `http://${short}..:9`,

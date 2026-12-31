@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TransferImport, TransferStatus } from "../../client/types.js";
@@ -504,6 +505,180 @@ describe("the file a transfer reads", () => {
     const previewed = await settled(client, named.id, ["previewed"], signal);
     expect(previewed.preview?.counts).toMatchObject({ new: 1 });
     await client.cancelTransfer(named.id);
+  });
+
+  // XlsxWriter 3.2.9 wrote this workbook.
+  const NUMBER_FORMATS = readFileSync(
+    new URL("./fixtures/number-formats.xlsx", import.meta.url),
+  );
+
+  async function codeType(kind: "string" | "integer"): Promise<string> {
+    const id = `user.${name("xfer-code")}`;
+    const made = await client.registerType({
+      id,
+      fields: { code: { type: kind }, title: { type: "string" } },
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    return id;
+  }
+
+  const formatted = async (sheet: string, more: Partial<TransferImport>) => ({
+    blob: await upload(client, NUMBER_FORMATS, XLSX_MIME),
+    format: "xlsx" as const,
+    sheet,
+    ...more,
+  });
+
+  it("matches and saves a number by the leading zeros its format shows", async ({
+    signal,
+  }) => {
+    const type = await codeType("string");
+    const import_ = async (more: Partial<TransferImport>) => {
+      const made = await start(client, {
+        type,
+        match_key: "Code",
+        map: { Code: "code" },
+        confirm: true,
+        ...more,
+      });
+      const { report } = await settled(client, made.id, ["completed"], signal);
+      return report!;
+    };
+    const saved = async (as: string) =>
+      (await itemsOf(client, type, sourceOf(type, as)))
+        .map(({ source_id, properties }) => [
+          source_id,
+          properties["code"],
+          properties["title"],
+        ])
+        .sort();
+
+    const alone = name("codes");
+    const workbook = await formatted("Codes", {});
+    expect(await import_({ name: alone, ...workbook })).toMatchObject({
+      created: 1,
+    });
+    expect(await saved(alone)).toEqual([["02134", "02134", "Fountain"]]);
+
+    const beside = name("codes");
+    const csv = "Code,Title\n02134,Old\n2134,Other\n";
+    expect(
+      await import_({ name: beside, content: csv, format: "csv" }),
+    ).toMatchObject({ created: 2 });
+    expect(await import_({ name: beside, ...workbook })).toMatchObject({
+      created: 0,
+      updated: 1,
+    });
+    expect(await saved(beside)).toEqual([
+      ["02134", "02134", "Fountain"],
+      ["2134", "2134", "Other"],
+    ]);
+  });
+
+  it("previews and saves a number as a format of zeros and fixed characters shows it, and refuses one whose leading zeros it cannot show", async ({
+    signal,
+  }) => {
+    const type = await codeType("string");
+    const as = name("formats");
+    const made = await start(client, {
+      type,
+      name: as,
+      match_key: "Name",
+      ...(await formatted("Formats", { map: { Name: "title" } })),
+    });
+    const { preview } = await settled(client, made.id, ["previewed"], signal);
+    const refused = ["fraction", "grouped zeros", "optional"];
+    expect(preview!.counts).toMatchObject({ new: 16, refused: refused.length });
+    const reasons = preview!.records.flatMap((record) => record.reasons ?? []);
+    expect(reasons).toHaveLength(refused.length);
+    for (const reason of reasons) {
+      expect(reason).toContain("Code");
+      expect(reason).toContain("leading zeros");
+    }
+
+    await client.confirmTransfer(made.id);
+    await settled(client, made.id, ["completed"], signal);
+    const saved = await itemsOf(client, type, sourceOf(type, as));
+    const codes = Object.fromEntries(
+      saved.map(({ properties }) => [properties["title"], properties["code"]]),
+    );
+    expect(codes).toEqual({
+      zeros: "02134",
+      longer: "123456",
+      negative: "-00042",
+      zero: "000",
+      dash: "02134-1234",
+      dashes: "012-34-5678",
+      quoted: "SKU-0042",
+      escaped: "P-007",
+      locale: "02134",
+      formula: "02134",
+      general: "2134",
+      "one zero": "2134",
+      decimals: "2.5",
+      currency: "2134.5",
+      percent: "0.05",
+      grouped: "2134",
+    });
+    for (const { values } of preview!.samples) {
+      const shown = values as { code: string; title: string };
+      expect(shown.code).toBe(codes[shown.title]);
+    }
+    expect(preview!.samples.length).toBeGreaterThan(0);
+
+    // Every saved value is the one a preview reads.
+    const again = await start(client, {
+      type,
+      name: as,
+      match_key: "Name",
+      ...(await formatted("Formats", { map: { Name: "title" } })),
+    });
+    const second = await settled(client, again.id, ["previewed"], signal);
+    await client.cancelTransfer(again.id);
+    expect(second.preview!.counts).toEqual({
+      new: 0,
+      changed: 0,
+      unchanged: 16,
+      refused: refused.length,
+    });
+  });
+
+  it("gives a number field the number whatever its format shows", async ({
+    signal,
+  }) => {
+    const type = await codeType("integer");
+    const as = name("numbers");
+    const made = await start(client, {
+      type,
+      name: as,
+      match_key: "Title",
+      confirm: true,
+      ...(await formatted("Codes", {})),
+    });
+    await settled(client, made.id, ["completed"], signal);
+    const saved = await itemsOf(client, type, sourceOf(type, as));
+    expect(saved.map(({ properties }) => properties["code"])).toEqual([2134]);
+  });
+
+  it("makes a new table's column text where a number's format shows leading zeros", async ({
+    signal,
+  }) => {
+    const made = await start(client, {
+      new_table: "Places",
+      confirm: true,
+      ...(await formatted("Table", {})),
+    });
+    const { report } = await settled(client, made.id, ["completed"], signal);
+    const rows = await client.listRows(report!.table!, "table", { limit: 100 });
+    expect(
+      rows.data.data
+        .map(({ values }) => [values["name"], values["zip"], values["whole"]])
+        .sort(),
+    ).toEqual([
+      ["a", "02134", 94110],
+      ["b", "94110", 10001],
+      ["c", "501", 60601],
+    ]);
   });
 
   it("refuses each record that an array formula with no saved result covers, and reads the results of one that saved them", async ({

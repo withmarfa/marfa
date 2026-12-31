@@ -1056,6 +1056,42 @@ async fn a_refused_confirmation_leaves_the_session_and_a_good_one_replaces_it() 
 }
 
 #[tokio::test]
+async fn a_passkey_sign_in_ends_the_session_its_browser_held_only_once_it_succeeds() {
+    let instance = Instance::claimed().await;
+    let device = Device::new();
+    instance.add(&device).await;
+    let held = &instance.owner;
+    let elsewhere = instance.signed_in().await;
+    let is_live =
+        async |cookie: &str| instance.get("/owner/passkeys", cookie).await.status == StatusCode::OK;
+    let sign_in = "/auth/passkeys/sign-in/options";
+
+    let asked = instance.asked(sign_in, held).await;
+    let stranger = Device::new().assertion(&asked.challenge, &instance.saying());
+    let refused = instance.verify_assertion(&asked.cookie, stranger).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    let late = instance.asked(sign_in, held).await;
+    instance.app.clock.advance(5 * MINUTE_MS).unwrap();
+    let response = device.assertion(&late.challenge, &instance.saying());
+    let expired = instance.verify_assertion(&late.cookie, response).await;
+    assert_eq!(expired.status, StatusCode::BAD_REQUEST);
+    assert!(is_live(held).await);
+    assert_eq!(instance.count("sign_ins").await, 2);
+
+    let asked = instance.asked(sign_in, held).await;
+    let response = device.assertion(&asked.challenge, &instance.saying());
+    let signed = instance.verify_assertion(&asked.cookie, response).await;
+    assert_eq!(signed.status, StatusCode::OK, "{}", signed.text);
+    assert!(is_live(&signed.session_cookie().unwrap()).await);
+    assert!(is_live(&elsewhere).await);
+    assert!(!is_live(held).await);
+    assert_eq!(instance.count("sign_ins").await, 2);
+    let ended = "audit_log WHERE action = 'auth.sign_in.ended' \
+                 AND json_extract(details, '$.replaced_by_sign_in')";
+    assert_eq!(instance.count(ended).await, 1);
+}
+
+#[tokio::test]
 async fn a_passkey_signs_in_through_a_password_lockout_and_leaves_it_in_place() {
     let instance = Instance::claimed().await;
     let device = Device::new();

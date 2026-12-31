@@ -12,7 +12,7 @@ use super::device::{Holder, Known};
 use super::limits::{self, PasswordLanes, Sender, too_many_passwords};
 use super::owner::{self, Owner};
 use super::password::{self, Checked, Queue, Turn};
-use super::session::{self, New, Opened};
+use super::session::{self, Held, New, Opened};
 use super::{Note, Visit, note};
 use crate::app::App;
 use crate::app::access::{Caller, unauthorized};
@@ -259,6 +259,7 @@ pub async fn with_password(
     username: String,
     password: String,
     mark: Option<&str>,
+    held: Option<Held>,
     visit: Visit,
 ) -> Result<SignedIn> {
     let username = limits::account_key(&username);
@@ -278,7 +279,7 @@ pub async fn with_password(
         },
     };
     let lanes = limits::password_lanes(&username, visit.address, sender);
-    let attempt = |gate| open_with_password(app, &username, password, queue, &visit, gate);
+    let attempt = |gate| open_with_password(app, &username, password, queue, held, &visit, gate);
     match counted(app, &lanes, attempt).await? {
         Ok(opening) => opening.signed_in(app, known.as_ref()),
         Err(wait) => {
@@ -353,6 +354,7 @@ async fn open_with_password(
     username: &str,
     password: String,
     queue: Queue,
+    held: Option<Held>,
     visit: &Visit,
     gate: Gate,
 ) -> Tried<Opening> {
@@ -369,7 +371,7 @@ async fn open_with_password(
     };
     Tried {
         proven: true,
-        outcome: open(app, username, proven, visit).await,
+        outcome: open(app, username, proven, held, visit).await,
     }
 }
 
@@ -398,7 +400,13 @@ fn owner_lanes(current: &Current, known: Option<&Known>, visit: &Visit) -> Passw
     limits::password_lanes(&current.owner.username, visit.address, sender)
 }
 
-async fn open(app: &App, username: &str, proven: Proven, visit: &Visit) -> Result<Opening> {
+async fn open(
+    app: &App,
+    username: &str,
+    proven: Proven,
+    held: Option<Held>,
+    visit: &Visit,
+) -> Result<Opening> {
     let clock = app.clock.clone();
     let salt = app.settings.start.key_salt.clone();
     let audited = visit.clone();
@@ -410,9 +418,10 @@ async fn open(app: &App, username: &str, proven: Proven, visit: &Visit) -> Resul
             if !proven.stands(tx, &at)? {
                 return Ok(None);
             }
-            let opened = session::open(
+            let opened = session::open_replacing(
                 tx,
-                Stamp::read(&at)?,
+                &at,
+                held.as_ref(),
                 New {
                     salt: &salt,
                     owner_id: &proven.owner.id,
@@ -813,7 +822,7 @@ mod tests {
             let n = u8::try_from(n).unwrap();
             strangers.spawn(async move {
                 let username = format!("stranger-{n}");
-                with_password(&app, username, "a guess".into(), None, from(n)).await
+                with_password(&app, username, "a guess".into(), None, None, from(n)).await
             });
         }
         let answered = async {
@@ -827,7 +836,15 @@ mod tests {
             .expect("an attempt past the shared hour waited for the queue");
         assert_eq!(app.passwords.open_places_left(), places);
         drop(held);
-        let owner = with_password(&app, USERNAME.into(), PASSWORD.into(), None, from(200)).await;
+        let owner = with_password(
+            &app,
+            USERNAME.into(),
+            PASSWORD.into(),
+            None,
+            None,
+            from(200),
+        )
+        .await;
         assert!(owner.is_ok());
     }
 
@@ -924,10 +941,17 @@ mod tests {
         let audit = failed_sign_ins(app).await.len();
         let counted = counts(app, username, &visit);
         let checks = app.passwords.checks_made();
-        let refusal = with_password(app, username.into(), password.into(), None, visit.clone())
-            .await
-            .err()
-            .unwrap();
+        let refusal = with_password(
+            app,
+            username.into(),
+            password.into(),
+            None,
+            None,
+            visit.clone(),
+        )
+        .await
+        .err()
+        .unwrap();
         let written = failed_sign_ins(app).await.split_off(audit);
         let added = counts(app, username, &visit)
             .iter()
@@ -986,7 +1010,8 @@ mod tests {
     async fn a_username_is_matched_trimmed_and_in_lowercase() {
         let (_dir, app) = claimed().await;
         for typed in ["owner", "  OWNER ", "Owner"] {
-            let signed = with_password(&app, typed.into(), PASSWORD.into(), None, from(1)).await;
+            let signed =
+                with_password(&app, typed.into(), PASSWORD.into(), None, None, from(1)).await;
             assert!(signed.is_ok(), "{typed:?}");
         }
     }
@@ -1022,10 +1047,11 @@ mod tests {
     async fn a_name_one_past_the_longest_is_not_the_owner_whose_name_it_begins_with() {
         let longest = "o".repeat(64);
         let (_dir, app) = claimed_as(&longest).await;
-        let signed = with_password(&app, longest.clone(), PASSWORD.into(), None, from(1)).await;
+        let signed =
+            with_password(&app, longest.clone(), PASSWORD.into(), None, None, from(1)).await;
         assert!(signed.is_ok());
         let past = format!("{longest}x");
-        let refused = with_password(&app, past, PASSWORD.into(), None, from(2)).await;
+        let refused = with_password(&app, past, PASSWORD.into(), None, None, from(2)).await;
         assert_eq!(refused.err().unwrap().code, Code::Unauthorized);
     }
 
@@ -1038,8 +1064,15 @@ mod tests {
             let app = app.clone();
             let username = username.to_string();
             attempts.spawn(async move {
-                let answer =
-                    with_password(&app, username, "a guess".into(), None, from(first + k)).await;
+                let answer = with_password(
+                    &app,
+                    username,
+                    "a guess".into(),
+                    None,
+                    None,
+                    from(first + k),
+                )
+                .await;
                 answer.err().unwrap().code
             });
         }
@@ -1071,7 +1104,15 @@ mod tests {
     async fn attempts_together_past_the_shared_hour_wait_alike_at_the_owners_username_and_any_other()
      {
         let (_dir, app) = claimed().await;
-        let warmed = with_password(&app, USERNAME.into(), "a guess".into(), None, from(199)).await;
+        let warmed = with_password(
+            &app,
+            USERNAME.into(),
+            "a guess".into(),
+            None,
+            None,
+            from(199),
+        )
+        .await;
         assert!(warmed.is_err());
         spend_the_shared_hour(&app);
         let places = app.passwords.open_places_left();
@@ -1097,7 +1138,14 @@ mod tests {
     async fn a_stand_in_queue_is_dropped_once_nothing_holds_it() {
         let (_dir, app) = claimed().await;
         spend_the_shared_hour(&app);
-        let attempt = with_password(&app, "someone".into(), "a guess".into(), None, from(1));
+        let attempt = with_password(
+            &app,
+            "someone".into(),
+            "a guess".into(),
+            None,
+            None,
+            from(1),
+        );
         let mut attempt = Box::pin(attempt);
         let held = async {
             while app.passwords.stand_ins_held() == 0 {

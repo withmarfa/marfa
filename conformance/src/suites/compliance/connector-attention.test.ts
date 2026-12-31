@@ -61,7 +61,8 @@ async function said(reference: string): Promise<Concern | undefined> {
 
 const QUIET = {
   title: expect.stringMatching(/ has gone quiet$/),
-  description: "Nothing heard from it for more than a day.",
+  description:
+    "Nothing heard from it for more than a day. Check that the machine it runs on is on and connected.",
 };
 
 async function silentFor(ms: number): Promise<void> {
@@ -312,7 +313,7 @@ it("lists a connector with no registration by its plugin, once a day has passed 
     kind: "connector",
     reference: held.plugin,
     title: `The connector of plugin ${held.plugin} hasn't started`,
-    description: `The connector host ${host.data.name} was to start it, but it hasn't registered with this server. Run \`marfa-connector-host status\` on that machine to see why. If that machine no longer runs connectors, choose another host with \`marfa plugins assign ${held.plugin} --host <HOST>\`.`,
+    description: `The connector host ${host.data.name} was to start it, but it hasn't registered with this server. Check that machine to see why. If it no longer runs connectors, choose another host for the connector of plugin ${held.plugin}.`,
   };
   await silentFor(DAY_MS - HOUR_MS);
   expect(await said(held.plugin)).toBeUndefined();

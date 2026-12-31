@@ -1299,6 +1299,88 @@ describe("a backup folder that lacks a file or its disk", () => {
     }
   });
 
+  it("records a backup that goes on copying past its deadline as it ends, and one that stands still as failed until it ends", async ({
+    signal,
+  }) => {
+    await withFolder(
+      "backup-folder-deadline",
+      async (server) => {
+        const { operator } = clientsFor(server);
+        const listed = async () =>
+          (await operator.listHousekeeping()).data.data.find(
+            (job) => job.name === "backup",
+          );
+        const HOLD_READ = "hold:blob-read";
+        const deadline = 3000;
+        await server.setFault(`deadline:backup=${String(deadline)}`);
+        await server.setFault(HOLD_READ);
+        for (let file = 0; file < 12; file += 1) {
+          await fileItem(server, bytesOf(`a slow file ${String(file)}`, 64));
+        }
+        const before = await listed();
+        const started = Date.now();
+        const running = operator.runHousekeeping("backup");
+        // The next point is held before the last is let go, so each step copies at most one file.
+        const step = async (from: string, to: string) => {
+          await server.waitForHold(from, signal);
+          await new Promise((next) => setTimeout(next, deadline / 5));
+          await server.setFault(to);
+          await server.clearFault(from);
+        };
+        while (Date.now() - started < 1.5 * deadline) {
+          await step(HOLD_READ, "hold:blob-write");
+          await step("hold:blob-write", HOLD_READ);
+        }
+        await server.waitForHold(HOLD_READ, signal);
+        const during = await listed();
+        expect(during?.running_since).not.toBeNull();
+        expect(during?.last_finished_at).toBe(before?.last_finished_at);
+        expect(during?.last_outcome).toBe("succeeded");
+        expect(await attentionOf(server)).toEqual([]);
+        await server.clearFault(HOLD_READ);
+        const ran = await running;
+        expect(ran.data.outcome, JSON.stringify(ran)).toBe("succeeded");
+        expect(ran.data.result).toMatchObject({ outcome: "put" });
+        expect(await listed()).toMatchObject({
+          last_outcome: "succeeded",
+          last_started_at: ran.data.started_at,
+          last_finished_at: ran.data.finished_at,
+        });
+
+        const named = async () =>
+          (await attentionOf(server)).some(
+            (concern) => concern.reference === "backup",
+          );
+        await fileItem(server, bytesOf("one more", 64));
+        await server.setFault("deadline:backup=300");
+        await server.setFault("hold:backup:read");
+        const stuck = await runJob(operator, "backup", signal, "failed");
+        expect(stuck.error).toMatch(/made no progress/);
+        expect(await named()).toBe(true);
+        const next = await runJob(operator, "backup", signal, "failed");
+        expect(next.error).toMatch(/has not ended/);
+        expect(await named()).toBe(true);
+
+        await server.clearFault();
+        await pollUntil(
+          "the backup that stood still to end",
+          async () => {
+            const run = await runJob<{ outcome: string }>(
+              operator,
+              "backup",
+              signal,
+              "either",
+            );
+            return run.result?.outcome === "unchanged" ? true : undefined;
+          },
+          signal,
+        );
+        expect(await named()).toBe(false);
+      },
+      signal,
+    );
+  });
+
   it("lists in attention a backup run by hand that failed, until a later one is put", async ({
     signal,
   }) => {

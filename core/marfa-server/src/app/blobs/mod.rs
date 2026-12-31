@@ -63,7 +63,8 @@ pub use room::{Room, blob_shortfall, bytes_in_words, copy_shortfall, folder_shor
 use rows::Held;
 pub use rows::{
     CopyRecord, Damaged, DamagedKept, Lender, OrphanPage, Place as KeptPlace, StoreRecord,
-    archived_count, find as blob_record, held_in, kept_damaged, last_beside_disk, registered,
+    Unreadable, archived_count, find as blob_record, held_in, kept_damaged, last_beside_disk,
+    registered, unreadable_files,
 };
 pub use s3::ObjectStoreSettings;
 use s3::{Marker, S3, Unaddressable};
@@ -1124,11 +1125,11 @@ fn keep_held(tx: &rusqlite::Transaction<'_>, hash: &Hash, store_id: &str) -> Res
     }
 }
 
-/// The copies but the one in `store_id` that count toward the minimum: those this server wrote.
+/// The copies but the one in `store_id` that count toward the minimum.
 fn own_others(holders: &[rows::Held], store_id: &str) -> usize {
     holders
         .iter()
-        .filter(|held| held.store_id != store_id && held.written)
+        .filter(|held| held.store_id != store_id && held.vouches())
         .count()
 }
 

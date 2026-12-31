@@ -3726,7 +3726,7 @@ If a request to an operation that `keys-and-oauth/discovery-every-origin` and `k
 
 ### `keys-and-oauth/origin-vary`
 
-The server MUST name `Origin` in the `Vary` header of every answer, a refusal and a preflight included, except an answer at `/oauth/authorize`, `/auth/consent` or `/auth/device/consent`.
+The server MUST name `Origin` in the `Vary` header of every answer to a request it reads, a refusal and a preflight included, except an answer at `/oauth/authorize`, `/auth/consent` or `/auth/device/consent`.
 
 **Reason:** Whether an answer carries `Access-Control-Allow-Origin`, and which origin it names, depends on the request's `Origin`, so a cache that serves one page's answer to another page would hand it the first page's allowance or take the second's away. The three pages that approve an app carry no cross-origin header (RFC 9700 section 2.6) and so depend on no origin.
 
@@ -5116,7 +5116,7 @@ When the server restarts, the server MUST keep each live browser session's `last
 
 ## Browser sessions and apps
 
-A browser session ends by sign-out, by the owner ending it, by local password recovery, or by going unused for a week.
+A browser session ends by sign-out, by the owner ending it, by a confirmation or a new sign-in in the same browser, by a password change made anywhere but in that session, by a password recovery, by a move of the sign-in address, or by going unused for a week.
 
 ### `keys-and-oauth/app-outlives-browser`
 
@@ -5218,7 +5218,7 @@ An app's access token that adds, changes or removes a type's guidance takes the 
 
 An app's access token that makes a connector host or a fresh link for one takes the same recent sign-in, with the same challenge, and a key is refused it (`plugins/host-step-up-challenge`, `plugins/host-step-up-key`).
 
-An app's access token that installs a newer version of a plugin whose connector's `code` or `sign_in` differs from the version installed takes the same recent sign-in, with the same challenge, and a key is refused it (`plugins/code-step-up-challenge`, `plugins/code-step-up-key`).
+An app's access token that installs a newer version of a plugin whose connector's `sign_in`, or any member of its `code` other than `url`, differs from the version installed takes the same recent sign-in, with the same challenge, and a key is refused it (`plugins/code-step-up-challenge`, `plugins/code-step-up-key`).
 
 ### `keys-and-oauth/step-up-recent`
 

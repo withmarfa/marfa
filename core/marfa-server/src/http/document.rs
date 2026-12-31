@@ -321,6 +321,8 @@ struct Served {
     control: BTreeSet<String>,
     /// The doors behind a type map or a count, which answer a credential and never the local command.
     content: BTreeSet<String>,
+    /// The public writes whose `X-Marfa-Instance-Id` the server judges.
+    judged: BTreeSet<String>,
     socket: Router,
 }
 
@@ -363,6 +365,15 @@ async fn served() -> Served {
         .into_iter()
         .flatten()
         .collect(),
+        judged: public_doors(app.clone())
+            .judged_writes()
+            .into_iter()
+            .flat_map(|(path, doors)| {
+                doors
+                    .into_iter()
+                    .map(move |(method, _)| format!("{method} {path}"))
+            })
+            .collect(),
         socket: control(app),
         _dir: dir,
     }
@@ -481,6 +492,86 @@ async fn the_lists_hold_only_what_they_say() {
     assert!(
         stale.is_empty(),
         "not served on its listener, or published: {stale:?}"
+    );
+}
+
+fn names_instance_header(operation: &Value) -> bool {
+    operation["parameters"]
+        .as_array()
+        .is_some_and(|parameters| {
+            parameters.iter().any(|parameter| {
+                parameter["in"] == "header" && parameter["name"] == "X-Marfa-Instance-Id"
+            })
+        })
+}
+
+fn lists_code(document: &Value, node: &Value, code: &str, seen: &mut BTreeSet<String>) -> bool {
+    match node {
+        Value::Array(nodes) => nodes
+            .iter()
+            .any(|node| lists_code(document, node, code, seen)),
+        Value::Object(members) => {
+            if let Some(Value::String(at)) = members.get("$ref") {
+                return seen.insert(at.clone())
+                    && lists_code(
+                        document,
+                        document.pointer(at.trim_start_matches('#')).unwrap(),
+                        code,
+                        seen,
+                    );
+            }
+            let listed = &node["properties"]["code"];
+            listed["const"] == code
+                || listed["enum"]
+                    .as_array()
+                    .is_some_and(|codes| codes.iter().any(|listed| listed == code))
+                || members
+                    .values()
+                    .any(|node| lists_code(document, node, code, seen))
+        }
+        _ => false,
+    }
+}
+
+#[tokio::test]
+async fn every_published_write_the_server_judges_names_the_instance_header_and_its_refusal() {
+    let (served, published) = (served().await, published());
+    let document: Value = serde_json::from_str(DOCUMENT).unwrap();
+    let operation = |route: &str| {
+        let (method, path) = route.split_once(' ').unwrap();
+        &document["paths"][path][method.to_lowercase()]
+    };
+    let judged: BTreeSet<_> = served.judged.intersection(&published).cloned().collect();
+    assert!(
+        judged.contains("POST /items") && !judged.contains("POST /oauth/token"),
+        "the witness: {judged:?}"
+    );
+    let naming: BTreeSet<_> = published
+        .iter()
+        .filter(|route| names_instance_header(operation(route)))
+        .cloned()
+        .collect();
+    assert_eq!(
+        judged.difference(&naming).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "the server judges X-Marfa-Instance-Id on these: list it on each"
+    );
+    assert_eq!(
+        naming.difference(&judged).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "the server ignores X-Marfa-Instance-Id on these"
+    );
+    let silent: Vec<_> = judged
+        .iter()
+        .filter(|route| {
+            let refusal = &operation(route)["responses"]["409"]["content"];
+            !lists_code(&document, refusal, "instance_changed", &mut BTreeSet::new())
+        })
+        .collect();
+    assert_eq!(
+        silent,
+        Vec::<&String>::new(),
+        "list the 409 instance_changed on each"
     );
 }
 

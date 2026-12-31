@@ -32,11 +32,41 @@ If `GET /attention` carries a query field, then the server MUST answer `400 vali
 
 ### `instance/attention-concerns`
 
-When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, as `instance/attention-connector-silence` counts them and except as `instance/attention-connector-unassigned` and `instance/attention-connector-paused` say, connectors that have not started (`instance/attention-connector-not-started`), unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), files whose altered bytes the server keeps while the copy record holds no copy it wrote of them (`instance/attention-file-damaged`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
+When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, as `instance/attention-connector-silence` counts them and except as `instance/attention-connector-unassigned` and `instance/attention-connector-paused` say, connectors that have not started (`instance/attention-connector-not-started`), unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), files whose altered bytes the server keeps while the copy record holds no copy it wrote of them (`instance/attention-file-damaged`), files a check could not read (`instance/attention-file-unreadable`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
 
 **Reason:** folder totals exclude historical sign-ins and do not claim that a copy is online.
 
 **Tests:** `cli/attention.test.ts › shares attention with the private socket and a key holding instance.read, keeps known concerns, and refuses every other credential`.
+
+### `instance/attention-plain-words`
+
+The server MUST NOT name an operation of its API, a `marfa` command or the key of a stored setting in the `description` of an entry it answers `GET /attention` with, outside the words of a connector's own error or problem.
+
+**Reason:** an app shows the description to the owner as written, and the owner reads what is wrong and what to do, not how a program does it. A path of a file or a folder on the server's machine is not an operation, and the description can name one. Each client says how to act in its own words, from `settings` and `reference`.
+
+**Tests:** `compliance/backups.test.ts › says in attention that no backups are kept and how to set one, and says an interval of 0 differently`, `compliance/secret-settings.test.ts › is reported on a restore, and on the attention list, when the archive's instance had it set and this one holds no value it can read`, `compliance/clock-hold.test.ts › deletes nothing at 2, 31, 61, 91 and 400 days ahead, and cleans up by its rules once the owner confirms the clock`, `compliance/connector-attention.test.ts › lists a connector with no registration by its plugin, once a day has passed since it was last expected to start`, `compliance/destination-settings.test.ts › starts over an emptied blob folder while the stored object store settings cannot make the store's host, names them on the attention list, and takes the store once path style is set again`.
+
+### `instance/attention-settings`
+
+Where an entry's description tells the owner to change a stored setting, when the server answers `GET /attention`, the server MUST list in the entry's `settings` the key of each setting to change, in the order to set them.
+
+**Reason:** a client offers the fix from the keys, without reading the description. The order matters where changing one setting removes another, as an object store's bucket removes its stored secret (`instance/store-secret-removed`).
+
+**Tests:** `compliance/backups.test.ts › says in attention that no backups are kept and how to set one, and says an interval of 0 differently`, `compliance/secret-settings.test.ts › is reported on a restore, and on the attention list, when the archive's instance had it set and this one holds no value it can read`.
+
+### `instance/attention-settings-every-reader`
+
+When a caller that holds `instance.read` and not `config.manage` sends `GET /attention`, the server MUST answer the same `settings` as it answers a caller that holds both.
+
+**Reason:** the keys are no secret, and a person who cannot change a setting can tell the one who can.
+
+**Tests:** `compliance/backups.test.ts › says in attention that no backups are kept and how to set one, and says an interval of 0 differently`.
+
+### `instance/attention-settings-absent`
+
+Where an entry's description tells the owner to change no stored setting, when the server answers `GET /attention`, the server MUST leave `settings` out of the entry.
+
+**Tests:** `compliance/connector-attention.test.ts › lists a connector with no registration by its plugin, once a day has passed since it was last expected to start`.
 
 ### `instance/attention-connector-silence`
 
@@ -116,7 +146,7 @@ When `GET /attention` completes its checks, if the text of one of a connector's 
 
 ### `instance/attention-no-backup`
 
-Where neither `object_store_bucket` nor `backup_path` is set, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `no_backup_destination`, the title `No backups are kept`, and a description that names `backup_path`, `object_store_bucket` and `PATCH /config`.
+Where neither `object_store_bucket` nor `backup_path` is set, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `no_backup_destination`, the title `No backups are kept`, and `settings` that lists `backup_path`, `object_store_bucket`, `object_store_endpoint`, `object_store_access_key_id` and `object_store_secret_access_key`.
 
 **Reason:** an instance with no destination keeps no backup, and an owner who never reads the install output can run for months without knowing it.
 
@@ -138,7 +168,7 @@ Where `object_store_bucket` or `backup_path` is set, the server MUST NOT include
 
 ### `instance/attention-backup-store`
 
-While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `store`, whose description gives the reason and, when files wait, how many wait for their second copy.
+While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `store`, whose description gives the reason, worded as `instance/attention-plain-words` says, and, when files wait, how many wait for their second copy.
 
 **Tests:** `compliance/blob-store-silent.test.ts › answers health within its deadline, names the store and the files that wait, and clears once the store answers and replication has caught up`, `compliance/backup-folder.test.ts › says at once in health and attention that the folder's disk is not there, with the files that wait, and clears once it is back and replication has caught up`.
 
@@ -166,7 +196,7 @@ While another Marfa server holds the lock of the backup folder's files area and 
 
 ### `instance/attention-backup-run`
 
-While the last backup run, taken on the schedule or by hand, failed or put a backup that lacks files, and no entry with the reference `store` is listed for a destination that did not answer it, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `run`, whose description is `backups.last_error`.
+While the last backup run, taken on the schedule or by hand, failed or put a backup that lacks files, and no entry with the reference `store` is listed for a destination that did not answer it, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `run`, whose description gives the reason in `backups.last_error`, worded as `instance/attention-plain-words` says.
 
 **Reason:** a backup taken by hand with `POST /backups` is not a run of the `backup` job, so the housekeeping check does not see it.
 
@@ -252,7 +282,7 @@ Where a destination is set, while it takes copies, no file waits for one, the la
 
 ### `instance/attention-clock-ahead`
 
-While the server's clock is more than 7 days later than the trusted time (`housekeeping/clock-ahead-held`), the server MUST answer `GET /attention` with a concern of kind `clock` and reference `clock_ahead` whose description says how far ahead the clock is and names `marfa housekeeping confirm-clock`.
+While the server's clock is more than 7 days later than the trusted time (`housekeeping/clock-ahead-held`), the server MUST answer `GET /attention` with a concern of kind `clock` and reference `clock_ahead` whose description says how far ahead the clock is and that the owner can confirm it.
 
 **Reason:** the jobs that delete do nothing while the clock is that far ahead (`housekeeping/clock-ahead-held`), and the owner is the one who can say whether the clock is right.
 
@@ -288,9 +318,37 @@ While the server keeps altered bytes under `stores/struck-altered-kept` of a blo
 
 **Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of the altered one and names them in attention, and removes the file of the missing one`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy and names it in attention, and deletes it once an upload records the blob again`.
 
+### `instance/attention-file-unreadable`
+
+While the last try of `blob-integrity` to read a copy in an attached store counted it as `unreadable` (`stores/integrity-unreadable-counted`), when `GET /attention` completes its checks, the server MUST include one entry of kind `file` with the reference `unreadable`, whose description says how many blobs have such a copy and names up to three of them, each by its hash and the id of each store that holds such a copy.
+
+**Reason:** the file can be the only copy, and the owner can act while a disk still answers for the others. A blob that another store still serves is counted too, since the disk under this copy can be failing. The entry is apart from the one of `instance/attention-file-damaged`, so that a damaged file that stays listed does not silence the news of an unreadable one.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › tells the owner how many files can't be read until each reads, is uploaded again or is gone`, `compliance/blob-file-unreadable.test.ts › tells of a damaged file and of one that can't be read in an entry each`.
+
+### `instance/attention-file-unreadable-path`
+
+The server MUST NOT give the path of a file, or an object's key, for a blob it names under `instance/attention-file-unreadable`.
+
+**Reason:** the hash and the store's id are what a client needs to find the copy.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › tells the owner how many files can't be read until each reads, is uploaded again or is gone`.
+
+### `instance/attention-file-unreadable-clears`
+
+When a run of `blob-integrity` gets an answer for a copy that did not read, an upload or a restore puts the blob's bytes in its place, or the copy record no longer holds it, the server MUST stop counting that copy under `instance/attention-file-unreadable`.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › tells the owner how many files can't be read until each reads, is uploaded again or is gone`, `› stops telling of a file that can't be read once a restore puts its bytes back`.
+
+### `instance/attention-file-unreadable-none`
+
+While no copy counts under `instance/attention-file-unreadable`, the server MUST NOT include an entry of kind `file` with the reference `unreadable` in `GET /attention`.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › tells the owner how many files can't be read until each reads, is uploaded again or is gone`, `› stops telling of a file that can't be read once a restore puts its bytes back`.
+
 ### `instance/attention-file-clears`
 
-While the copy record holds a copy the server wrote of every blob whose altered bytes the server keeps under `stores/struck-altered-kept`, the server MUST NOT include an entry of kind `file` in `GET /attention`.
+While the copy record holds a copy the server wrote of every blob whose altered bytes the server keeps under `stores/struck-altered-kept`, the server MUST NOT include an entry of kind `file` with the reference `damaged` in `GET /attention`.
 
 **Tests:** `compliance/blob-store-folders.test.ts › puts an upload of the same file in place of the damaged bytes it kept, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy and names it in attention, and deletes it once an upload records the blob again`, `compliance/blob-purge-faults.test.ts › removes the damaged bytes it kept of the blob, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy beside a good one, names it not in attention, and deletes it once replication writes a new one`.
 
@@ -1448,7 +1506,7 @@ When a scheduled backup run finds that nothing a backup holds has changed since 
 
 **Reason:** a backup costs a read of the whole database, and an instance that is not being written to has nothing new to keep. A backup put without a file no store can give holds everything the server has, so putting it again would add nothing. A copy on a disk that answers at the file's size gives the bytes whole only if they hash to its name, so the server reads such a copy before it counts the file back. An object store's copy is taken as it is for a backup, by its size and the store that wrote it, so the server does not read it.
 
-**Tests:** `compliance/backups.test.ts › skips a scheduled run when nothing changed, counts a settings change as a change, and puts one when asked`, `compliance/backup-faults.test.ts › puts none while nothing changed, across a restart, health still naming the file, and puts one when asked and once the file's bytes are back`, `› puts one after a write, and once the file is removed, and tries again after a run that failed to put one`, `compliance/backup-folder.test.ts › takes no scheduled backup while the only copy of a lost file is altered to the same size, and takes one once its bytes are whole`.
+**Tests:** `compliance/backups.test.ts › skips a scheduled run when nothing changed, counts a settings change as a change, and puts one when asked`, `› counts a connector's setting set and cleared, and a mapping rewrite asked for and cleared, as changes a scheduled backup takes`, `compliance/backup-faults.test.ts › puts none while nothing changed, across a restart, health still naming the file, and puts one when asked and once the file's bytes are back`, `› puts one after a write, and once the file is removed, and tries again after a run that failed to put one`, `compliance/backup-folder.test.ts › takes no scheduled backup while the only copy of a lost file is altered to the same size, and takes one once its bytes are whole`.
 
 ### `instance/backup-lost-file-back`
 
@@ -4267,7 +4325,7 @@ When a write confirms a move of the sign-in address, the server MUST count each 
 
 ### `instance/sign-in-needs-address`
 
-While no sign-in address is set, if a caller sends `POST /auth/sign-in` over a connection whose own address is not on the loopback, or names through a trusted proxy an address that is not on the loopback, then the server MUST answer `403 forbidden` with a message that says how to set the sign-in address.
+While no sign-in address is set, if a caller sends `POST /auth/sign-in` over a connection whose own address is not on the loopback, or names through a trusted proxy an address that is not on the loopback, then the server MUST answer `403 forbidden` with `details.setting` `sign_in_address`.
 
 **Reason:** Until the owner says where people reach the instance, the server cannot tell a sign-in through the owner's own proxy from one through anyone else's. A caller is local only by its own connection.
 

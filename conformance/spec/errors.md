@@ -92,7 +92,7 @@ When the server answers a refusal with the page of `errors/html-page`, the serve
 
 ### `errors/request-id`
 
-The server MUST carry an `X-Request-ID` header on every answer, a refusal included.
+The server MUST carry an `X-Request-ID` header on every answer to a request it reads, a refusal included.
 
 **Reason:** it is the value a caller quotes to find its request in the server's log.
 

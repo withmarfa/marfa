@@ -1,14 +1,15 @@
 use super::{
-    Flagged, Folder, Map, Result, Settings, Value, local_admission_refusal, local_refusal_reason,
+    Flagged, Folder, Map, Result, Settings, Value, held_by_removal, local_admission_refusal,
     removal_holds, state,
 };
+use crate::CoreError;
 use marfa_rules::catalog::End;
 use rusqlite::Connection;
 
 #[derive(Default)]
 pub(super) struct Defaulted {
     queued: Vec<String>,
-    refused: Vec<(state::Line, String)>,
+    refused: Vec<state::Refused>,
     file: bool,
 }
 
@@ -23,41 +24,28 @@ impl Defaulted {
                 line: None,
                 default: true,
             }));
-        for (line, reason) in self.refused {
-            refuse(writes, &line, self.file, reason);
+        for refused in self.refused {
+            writes.keep_refused(state::Refused { save, ..refused });
         }
     }
 }
 
-pub(super) fn default_reason(line: &state::Line, file: bool, reason: &str) -> String {
-    let how = if reason.contains(crate::store::ITEM_BEING_REMOVED) {
+pub(super) fn explained(mut refused: state::Refused) -> state::Refused {
+    let state::Change::DefaultEdge { line, file } = &refused.change else {
+        return refused;
+    };
+    let how = if held_by_removal(&refused) {
         "it is sent once the removal ends"
-    } else if file {
+    } else if *file {
         "make that edge in an app, or take it out of the folder's defaults"
     } else {
         "write that line in the file to apply it"
     };
-    format!(
-        "{reason} (the folder's default {} edge to {} was not applied; {how})",
-        line.edge_type, line.other
-    )
-}
-
-fn refuse(writes: &mut state::Writes, line: &state::Line, file: bool, reason: String) {
-    let change = state::Change::DefaultEdge {
-        line: line.clone(),
-        file,
-    };
-    writes
-        .refused
-        .retain(|refused| !change.supersedes(&refused.change));
-    writes.refused.push(state::Refused {
-        write: None,
-        change,
-        save: writes.save,
-        reason: default_reason(line, file, &reason),
-        after: None,
-    });
+    refused.reason = format!(
+        "{} (the folder's default {} edge to {} was not applied; {how})",
+        refused.reason, line.edge_type, line.other
+    );
+    refused
 }
 
 fn end_of(edge_type: &str) -> End {
@@ -118,12 +106,12 @@ impl Folder {
         for line in default_lines(settings, front) {
             match Self::make_default_edge(conn, item_id, &line)? {
                 Ok(id) => defaulted.queued.push(id),
-                Err(reason) => {
-                    flagged.push(Flagged::default_edge_refused(
-                        path,
-                        default_reason(&line, defaulted.file, &reason),
-                    ));
-                    defaulted.refused.push((line, reason));
+                Err(error) => {
+                    let file = defaulted.file;
+                    let change = state::Change::DefaultEdge { line, file };
+                    let refused = explained(state::Refused::by_copy(change, 0, &error));
+                    flagged.push(Flagged::default_edge_refused(path, refused.reason.clone()));
+                    defaulted.refused.push(refused);
                 }
             }
         }
@@ -134,7 +122,7 @@ impl Folder {
         conn: &Connection,
         item_id: &str,
         line: &state::Line,
-    ) -> Result<std::result::Result<String, String>> {
+    ) -> Result<std::result::Result<String, CoreError>> {
         let (from_id, to_id) = match line.end {
             End::To => (line.other.clone(), item_id.to_string()),
             End::From => (item_id.to_string(), line.other.clone()),
@@ -152,7 +140,7 @@ impl Folder {
         match made {
             // A removal's hold is kept as the copy's refusal, which a later scan sends again.
             Err(error) if local_admission_refusal(&error) || removal_holds(&error) => {
-                Ok(Err(local_refusal_reason(&error)))
+                Ok(Err(error))
             }
             Err(error) => Err(error),
             Ok(queued) => Ok(Ok(queued.id)),
@@ -205,7 +193,7 @@ impl Folder {
                 && crate::store::item_held(&*self.core.conn()?, &bound.item_id)?;
             let owed: Vec<state::Refused> = std::mem::take(&mut bound.writes.refused);
             for refused in owed {
-                let state::Change::DefaultEdge { line, file } = &refused.change else {
+                let state::Change::DefaultEdge { line, .. } = &refused.change else {
                     bound.writes.refused.push(refused);
                     continue;
                 };
@@ -241,8 +229,10 @@ impl Folder {
                             default: true,
                         });
                     }
-                    Err(reason) => {
-                        refuse(&mut bound.writes, line, *file, reason);
+                    Err(error) => {
+                        let save = bound.writes.save;
+                        let again = state::Refused::by_copy(refused.change, save, &error);
+                        bound.writes.keep_refused(explained(again));
                     }
                 }
             }
@@ -271,12 +261,5 @@ pub(super) fn as_default(
             }
         }
         other => other,
-    }
-}
-
-pub(super) fn reason_of(change: &state::Change, reason: String) -> String {
-    match change {
-        state::Change::DefaultEdge { line, file } => default_reason(line, *file, &reason),
-        _ => reason,
     }
 }

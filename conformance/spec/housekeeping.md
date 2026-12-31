@@ -879,6 +879,22 @@ If a run outlives its deadline, then the server MUST record the run with `last_o
 
 **Tests:** `compliance/housekeeping-restart.test.ts › is recorded with last_outcome failed and a last_error saying it did not finish in time`.
 
+### `housekeeping/backup-progress-no-deadline`
+
+While a run of `backup` goes on reading, copying or storing what the backup holds, the server MUST NOT record the run as one that outlived its deadline.
+
+**Reason:** the first backup to a new backup folder copies every file, so a large library or a slow disk can take many hours. The deadline of `backup` bounds the time a run goes without progress.
+
+**Tests:** `compliance/backup-folder.test.ts › records a backup that goes on copying past its deadline as it ends, and one that stands still as failed until it ends`.
+
+### `housekeeping/backup-stuck-next-run`
+
+If a run of `backup` finds that an earlier backup has made no progress for as long as the job's deadline and has not ended, then the server MUST record the run with `last_outcome` `failed` and a `last_error` saying so.
+
+**Reason:** the run puts no backup, and a run recorded as `succeeded` would take the failure out of attention.
+
+**Tests:** `compliance/backup-folder.test.ts › records a backup that goes on copying past its deadline as it ends, and one that stands still as failed until it ends`.
+
 ### `housekeeping/deadline-frees-job`
 
 If a run outlives its deadline, then the server MUST run that job again when asked, rather than answer `409 housekeeping_job_running`.

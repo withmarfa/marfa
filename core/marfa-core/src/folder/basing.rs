@@ -6,9 +6,10 @@ use rusqlite::Connection;
 
 use super::bases::{Apart, Bases, InCopy, print_at};
 use super::edge_types::EdgeTypes;
+use super::state::Field;
 use super::{
-    Catalog, Item, Map, Path, Result, Value, bytes_of, carries_frontmatter, document, fields,
-    name_of, names, state, title_of,
+    Catalog, Item, Map, Path, Result, Scanned, Value, bytes_of, carries_frontmatter, document,
+    fields, name_of, names, state, title_of,
 };
 use crate::model::{BlockedReason, QueuedWrite, WriteKind};
 
@@ -307,6 +308,7 @@ fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| !value.is_null())
 }
 
+#[derive(Default)]
 struct Part {
     // None for the version the copy holds.
     base: Option<At>,
@@ -365,22 +367,19 @@ impl Changed {
         self.parts.is_empty()
     }
 
-    // The edits to queue, those of the item first: at least one of the item where the save changes more of it than properties.
-    pub(super) fn edits(mut self, held: &Item, print: Option<&str>, beside: bool) -> Vec<Edited> {
+    // The edits to queue, those of the item first: at least one of the item where the save changes more of it than properties. The last `alone` are empty.
+    pub(super) fn edits(
+        mut self,
+        held: &Item,
+        print: Option<&str>,
+        (beside, alone): (bool, usize),
+    ) -> Vec<Edited> {
         let current = || (held.version, print.map(str::to_string));
         if beside && self.parts.first().is_none_or(|part| part.copy.is_some()) {
-            self.parts.insert(
-                0,
-                Part {
-                    base: None,
-                    copy: None,
-                    behind: None,
-                    properties: Map::new(),
-                    clears: Vec::new(),
-                    read: Map::new(),
-                },
-            );
+            self.parts.insert(0, Part::default());
         }
+        self.parts
+            .extend(std::iter::repeat_with(Part::default).take(alone));
         let apart: Vec<_> = (0..self.parts.len())
             .map(|at| match &self.parts[at] {
                 part if part.copy.is_some() => self.fields(part).collect(),
@@ -433,6 +432,19 @@ pub(super) struct Edited {
     // What each field is changed from. None where that is what the copy holds.
     pub(super) read: Option<Map<String, Value>>,
     pub(super) apart: BTreeMap<String, Apart>,
+}
+
+impl Edited {
+    pub(super) fn on(base: At, properties: Map<String, Value>) -> Edited {
+        Edited {
+            base,
+            copy: None,
+            properties,
+            clears: Vec::new(),
+            read: None,
+            apart: BTreeMap::new(),
+        }
+    }
 }
 
 pub(super) struct Save<'a> {
@@ -786,6 +798,85 @@ pub(super) fn refused(
             (field.clone(), ground.apart(field, at, true))
         })
         .collect())
+}
+
+pub(super) fn carries(body: &Value, field: &Field) -> bool {
+    match field {
+        Field::Property(name) | Field::Removed(name) => {
+            crate::store::replaces_properties(body) || named_by(body).contains(name)
+        }
+        line => body.get(line.name()).is_some(),
+    }
+}
+
+pub(super) fn changed_by(conn: &Connection, row: &QueuedWrite) -> Result<BTreeSet<Field>> {
+    let edit = Waiting::of(conn, row)?;
+    let set = edit.changes.into_iter().map(|(name, _)| name);
+    let mut fields: BTreeSet<Field> = set.map(Field::Property).collect();
+    fields.extend(edit.clears.into_iter().map(Field::Removed));
+    let own = Field::OWN.into_iter();
+    fields.extend(own.filter(|line| carries(&row.body, line)));
+    Ok(fields)
+}
+
+// folder-documents/refused-edit-replaced
+pub(super) fn end_refused(
+    conn: &Connection,
+    bound: &mut state::Bound,
+    file: &Scanned,
+    types: (&Catalog, &EdgeTypes),
+) -> Result<()> {
+    // The answer to new bytes says what became of the refused ones.
+    if bound.blob.is_some() && !bound.took(&file.hash) {
+        return Ok(());
+    }
+    let mut now = bound.clone();
+    now.path.clone_from(&file.key);
+    if bound.blob.is_none() {
+        now.presentation = Some(file.document().presentation());
+    }
+    let Some(item) = server_item(conn, &bound.item_id)? else {
+        return Ok(());
+    };
+    let Some(shown) = shown_in(&now, &item.r#type, types) else {
+        return Ok(());
+    };
+    let ground = Ground::of(conn, &item, (&now.path, &now.bases), types.0)?;
+    let front = now
+        .presentation
+        .as_ref()
+        .filter(|_| carries_frontmatter(Path::new(&now.path)));
+    let lines = front
+        .and_then(|shown| fields::read(shown.front(), types.1).ok())
+        .unwrap_or_default()
+        .lines;
+    let stands = |field: &Field| match field {
+        Field::Property(name) if shown.contains_key(name) || *name == ground.title => {
+            !ground.shows(name, shown.get(name))
+        }
+        Field::Removed(name) if front.is_some() && !shown.contains_key(name) => {
+            !ground.shows(name, None)
+        }
+        Field::Property(_) | Field::Removed(_) => false,
+        Field::Type => lines.r#type.as_ref().is_some_and(|to| *to != item.r#type),
+        Field::Tier => lines.tier.is_some() && lines.tier != item.tier,
+        Field::OccurredAt => {
+            let time = lines.occurred_at.as_ref();
+            time.is_some_and(|to| *to != item.occurred_at)
+        }
+    };
+    for refused in &mut bound.writes.refused {
+        if refused.change == state::Change::Edit && refused.fields.is_empty() {
+            let every = shown.keys().cloned().map(Field::Property);
+            refused.fields.extend(every.chain(Field::OWN));
+        }
+        refused.fields.retain(stands);
+    }
+    bound
+        .writes
+        .refused
+        .retain(|refused| refused.change != state::Change::Edit || !refused.fields.is_empty());
+    Ok(())
 }
 
 // The version new bytes of a file item are based on, where it is not the one the copy holds.

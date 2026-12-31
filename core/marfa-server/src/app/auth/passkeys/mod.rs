@@ -21,7 +21,7 @@ pub use self::challenge::{LIFE_MS as CHALLENGE_LIFE_MS, UNREAD as UNREAD_ANSWERE
 pub use self::store::Listed;
 use super::limits::{hold_to, passkey_challenge_lanes};
 use super::owner::{self, Owner, said_name};
-use super::session::{self, New, Opened};
+use super::session::{self, Held, New, Opened};
 use super::sign_in::{SIGN_IN_FAILED, SIGNED_IN};
 use super::{Note, Visit, carries_sessions, note};
 use crate::app::App;
@@ -406,7 +406,12 @@ async fn challenge_stands(app: &Arc<App>, token: Option<String>) -> Result<bool>
         .await
 }
 
-pub async fn sign_in(app: Arc<App>, assertion: Assertion, visit: Visit) -> Result<Opened> {
+pub async fn sign_in(
+    app: Arc<App>,
+    assertion: Assertion,
+    held: Option<Held>,
+    visit: Visit,
+) -> Result<Opened> {
     Party::now(&app)?;
     // The write judges it again: another answer can take the challenge first.
     if !challenge_stands(&app, assertion.token.clone()).await? {
@@ -431,9 +436,10 @@ pub async fn sign_in(app: Arc<App>, assertion: Assertion, visit: Visit) -> Resul
                     return Ok(Verdict::Refused(unproven.noted(tx, &at, None, &visit)?));
                 }
             };
-            let opened = session::open(
+            let opened = session::open_replacing(
                 tx,
-                Stamp::read(&at)?,
+                &at,
+                held.as_ref(),
                 New {
                     salt: &salt,
                     owner_id: &proven.owner.id,

@@ -464,3 +464,40 @@ fn taking_a_server_edge_lays_the_waiting_writes_over_it_unless_the_copy_holds_a_
     assert!(!take_server_edge(&conn, &older).unwrap());
     assert_eq!(edge_by_id(&conn, "e1").unwrap().unwrap(), held);
 }
+
+#[test]
+fn a_released_write_keeps_the_servers_row_beneath_it() {
+    let conn = conn();
+    replace_types(&conn, &[wire_type("core.note", None, Some("title"))]).unwrap();
+    let served = note("n1", "from the server", "b", "2026-01-01T00:00:00Z");
+    upsert_item(&conn, &served, Some(&[]), &Indexing::default()).unwrap();
+    let mut edge = wire_edge("e1", "n1", "n2", "references");
+    edge.properties.insert("weight".into(), Value::from(1));
+    upsert_edge(&conn, &edge).unwrap();
+    // The answer to the write each waited for refused both, and let the rows beneath them go.
+    conn.execute_batch(
+        r#"INSERT INTO queue (id, kind, item_id, edge_id, idempotency_key, payload, sent, verdict, queued_at)
+           VALUES ('edit', 'update_item', 'n1', NULL, 'edit', '{"properties":{"title":"released"},"version":1}', 0, 'refused', '2026-01-01T00:00:00Z'),
+                  ('weigh', 'update_edge', 'n1', 'e1', 'weigh', '{"properties":{"weight":2}}', 0, 'refused', '2026-01-01T00:00:00Z');"#,
+    )
+    .unwrap();
+    let shown = || {
+        let item = items_by_ids(&conn, &["n1".into()]).unwrap().pop().unwrap();
+        let edge = edge_by_id(&conn, "e1").unwrap().unwrap();
+        (
+            item.properties["title"].clone(),
+            edge.properties["weight"].clone(),
+        )
+    };
+    for id in ["edit", "weigh"] {
+        assert!(release(&conn, id).unwrap());
+    }
+    lay_waiting_writes_over(&conn, "n1", &|_| Indexing::default()).unwrap();
+    lay_waiting_edge_writes_over(&conn, "e1").unwrap();
+    assert_eq!(shown(), (Value::from("released"), Value::from(2)));
+    for id in ["edit", "weigh"] {
+        let write = queued_write(&conn, id).unwrap().unwrap();
+        record_refusal(&conn, &write, "refused again", None, false).unwrap();
+    }
+    assert_eq!(shown(), (Value::from("from the server"), Value::from(1)));
+}

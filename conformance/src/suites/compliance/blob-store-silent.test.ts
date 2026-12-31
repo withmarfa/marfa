@@ -121,12 +121,15 @@ describe("an integrity check while no store answers", () => {
   it("finishes, counts each silent store as unreachable, strikes nothing, and checks the copies once the stores answer", async ({
     signal,
   }) => {
+    // A store is left out of a run after three files in a row that do not read.
     const hash = await replicated("checked while the stores hang", signal);
-    // The witness: with the stores answering, both copies are checked.
+    await replicated("a second file of the stores that hang", signal);
+    await replicated("a third file of the stores that hang", signal);
+    // The witness: with the stores answering, every copy is checked.
     expect(
       (await runJob(operator, "blob-integrity", signal)).result,
     ).toMatchObject({
-      verified: 2,
+      verified: 6,
       struck: 0,
       unreachable: 0,
     });
@@ -137,6 +140,7 @@ describe("an integrity check while no store answers", () => {
       verified: 0,
       struck: 0,
       bytes: 0,
+      unreadable: 6,
       unreachable: 2,
     });
     expect(await waiting()).toBe(0);
@@ -153,7 +157,7 @@ describe("an integrity check while no store answers", () => {
     expect(
       (await runJob(operator, "blob-integrity", signal)).result,
     ).toMatchObject({
-      verified: 2,
+      verified: 6,
       struck: 0,
       unreachable: 0,
     });

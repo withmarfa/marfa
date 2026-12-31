@@ -13,6 +13,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { withInstanceDatabase } from "../../utils/instance-database.js";
 import {
   baselineEventId,
   collectUntil,
@@ -132,6 +133,63 @@ describe("a bulk-action job the server was killed on", () => {
       for (const item of ids) expect(counts.get(item), item).toBe(1);
     },
   );
+});
+
+it("fails a job whose stored request does not read, ends one that is canceled, and runs the next job", async ({
+  signal,
+}) => {
+  const client = working();
+  const tags = ["running", "failed", "canceled", "next"].map(
+    (name) => `unread-${name}`,
+  );
+  for (const tag of tags) await seed(client, tag, 1);
+  await server.setFault(HOLD.claimed);
+  const ids: string[] = [];
+  for (const tag of tags) {
+    ids.push(
+      await queue(client, {
+        action: "update_tags",
+        add: [`${tag}-done`],
+        filter: { tags: [tag] },
+      }),
+    );
+  }
+  const [running, failed, canceled, next] = ids as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  await server.waitForHold(HOLD.claimed, signal);
+  withInstanceDatabase(server.sqlitePath, (db) => {
+    const store = db.prepare(
+      'UPDATE bulk_jobs SET input = \'{"action":"retired"}\' WHERE id = ?',
+    );
+    store.run(failed);
+    store.run(canceled);
+  });
+
+  expect((await jobOf(client, failed)).status).toBe("queued");
+  const answered = await client.bulkActionCancel(canceled);
+  expect(answered.status, JSON.stringify(answered.error)).toBe(200);
+  expect(answered.data.status).toBe("canceled");
+
+  await server.clearFault(HOLD.claimed);
+  for (const id of [running, next]) {
+    const ended = await client.pollBulkActionToTerminal(id, signal);
+    expect(ended).toMatchObject({ status: "completed", succeeded: 1 });
+  }
+  const ended = await jobOf(client, failed);
+  expect(ended).toMatchObject({
+    status: "failed",
+    processed: 0,
+    result: { action: "update_tags" },
+  });
+  expect(ended.error).toMatch(/stored request could not be read/);
+  expect((await jobOf(client, canceled)).status).toBe("canceled");
+  expect(await idsWith(client, "unread-next-done")).toHaveLength(1);
+  expect(await idsWith(client, "unread-failed-done")).toEqual([]);
+  expect(await idsWith(client, "unread-canceled-done")).toEqual([]);
 });
 
 it("clears a held job when a fixture times out and stops without hanging", async ({

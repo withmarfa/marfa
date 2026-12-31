@@ -2614,7 +2614,7 @@ When `marfa_create` names a `source_id` that an item of the credential's source 
 
 **Reason:** an agent saving what a feed still lists gets the item back as `POST /items` gives it.
 
-**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item on a save through marfa_create`.
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item on a save through marfa_create`, `› attaches the file to the new item on a save through marfa_create that names attach_to`.
 
 ### `mcp/create-bin-answer`
 
@@ -2754,7 +2754,7 @@ When `marfa_create` names an `attach_to` item that the item it saved, or the ite
 
 ### `mcp/create-attach-in-trash`
 
-If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an item in the trash, of the type the call names, that the credential may read, then the server MUST answer a tool error with the `code`, `message` and `details` that `PATCH /items/{id}` answers the credential for that item (`items/write-in-bin`), and the item's `id` in `item.id`.
+If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an item in the trash, of the type the call names, that the credential may read, and `items/natural-key-expired` does not apply, then the server MUST answer a tool error with the `code`, `message` and `details` that `PATCH /items/{id}` answers the credential for that item (`items/write-in-bin`), and the item's `id` in `item.id`.
 
 **Reason:** the call writes nothing to an item in the trash, so the agent learns which item to restore before it saves the file again. A `type` other than the item's answers `type_mismatch` first (`mcp/create-source-id-other-type`), and a type the credential may not read `type_not_permitted` (`items/natural-key-unreadable`).
 
@@ -2762,7 +2762,7 @@ If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an 
 
 ### `mcp/create-attach-in-trash-no-edge`
 
-If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an item in the trash, then the server MUST NOT write an `attached-to` edge from that item.
+If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an item in the trash, and `items/natural-key-expired` does not apply, then the server MUST NOT write an `attached-to` edge from that item.
 
 **Tests:** `compliance/mcp-scripted.test.ts › refuses to attach a file to the item in the trash a repeat lands on, by source_id or id, and writes no edge`.
 

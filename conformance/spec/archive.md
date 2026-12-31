@@ -322,7 +322,7 @@ When the credential requesting `GET /export?format=archive` holds `config.manage
 
 ### `archive/archive-enforcement-unreadable`
 
-If the enforcement settings the instance stores do not read, then the server MUST answer `GET /export?format=archive` with `409 enforcement_unreadable` and send no archive.
+If the enforcement settings the instance stores do not read, then the server MUST answer `GET /export?format=archive` with `409 enforcement_unreadable`, with `details.setting` `enforcement`, and send no archive.
 
 **Reason:** unreadable enforcement settings hold every key closed (and name themselves on `GET /health`), so a key's archive would hold no items and a restore of it would import nothing, which a move by export would not notice. The owner sets the settings again and exports again.
 

@@ -7,7 +7,7 @@ use marfa_rules::time;
 use serde_json::{Map, Value, json};
 
 use super::origin;
-use super::sign_in::{done, refuse_elsewhere, require_own_page};
+use super::sign_in::{done, held_session, refuse_elsewhere, require_own_page};
 use super::{
     cookies, redirect, require_safe_caller, require_safe_transport, text_field, with_cookie,
 };
@@ -100,7 +100,8 @@ pub async fn sign_in(
         token: challenge_token(&app, &headers),
         response: response_in(&mut body)?,
     };
-    let opened = passkeys::sign_in(app.clone(), assertion, visit).await?;
+    let held = held_session(&app, &headers)?;
+    let opened = passkeys::sign_in(app.clone(), assertion, held, visit).await?;
     done(cookies::session(&app.addresses().sign_in(), &opened.token)?)
 }
 

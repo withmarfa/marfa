@@ -1346,7 +1346,7 @@ If the key sending `POST /items/addresses` reaches no type, then the server MUST
 
 ### `items/addresses-not-url`
 
-If an address sent to `POST /items/addresses` is not an absolute URL, then the server MUST answer `400` with `validation_error` whose `details.field` names the address's position, such as `addresses[2]`.
+If an address sent to `POST /items/addresses` is not an absolute URL, then the server MUST answer `400` with `validation_error` whose `details.field` names the address's position, such as `addresses.2`.
 
 **Tests:** `compliance/item-addresses.test.ts › refuses an address that is not an absolute URL, naming its position`.
 
@@ -1642,11 +1642,11 @@ When the revocation of a key commits before an item write bearing that key begin
 
 ### `items/idempotency-operations`
 
-The server MUST honor an `Idempotency-Key` on `POST /items`, `PATCH /items/{id}`, `DELETE /items/{id}`, `POST /items/trash`, `POST /items/trash-named`, `POST /items/{id}/purge`, `POST /items/{id}/transition`, `POST /items/{id}/restore`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}`, `PUT /items/{id}/tags`, `PUT /items/{id}/extensions/{namespace}`, `DELETE /items/{id}/extensions/{namespace}`, `POST /edges`, `PATCH /edges/{id}`, `DELETE /edges/{id}`, `POST /folders`, `PATCH /folders/{id}`, `POST /folders/{id}/revoke`, `POST /views`, `PATCH /views/{id}`, `DELETE /views/{id}`, `POST /items/bulk`, `POST /items/bulk-actions`, `POST /transfers` and the two doors `tables/rows-keyed` names, and on no other operation.
+The server MUST honor an `Idempotency-Key` on `POST /items`, `PATCH /items/{id}`, `DELETE /items/{id}`, `POST /items/trash`, `POST /items/trash-named`, `POST /items/{id}/purge`, `POST /items/{id}/transition`, `POST /items/{id}/restore`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}`, `PUT /items/{id}/tags`, `PUT /items/{id}/extensions/{namespace}`, `DELETE /items/{id}/extensions/{namespace}`, `POST /edges`, `PATCH /edges/{id}`, `DELETE /edges/{id}`, `POST /folders`, `PATCH /folders/{id}`, `POST /folders/{id}/revoke`, `POST /views`, `PATCH /views/{id}`, `DELETE /views/{id}`, `POST /items/bulk`, `POST /items/bulk-actions`, `POST /types/{id}/move`, `POST /transfers` and the two doors `tables/rows-keyed` names, and on no other operation.
 
 **Reason:** a client resends a write whose answer it lost. A tag or extension write checks what its sender read only when it names it, so one applied a second time would undo a change made between the two sends.
 
-**Tests:** `sync/idempotency-replay.test.ts › guards the replay on every idempotent write operation`, `› takes no Idempotency-Key on the operations that do not list it, and runs each repeat`, `› a metadata or extension write sent again under its key`, `compliance/edge-move.test.ts › answers a move repeated under one Idempotency-Key from its record`, `compliance/views.test.ts › answers a view create repeated under one Idempotency-Key once`, `compliance/table-rows-keyed.test.ts › answers a batch sent again under its key from the record, keeping a change made between the two`, `compliance/trash-named.test.ts › replays a repeated key without trashing again, and refuses the key for another body`, `compliance/bulk-keyed.test.ts › answers a page sent again under its key from the record, keeping a change made between the two`.
+**Tests:** `sync/idempotency-replay.test.ts › guards the replay on every idempotent write operation`, `› takes no Idempotency-Key on the operations that do not list it, and runs each repeat`, `› a metadata or extension write sent again under its key`, `› answers a type move and its dry run sent again under their keys from the record`, `compliance/edge-move.test.ts › answers a move repeated under one Idempotency-Key from its record`, `compliance/views.test.ts › answers a view create repeated under one Idempotency-Key once`, `compliance/table-rows-keyed.test.ts › answers a batch sent again under its key from the record, keeping a change made between the two`, `compliance/trash-named.test.ts › replays a repeated key without trashing again, and refuses the key for another body`, `compliance/bulk-keyed.test.ts › answers a page sent again under its key from the record, keeping a change made between the two`.
 
 ### `items/idempotency-replay`
 
@@ -3210,7 +3210,7 @@ When `POST /items/bulk-actions/jobs/{id}/cancel` names a job that has ended, the
 
 When `POST /items/bulk-actions/jobs/{id}/cancel` names a job that has not ended, the server MUST end it `canceled`.
 
-**Tests:** `compliance/bulk-job-holds.test.ts › ends a job that is queued canceled, and the worker passes it by`, `› ends a job the worker has taken and not yet written canceled, and it stays so when the worker goes on`, `› ends a running job canceled, keeps what it wrote, and stays canceled whatever its next chunk would do`.
+**Tests:** `compliance/bulk-job-holds.test.ts › ends a job that is queued canceled, and the worker passes it by`, `› ends a job the worker has taken and not yet written canceled, and it stays so when the worker goes on`, `› ends a running job canceled, keeps what it wrote, and stays canceled whatever its next chunk would do`, `compliance/bulk-job-restart.test.ts › fails a job whose stored request does not read, ends one that is canceled, and runs the next job`.
 
 ### `items/job-cancel-keeps`
 
@@ -3311,6 +3311,14 @@ If a fault stops a job before it ends, then the server MUST try the job again fr
 If a job meets a fault on each of a bounded number of tries, then the server MUST end the job `failed` with an `error` naming the fault.
 
 **Tests:** `compliance/job-chunk-faults.test.ts › ends the job failed, with an error and the result it gathered, when the write fails every time it is tried`.
+
+### `items/job-request-unread`
+
+If the stored request of a job that has not ended does not read, then the server MUST end the job `failed` with an `error` saying so.
+
+**Reason:** an upgrade can leave a job queued by an earlier release whose request this one does not read. Left open, it would hold every job queued behind it.
+
+**Tests:** `compliance/bulk-job-restart.test.ts › fails a job whose stored request does not read, ends one that is canceled, and runs the next job`.
 
 ### `items/job-resumes`
 

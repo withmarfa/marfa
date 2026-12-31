@@ -955,6 +955,132 @@ describe("a kept credential", ON_MACOS, () => {
     });
   });
 
+  // `whoami` reads the owner's profile when its credential is a sign-in.
+  const PROFILE: Answer = { kind: "json", status: 200, body: {} };
+
+  const bareServer = async () => {
+    const bare = await marfaAt(keychain.path, null, ["whoami"]).done;
+    return bare.code === 0
+      ? (JSON.parse(bare.stdout) as { server: string }).server
+      : (JSON.parse(bare.stderr) as { error: { code: string } }).error.code;
+  };
+
+  it("leaves the current server as it was when it renews a sign-in for another, and sets none where none was", async () => {
+    server.answer("GET", "/", ROOT);
+    server.answer("GET", "/profile", PROFILE);
+    // A pair that ends within a minute is stale again at the next command.
+    server.answer("POST", "/token", {
+      kind: "json",
+      status: 200,
+      body: {
+        access_token: "marfa_at_renewed",
+        refresh_token: "marfa_rt_renewed",
+        expires_in: 1,
+      },
+    });
+    keepInKeychain(keychain.path, server.url, signIn(server, "", null, 1));
+    const chosen = await ScriptedServer.start();
+    const home = tempFolder("marfa-credential-profile-");
+    const profiles = join(home, "Library", "Application Support", "Marfa");
+    mkdirSync(profiles, { recursive: true });
+    writeFileSync(
+      join(profiles, "profiles.toml"),
+      `[watched]\nurl = "${server.url}"\n`,
+    );
+    const renewals = () =>
+      server.requests.filter((request) => request.pathname === "/token").length;
+    const renew = async (args: string[], origin: string | null) => {
+      const before = renewals();
+      const run = await marfaAt(keychain.path, origin, args, { HOME: home })
+        .done;
+      expect(run.code, run.stderr).toBe(0);
+      expect(renewals(), "the sign-in was not renewed").toBe(before + 1);
+    };
+    try {
+      chosen.answer("GET", "/", ROOT);
+      chosen.answer("GET", "/keys/current", keyReachingNoType());
+
+      await renew(["whoami"], server.url);
+      expect(await bareServer()).toBe("no_server");
+
+      const kept = await marfaAt(keychain.path, chosen.url, [
+        "--key",
+        "marfa_k1_chosen",
+        "keys",
+        "keep",
+      ]).done;
+      expect(kept.code, kept.stderr).toBe(0);
+      await renew(["whoami"], server.url);
+      expect(await bareServer()).toBe(chosen.url);
+      await renew(["--profile", "watched", "whoami"], null);
+      expect(await bareServer()).toBe(chosen.url);
+    } finally {
+      await chosen.stop();
+    }
+  });
+
+  it("makes a server current when login keeps its sign-in and when keys keep keeps its key", async () => {
+    const signedInto = await ScriptedServer.start();
+    try {
+      signedInto.answer("GET", "/", ROOT);
+      signedInto.answer("GET", "/profile", PROFILE);
+      signedInto.answer("GET", "/.well-known/oauth-authorization-server", {
+        kind: "json",
+        status: 200,
+        body: {
+          issuer: signedInto.url,
+          token_endpoint: `${signedInto.url}/token`,
+          device_authorization_endpoint: `${signedInto.url}/device`,
+          registration_endpoint: `${signedInto.url}/register`,
+        },
+      });
+      signedInto.answer("POST", "/device", {
+        kind: "json",
+        status: 200,
+        body: {
+          device_code: "fixture-device-code",
+          user_code: "FIXTURE1",
+          verification_uri: `${signedInto.url}/device`,
+          expires_in: 60,
+          interval: 1,
+        },
+      });
+      signedInto.answer("POST", "/token", {
+        kind: "json",
+        status: 200,
+        body: {
+          access_token: "marfa_at_signed_in",
+          refresh_token: "marfa_rt_signed_in",
+          expires_in: 3600,
+        },
+      });
+      server.answer("GET", "/", ROOT);
+      server.answer("GET", "/keys/current", keyReachingNoType());
+      const keep = () =>
+        marfaAt(keychain.path, server.url, [
+          "--key",
+          "marfa_k1_kept",
+          "keys",
+          "keep",
+        ]).done;
+
+      expect((await keep()).code).toBe(0);
+      expect(await bareServer()).toBe(server.url);
+      const signedIn = await marfaAt(keychain.path, signedInto.url, [
+        "login",
+        "--no-browser",
+        "--client-id",
+        "fixture",
+      ]).done;
+      expect(signedIn.code, signedIn.stderr).toBe(0);
+      expect(await bareServer()).toBe(signedInto.url);
+      expect((await keep()).code).toBe(0);
+      expect(await bareServer()).toBe(server.url);
+    } finally {
+      await signedInto.stop();
+    }
+  });
+
   it.each([
     {
       name: "a revoked key",

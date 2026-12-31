@@ -357,9 +357,10 @@ fn unrestorable(refused: &checks::Refused) -> Refusal {
 fn enforcement_unreadable() -> Refusal {
     Refusal::new(
         Code::EnforcementUnreadable,
-        "No archive was sent, because this instance's enforcement settings do not read. Set them \
-         again with PATCH /config, then export again.",
+        "No archive was sent, because this instance's enforcement settings can't be read. Set \
+         them again, then export again.",
     )
+    .with_detail("setting", "enforcement")
 }
 
 // Archives that select their rows at once. Each writes its files meanwhile, so while the blob
@@ -414,7 +415,7 @@ impl App {
         };
         let rows = PartedRows {
             reuse,
-            room: self.room(),
+            room: self.room().ticking(&self.backups.progress),
             scratches: Box::new(self.scratches()),
         };
         let backup_store = Some(backup_store.to_string());
@@ -467,7 +468,10 @@ impl App {
             self.scratch().await?,
         ];
         let files_scratch = self.scratch().await?;
-        let room = self.room();
+        let room = match &backup_store {
+            Some(_) => self.room().ticking(&self.backups.progress),
+            None => self.room(),
+        };
         let caps = Caps {
             bulk: self.bulk_cap(),
             line: self.archive_line_cap(),
@@ -1139,7 +1143,142 @@ impl RowSink for PartedRows {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeSet, HashMap};
+    use std::ffi::{CStr, c_char, c_int, c_void};
+    use std::sync::{Mutex, PoisonError};
+
+    use rusqlite::ffi;
+
     use super::{LINE_BYTES, PAGE_BYTES, cut};
+    use crate::app::App;
+    use crate::db::Write;
+    use crate::settings::{Environment, Settings};
+
+    type Tables = Mutex<BTreeSet<String>>;
+
+    unsafe extern "C" fn note_read(
+        tables: *mut c_void,
+        action: c_int,
+        table: *const c_char,
+        _column: *const c_char,
+        _database: *const c_char,
+        _inside: *const c_char,
+    ) -> c_int {
+        if action == ffi::SQLITE_READ && !table.is_null() {
+            // SAFETY: `tables` is the leaked set `tables_read` gave, and SQLite gives `table` as a string that ends in NUL.
+            let (tables, table) = unsafe { (&*tables.cast::<Tables>(), CStr::from_ptr(table)) };
+            let mut tables = tables.lock().unwrap_or_else(PoisonError::into_inner);
+            tables.insert(table.to_string_lossy().into_owned());
+        }
+        ffi::SQLITE_OK
+    }
+
+    async fn tables_read(app: &std::sync::Arc<App>) -> BTreeSet<String> {
+        let tables: &'static Tables = Box::leak(Box::default());
+        let noted = app
+            .db
+            .each_reader(|conn| {
+                let told = std::ptr::from_ref(tables).cast_mut().cast();
+                // SAFETY: the connection is open, and `tables` lives as long as the process.
+                unsafe { ffi::sqlite3_set_authorizer(conn.handle(), Some(note_read), told) }
+            })
+            .await
+            .unwrap();
+        assert!(noted.iter().all(|code| *code == ffi::SQLITE_OK));
+        app.backup_archive("store", HashMap::new()).await.unwrap();
+        tables.lock().unwrap().clone()
+    }
+
+    const NOT_KEPT: &[&str] = &[
+        "backup_state",
+        "blob_copies",
+        "blob_references",
+        "connectors",
+        "instance",
+        "plugin_connectors",
+        "read_only_generation",
+        // A write of rows also updates their item, which counts.
+        "table_rows",
+        "table_summaries",
+    ];
+
+    // SQLite names what a statement reads as it is prepared, and some statements are prepared only
+    // where a row like one of these exists.
+    const ONE_OF_EACH: &str = "
+        INSERT INTO items (seq, id, type, state, tier, source, version, schema_version,
+            occurred_at, created_at, updated_at, last_activity_at, properties)
+        VALUES (1, '01a2cd11-e45a-7232-a23d-454ad16862f4', 'core.note', 'active', 'library', 's',
+            1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', jsonb('{}'));
+        INSERT INTO plugins (name, version, title, description, mark, maker, marfa, manifest,
+            edge_types, installed_at, updated_at, fingerprint)
+        VALUES ('p', '1.0.0', 'P', '', '', '', '', '{\"connector\":{\"source\":\"p\"}}', '[]', '2026-01-01T00:00:00.000Z',
+            '2026-01-01T00:00:00.000Z', printf('%064d', 0));
+        INSERT INTO connector_mappings (plugin, version, kinds, updated_at)
+        VALUES ('p', 1, '{}', '2026-01-01T00:00:00.000Z');
+        INSERT INTO plugin_connectors (plugin, source, id, created_at, updated_at)
+        VALUES ('p', 'p', 'install', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+        INSERT INTO table_summaries (seq, item_seq, table_name, row_count, bytes, last_batch, changed_at)
+        VALUES (1, 1, 'lines', 1, 2, '', '2026-01-01T00:00:00.000Z');
+        INSERT INTO table_rows (table_seq, id, updated_at, batch, body)
+        VALUES (1, '01a2cd11-e45a-7232-a23d-454ad16862f5', '2026-01-01T00:00:00.000Z', 0, jsonb('{}'));
+    ";
+
+    #[tokio::test]
+    async fn every_table_a_backup_keeps_counts_each_write_as_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let (database, blobs, socket) = (
+            dir.path().join("marfa.db"),
+            dir.path().join("blobs"),
+            dir.path().join("s.sock"),
+        );
+        let pairs = [
+            ("MARFA_DATABASE_PATH", database.to_str().unwrap()),
+            ("MARFA_BLOB_PATH", blobs.to_str().unwrap()),
+            ("MARFA_CONTROL_SOCKET", socket.to_str().unwrap()),
+        ];
+        let settings = Settings::read(Environment::from_pairs(&pairs)).unwrap();
+        let app = App::start(settings).await.unwrap();
+        app.db
+            .write(Write::own(), |tx| {
+                tx.execute_batch(ONE_OF_EACH)?;
+                // The next read takes the catalog from its tables again.
+                crate::app::catalog::raise(tx)
+            })
+            .await
+            .unwrap();
+        let counted: BTreeSet<(String, String)> = app
+            .db
+            .read(|tx| {
+                Ok(tx
+                    .prepare(
+                        "SELECT tbl_name, upper(sql) FROM sqlite_schema \
+                         WHERE type = 'trigger' AND sql LIKE '%INTO backup_state%'",
+                    )?
+                    .query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<(String, String)>>>()?
+                    .into_iter()
+                    .flat_map(|(table, sql)| {
+                        ["INSERT", "UPDATE", "DELETE"]
+                            .into_iter()
+                            .filter(|write| sql.contains(&format!("AFTER {write} ON")))
+                            .map(|write| (table.clone(), write.to_string()))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect())
+            })
+            .await
+            .unwrap();
+        let kept: BTreeSet<(String, String)> = tables_read(&app)
+            .await
+            .into_iter()
+            .filter(|table| !NOT_KEPT.contains(&table.as_str()))
+            .flat_map(|table| {
+                ["INSERT", "UPDATE", "DELETE"].map(|write| (table.clone(), write.to_string()))
+            })
+            .collect();
+        assert_eq!(kept, counted);
+    }
 
     #[test]
     fn a_page_ends_once_its_items_store_the_bound() {

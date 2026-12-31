@@ -101,7 +101,8 @@ pub(super) const JOBS: &[Job] = &[
         HOUR,
         |app, run| Box::pin(backups::job(app, run)),
     )
-    .switched_by(backups::scheduled),
+    .switched_by(backups::scheduled)
+    .going_on_with(|app| &app.backups.progress),
 ];
 
 #[cfg(test)]

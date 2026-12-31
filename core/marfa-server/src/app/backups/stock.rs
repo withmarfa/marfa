@@ -149,7 +149,10 @@ async fn hashed(
     let mut checked = Checked::default();
     while let Some(chunk) = bytes.next().await {
         match chunk {
-            Ok(chunk) => checked.update(&chunk),
+            Ok(chunk) => {
+                checked.update(&chunk);
+                app.backups.progress.tick();
+            }
             Err(error) => return Ok((unreadable(destination, error).await?, checked.size())),
         }
         if checked.size() > size {

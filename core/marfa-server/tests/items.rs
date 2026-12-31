@@ -2113,6 +2113,158 @@ async fn a_type_move_whose_request_is_dropped_during_the_write_still_runs() {
     instance.app.close().await;
 }
 
+struct Queued {
+    instance: Instance,
+    token: String,
+    jobs: Vec<String>,
+}
+
+impl Queued {
+    async fn two() -> Queued {
+        let instance = Instance::start().await;
+        let (_, token) = instance.key("bulk", json!({ "*": "write" })).await;
+        let mut jobs = Vec::new();
+        for tag in ["first", "second"] {
+            let item = instance.note(&token, tag).await;
+            let id = item["id"].as_str().unwrap();
+            let body = json!({
+                "action": "update_tags",
+                "add": [tag],
+                "filter": { "type": "core.note", "filter": format!("id eq \"{id}\"") },
+            });
+            let queued = instance
+                .call(&token, Method::POST, "/items/bulk-actions", body)
+                .await;
+            assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.text);
+            jobs.push(queued.json()["id"].as_str().unwrap().to_string());
+        }
+        Queued {
+            instance,
+            token,
+            jobs,
+        }
+    }
+
+    async fn sql(&self, statement: String) {
+        self.instance
+            .app
+            .db
+            .write(marfa_server::db::Write::own(), move |tx| {
+                Ok(tx.execute_batch(&statement)?)
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn unread(&self, job: usize) {
+        self.sql(format!(
+            "UPDATE bulk_jobs SET input = json_object('action', 'retired', 'fanout', json('true')) \
+             WHERE id = '{}'",
+            self.jobs[job]
+        ))
+        .await;
+    }
+
+    async fn job(&self, job: usize) -> Reply {
+        let path = format!("/items/bulk-actions/jobs/{}", self.jobs[job]);
+        self.instance.get(&self.token, &path).await
+    }
+
+    async fn ended(&self, job: usize) -> Value {
+        until("the job never ended", async || {
+            let read = self.job(job).await.json();
+            ["completed", "failed"].contains(&read["status"].as_str().unwrap_or(""))
+        })
+        .await;
+        self.job(job).await.json()
+    }
+
+    fn tagged(&self, tag: &str) -> bool {
+        let sql = format!("SELECT count(*) FROM item_tags WHERE tag = '{tag}'");
+        self.instance.count(&sql) == 1
+    }
+}
+
+#[tokio::test]
+async fn a_job_whose_stored_request_does_not_read_is_failed_and_the_next_job_runs() {
+    for status in ["queued", "in_progress"] {
+        let queued = Queued::two().await;
+        queued.unread(0).await;
+        queued
+            .sql(format!(
+                "UPDATE bulk_jobs SET status = '{status}' WHERE id = '{}'",
+                queued.jobs[0]
+            ))
+            .await;
+        assert_eq!(queued.job(0).await.json()["status"], status);
+        marfa_server::app::jobs::start(&queued.instance.app);
+
+        assert_eq!(queued.ended(1).await["status"], "completed");
+        assert!(queued.tagged("second"));
+        let failed = queued.ended(0).await;
+        assert_eq!(failed["status"], "failed", "{failed}");
+        let error = failed["error"].as_str().unwrap();
+        assert!(
+            error.contains("stored request could not be read"),
+            "{error}"
+        );
+        assert_eq!(failed["result"]["action"], "update_tags");
+        assert!(!queued.tagged("first"));
+        queued.instance.app.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_job_whose_stored_request_does_not_read_is_ended_by_a_cancel() {
+    let queued = Queued::two().await;
+    queued.unread(0).await;
+    let path = format!("/items/bulk-actions/jobs/{}/cancel", queued.jobs[0]);
+    let canceled = queued
+        .instance
+        .call(&queued.token, Method::POST, &path, json!({}))
+        .await;
+    assert_eq!(canceled.status, StatusCode::OK, "{}", canceled.text);
+    assert_eq!(canceled.json()["status"], "canceled");
+    assert_eq!(queued.job(0).await.json()["status"], "canceled");
+    queued.instance.app.close().await;
+}
+
+#[tokio::test]
+async fn a_job_whose_stored_errors_do_not_read_is_failed_and_the_next_job_runs() {
+    let queued = Queued::two().await;
+    queued
+        .sql(format!(
+            "INSERT INTO bulk_job_notes (job_id, kind, name, body) \
+             VALUES ('{}', 'error', 'an item', NULL)",
+            queued.jobs[0]
+        ))
+        .await;
+    marfa_server::app::jobs::start(&queued.instance.app);
+    assert_eq!(queued.ended(1).await["status"], "completed");
+    assert_eq!(queued.ended(0).await["status"], "failed");
+    queued.instance.app.close().await;
+}
+
+#[tokio::test]
+async fn a_job_the_database_could_not_read_in_time_is_not_failed() {
+    let queued = Queued::two().await;
+    queued
+        .instance
+        .app
+        .faults
+        .set("refuse:write", None)
+        .unwrap();
+    marfa_server::app::jobs::start(&queued.instance.app);
+    until("the worker never tried", async || {
+        let faults = queued.instance.app.faults.list();
+        faults.iter().any(|fault| fault.fired > 1)
+    })
+    .await;
+    queued.instance.app.faults.clear(Some("refuse:write"));
+    assert_eq!(queued.ended(0).await["status"], "completed");
+    queued.instance.app.close().await;
+}
+
 struct Importing {
     instance: Instance,
     token: String,

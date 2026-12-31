@@ -646,7 +646,11 @@ impl Folder {
         }
         let mut writes = state::Writes {
             save: bound.writes.save + 1,
-            refused: bound.writes.refused.clone(),
+            // It shows a version of its item, so nothing of an edit.
+            refused: (bound.writes.refused.iter())
+                .filter(|refused| refused.change != state::Change::Edit)
+                .cloned()
+                .collect(),
             beside: bound
                 .writes
                 .beside

@@ -212,6 +212,24 @@ When `whoami` runs with a profile that has a key command, the CLI MUST report `k
 
 **Tests:** `cli/profiles.test.ts › takes the server and key from --profile, reading none of the variables`.
 
+## The current server
+
+The CLI keeps a current server for a command that names no server with `--profile`, `--url`, `MARFA_API_URL` or a key.
+
+### `cli/command-current-server-set`
+
+When `login` keeps a sign-in or `keys keep` keeps a key, the CLI MUST make the server it was kept for the current server.
+
+**Tests:** `device/credential-locks.test.ts › makes a server current when login keeps its sign-in and when keys keep keeps its key`.
+
+### `cli/command-current-server-only-set`
+
+The CLI MUST NOT make a server the current server unless `login` keeps a sign-in for it or `keys keep` keeps a key for it.
+
+**Reason:** a sign-in is renewed without the person asking, as by a folder watch that runs for days, and a renewal that moved the current server would send their next command to a server they did not choose.
+
+**Tests:** `device/credential-locks.test.ts › leaves the current server as it was when it renews a sign-in for another, and sets none where none was`.
+
 ## The server the CLI talks to
 
 The CLI is built for one contract version, the version of the document it was generated from, and every answer names the contract it speaks in `X-Marfa-Contract` (`instance/contract-header`).
@@ -274,7 +292,7 @@ If the answer to a write the CLI sent is the server's own `412 contract_mismatch
 
 If a refusal names no contract, then the CLI MUST report it `unnamed_answer` with exit 3, naming its status.
 
-**Reason:** the server names its contract on every answer, so a refusal naming none is from something in front of it, such as a proxy.
+**Reason:** the server names its contract on every answer to a request it reads, so a refusal naming none is from something in front of it, such as a proxy, or from a server with no room for the connection.
 
 **Tests:** `device/contract.test.ts › hands on a refusal that names no contract, as a proxy's would`.
 
@@ -628,6 +646,14 @@ Where standard input or standard error is not a terminal, while macOS may be ask
 
 **Tests:** `cli/macos-access.test.ts › says so at once, saves the setting and ends with 0 where there is no terminal`, `› is said by server install, start, restart and upgrade, which end with 0`.
 
+### `cli/attention-settings-commands`
+
+When `attention` runs without `--json` and an entry lists `settings`, the CLI MUST print under the entry the `marfa config set` command for each setting, in the order listed.
+
+**Reason:** the description names no command (`instance/attention-plain-words`), and an owner at a terminal acts with one.
+
+**Tests:** `cli/attention.test.ts › tells the owner in plain words that no backups are kept, and how to set one`.
+
 ### `cli/attention-this-machine`
 
 When `attention` runs, the CLI MUST report in `this_machine` each folder that a current entry in the machine's record of folder watches lists with the `reason` `macos_asking` or `macos_refused`, with its `dir`, `reason`, `title` and `description`.
@@ -689,6 +715,60 @@ If the server answers `setup claim` `401 setup_proof_invalid`, then the CLI MUST
 **Reason:** a wrong, spent or replaced setup code is a refusal that asking for a new code fixes, so the exit `5` for a missing or ended credential (`sign in again`) would send a person or an agent to the wrong remedy.
 
 **Tests:** `device/contract.test.ts › exits 1, not 5, when the server refuses the setup code`.
+
+### `cli/setup-socket-found`
+
+When `setup status`, `setup code` or `setup open` runs without `--socket` and the CLI finds one Marfa on this machine that runs outside Docker, in the default folder of `marfa server install`, in the folder a service of this machine runs `marfa server` for or at `/data/control/marfa.sock`, the CLI MUST send the request through that Marfa's private socket.
+
+**Reason:** the setup page shows these commands to a person who cannot find the setup code, and who knows no socket. The container image keeps its socket at `/data/control/marfa.sock`, so the commands work the same inside a container.
+
+**Tests:** `cli/setup-socket.test.ts › asks the one Marfa on this machine for its status, a new code and a link, with no socket named`.
+
+### `cli/setup-socket-several`
+
+If `setup status`, `setup code` or `setup open` runs without `--socket` and the CLI finds more than one Marfa on this machine (`cli/setup-socket-found`), then the CLI MUST exit 2 with `usage`, naming the command for each and sending no request.
+
+**Reason:** a new setup code ends the last one, so a guess could end the code of another Marfa.
+
+**Tests:** `cli/setup-socket.test.ts › names each Marfa on this machine where there are two, and asks neither`.
+
+### `cli/setup-socket-none`
+
+If `setup status`, `setup code` or `setup open` runs without `--socket` and the CLI finds no Marfa on this machine (`cli/setup-socket-found`), then the CLI MUST exit 2 with `usage`, saying where the socket is in an install's folder and in a container.
+
+**Tests:** `cli/setup-socket.test.ts › says what to pass where no Marfa is on this machine`.
+
+### `cli/setup-socket-container`
+
+If `setup status`, `setup code` or `setup open` runs without `--socket` and the one Marfa the CLI finds on this machine (`cli/setup-socket-found`) is an install in Docker, then the CLI MUST exit 2 with `usage`, naming the `docker exec` command that runs it inside the container.
+
+**Reason:** the container's socket is not reached from the machine that runs it.
+
+**Tests:** `cli/setup-socket.test.ts › gives the command to run inside the container of an install in Docker`.
+
+### `cli/setup-socket-stopped`
+
+If no server answers on the private socket that `setup status`, `setup code` or `setup open` found, then the CLI MUST exit 3, saying that the Marfa isn't running.
+
+**Reason:** a stopped server can leave its socket's file behind, and a person told that no Marfa was found would look for the wrong thing.
+
+**Tests:** `cli/setup-socket.test.ts › says that a Marfa whose socket no server answers on isn't running`.
+
+### `cli/setup-socket-other-server`
+
+If `setup status`, `setup code` or `setup open` runs without `--socket` and with `--url`, `--key`, `--profile`, or a `MARFA_API_URL`, `MARFA_API_KEY` or `MARFA_PROFILE` that is not empty, then the CLI MUST exit 2 with `usage` and send no request.
+
+**Reason:** each names a server, which may not be the one on this machine.
+
+**Tests:** `cli/setup-socket.test.ts › asks no Marfa here when the command names a server another way`.
+
+### `cli/recover-socket-named`
+
+If `owner recover` runs without `--socket`, then the CLI MUST exit 2 with `usage`, naming the command for each Marfa on this machine and sending no request.
+
+**Reason:** recovering replaces the owner's password and ends every browser session, so the person says which Marfa.
+
+**Tests:** `cli/setup-socket.test.ts › recovers no password without a socket, and gives the command that names it`.
 
 ### `cli/local-socket-exclusive`
 

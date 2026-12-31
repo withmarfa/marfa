@@ -1,5 +1,5 @@
 use super::test_support::{
-    deletes_queued, folder_with, kept, landed, past_the_grace, peers_walked,
+    deletes_queued, folder_with, kept, landed, past_the_grace, peers_walked, settled_notes,
 };
 use super::*;
 
@@ -63,6 +63,44 @@ fn bound_item(folder: &Folder, path: &str) -> Option<String> {
     state::bound_at(&folder.core.conn().unwrap(), path)
         .unwrap()
         .map(|bound| bound.item_id)
+}
+
+#[test]
+fn an_edit_recorded_as_refused_with_no_field_named_stands_for_each_the_file_shows_apart() {
+    let (dir, folder) = settled_notes(&["a.md"]);
+    let path = dir.path().join("a.md");
+    let settled = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, settled.replacen("---\n", "---\nnotes: bad\n", 1)).unwrap();
+    folder.scan().unwrap();
+    let conn = folder.core.conn().unwrap();
+    conn.execute_batch(
+        "DELETE FROM queue;
+         UPDATE items SET properties = json_remove(properties, '$.notes');",
+    )
+    .unwrap();
+    let mut bound = state::bound_at(&conn, "a.md").unwrap().unwrap();
+    bound.writes.queued.clear();
+    bound.writes.refused = serde_json::from_value(serde_json::json!([
+        { "change": "edit", "save": 1, "reason": "refused", "write": "gone" }
+    ]))
+    .unwrap();
+    bound
+        .writes
+        .replace_refused(&state::Change::Edit, 1, |_| true);
+    state::bind(&conn, &bound).unwrap();
+    drop(conn);
+    let standing = || {
+        let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md").unwrap();
+        let refused = bound.unwrap().writes.refused.into_iter();
+        refused.flat_map(|edit| edit.fields).collect::<Vec<_>>()
+    };
+
+    folder.scan().unwrap();
+    assert_eq!(standing(), [state::Field::Property("notes".into())]);
+
+    std::fs::write(&path, settled).unwrap();
+    folder.scan().unwrap();
+    assert_eq!(standing(), []);
 }
 
 #[test]

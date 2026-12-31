@@ -156,7 +156,11 @@ pub fn run(
     if args.print_token {
         return print_set(&token, &client_id, out);
     }
-    match auth::with_credential_lock(&origin, || credentials::keep(&origin, &kept)) {
+    let signed_in = || {
+        credentials::keep(&origin, &kept)?;
+        credentials::make_current(&origin)
+    };
+    match auth::with_credential_lock(&origin, signed_in) {
         Ok(()) => {
             let recorded = out.record(
                 &json!({ "server": origin, "scope": token.scope, "kept": "keychain" }),
@@ -177,7 +181,9 @@ pub fn run(
 }
 
 fn signed_in_text(origin: &str, scope: Option<&str>) -> String {
-    let line = format!("signed in to {origin}; the token is in the keychain");
+    let line = format!(
+        "signed in to {origin}; the token is in the keychain, and a bare command now talks to this server"
+    );
     match scope {
         Some(scope) => access::indented(&line, &access::lines_for_scope(scope)),
         None => line,
@@ -384,11 +390,11 @@ mod tests {
                 "https://marfa.example",
                 Some("offline_access core.note:write keys.mint")
             ),
-            "signed in to https://marfa.example; the token is in the keychain\n  core.note  Read and Edit\n  Powers: Make keys"
+            "signed in to https://marfa.example; the token is in the keychain, and a bare command now talks to this server\n  core.note  Read and Edit\n  Powers: Make keys"
         );
         assert_eq!(
             signed_in_text("https://marfa.example", None),
-            "signed in to https://marfa.example; the token is in the keychain"
+            "signed in to https://marfa.example; the token is in the keychain, and a bare command now talks to this server"
         );
     }
 

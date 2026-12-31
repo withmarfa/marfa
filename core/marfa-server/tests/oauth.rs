@@ -2092,6 +2092,17 @@ impl Instance {
         signed_in.cookie().unwrap()
     }
 
+    async fn sign_in_holding(&self, cookie: &str) -> String {
+        let fields = [("username", USERNAME), ("password", PASSWORD)];
+        let signed_in = self
+            .send(post_form("/auth/sign-in", Some(cookie), &fields))
+            .await;
+        assert_eq!(signed_in.status, StatusCode::FOUND, "{}", signed_in.text);
+        let before = self.send(get("/owner/passkeys", Some(cookie))).await;
+        assert_eq!(before.status, StatusCode::UNAUTHORIZED, "{}", before.text);
+        signed_in.cookie().unwrap()
+    }
+
     async fn asks_a_new_sign_in(&self, client: &str, prompt: &str, cookie: Option<&str>) -> Reply {
         let query = encoded(&[
             ("response_type", "code"),
@@ -3680,6 +3691,76 @@ async fn a_check_carries_over_when_the_owner_confirms_it_is_them() {
 
     let shown = instance.send(consent_page(user_code, &replaced)).await;
     assert_eq!(shown.status, StatusCode::OK, "{}", shown.text);
+}
+
+#[tokio::test]
+async fn a_code_that_asks_for_a_fresh_sign_in_is_approved_from_the_session_that_replaces_the_old() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register_device(NOTES).await;
+    instance.app.clock.advance(1_000).unwrap();
+    let fields = [("client_id", &*client), ("scope", NOTES), ("max_age", "0")];
+    let asked = instance
+        .send(post_form("/oauth/device-authorization", None, &fields))
+        .await
+        .json();
+    let user_code = text_at(&asked, "user_code");
+
+    let check = format!("/auth/device/check?user_code={}", encoded_code(user_code));
+    let back = way_back(&instance.send(get(&check, Some(&instance.cookie))).await);
+    assert_eq!(back, check);
+    let fresh = instance.sign_in_holding(&instance.cookie).await;
+    let shown = instance.send(get(&back, Some(&fresh))).await;
+    assert_eq!(shown.status, StatusCode::OK, "{}", shown.text);
+    let checked = instance.device_checked(user_code, &fresh).await;
+    assert_eq!(checked.location().unwrap().path(), "/auth/device/consent");
+    let fields = device_decision(user_code, "approve");
+    let approved = instance
+        .send(post_form("/auth/device/consent", Some(&fresh), &fields))
+        .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.text);
+    let issued = instance.poll(&client, text_at(&asked, "device_code")).await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.text);
+}
+
+#[tokio::test]
+async fn an_approval_page_left_open_across_a_sign_in_asks_for_the_check_again() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register_device(NOTES).await;
+    let asked = instance.device_asked(&client, NOTES).await;
+    let user_code = text_at(&asked, "user_code");
+    let checked = instance.device_checked(user_code, &instance.cookie).await;
+    assert_eq!(checked.location().unwrap().path(), "/auth/device/consent");
+
+    let fresh = instance.sign_in_holding(&instance.cookie).await;
+    let fields = device_decision(user_code, "approve");
+    let approve = || post_form("/auth/device/consent", Some(&fresh), &fields);
+    sent_to_check(&instance.send(approve()).await, user_code);
+    let checked = instance.device_checked(user_code, &fresh).await;
+    assert_eq!(checked.location().unwrap().path(), "/auth/device/consent");
+    let approved = instance.send(approve()).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.text);
+}
+
+#[tokio::test]
+async fn an_authorization_under_way_finishes_in_the_session_that_replaces_the_old() {
+    let mut instance = Instance::signed_in().await;
+    let client = instance.register(NOTES).await;
+    let link = instance.consent_link(&client, NOTES).await;
+    instance.cookie = instance.sign_in_holding(&instance.cookie).await;
+    let decided = instance.decide(&link, &[NOTES]).await;
+    let code = code_in(&decided).unwrap();
+    let issued = instance.exchange(&client, &code).await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.text);
+
+    let asked = instance
+        .asks_a_new_sign_in(&client, "login", Some(&instance.cookie))
+        .await;
+    let back = way_back(&asked);
+    let fresh = instance.sign_in_holding(&instance.cookie).await;
+    let returned = instance.send(get(&back, Some(&fresh))).await;
+    let code = code_in(&returned).unwrap();
+    let issued = instance.exchange(&client, &code).await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.text);
 }
 
 const CHECKED_CODES: &str = "SELECT count(*) FROM oauth_device_codes WHERE checked_by IS NOT NULL";

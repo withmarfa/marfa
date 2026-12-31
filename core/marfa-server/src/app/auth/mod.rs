@@ -54,10 +54,11 @@ pub fn require_set_address(app: &App, visit: &Visit) -> Result<()> {
     }
     Err(Refusal::new(
         Code::Forbidden,
-        "Set this instance's sign-in address first: on its private socket, send PATCH /config \
-         with sign_in_address, or run `marfa --socket <path> config update --body \
-         '{\"sign_in_address\":\"https://<host>\"}'`.",
-    ))
+        "Setting up or signing in to this Marfa from another device needs its sign-in address, \
+         which isn't set. On the computer Marfa runs on, set it to the address people reach Marfa \
+         at, then try again.",
+    )
+    .with_detail("setting", SIGN_IN_ADDRESS.entry.key))
 }
 
 pub fn configured_origins(app: &App) -> Vec<String> {
