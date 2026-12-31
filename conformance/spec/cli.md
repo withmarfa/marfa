@@ -1708,7 +1708,7 @@ A command's standard output is closed when whatever reads it stops, such as `hea
 
 ### `cli/output-closed-finishes`
 
-When standard output is closed while a command that changes something runs, the CLI MUST finish the command's work and exit with the code that work earns.
+When standard output is closed while a command that changes something runs, other than a command `cli/output-closed-follow` names or one writing a file's bytes to standard output, the CLI MUST finish the command's work and exit with the code that work earns.
 
 **Reason:** a reader that stops says nothing about the work, so a command that stopped there would leave a bin half emptied and report success.
 
@@ -1722,17 +1722,17 @@ When standard output and standard error are both closed while a command that cha
 
 ### `cli/output-closed-read`
 
-When standard output is closed while a command that only reads runs, the CLI MUST exit 0 and print nothing on standard error.
+When a command that only reads cannot print its answer because standard output is closed, the CLI MUST exit 0 and print no error.
 
 **Tests:** `cli/exits.test.ts › ends a command that only reads with exit 0 and nothing on standard error`.
 
 ### `cli/output-closed-follow`
 
-When standard output is closed while `marfa device follow` runs, the CLI MUST stop at the first line it cannot print and exit 0.
+When standard output is closed while `marfa events`, `device follow`, `device watch`, `device changes` or `folders watch` runs, the CLI MUST stop at the first line it cannot print and exit 0.
 
 **Reason:** a follow has no end of its own to reach, so one that nothing reads would run until a person finds it.
 
-**Tests:** `cli/exits.test.ts › stops a follow at the first change it cannot print, and exits 0`.
+**Tests:** `cli/exits.test.ts › stops a follow at the first change it cannot print, and exits 0`, `› stops a folder watch at the first pass it cannot print, and exits 0`, `› ends a command that only reads with exit 0 and nothing on standard error`.
 
 ### `cli/output-closed-import-saves`
 

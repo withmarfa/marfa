@@ -1,8 +1,8 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { cleanup, trackFolder, trackItem } from "../../utils/setup.js";
-import { cliContext } from "./harness.js";
+import { cliContext, unique } from "./harness.js";
 import type { CliContext, Refusal } from "./harness.js";
 import { keepInKeychain, keychainEnv } from "../../utils/keychain.js";
 import { ScriptedServer } from "../../device/scripted-server.js";
@@ -61,6 +61,37 @@ describe("a reader that goes away", () => {
       },
     );
     expect(followed.code, followed.stderr).toBe(0);
+  });
+
+  it("stops a folder watch at the first pass it cannot print, and exits 0", async () => {
+    const folder = await c.cli.json<{ item: { id: string } }>([
+      "folders",
+      "create",
+      "--title",
+      unique("unread-watch"),
+      "--query",
+      JSON.stringify({ types: ["core.note"] }),
+    ]);
+    trackFolder(c.ctx, folder.item.id);
+    const directory = join(dir, "unread-watch");
+    await c.cli.json([
+      "folders",
+      "add",
+      directory,
+      "--folder",
+      folder.item.id,
+      "--yes",
+    ]);
+    // A pass with nothing to say prints nothing, so it is given a note to send.
+    writeFileSync(
+      join(directory, "unread.md"),
+      `---\ntitle: ${unique("unread")}\n---\nfixture\n`,
+    );
+    const watched = await c.cli.run(
+      ["folders", "watch", directory, "--for-seconds", "3600"],
+      { unread: { after: 0 } },
+    );
+    expect(watched.code, watched.stderr).toBe(0);
   });
 });
 

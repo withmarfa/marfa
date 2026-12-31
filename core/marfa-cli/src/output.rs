@@ -78,6 +78,14 @@ pub fn stdout(json: bool) -> Terminal<Stdout> {
     }
 }
 
+/// Standard output for a stream, which has no end of its own to reach, so a reader that goes away ends it.
+fn stdout_stream(json: bool) -> Terminal<Stdout> {
+    Terminal {
+        to: Stdout::new(true),
+        text: !json,
+    }
+}
+
 pub fn stderr() -> Terminal<io::Stderr> {
     #[allow(clippy::disallowed_methods)]
     let to = io::stderr();
@@ -192,7 +200,24 @@ pub fn report<T: Serialize>(
     json: bool,
     human: impl FnOnce() -> String,
 ) -> Result<(), CliError> {
-    let mut out = stdout(json);
+    pretty(stdout(json), value, json, human)
+}
+
+/// A report a stream prints again and again.
+pub fn stream_report<T: Serialize>(
+    value: &T,
+    json: bool,
+    human: impl FnOnce() -> String,
+) -> Result<(), CliError> {
+    pretty(stdout_stream(json), value, json, human)
+}
+
+fn pretty<T: Serialize>(
+    mut out: Terminal<Stdout>,
+    value: &T,
+    json: bool,
+    human: impl FnOnce() -> String,
+) -> Result<(), CliError> {
     if json {
         writeln!(out, "{}", serde_json::to_string_pretty(value)?)?;
     } else {
@@ -201,16 +226,13 @@ pub fn report<T: Serialize>(
     Ok(())
 }
 
-/// A line of a stream, which has no end of its own to reach, so a reader that goes away ends it.
+/// A line of a stream.
 pub fn line_of<T: Serialize>(
     value: &T,
     json: bool,
     human: impl FnOnce() -> String,
 ) -> Result<(), CliError> {
-    let mut out = Terminal {
-        to: Stdout::new(true),
-        text: !json,
-    };
+    let mut out = stdout_stream(json);
     if json {
         writeln!(out, "{}", serde_json::to_string(value)?)?;
     } else {
