@@ -805,6 +805,7 @@ impl Folder {
             };
             let droppable =
                 |other: &String| may_remove && had.contains(other) && !wanted.contains(other);
+            // A line taken out stays known, so that its edge is removed once every link resolves.
             if !may_remove {
                 let taken_out = |id: &&String| !shown.contains(id) && !unshown(id);
                 had_links.extend(recorded.iter().filter(taken_out).cloned());
