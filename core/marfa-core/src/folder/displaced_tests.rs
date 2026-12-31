@@ -5,7 +5,7 @@ use super::test_support::scanned_folder;
 use super::*;
 
 pub(super) fn object_of(path: &Path) -> Object {
-    let metadata = std::fs::metadata(path).unwrap();
+    let metadata = Metadata::at(path).unwrap();
     Object {
         device: metadata.dev(),
         inode: metadata.ino(),
@@ -158,7 +158,7 @@ fn a_save_kept_beside_its_path_after_a_stopped_run_is_reported_once() {
 }
 
 pub(super) fn at(dir: &Path) -> (u64, u64) {
-    landing::identity(&std::fs::metadata(dir).unwrap())
+    landing::identity(&Metadata::at(dir).unwrap())
 }
 
 #[cfg(debug_assertions)]

@@ -163,6 +163,9 @@ describe("the workflow builds the programs for every platform", () => {
       (step.run ?? "").includes("check-archive.sh"),
     );
     expect(check?.run).toContain("--boot");
+    expect(
+      run?.steps.some((step) => (step.run ?? "").includes("prove-folder.sh")),
+    ).toBe(true);
   });
 
   it("packs and runs the Apple silicon archive in the sign job", () => {

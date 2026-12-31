@@ -1341,7 +1341,7 @@ mod tests {
         std::fs::create_dir(&to).unwrap();
         let note = from.join("note.md");
         std::fs::write(&note, "---\nmarfa_id: n1\n---\noriginal\n").unwrap();
-        let mark = identity::of(&std::fs::metadata(&note).unwrap())
+        let mark = identity::of(&crate::directory::Metadata::at(&note).unwrap())
             .unwrap()
             .key();
         let peer = || Peer {

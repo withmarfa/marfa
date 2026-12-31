@@ -1396,6 +1396,10 @@ jobs:
         uses: ./.github/actions/native-build-image
       - name: Build and check the programs
         run: scripts/release/build-programs.sh "$TARGET"
+      - name: Keep a directory in step with a folder, with the programs just built
+        run: |
+          bash scripts/release/pack-programs.sh "$MARFA_NATIVE_ROOT/out/$TARGET" "$RUNNER_TEMP/marfa.tar.gz"
+          bash scripts/release/prove-folder.sh "$RUNNER_TEMP/marfa.tar.gz"
       - name: Build the image
         run: |
           version=$(awk '/^\[/ { own = ($0 == "[workspace.package]") } own && /^version = / { gsub(/"/, "", $3); print $3; exit }' core/Cargo.toml)

@@ -3459,9 +3459,9 @@ mod backoff_tests {
         let kept = root.join(landing::reserved("00000000000000000000000000000004"));
         std::fs::write(&kept, "as set aside\n").unwrap();
         std::fs::write(root.join("Plan.md"), "as the pull wrote it\n").unwrap();
-        let metadata = std::fs::metadata(&kept).unwrap();
+        let metadata = crate::directory::Metadata::at(&kept).unwrap();
         let (device, inode) = landing::identity(&metadata);
-        let at = landing::identity(&std::fs::metadata(&root).unwrap());
+        let at = landing::identity(&crate::directory::Metadata::at(&root).unwrap());
         super::super::state::set_retained(
             &folder.core.conn().unwrap(),
             &super::super::state::Retained {

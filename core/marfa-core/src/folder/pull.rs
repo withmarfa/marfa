@@ -6,8 +6,8 @@ use super::selective::{Pick, Selection};
 use super::shown;
 use super::{
     ATTACHMENT_EDGE, Among, BoundFiles, Catalog, CoreError, EdgeTypes, FOLDER_TYPE, Flagged,
-    Folder, HashMap, HashSet, Item, ItemState, Lists, Look, Mode, Names, OFlags, Path, Peers,
-    Result, Serialize, Settings, SettingsFileReport, Uncarried, Value, beside, bytes_of,
+    Folder, HashMap, HashSet, Item, ItemState, Lists, Look, Metadata, Mode, Names, OFlags, Path,
+    Peers, Result, Serialize, Settings, SettingsFileReport, Uncarried, Value, beside, bytes_of,
     carries_frontmatter, cleaned, document, executable, fields, identity, is_document, landing,
     line_of, name_of, names, path_of, placement, plainly_inside, read_file, stat_metadata, state,
     suited,
@@ -2613,7 +2613,7 @@ impl Folder {
                 if let Some(why) = self.removal_unsettled(&conn, &row.path)? {
                     return Ok(TakenAway::Held(why));
                 }
-                let metadata = file.metadata().map_err(|error| {
+                let metadata = Metadata::of(&file).map_err(|error| {
                     CoreError::Store(format!("cannot look at {}: {error}", path.display()))
                 })?;
                 let taken = state::Taken {
@@ -2744,7 +2744,7 @@ impl Folder {
         file: std::fs::File,
         taken: &state::Taken,
     ) -> std::io::Result<TakenNow> {
-        let metadata = file.metadata()?;
+        let metadata = Metadata::of(&file)?;
         let another = || TakenNow::Unsure(ANOTHER.into());
         if !super::same_directory(
             landing::identity(&metadata),

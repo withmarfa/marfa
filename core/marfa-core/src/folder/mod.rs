@@ -128,8 +128,7 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::directory::Directory;
-use crate::directory::{Mode, OFlags};
+use crate::directory::{Directory, Metadata, Mode, OFlags};
 use crate::error::CoreError;
 use crate::http::REQUEST_LIMIT;
 use crate::model::{Draft, Edit, Item, ItemState, WriteKind};

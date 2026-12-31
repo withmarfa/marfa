@@ -2,8 +2,8 @@ use std::io::Read;
 
 use super::bases::Generation;
 use super::{
-    CoreError, Directory, Flagged, Folder, HashMap, HashSet, Mode, OFlags, Path, Result, STATE_DIR,
-    WalkRoute, device, identity, is_loop, landing, retained, state, swap_root, writers,
+    CoreError, Directory, Flagged, Folder, HashMap, HashSet, Metadata, Mode, OFlags, Path, Result,
+    STATE_DIR, WalkRoute, device, identity, is_loop, landing, retained, state, swap_root, writers,
 };
 
 pub(super) struct Guarded<'a> {
@@ -74,7 +74,7 @@ fn follow_binding(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(io(error)),
     };
-    let metadata = file.metadata().map_err(io)?;
+    let metadata = Metadata::of(&file).map_err(io)?;
     let item_id = bound.item_id.clone();
     let settled = match bound.writes.landing.clone() {
         None => Some(bound),
@@ -311,7 +311,7 @@ impl Folder {
         path: &Path,
         fill: impl FnOnce(&mut std::fs::File, &Path) -> std::io::Result<()>,
         still: impl FnOnce(Option<&[u8]>) -> bool,
-    ) -> std::result::Result<std::fs::Metadata, landing::Unlanded> {
+    ) -> std::result::Result<Metadata, landing::Unlanded> {
         if let Some(gone) = self.root_gone() {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, gone).into());
         }
@@ -332,7 +332,7 @@ impl Folder {
         path: &Path,
         fill: impl FnOnce(&mut std::fs::File, &Path) -> std::io::Result<()>,
         still: impl FnOnce(Option<&[u8]>) -> bool,
-    ) -> std::result::Result<std::fs::Metadata, landing::Unlanded> {
+    ) -> std::result::Result<Metadata, landing::Unlanded> {
         if let Some(gone) = self.root_gone() {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, gone).into());
         }
@@ -732,7 +732,7 @@ impl Folder {
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
     }
 
-    pub(super) fn metadata(&self, path: impl AsRef<Path>) -> std::io::Result<std::fs::Metadata> {
+    pub(super) fn metadata(&self, path: impl AsRef<Path>) -> std::io::Result<Metadata> {
         let (directory, name) = self.location(path.as_ref(), false)?;
         directory.entry_metadata(Path::new(&name))
     }

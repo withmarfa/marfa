@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::fs::Metadata;
 use std::path::Path;
 
+use crate::directory::Metadata;
 use crate::error::CoreError;
 
 mod rule {
@@ -64,15 +64,7 @@ pub fn hard_linked(_metadata: &Metadata) -> bool {
 }
 
 pub fn born(metadata: &Metadata) -> Option<u128> {
-    Some(
-        metadata
-            .created()
-            .ok()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_nanos(),
-    )
-    .filter(|nanos| *nanos > 0)
+    metadata.born
 }
 
 #[cfg(unix)]
@@ -135,19 +127,11 @@ mod tests {
     use super::*;
 
     fn resolve_paths(paths: &[std::path::PathBuf]) -> HashMap<std::path::PathBuf, Identity> {
-        let files: Vec<_> = paths
-            .iter()
-            .filter_map(|path| {
-                std::fs::symlink_metadata(path)
-                    .ok()
-                    .map(|metadata| (path, metadata))
-            })
-            .collect();
-        resolve(
-            files.iter().map(|(path, metadata)| {
-                (*path, metadata.is_file().then(|| of(metadata)).flatten())
-            }),
-        )
+        resolve(paths.iter().map(|path| {
+            let is_file = std::fs::symlink_metadata(path).unwrap().is_file();
+            let found = is_file.then(|| of(&Metadata::at(path).unwrap()));
+            (path, found.flatten())
+        }))
     }
 
     #[test]

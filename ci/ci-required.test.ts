@@ -647,6 +647,15 @@ describe("what a change runs", () => {
       ["quick-checks", "workspace", "image"],
     ],
     [
+      "the scripts that prove the release's programs follow a folder, which the image job runs",
+      [
+        "scripts/release/pack-programs.sh",
+        "scripts/release/archive-server.sh",
+        "scripts/release/prove-folder.sh",
+      ],
+      ["quick-checks", "workspace", "image"],
+    ],
+    [
       "the connector's pins and the script that fetches them, which the image job's build runs",
       [
         "scripts/release/cloudflared.txt",

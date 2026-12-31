@@ -21,7 +21,7 @@ A maintainer's machine starts the nightly about 02:30 UTC with `gh workflow run 
 - A lookup or classification that fails runs the job. Never let a failure skip one.
 - **The macOS jobs run only for a path with a macOS-only side.** The command line's own source stays whole in that rule: launchd is the server manager only on a Mac, and the files that drive it carry no `cfg` for the test's search to find.
 - **`Core checks` is left out of a push** only when the nearest earlier result of that job on `main` is a pass and nothing since reaches it (`forPush`). The release gate relies on this: a green `ci.yml` run that left the job out is green only through that earlier pass. A macOS fault the path rules miss may show only at night.
-- **One gap is accepted.** `Server image` runs `scripts/release/no-test-hooks.sh` on the release `marfa`, but a pull request that changes only the command line's or the core's source skips it, because the job is slow. Such a fault fails on `main`, never in a release, since `release.yml` runs the same script.
+- **One gap is accepted.** `Server image` runs `scripts/release/no-test-hooks.sh` and `scripts/release/prove-folder.sh` on the release `marfa`, but a pull request that changes only the command line's or the core's source skips them, because the job is slow. Such a fault fails on `main`, never in a release, since `release.yml` runs the same scripts.
 - `Core checks (Linux)` tests `marfa-core` without telemetry, and checks a release build, only off a pull request, so a fault there shows on `main`.
 
 ## Rules for a job or workflow
