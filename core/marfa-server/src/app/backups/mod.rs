@@ -40,6 +40,8 @@ use crate::db::Write;
 use crate::settings::registry::BACKUP_INTERVAL_SECONDS;
 
 use super::blobs::s3::{names_one_object, refused_one_object};
+#[cfg(test)]
+pub(super) use destination::folder_not_there;
 use destination::{Destination, on_folder};
 pub use found::survey_folder;
 pub use health::{BackupHealth, StoreFault};

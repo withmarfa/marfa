@@ -204,7 +204,7 @@ marfa setup [OPTIONS] <COMMAND>
 
 ### marfa setup status
 
-Show whether this instance has been claimed (private socket required).
+Show whether this instance has been claimed. Without `--socket`, it asks the one Marfa on this machine.
 
 ```text
 marfa setup status [OPTIONS]
@@ -212,7 +212,7 @@ marfa setup status [OPTIONS]
 
 ### marfa setup code
 
-Replace the setup code and invalidate earlier setup sessions (private socket required).
+Replace the setup code and invalidate earlier setup sessions. Without `--socket`, it asks the one Marfa on this machine.
 
 ```text
 marfa setup code [OPTIONS]
@@ -220,7 +220,7 @@ marfa setup code [OPTIONS]
 
 ### marfa setup open
 
-Issue a single-use browser handoff and open it (private socket required).
+Issue a single-use browser handoff and open it. Without `--socket`, it asks the one Marfa on this machine.
 
 ```text
 marfa setup open [OPTIONS]
@@ -327,7 +327,7 @@ marfa owner password [OPTIONS]
 
 ### marfa owner recover
 
-Recover the owner's password using private machine authority; revoke browser sessions.
+Recover the owner's password using private machine authority; revoke browser sessions. Requires `--socket`.
 
 ```text
 marfa owner recover [OPTIONS]

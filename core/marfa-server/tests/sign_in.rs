@@ -384,8 +384,11 @@ async fn until_an_address_is_set_only_this_machine_gets_past_the_doors() {
         let request = from(AWAY, post_signed_in(path, &json!({}), cookie));
         let refused = send(instance.public.clone(), request).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
-        let message = refused.body["error"]["message"].as_str().unwrap();
-        assert!(message.contains("sign_in_address"), "{path}: {message}");
+        let error = &refused.body["error"];
+        assert_eq!(error["details"]["setting"], "sign_in_address", "{path}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("sign-in address"), "{path}: {message}");
+        assert!(!message.contains("PATCH"), "{path}: {message}");
     }
     let unknown = from(
         AWAY,

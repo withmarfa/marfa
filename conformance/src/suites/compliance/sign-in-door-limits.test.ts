@@ -575,10 +575,12 @@ describe("an instance with no sign-in address", () => {
     );
     expect(away.status).toBe(403);
     const body = (await away.json()) as {
-      error: { code: string; message: string };
+      error: { code: string; message: string; details?: unknown };
     };
     expect(body.error.code).toBe("forbidden");
     expect(body.error.message).toContain("sign-in address");
+    expect(body.error.message).not.toMatch(/PATCH|`|sign_in_address/);
+    expect(body.error.details).toEqual({ setting: "sign_in_address" });
     expect(away.headers.get("set-cookie")).toBeNull();
     // The witness: the same sign-in from the loopback is answered.
     const here = await signIn(

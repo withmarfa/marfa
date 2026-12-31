@@ -1025,6 +1025,12 @@ describe("an object store that answers with another store's marker", () => {
       expect(told.attention).toEqual([
         expect.objectContaining({
           title: "The object store is not the one the server keeps copies in",
+          settings: [
+            "object_store_bucket",
+            "object_store_endpoint",
+            "object_store_access_key_id",
+            "object_store_secret_access_key",
+          ],
         }),
       ]);
       const swept = await runJob(operator, "blob-orphans", signal);
