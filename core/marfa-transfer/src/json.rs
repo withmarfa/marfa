@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use marfa_rules::number;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::import::{Change, Counts, LISTED_BYTES, Outcome, Preview, Sample};
+use crate::import::{Change, Counts, LISTED, LISTED_BYTES, Outcome, Preview, Reasons, Sample};
 use crate::link::{LinkAction, LinkChange};
-use crate::run::{Mark, Report};
-use crate::sheet::shown;
+use crate::run::{Account, Mark, Place, Report, Undo};
+use crate::sheet::{Position, shown};
 use crate::target::ColumnHint;
 
 pub struct Plan {
@@ -96,14 +96,148 @@ fn counts_json(counts: Counts) -> Value {
     })
 }
 
+fn mark_json(position: Position, key: Option<&str>, note: &str) -> Value {
+    json!({
+        "position": position.to_string(),
+        "key": key.map(shown),
+        "note": note,
+    })
+}
+
 fn marks_json(marks: &[Mark], room: &mut Room) -> Vec<Value> {
-    room.list(marks.iter().map(|mark| {
-        json!({
-            "position": mark.position.to_string(),
-            "key": mark.key.as_deref().map(shown),
-            "note": *mark.note,
-        })
-    }))
+    room.list(
+        marks
+            .iter()
+            .map(|mark| mark_json(mark.position, mark.key.as_deref(), &mark.note)),
+    )
+}
+
+fn rejected_json(position: Position, reasons: &Reasons) -> Value {
+    json!({
+        "position": position.to_string(),
+        "reasons": reasons.iter().map(|reason| reason.to_string()).collect::<Vec<_>>(),
+    })
+}
+
+fn undo_json(undo: &Undo) -> [(&'static str, Vec<Value>); 6] {
+    let texts = |ids: &[Arc<str>]| ids.iter().map(|id| json!(**id)).collect();
+    [
+        (
+            "row_batches",
+            undo.row_batches.iter().map(|batch| json!(batch)).collect(),
+        ),
+        ("created_items", texts(&undo.created_items)),
+        (
+            "changed_items",
+            undo.changed_items
+                .iter()
+                .map(|item| {
+                    json!({
+                        "id": *item.id,
+                        "version_before": item.before,
+                        "version_after": item.after,
+                    })
+                })
+                .collect(),
+        ),
+        ("added_links", texts(&undo.added_links)),
+        (
+            "moved_links",
+            undo.moved_links
+                .iter()
+                .map(|link| {
+                    json!({
+                        "edge_id": *link.edge,
+                        "from_to_id": *link.from,
+                        "to_id": *link.to,
+                    })
+                })
+                .collect(),
+        ),
+        (
+            "removed_links",
+            undo.removed_links
+                .iter()
+                .map(|link| {
+                    json!({
+                        "edge_type": link.edge_type,
+                        "from_id": *link.item,
+                        "to_id": *link.to,
+                    })
+                })
+                .collect(),
+        ),
+    ]
+}
+
+// The lists of records in a report, in the order that they take its room.
+const LISTS: [&str; 5] = [
+    "refused",
+    "changed_since_preview",
+    "failed",
+    "unsettled",
+    "links_not_written",
+];
+
+// The entries a report has of one record, under the name of the list that holds each. None where it only counts the record.
+pub(crate) fn account_json(
+    position: Position,
+    key: Option<&str>,
+    account: &Account,
+) -> Option<Value> {
+    let [refused, changed, failed, unsettled, links_not_written] = LISTS;
+    let mark = |note: &str| mark_json(position, key, note);
+    let listed = match &account.place {
+        Place::Refused(reasons) => Some((refused, rejected_json(position, reasons))),
+        Place::Changed(note) => Some((changed, mark(note))),
+        Place::Failed(note) => Some((failed, mark(note))),
+        Place::Unsettled(note) => Some((unsettled, mark(note))),
+        Place::Created | Place::Updated | Place::Unchanged | Place::NotAttempted => None,
+    };
+    let links = account.links_not_written.iter().map(|note| mark(note));
+    let entries: Map<String, Value> = listed
+        .map(|(name, entry)| (name, vec![entry]))
+        .into_iter()
+        .chain([(links_not_written, links.collect())])
+        .chain(undo_json(&account.undo))
+        .filter(|(_, entries)| !entries.is_empty())
+        .map(|(name, entries)| (name.to_string(), Value::Array(entries)))
+        .collect();
+    (!entries.is_empty()).then_some(Value::Object(entries))
+}
+
+/// The whole report of the last `Progress` saved, from its `report` and what was last saved of each record, in the order of the records. None where one of them does not read.
+pub fn report_of(
+    mut report: Value,
+    records: impl IntoIterator<Item = Option<Value>>,
+) -> Option<Value> {
+    let mut lists = [const { Vec::new() }; LISTS.len()];
+    for (list, name) in lists.iter_mut().zip(LISTS) {
+        list.append(report.get_mut(name)?.as_array_mut()?);
+    }
+    let undo = report.get_mut("undo")?.as_object_mut()?;
+    for record in records {
+        let Value::Object(entries) = record? else {
+            return None;
+        };
+        for (name, entries) in entries {
+            let Value::Array(entries) = entries else {
+                return None;
+            };
+            match LISTS.iter().position(|list| *list == name) {
+                Some(at) => {
+                    let room = LISTED.saturating_sub(lists[at].len());
+                    lists[at].extend(entries.into_iter().take(room));
+                }
+                None => undo.get_mut(&name)?.as_array_mut()?.extend(entries),
+            }
+        }
+    }
+    let mut room = Room(LISTED_BYTES);
+    for (list, name) in lists.into_iter().zip(LISTS) {
+        report[name] = room.list(list.into_iter()).into();
+    }
+    Some(report)
 }
 
 pub fn preview_json(preview: &Preview, plan: &Plan) -> Value {
@@ -159,13 +293,16 @@ pub fn preview_json(preview: &Preview, plan: &Plan) -> Value {
 
 pub fn report_json(report: &Report, saved: bool) -> Value {
     let mut room = Room(LISTED_BYTES);
-    let refused = room.list(report.refused.iter().map(|rejected| {
-        json!({
-            "position": rejected.position.to_string(),
-            "reasons": rejected.reasons.iter().map(|reason| reason.to_string()).collect::<Vec<_>>(),
-        })
-    }));
-    let texts = |ids: &[Arc<str>]| ids.iter().map(|id| json!(**id)).collect::<Vec<_>>();
+    let refused = room.list(
+        report
+            .refused
+            .iter()
+            .map(|rejected| rejected_json(rejected.position, &rejected.reasons)),
+    );
+    let undo: Map<String, Value> = undo_json(&report.undo)
+        .into_iter()
+        .map(|(name, entries)| (name.to_string(), Value::Array(entries)))
+        .collect();
     let mut document = json!({
         "saved": saved,
         "complete": report.complete(),
@@ -181,26 +318,7 @@ pub fn report_json(report: &Report, saved: bool) -> Value {
         "stopped": report.stopped,
         "table": report.table,
         "table_maybe": report.table_maybe,
-        "undo": {
-            "row_batches": report.undo.row_batches,
-            "created_items": texts(&report.undo.created_items),
-            "changed_items": report.undo.changed_items.iter().map(|item| json!({
-                "id": *item.id,
-                "version_before": item.before,
-                "version_after": item.after,
-            })).collect::<Vec<_>>(),
-            "added_links": texts(&report.undo.added_links),
-            "moved_links": report.undo.moved_links.iter().map(|link| json!({
-                "edge_id": *link.edge,
-                "from_to_id": *link.from,
-                "to_id": *link.to,
-            })).collect::<Vec<_>>(),
-            "removed_links": report.undo.removed_links.iter().map(|link| json!({
-                "edge_type": link.edge_type,
-                "from_id": *link.item,
-                "to_id": *link.to,
-            })).collect::<Vec<_>>(),
-        },
+        "undo": undo,
     });
     document["totals"] = json!({
         "refused": report.refused.len(),

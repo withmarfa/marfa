@@ -38,6 +38,18 @@ impl Items<'_> {
         format!("{}.properties", self.alias)
     }
 
+    fn held<S: Sink>(&self, out: &mut S, name: &str) {
+        out.push(&format!("json_extract({}, ", self.properties()));
+        json_path(out, name);
+        out.push(")");
+    }
+
+    fn kind<S: Sink>(&self, out: &mut S, name: &str) {
+        out.push(&format!("json_type({}, ", self.properties()));
+        json_path(out, name);
+        out.push(")");
+    }
+
     /// `CASE`, not `AND`, because SQLite promises no order of evaluation for `AND`.
     fn guarded<S: Sink>(&self, out: &mut S, inner: impl FnOnce(&mut S)) {
         if !self.unreadable_properties {
@@ -125,6 +137,56 @@ pub enum Texts {
     Instants,
 }
 
+impl Texts {
+    fn key<S: Sink>(self, out: &mut S, text: impl FnOnce(&mut S)) {
+        match self {
+            Texts::Bytes => text(out),
+            Texts::Instants => {
+                out.push(&text_key_open());
+                text(out);
+                out.push(TEXT_KEY_CLOSE);
+            }
+        }
+    }
+
+    // `asked`, a value of the kind of `value`, as equality compares it.
+    fn wanted<S: Sink>(self, out: &mut S, value: &Literal, asked: impl FnOnce(&mut S)) {
+        match value {
+            Literal::Text(_) => self.key(out, asked),
+            _ => asked(out),
+        }
+    }
+}
+
+// The value `held` as equality with `value` compares it.
+fn equated<S: Sink>(
+    out: &mut S,
+    held: impl Fn(&mut S),
+    kind: impl Fn(&mut S),
+    value: &Literal,
+    texts: Texts,
+) {
+    match value {
+        Literal::Number(_) => {
+            out.push("CASE WHEN ");
+            kind(out);
+            out.push(" IN ('integer', 'real') THEN CAST(");
+            held(out);
+            out.push(" AS REAL)");
+        }
+        Literal::Text(_) if texts == Texts::Instants => {
+            out.push("CASE WHEN ");
+            kind(out);
+            out.push(" = 'text' THEN ");
+            texts.key(out, &held);
+        }
+        _ => return held(out),
+    }
+    out.push(" ELSE ");
+    held(out);
+    out.push(" END");
+}
+
 /// A condition on the value `held`, whose JSON type is `kind`. A range comparison with a number holds only for a JSON number.
 pub fn held_property<S: Sink>(
     out: &mut S,
@@ -134,66 +196,33 @@ pub fn held_property<S: Sink>(
     value: &Literal,
     texts: Texts,
 ) {
-    let numeric = |out: &mut S, otherwise: Option<&dyn Fn(&mut S)>| {
-        out.push("CASE WHEN ");
-        kind(out);
-        out.push(" IN ('integer', 'real') THEN CAST(");
-        held(out);
-        out.push(" AS REAL)");
-        if let Some(otherwise) = otherwise {
-            out.push(" ELSE ");
-            otherwise(out);
-        }
-        out.push(" END");
-    };
     match op {
-        Op::Compare(compare @ (Compare::Eq | Compare::Neq))
-            if matches!(value, Literal::Number(_)) =>
-        {
-            compared(out, |out| numeric(out, Some(&held)), compare, value);
+        Op::Compare(compare @ (Compare::Eq | Compare::Neq)) => {
+            equated(out, held, kind, value, texts);
+            out.push(operator(compare));
+            texts.wanted(out, value, |out| out.bind(bound(value)));
         }
         Op::Compare(compare @ (Compare::Gt | Compare::Gte | Compare::Lt | Compare::Lte))
             if matches!(value, Literal::Number(_)) =>
         {
-            compared(out, |out| numeric(out, None), compare, value);
+            out.push("CASE WHEN ");
+            kind(out);
+            out.push(" IN ('integer', 'real') THEN CAST(");
+            held(out);
+            out.push(" AS REAL) END");
+            out.push(operator(compare));
+            out.bind(bound(value));
         }
-        Op::Compare(
-            compare @ (Compare::Eq
-            | Compare::Neq
-            | Compare::Gt
-            | Compare::Gte
-            | Compare::Lt
-            | Compare::Lte),
-        ) if matches!(value, Literal::Text(_)) => {
-            let ranged = !matches!(compare, Compare::Eq | Compare::Neq);
-            let instants = texts == Texts::Instants;
-            if !ranged && !instants {
-                compared(out, held, compare, value);
-                return;
-            }
+        Op::Compare(compare @ (Compare::Gt | Compare::Gte | Compare::Lt | Compare::Lte))
+            if matches!(value, Literal::Text(_)) =>
+        {
             out.push("CASE WHEN ");
             kind(out);
             out.push(" = 'text' THEN ");
-            if instants {
-                out.push(&text_key_open());
-                held(out);
-                out.push(TEXT_KEY_CLOSE);
-            } else {
-                held(out);
-            }
-            if !ranged {
-                out.push(" ELSE ");
-                held(out);
-            }
+            texts.key(out, held);
             out.push(" END");
             out.push(operator(compare));
-            if instants {
-                out.push(&text_key_open());
-                out.bind(bound(value));
-                out.push(TEXT_KEY_CLOSE);
-            } else {
-                out.bind(bound(value));
-            }
+            texts.key(out, |out| out.bind(bound(value)));
         }
         Op::Compare(compare) => compared(out, held, compare, value),
         Op::Exists => {
@@ -352,64 +381,95 @@ fn property<S: Sink>(
     value: &Literal,
     days: Option<&Days>,
 ) {
+    let own = days.and_then(|_| whole_day::day_sql(&items.properties(), name, "v"));
+    let judged =
+        |out: &mut S, held: &dyn Fn(&mut S), kind: &dyn Fn(&mut S), op: Op| match (days, op) {
+            (Some(days), Op::Compare(compare)) => {
+                held_on_days(out, held, kind, compare, days, own.as_deref())
+            }
+            _ => held_property(out, held, kind, op, value, Texts::Instants),
+        };
+    let compare = match (op, value) {
+        (
+            Op::Compare(
+                compare @ (Compare::Eq | Compare::Neq | Compare::Contains | Compare::StartsWith),
+            ),
+            Literal::Text(_),
+        ) => compare,
+        (
+            Op::Compare(compare @ (Compare::Eq | Compare::Neq | Compare::Contains)),
+            Literal::Number(_) | Literal::Bool(_) | Literal::Relative(_),
+        ) => compare,
+        _ => {
+            return items.guarded(out, |out| {
+                let held = |out: &mut S| items.held(out, name);
+                judged(out, &held, &|out| items.kind(out, name), op);
+            });
+        }
+    };
+    let (negated, member) = match (compare, value) {
+        (Compare::Neq, _) => (true, Compare::Eq),
+        (Compare::Contains, Literal::Number(_) | Literal::Bool(_)) => (false, Compare::Eq),
+        (other, _) => (false, other),
+    };
+    through_list(out, items, name, negated, |out, held, kind, listed| {
+        let op = if listed { Op::Compare(member) } else { op };
+        judged(out, held, kind, op);
+    });
+}
+
+// `judge` writes the test of the value itself, and that of a member where the value is a list.
+fn through_list<S: Sink>(
+    out: &mut S,
+    items: &Items,
+    name: &str,
+    negated: bool,
+    judge: impl Fn(&mut S, &dyn Fn(&mut S), &dyn Fn(&mut S), bool),
+) {
     let source = items.properties();
     items.guarded(out, |out| {
-        let held = |out: &mut S| {
-            out.push(&format!("json_extract({source}, "));
-            json_path(out, name);
-            out.push(")");
-        };
-        let kind = |out: &mut S| {
-            out.push(&format!("json_type({source}, "));
-            json_path(out, name);
-            out.push(")");
-        };
-        let own = days.and_then(|_| whole_day::day_sql(&source, name, "v"));
-        let judged =
-            |out: &mut S, held: &dyn Fn(&mut S), kind: &dyn Fn(&mut S), op: Op| match (days, op) {
-                (Some(days), Op::Compare(compare)) => {
-                    held_on_days(out, held, kind, compare, days, own.as_deref())
-                }
-                _ => held_property(out, held, kind, op, value, Texts::Instants),
-            };
-        let compare = match (op, value) {
-            (
-                Op::Compare(
-                    compare
-                    @ (Compare::Eq | Compare::Neq | Compare::Contains | Compare::StartsWith),
-                ),
-                Literal::Text(_),
-            ) => compare,
-            (
-                Op::Compare(compare @ (Compare::Eq | Compare::Neq | Compare::Contains)),
-                Literal::Number(_) | Literal::Bool(_) | Literal::Relative(_),
-            ) => compare,
-            _ => return judged(out, &held, &kind, op),
-        };
         out.push("CASE WHEN ");
-        kind(out);
+        items.kind(out, name);
         out.push(" = 'array' THEN ");
-        let (negated, compare) = match (compare, value) {
-            (Compare::Neq, _) => (true, Compare::Eq),
-            (Compare::Contains, Literal::Number(_) | Literal::Bool(_)) => (false, Compare::Eq),
-            (other, _) => (false, other),
-        };
         if negated {
             out.push("NOT ");
         }
         out.push(&format!("EXISTS (SELECT 1 FROM json_each({source}, "));
         json_path(out, name);
         out.push(") AS member WHERE member.type NOT IN ('array', 'object') AND (");
-        judged(
+        judge(
             out,
             &|out| out.push("member.value"),
             &|out| out.push("member.type"),
-            Op::Compare(compare),
+            true,
         );
         out.push(")) ELSE ");
-        judged(out, &held, &kind, op);
+        let held = |out: &mut S| items.held(out, name);
+        judge(out, &held, &|out| items.kind(out, name), false);
         out.push(" END");
     });
+}
+
+/// Selects what `eq` on member `name` of the item's `properties` selects for any one of `values`, by one test however many they are. Each value is bound twice.
+pub fn property_among<S: Sink>(out: &mut S, items: &Items, name: &str, values: &[Literal]) {
+    out.push("(0");
+    for alike in values.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b)) {
+        let one = &alike[0];
+        out.push(" OR ");
+        through_list(out, items, name, false, |out, held, kind, _| {
+            equated(out, held, kind, one, Texts::Instants);
+            out.push(" IN (SELECT ");
+            Texts::Instants.wanted(out, one, |out| out.push("column1"));
+            out.push(" FROM (VALUES ");
+            for (at, value) in alike.iter().enumerate() {
+                out.push(if at > 0 { ", (" } else { "(" });
+                out.bind(bound(value));
+                out.push(")");
+            }
+            out.push("))");
+        });
+    }
+    out.push(")");
 }
 
 /// `CASE` keeps `json_extract` off entries that are not objects.

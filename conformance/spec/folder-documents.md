@@ -1464,7 +1464,7 @@ While a conflicted copy holds the body a document shows, a device MUST send the 
 
 **Reason:** the copy's edges then match its text, and the item's edges match the other writer's. The document's edge lines are the item's own, so a change of them still goes to the item.
 
-**Tests:** `device/folders-second-save-live.test.ts › links the copy to what its text names and leaves the item's links alone, with both saves made before the server answered: %s`, `› links the copy to what its text names where a pull follows a run killed once the copy was made`.
+**Tests:** `device/folders-second-save-live.test.ts › links the copy to what its text names and leaves the item's links alone, with both saves made before the server answered: %s`, `› links the copy to what its text names where a pull follows a run killed once the copy was made`, `device/late-edit-after-type-move-live.test.ts › draws no link from the event for a file's text that went to a conflicted note`.
 
 ### `folder-documents/version-copy-lost`
 

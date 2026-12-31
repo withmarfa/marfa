@@ -49,7 +49,7 @@ pub(super) fn place(
     item: &WireItem,
     unshown: &Base,
 ) -> Result<()> {
-    if !covers_shown(conn, id, stands, held)? {
+    if !covers_shown(conn, id, stands, held)? || hides_words(conn, id, item)? {
         return unshown.name_in(conn, id);
     }
     // `device/restored-release-merge`: an edit a restore keeps is still released on the base its answers prove.
@@ -64,6 +64,31 @@ pub(super) fn place(
         Some(&item.properties),
         item.fingerprint().as_deref(),
     )
+}
+
+// Whether words of the edit would go to a field that the type of `item` does not declare, after another writer moved it from the type the edit was made on. This device's own move, still ahead of the edit, hides nothing.
+pub(super) fn hides_words(conn: &Connection, id: &str, item: &WireItem) -> Result<bool> {
+    let Some(read) = store::read_type(conn, id)? else {
+        return Ok(false);
+    };
+    if read == item.r#type || own_move_from(conn, id, item)? {
+        return Ok(false);
+    }
+    let changes = changes(conn, id)?.unwrap_or_default();
+    let sent = changes.iter().map(|change| (&change.key, &change.sent));
+    let left = crate::catalog::load(conn)?.text_left_behind(&read, &item.r#type, sent)?;
+    Ok(!left.is_empty())
+}
+
+fn own_move_from(conn: &Connection, id: &str, item: &WireItem) -> Result<bool> {
+    let first = store::waiting_writes_for_item(conn, &item.id)?
+        .into_iter()
+        .take_while(|ahead| ahead.id != id)
+        .find(|ahead| ahead.kind == WriteKind::UpdateItem && ahead.body.get("type").is_some());
+    Ok(match first {
+        Some(moved) => store::read_type(conn, &moved.id)?.is_none_or(|from| from == item.r#type),
+        None => false,
+    })
 }
 
 struct Change {
@@ -270,6 +295,8 @@ fn carried(conn: &Connection, write: &QueuedWrite, key: &str) -> Result<Option<V
 pub(crate) struct Over {
     // What the editor was shown of each property the save changes, where all of it is known.
     pub(crate) was: Option<Properties>,
+    // The type the text typed over was made on, where known.
+    pub(crate) r#type: Option<String>,
     // The version whose values the person did see.
     shown_on: Base,
     // The conflicted copy that keeps the text.
@@ -280,6 +307,7 @@ pub(crate) struct Over {
 
 struct Shown {
     was: Option<Value>,
+    r#type: Option<String>,
     typed_on: Base,
     copy: Option<(String, Base)>,
     // Neither the queue nor the server holds it apart.
@@ -314,6 +342,7 @@ pub(crate) fn typed_over(
     let mut was = Properties::new();
     let (mut known, mut echoes) = (!edit.replace_properties, false);
     let (mut shown_on, mut copy): (Option<Base>, _) = (None, None);
+    let mut shown_as = None;
     for (key, value) in &sent {
         let mut shown = match noted.iter().rfind(|text| text.field == *key) {
             Some(text) => Some(noted_text(conn, held, named, text)?),
@@ -362,11 +391,13 @@ pub(crate) fn typed_over(
             shown_on = Some(shown.typed_on);
         }
         copy = shown.copy.or(copy);
+        shown_as = shown.r#type.or(shown_as);
     }
     let Some(shown_on) = shown_on else {
         // The rest was shown as the server held it.
         return Ok((echoes && named < 0).then(|| Over {
             was: None,
+            r#type: None,
             shown_on: Base {
                 version: -named,
                 print: None,
@@ -386,6 +417,7 @@ pub(crate) fn typed_over(
     };
     Ok(Some(Over {
         was: known.then_some(was),
+        r#type: shown_as,
         shown_on,
         waited: copy.is_none() && named <= 0,
         copy,
@@ -404,6 +436,7 @@ fn waiting_text(
     });
     Ok(Shown {
         was,
+        r#type: store::read_type(conn, &write.id)?,
         typed_on,
         copy: None,
         gone: false,
@@ -460,6 +493,7 @@ fn noted_text(conn: &Connection, held: &Item, named: i64, text: &store::OwnText)
     };
     Ok(Shown {
         was,
+        r#type: store::read_type(conn, &text.write)?,
         typed_on: Base {
             version: text.base,
             print: text.print.clone(),

@@ -14139,7 +14139,7 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["ItemWithMetadata"] & {
-                        /** @description What Marfa did to resolve a conflict. Present only when `conflict=auto` resolved one. `conflicted_copy_id` is the ID of the sibling item that holds the losing values, which has a `derived-from` edge to this item. */
+                        /** @description What Marfa did to resolve a conflict. Present only when `conflict=auto` resolved one. `conflicted_copy_id` is the ID of the sibling item that holds the losing values, which has a `derived-from` edge to this item. If the item changed type since your version, text that only the earlier type declares is kept in a sibling of that type. */
                         conflict_resolution?: {
                             fields: string[];
                             strategy: {

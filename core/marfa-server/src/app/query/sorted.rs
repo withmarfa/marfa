@@ -21,6 +21,7 @@ fn walkable(ask: &Ask) -> bool {
     };
     states
         && ask.filter.is_none()
+        && ask.among.is_none()
         && ask.tags.is_empty()
         && ask.beneath.is_none()
         && ask.source.is_none()
