@@ -696,6 +696,22 @@ describe("what the approval pages say of a permission", () => {
       }
     }
   });
+
+  it("says on the row and in the summary of the request that blobs.manage reads every file, on both pages", async () => {
+    for (const [page, html] of await bothPages(
+      "core.note:read audit.read blobs.manage",
+    )) {
+      const row = readRows(html).find(
+        (r) => r.control.value === "blobs.manage",
+      );
+      expect(ownWords(row?.text), page).toBe(
+        "Read and manage every file Includes files of types you don’t allow.",
+      );
+      expect(visibleText(html), page).toContain(
+        "Admin access: read and manage every file, read the activity log",
+      );
+    }
+  });
 });
 
 describe("what the approval pages show of what an app holds", () => {
