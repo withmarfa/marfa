@@ -35,7 +35,8 @@ pub(super) struct Walked {
     pub(super) unread: HashMap<PathBuf, identity::Identity>,
     pub(super) unchanged: HashMap<PathBuf, Unchanged>,
     pub(super) directories: Vec<Flagged>,
-    pub(super) unlisted: Option<String>,
+    // By path, why the walk could not list the directory.
+    pub(super) unlisted: Vec<(String, String)>,
     pub(super) secrets: Vec<String>,
     pub(super) left: Vec<(WalkRoute, PathBuf)>,
     pub(super) kept: Vec<(WalkRoute, String)>,
@@ -66,34 +67,35 @@ impl Walked {
     }
 
     fn unreadable(&mut self, root: &Path, dir: &Path, error: &std::io::Error) {
-        let why = self.unread_file(root, dir, error);
-        self.unlisted.get_or_insert(why);
+        let unlisted = self.unread_file(root, dir, error);
+        self.unlisted.push(unlisted);
     }
 
-    fn unread_file(&mut self, root: &Path, dir: &Path, error: &std::io::Error) -> String {
-        let (flag, reason) = if error.kind() == std::io::ErrorKind::NotFound {
+    fn unread_file(&mut self, root: &Path, dir: &Path, error: &std::io::Error) -> (String, String) {
+        let (flag, why, then) = if error.kind() == std::io::ErrorKind::NotFound {
             (
                 "gone",
-                "went away while the walk read it, so this pass journals no missing file".into(),
+                "went away while the walk read it".to_string(),
+                "so this pass journals no missing file",
             )
         } else {
             (
                 "unreadable",
-                format!("cannot be read ({error}), so the files bound in it are held"),
+                format!("cannot be read ({error})"),
+                "so the files bound in it are held",
             )
         };
         let path = identity::relative(root, dir).unwrap_or_default();
-        let why = format!("{path} {reason}");
         if !self.directories.iter().any(|dir| dir.path == path) {
             self.directories.push(Flagged {
-                path,
+                path: path.clone(),
                 flag,
-                reason,
+                reason: format!("{why}, {then}"),
                 item: None,
                 over_limit: false,
             });
         }
-        why
+        (path, why)
     }
 
     pub(super) fn incomplete(&self) -> bool {

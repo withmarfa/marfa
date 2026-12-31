@@ -1885,6 +1885,11 @@ impl Journaled {
         matches!(self.kept, Some(Kept::Unsure(_)))
     }
 
+    /// Whether only the person ends its hold, since no other folder can.
+    pub fn waits_for_person(&self) -> bool {
+        matches!(&self.kept, Some(Kept::Unsure(held)) if held.waits_on.as_deref() == Some(&[]))
+    }
+
     pub fn away(&self) -> Option<&Unsure> {
         self.kept.as_ref().and_then(Kept::away)
     }

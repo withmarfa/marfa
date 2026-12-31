@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use super::elsewhere::{Among, Look, Lost};
+use super::elsewhere::{Look, Lost};
 use super::to_confirm::{ConfirmKind, refuse_unless_shown};
 use super::{
     Departing, Flagged, Folder, Missing, PullReport, Sweep, Unsure, state, state_conflict,
@@ -411,7 +411,7 @@ impl Folder {
                     refused,
                     ..Lost::from(&bound)
                 };
-                let look = peers.moved_to(&lost, member, file_item, Among::Every);
+                let look = peers.moved_to(&lost, member, file_item);
                 let arriving = matches!(look, Look::Arriving);
                 if let Some(taker) = peers.taker(&lost, file_item, arriving) {
                     moved.push(Unsure::why(

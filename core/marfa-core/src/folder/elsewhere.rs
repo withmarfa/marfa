@@ -28,31 +28,48 @@ pub(super) fn listed_store(core: &Core) -> Option<String> {
     store::meta_get(&conn, META_STORE).ok()?
 }
 
-pub(super) fn listed_in(core: &Core, registry: &Registry) {
-    if let Ok(conn) = core.conn() {
-        let _ = store::meta_set(
-            &conn,
-            META_LISTED_IN,
-            &registry.path().display().to_string(),
-        );
+fn recorded_in(core: &Core) -> Option<String> {
+    let conn = core.conn().ok()?;
+    store::meta_get(&conn, META_LISTED_IN).ok()?
+}
+
+fn met(conn: &rusqlite::Connection) -> Vec<Registered> {
+    let stored = store::meta_get(conn, META_OTHERS).ok().flatten();
+    stored
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+// `listed` is the registry as it was read. One that lost this folder's entry can have lost another's, so it proves no
+// folder removed until it lists every folder this one met: folder-files/unlisted-missing-deferred.
+pub(super) fn listed_in(folder: &Folder, registry: &Registry, listed: &[Registered]) {
+    let store = listed_store(&folder.core);
+    let path = registry.path().display().to_string();
+    let lists_this = listed
+        .iter()
+        .any(|entry| entry.dir == folder.root || store.is_some() && entry.store == store);
+    if lists_this && recorded_in(&folder.core).as_ref() == Some(&path) {
+        return;
+    }
+    if let Ok(conn) = folder.core.conn() {
+        let every = met(&conn)
+            .iter()
+            .all(|other| listed.iter().any(|entry| entry.dir == other.dir));
+        let _ = if every {
+            store::meta_set(&conn, META_LISTED_IN, &path)
+        } else {
+            store::meta_delete(&conn, META_LISTED_IN)
+        };
     }
 }
 
 pub(super) fn lost(core: &Core, registry: &Registry) -> bool {
-    !registry.path().exists()
-        && core
-            .conn()
-            .ok()
-            .and_then(|conn| store::meta_get(&conn, META_LISTED_IN).ok()?)
-            == Some(registry.path().display().to_string())
+    !registry.path().exists() && recorded_in(core) == Some(registry.path().display().to_string())
 }
 
 #[cfg(test)]
 pub(super) fn remembered_dirs(folder: &Folder) -> Vec<PathBuf> {
-    store::meta_get(&folder.core.conn().unwrap(), META_OTHERS)
-        .unwrap()
-        .map(|json| serde_json::from_str::<Vec<Registered>>(&json).unwrap())
-        .unwrap_or_default()
+    met(&folder.core.conn().unwrap())
         .into_iter()
         .map(|entry| entry.dir)
         .collect()
@@ -81,8 +98,8 @@ struct Binding {
 
 struct Walked {
     files: Vec<OnDisk>,
-    partial: Option<String>,
-    hidden: Option<String>,
+    // Why not every file its lists take could be read.
+    unread: Option<String>,
 }
 
 struct OnDisk {
@@ -91,7 +108,8 @@ struct OnDisk {
     captured: Option<super::Captured>,
     mark: Option<String>,
     id: Option<String>,
-    unread: bool,
+    // Whether the folder's lists take it: a copy they leave out shows no move.
+    taken: bool,
     hash: OnceCell<Option<String>>,
 }
 
@@ -270,8 +288,25 @@ impl Peer {
             .as_ref()
     }
 
-    fn readable(&self) -> bool {
-        self.bindings().is_some() && self.walked().partial.is_none()
+    fn unread(&self) -> Option<String> {
+        if self.bindings().is_none() {
+            return Some(self.unread_record());
+        }
+        self.walked().unread.clone()
+    }
+
+    fn unread_record(&self) -> String {
+        format!(
+            "the record of the folder at {} cannot be read",
+            self.root.display()
+        )
+    }
+
+    // Read again, since that folder can take a file while this one decides. `None` where it cannot be told.
+    fn has_taken(&self, item_id: &str) -> Option<bool> {
+        let conn = self.folder.as_ref()?.core.conn().ok()?;
+        let bound = state::every_bound_to_item(&conn, item_id).ok()?;
+        Some(bound.iter().any(|bound| self.present(&bound.path)))
     }
 
     // The binding of a file that left with a refused change comes as `left_refused` gives it.
@@ -303,7 +338,7 @@ impl Peer {
         known_by_binding
             && !bound.contains_key(&file.key)
             && !bound.values().any(|bound| bound.item == lost.item_id)
-            && self.takes(&file.key)
+            && file.taken
     }
 
     // Whether a scan of this folder could still bind the note's file to the item its ID line names.
@@ -319,16 +354,7 @@ impl Peer {
                 .and_then(|folder| state::unheld(&*folder.core.conn().ok()?).ok())
                 .and_then(|mut unheld| unheld.remove(&file.key))
                 .is_some_and(|(id, hash)| id == item_id && read(&hash))
-            && self.takes(&file.key)
-    }
-
-    fn takes(&self, key: &str) -> bool {
-        self.folder.as_ref().is_some_and(|folder| {
-            folder
-                .settings()
-                .and_then(|settings| settings.lists())
-                .is_ok_and(|lists| lists.takes(key))
-        })
+            && file.taken
     }
 
     fn present(&self, key: &str) -> bool {
@@ -342,31 +368,34 @@ impl Peer {
             #[cfg(test)]
             super::test_support::PEERS_WALKED.with(|walked| walked.set(walked.get() + 1));
             let mut walked = super::Walked::default();
-            let mut hidden = None;
-            let mut partial = if self
+            let mut lists = None;
+            let mut unread = if self
                 .folder
                 .as_ref()
                 .is_some_and(|folder| folder.root_gone().is_some())
             {
-                Some("the other folder is no longer at its admitted directory".into())
-            } else if let Some(root_dir) = &self.root_dir {
-                let include = self
-                    .folder
-                    .as_ref()
-                    .and_then(|folder| folder.settings().ok())
-                    .map(|settings| settings.include)
-                    .unwrap_or_default();
-                match Lists::wider(&include) {
-                    Ok(lists) => {
-                        super::walk(&self.root, &self.root, root_dir, &lists, &mut walked);
-                        hidden = Some(walked.unlisted.clone());
-                        walked
-                            .directories
-                            .iter()
-                            .find(|dir| dir.flag != "package")
-                            .map(|dir| format!("{} {}", dir.path, dir.reason))
+                Some(format!(
+                    "the folder {} is no longer at the directory it was added at",
+                    self.root.display()
+                ))
+            } else if let (Some(folder), Some(root_dir)) = (&self.folder, &self.root_dir) {
+                let read = folder
+                    .settings()
+                    .and_then(|settings| Ok((settings.lists()?, Lists::wider(&settings.include)?)));
+                match read {
+                    Ok((own, wider)) => {
+                        super::walk(&self.root, &self.root, root_dir, &wider, &mut walked);
+                        let mut unlisted = walked.unlisted.iter();
+                        let unlisted =
+                            unlisted.find(|(dir, _)| dir.is_empty() || own.enters(dir));
+                        let unread = unlisted.map(|(dir, why)| self.unread_at(dir, why));
+                        lists = Some(own);
+                        unread
                     }
-                    Err(error) => Some(error.to_string()),
+                    Err(error) => Some(format!(
+                        "the settings of the folder {} cannot be read ({error})",
+                        self.root.display()
+                    )),
                 }
             } else if self.unanswered {
                 Some(format!(
@@ -385,11 +414,10 @@ impl Peer {
                 ))
             } else {
                 Some(format!(
-                    "the folder {} cannot be reached; if it is gone, `folders remove` it, then `folders forget` it",
+                    "the folder {} cannot be reached; if it is gone, `folders remove` it",
                     self.root.display()
                 ))
             };
-            let hidden = hidden.unwrap_or_else(|| partial.clone());
             let files = walked
                 .files
                 .into_iter()
@@ -401,45 +429,42 @@ impl Peer {
                         None => walked.unread.get(&path).copied(),
                     }
                     .map(|found| found.key());
-                    let mut unread = false;
-                    let id = if let Some(captured) = &captured {
-                        if carries_frontmatter(&path) {
-                            match captured.open().and_then(id_of_reader) {
-                                Ok(id) => id,
-                                Err(error) => {
-                                    partial = Some(format!(
-                                        "{} cannot be read ({error})",
-                                        path.display()
-                                    ));
-                                    unread = true;
-                                    None
-                                }
-                            }
-                        } else {
-                            None
+                    let taken = lists.as_ref().is_some_and(|lists| lists.takes(&key));
+                    let id = match &captured {
+                        Some(captured) if carries_frontmatter(&path) => {
+                            captured.open().and_then(id_of_reader)
                         }
-                    } else {
-                        partial = Some(format!("{} could not be opened", path.display()));
-                        unread = true;
+                        Some(_) => Ok(None),
+                        None => Err(std::io::Error::other("it could not be opened")),
+                    }
+                    .unwrap_or_else(|error| {
+                        if taken && unread.is_none() {
+                            unread =
+                                Some(self.unread_at(&key, &format!("cannot be read ({error})")));
+                        }
                         None
-                    };
+                    });
                     Some(OnDisk {
                         key,
                         path,
                         captured,
                         mark,
                         id,
-                        unread,
+                        taken,
                         hash: OnceCell::new(),
                     })
                 })
                 .collect();
-            Walked {
-                files,
-                partial,
-                hidden,
-            }
+            Walked { files, unread }
         })
+    }
+
+    fn unread_at(&self, at: &str, why: &str) -> String {
+        let at = if at.is_empty() { "it" } else { at };
+        format!(
+            "the folder {} cannot be read whole: {at} {why}",
+            self.root.display()
+        )
     }
 
     fn files(&self) -> &[OnDisk] {
@@ -608,12 +633,6 @@ pub(super) struct MovedCopy {
     pub draft: Option<crate::Draft>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Among {
-    Every,
-    Readable,
-}
-
 pub(super) enum Look {
     Moved,
     Arriving,
@@ -661,15 +680,10 @@ impl<'a> Peers<'a> {
                     };
                 }
             };
-            let conn = self.of.core.conn();
-            let stored = conn
-                .as_ref()
-                .ok()
-                .and_then(|conn| store::meta_get(conn, META_OTHERS).ok()?);
-            let known: Vec<Registered> = stored
-                .as_deref()
-                .and_then(|json| serde_json::from_str(json).ok())
-                .unwrap_or_default();
+            let known = match self.of.core.conn() {
+                Ok(conn) => met(&conn),
+                Err(_) => Vec::new(),
+            };
             let mut others: Vec<Registered> = listed
                 .into_iter()
                 .filter(|entry| &entry.dir != own)
@@ -681,19 +695,23 @@ impl<'a> Peers<'a> {
                     others.push(entry);
                 }
             }
-            let recorded = conn.and_then(|conn| {
+            let kept = self.doubt.is_none()
+                && recorded_in(&self.of.core) == Some(registry.path().display().to_string());
+            let (others, peers): (Vec<Registered>, Vec<Peer>) = others
+                .into_iter()
+                .enumerate()
+                .map(|(at, entry)| (entry.clone(), Peer::open(entry, at >= listed)))
+                // folder-files/removed-folder-holds-nothing
+                .filter(|(_, peer)| !(kept && peer.remembered && peer.folder.is_none()))
+                .unzip();
+            let recorded = self.of.core.conn().and_then(|conn| {
                 let json = serde_json::to_string(&others)
                     .map_err(|error| crate::CoreError::Store(error.to_string()))?;
-                if stored.as_deref() == Some(json.as_str()) {
+                if store::meta_get(&conn, META_OTHERS)?.as_deref() == Some(json.as_str()) {
                     return Ok(());
                 }
                 store::meta_set(&conn, META_OTHERS, &json)
             });
-            let peers: Vec<Peer> = others
-                .into_iter()
-                .enumerate()
-                .map(|(at, entry)| Peer::open(entry, at >= listed))
-                .collect();
             if peers.iter().any(|peer| peer.unanswered) {
                 self.of.met_unanswered();
             }
@@ -718,51 +736,52 @@ impl<'a> Peers<'a> {
         }
     }
 
-    pub(super) fn withheld(&self) -> Option<state::Unsure> {
-        if let Some(why) = &self.doubt {
-            return Some(state::Unsure::why(why.clone()));
-        }
-        if let Some(why) = self.unreadable() {
-            return Some(state::Unsure::why(format!(
-                "the list of folders on this computer cannot be read ({why}), so Marfa cannot tell its delete from a move into another folder"
-            )));
-        }
-        let roots: Vec<&Path> = self.all().iter().map(|peer| peer.root.as_path()).collect();
-        others_withhold(&roots)
-    }
-
-    pub(super) fn while_alone<T>(
+    // Runs `delete` only while the look that found the file nowhere still stands. The registry's lock keeps out a folder
+    // added since, and a folder that took the file since binds it.
+    pub(super) fn while_nowhere<T>(
         &self,
+        item_id: &str,
+        held_here: bool,
         delete: impl FnOnce() -> Result<T>,
-    ) -> Result<std::result::Result<T, state::Unsure>> {
+    ) -> Result<std::result::Result<T, Look>> {
         let Some(registry) = Registry::located() else {
             return delete().map(Ok);
         };
-        let own = &self.of.root;
-        let remembered: Vec<Registered> = self
-            .of
-            .core
-            .conn()
-            .and_then(|conn| store::meta_get(&conn, META_OTHERS))?
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
-        let withheld = |listed: &[Registered]| {
-            let roots: Vec<&Path> = listed
-                .iter()
-                .chain(&remembered)
-                .filter(|entry| &entry.dir != own)
-                .map(|entry| entry.dir.as_path())
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            others_withhold(&roots)
+        let added = |listed: &[Registered]| {
+            let added = listed.iter().find(|entry| {
+                entry.dir != self.of.root && !self.all().iter().any(|peer| peer.root == entry.dir)
+            })?;
+            Some(Look::Unsure(state::Unsure::on(
+                format!(
+                    "another folder was added, at {}, while Marfa looked for the file",
+                    added.dir.display()
+                ),
+                vec![added.dir.clone()],
+            )))
         };
-        match registry.while_alone(withheld, delete) {
-            Ok(Ok(deleted)) => deleted.map(Ok),
-            Ok(Err(why)) => Ok(Err(why)),
-            Err(error) => Ok(Err(state::Unsure::why(format!(
+        let taken = || {
+            let others = self.all().iter();
+            others
+                .filter(|peer| !(held_here && peer.holds(item_id) == Some(true)))
+                .find_map(|peer| match peer.has_taken(item_id) {
+                    Some(false) => None,
+                    Some(true) => Some(Look::Moved),
+                    None => Some(Look::Unsure(state::Unsure::on(
+                        peer.unread_record(),
+                        vec![peer.root.clone()],
+                    ))),
+                })
+        };
+        let deleted = registry.while_listed(added, || match taken() {
+            Some(look) => Ok(Err(look)),
+            None => delete().map(Ok),
+        });
+        match deleted {
+            Ok(Ok(deleted)) => deleted,
+            Ok(Err(look)) => Ok(Err(look)),
+            Err(error) => Ok(Err(Look::Unsure(state::Unsure::why(format!(
                 "the list of folders on this computer cannot be read ({error}), so Marfa cannot tell its delete from a move into another folder"
-            )))),
+            ))))),
         }
     }
 
@@ -1024,33 +1043,13 @@ impl<'a> Peers<'a> {
         Self::unless_unanswered(taken.is_some(), listed()).map(|_| taken)
     }
 
-    pub(super) fn moved_to(
-        &self,
-        lost: &Lost<'_>,
-        held_here: bool,
-        file_item: bool,
-        among: Among,
-    ) -> Look {
-        let every = among == Among::Every;
-        if every && let Some(why) = self.doubt.as_deref().or(self.unreadable()) {
-            return Look::Unsure(state::Unsure::why(why));
-        }
-        let peers: Vec<&Peer> = self
-            .all()
-            .iter()
-            .filter(|peer| every || peer.readable())
-            .collect();
+    // Where a missing file is, as the folders that can be read show it. One that cannot be read counts only where none has it.
+    pub(super) fn moved_to(&self, lost: &Lost<'_>, held_here: bool, file_item: bool) -> Look {
         let item = lost.item_id;
-        let arrival = |peer: &Peer, file: &OnDisk| {
-            if peer.awaits(file, lost, file_item) {
-                Look::Arriving
-            } else {
-                Look::Moved
-            }
-        };
-        let unsure = |reason: String, on: &[&Peer]| {
+        let note = !file_item && carries_frontmatter(Path::new(lost.path));
+        let unsure = |reason: String, on: Vec<&Peer>| {
             let mut roots: Vec<PathBuf> = Vec::new();
-            for peer in on {
+            for peer in &on {
                 if !roots.contains(&peer.root) {
                     roots.push(peer.root.clone());
                 }
@@ -1060,240 +1059,169 @@ impl<'a> Peers<'a> {
                 ..state::Unsure::on(reason, roots)
             })
         };
-        if let Some(peer) = peers.iter().find(|peer| peer.bindings().is_none()) {
-            return unsure(
-                format!(
-                    "the record of the folder at {} cannot be read",
-                    peer.root.display()
-                ),
-                &[peer],
-            );
-        }
-        let hidden: Vec<&Peer> = peers
-            .iter()
-            .copied()
-            .filter(|peer| peer.walked().hidden.is_some())
-            .collect();
-        let first = hidden
-            .iter()
-            .find(|peer| peer.unanswered)
-            .or(hidden.first());
-        if let Some(why) = first.and_then(|peer| peer.walked().hidden.clone()) {
-            return unsure(why, &hidden);
-        }
-        let theirs = |peer: &Peer, file: &OnDisk| {
-            held_here
-                && peer.holds(item) == Some(true)
-                && peer
-                    .bound()
-                    .get(&file.key)
-                    .is_some_and(|bound| bound.item == item)
+        let arrival = |peer: &Peer, file: &OnDisk| {
+            if peer.awaits(file, lost, file_item) {
+                Look::Arriving
+            } else {
+                Look::Moved
+            }
         };
-        if let Some(identity) = lost.identity {
-            let same: Vec<(&Peer, &OnDisk)> = peers
-                .iter()
-                .flat_map(|peer| {
-                    peer.files()
-                        .iter()
-                        .filter(|file| file.mark.as_deref() == Some(identity))
-                        .map(move |file| (*peer, file))
-                })
-                .collect();
-            match same.as_slice() {
-                [] => {}
-                [(peer, file)] => {
-                    if let Some(bound) = peer.bound().get(&file.key)
-                        && (bound.item != item || bound.identity.as_deref() != Some(identity))
-                    {
-                        return unsure(
-                            format!(
-                                "{} is the same file on the disk, and the folder there already holds it as a file of its own",
-                                file.path.display()
-                            ),
-                            &[peer],
-                        );
-                    }
-                    let also: Vec<&Peer> = peers
-                        .iter()
-                        .flat_map(|other| {
-                            other
-                                .files()
-                                .iter()
-                                .filter(move |also| {
-                                    also.id.as_deref() == Some(item) && !theirs(other, also)
-                                })
-                                .map(move |also| (*other, also))
-                        })
-                        .filter(|(other, also)| {
-                            !(std::ptr::eq(*other, *peer) && also.key == file.key)
-                        })
-                        .map(|(other, _)| other)
-                        .collect();
-                    if !also.is_empty() {
-                        let others = match also.len() {
-                            1 => "another file in the other folders carries".to_string(),
-                            also => format!("{also} other files in the other folders carry"),
-                        };
-                        let mut on = vec![*peer];
-                        on.extend(also);
-                        return unsure(
-                            format!(
-                                "{} is the same file on the disk, and {others} its id, so which it became cannot be told",
-                                file.path.display()
-                            ),
-                            &on,
-                        );
-                    }
-                    if let Some((other, unread)) = peers
-                        .iter()
-                        .flat_map(|other| other.files().iter().map(move |also| (*other, also)))
-                        .find(|(other, also)| {
-                            also.unread
-                                && carries_frontmatter(&also.path)
-                                && !(std::ptr::eq(*other, *peer) && also.key == file.key)
-                        })
-                    {
-                        return unsure(
-                            format!(
-                                "{} is the same file on the disk, and {} could not be read, so it may carry its id too",
-                                file.path.display(),
-                                unread.path.display()
-                            ),
-                            &[*peer, other],
-                        );
-                    }
-                    return arrival(peer, file);
-                }
-                _ => {
-                    let on: Vec<&Peer> = same.iter().map(|(peer, _)| *peer).collect();
+        let files = || {
+            self.all().iter().flat_map(|peer| {
+                let taken = peer.files().iter().filter(|file| file.taken);
+                taken.map(move |file| (peer, file))
+            })
+        };
+        let bound_to_it = |peer: &Peer, file: &OnDisk| {
+            let bound = peer.bound().get(&file.key);
+            bound.is_some_and(|bound| bound.item == item)
+        };
+        // A folder that holds the item too has a file of its own.
+        let theirs = |peer: &Peer, file: &OnDisk| {
+            held_here && bound_to_it(peer, file) && peer.holds(item) == Some(true)
+        };
+        let carries_it =
+            |peer: &Peer, file: &OnDisk| file.id.as_deref() == Some(item) && !theirs(peer, file);
+        let identity = lost.identity;
+        let same: Vec<(&Peer, &OnDisk)> = files()
+            .filter(|(_, file)| identity.is_some() && file.mark.as_deref() == identity)
+            .collect();
+        match same.as_slice() {
+            [] => {}
+            [(peer, file)] => {
+                if let Some(bound) = peer.bound().get(&file.key)
+                    && (bound.item != item || bound.identity.as_deref() != identity)
+                {
                     return unsure(
                         format!(
-                            "{} files in other folders are the same file on the disk, and which it became cannot be told",
-                            same.len()
+                            "{} is the same file on the disk, and the folder there already holds it as a file of its own",
+                            file.path.display()
                         ),
-                        &on,
+                        vec![peer],
                     );
                 }
-            }
-        }
-        let partial: Vec<&Peer> = peers
-            .iter()
-            .copied()
-            .filter(|peer| peer.walked().partial.is_some())
-            .collect();
-        if let Some(why) = partial
-            .first()
-            .and_then(|peer| peer.walked().partial.clone())
-        {
-            return unsure(why, &partial);
-        }
-        if !file_item && carries_frontmatter(Path::new(lost.path)) {
-            let (found, files): (Vec<&Peer>, Vec<&OnDisk>) = peers
-                .iter()
-                .flat_map(|peer| {
-                    peer.files()
-                        .iter()
-                        .filter(move |file| file.id.as_deref() == Some(item) && !theirs(peer, file))
-                        .map(move |file| (*peer, file))
-                })
-                .unzip();
-            return match files.as_slice() {
-                [] => Look::Nowhere,
-                [file] => arrival(found[0], file),
-                several => unsure(
+                let also: Vec<&Peer> = files()
+                    .filter(|(other, also)| carries_it(other, also) && !std::ptr::eq(*also, *file))
+                    .map(|(other, _)| other)
+                    .collect();
+                if also.is_empty() {
+                    return arrival(peer, file);
+                }
+                let others = match also.len() {
+                    1 => "another file in the other folders carries".to_string(),
+                    also => format!("{also} other files in the other folders carry"),
+                };
+                return unsure(
                     format!(
-                        "{} files in other folders carry its id, and which it became cannot be told",
+                        "{} is the same file on the disk, and {others} its id, so which it became cannot be told",
+                        file.path.display()
+                    ),
+                    std::iter::once(*peer).chain(also).collect(),
+                );
+            }
+            several => {
+                return unsure(
+                    format!(
+                        "{} files in other folders are the same file on the disk, and which it became cannot be told",
                         several.len()
                     ),
-                    &found,
-                ),
-            };
-        }
-        let Some(lost_hash) = lost.content_hash else {
-            return Look::Nowhere;
-        };
-        if let Some(peer) = peers.iter().find(|peer| {
-            peer.bound()
-                .values()
-                .any(|bound| bound.item != item && bound.hash == lost_hash)
-        }) {
-            return unsure(
-                format!(
-                    "the folder at {} knows another item by its bytes, and which item a file with them is cannot be told",
-                    peer.root.display()
-                ),
-                &[peer],
-            );
-        }
-        let mut matches = 0;
-        let mut last = None;
-        let mut matched: Vec<&Peer> = Vec::new();
-        for peer in peers.iter().copied() {
-            let bound = peer.bound();
-            for file in peer.files() {
-                if carries_frontmatter(&file.path) && (!file_item || file.id.is_some())
-                    || theirs(peer, file)
-                {
-                    continue;
-                }
-                let same = match bound.get(&file.key) {
-                    Some(bound) => bound.item == item && bound.hash == lost_hash,
-                    None => match file.hash() {
-                        Some(hash) => hash == lost_hash,
-                        None => {
-                            return unsure(
-                                format!(
-                                    "{} could not be read in the other folder",
-                                    file.path.display()
-                                ),
-                                &[peer],
-                            );
-                        }
-                    },
-                };
-                if same {
-                    matches += 1;
-                    last = Some((peer, file));
-                    matched.push(peer);
-                }
+                    several.iter().map(|(peer, _)| *peer).collect(),
+                );
             }
         }
-        match (matches, last) {
-            (1, Some((peer, file))) => {
-                match self
-                    .of
-                    .core
-                    .conn()
-                    .and_then(|conn| state::records_with_hash(&conn, lost_hash))
-                {
-                    Ok(sources) => match sources
-                        .iter()
-                        .filter(|source| source.path != lost.path || source.item_id != item)
-                        .count()
-                    {
-                        0 => arrival(peer, file),
-                        others => unsure(
-                            format!(
-                                "{} files in this folder have its bytes, and which of them a file with them is cannot be told",
-                                others + 1
-                            ),
-                            &[peer],
-                        ),
-                    },
+        let has_its_bytes = |peer: &Peer, file: &OnDisk| {
+            !peer.bound().contains_key(&file.key)
+                && !(carries_frontmatter(&file.path) && (!file_item || file.id.is_some()))
+                && lost.content_hash.is_some()
+                && file.hash() == lost.content_hash
+        };
+        let found: Vec<(&Peer, &OnDisk)> = files()
+            .filter(|(peer, file)| {
+                !theirs(peer, file)
+                    && (bound_to_it(peer, file)
+                        || if note {
+                            carries_it(peer, file)
+                        } else {
+                            has_its_bytes(peer, file)
+                        })
+            })
+            .collect();
+        match found.as_slice() {
+            [] => {}
+            [(peer, file)] if note || bound_to_it(peer, file) => return arrival(peer, file),
+            [(peer, file)] => {
+                return match self.others_with_its_bytes(lost) {
+                    Ok(None) => arrival(peer, file),
+                    Ok(Some((reason, on))) => unsure(reason, vec![on.unwrap_or(peer)]),
                     Err(error) => Look::Unsure(state::Unsure::why(format!(
                         "which of this folder's files have its bytes cannot be read ({error})"
                     ))),
-                }
+                };
             }
-            (0, _) => Look::Nowhere,
-            _ => unsure(
-                format!(
-                    "{} files in other folders have its bytes, and which it became cannot be told",
-                    matches
-                ),
-                &matched,
-            ),
+            several => {
+                let shared = if note {
+                    "carry its id"
+                } else {
+                    "have its bytes"
+                };
+                return unsure(
+                    format!(
+                        "{} files in other folders {shared}, and which it became cannot be told",
+                        several.len()
+                    ),
+                    several.iter().map(|(peer, _)| *peer).collect(),
+                );
+            }
         }
+        let unhashed = files().find(|(peer, file)| {
+            !note && !peer.bound().contains_key(&file.key) && file.hash().is_none()
+        });
+        let mut unread: Vec<(&Peer, String)> = self
+            .all()
+            .iter()
+            .filter_map(|peer| Some((peer, peer.unread()?)))
+            .chain(unhashed.map(|(peer, file)| {
+                let why = peer.unread_at(&file.key, "cannot be read");
+                (peer, why)
+            }))
+            .collect();
+        unread.sort_by_key(|(peer, _)| !peer.unanswered);
+        if let Some((_, why)) = unread.first() {
+            return unsure(why.clone(), unread.iter().map(|(peer, _)| *peer).collect());
+        }
+        match self.doubt.as_deref().or(self.unreadable()) {
+            Some(why) => Look::Unsure(state::Unsure::why(why)),
+            None => Look::Nowhere,
+        }
+    }
+
+    // Why one file elsewhere with a missing file's bytes can be another file of this folder, or another item of that one.
+    fn others_with_its_bytes(&self, lost: &Lost<'_>) -> Result<Option<(String, Option<&Peer>)>> {
+        let Some(hash) = lost.content_hash else {
+            return Ok(None);
+        };
+        let knows_another = self.all().iter().find(|peer| {
+            let mut bound = peer.bound().values();
+            bound.any(|bound| bound.item != lost.item_id && bound.hash == hash)
+        });
+        if let Some(peer) = knows_another {
+            let reason = format!(
+                "the folder at {} knows another item by its bytes, and which item a file with them is cannot be told",
+                peer.root.display()
+            );
+            return Ok(Some((reason, Some(peer))));
+        }
+        let others = state::records_with_hash(&*self.of.core.conn()?, hash)?
+            .iter()
+            .filter(|source| source.path != lost.path || source.item_id != lost.item_id)
+            .count();
+        Ok((others > 0).then(|| {
+            let reason = format!(
+                "{} files in this folder have its bytes, and which of them a file with them is cannot be told",
+                others + 1
+            );
+            (reason, None)
+        }))
     }
 }
 
@@ -1301,24 +1229,6 @@ impl<'a> Peers<'a> {
 fn known_to(bound: &state::Bound) -> (Option<i64>, i64) {
     let known = bound.bases.last_known().map(|known| known.version);
     (known, bound.bases.next)
-}
-
-fn others_withhold(roots: &[&Path]) -> Option<state::Unsure> {
-    let reason = match roots {
-        [] => return None,
-        [root] => format!(
-            "another folder is on this computer, at {}, so Marfa cannot tell its delete from a move into it",
-            root.display()
-        ),
-        roots => format!(
-            "{} other folders are on this computer, so Marfa cannot tell its delete from a move into one of them",
-            roots.len()
-        ),
-    };
-    Some(state::Unsure::on(
-        reason,
-        roots.iter().map(|root| root.to_path_buf()).collect(),
-    ))
 }
 
 #[cfg(test)]

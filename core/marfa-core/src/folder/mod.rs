@@ -140,7 +140,7 @@ use crate::body::embed::bytes_of;
 use crate::body::resolve::{Names, Resolver};
 use disk::{Rows, in_state, joined, outside_reason, same_directory};
 use edge_types::EdgeTypes;
-use elsewhere::{Among, Look, Lost, Peers};
+use elsewhere::{Look, Lost, Peers};
 use embeds::ATTACHMENT_EDGE;
 pub use fields::{ID_FIELD, Uncarried, VERSION_FIELD};
 use lines::{BoundFiles, EdgeWork};
@@ -570,7 +570,7 @@ impl Folder {
         if let Some(registry) = Registry::located() {
             let store = elsewhere::store_id(&added.core)?;
             registry.add(&added.root, &added.root_dir, folder, Some(&store))?;
-            elsewhere::listed_in(&added.core, &registry);
+            elsewhere::listed_in(&added, &registry, &registry::listing());
         }
         Ok(added)
     }
@@ -755,9 +755,10 @@ impl Folder {
         };
         let lost = elsewhere::lost(&self.core, &registry);
         let store = elsewhere::store_id(&self.core).ok();
+        let listed = registry::listing();
         match registry.register(&self.root, &self.root_dir, &self.folder, store.as_deref()) {
             Ok(()) => {
-                elsewhere::listed_in(&self.core, &registry);
+                elsewhere::listed_in(self, &registry, &listed);
                 let said = lost.then(|| {
                     format!(
                         "the folder registry {} was gone, so no missing file is trashed this pass; it lists this folder again",

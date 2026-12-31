@@ -5,9 +5,9 @@ use super::basing;
 use super::selective::{Pick, Selection};
 use super::shown;
 use super::{
-    ATTACHMENT_EDGE, Among, BoundFiles, Catalog, CoreError, EdgeTypes, FOLDER_TYPE, Flagged,
-    Folder, HashMap, HashSet, Item, ItemState, Lists, Look, Metadata, Mode, Names, OFlags, Path,
-    Peers, Result, Serialize, Settings, SettingsFileReport, Uncarried, Value, beside, bytes_of,
+    ATTACHMENT_EDGE, BoundFiles, Catalog, CoreError, EdgeTypes, FOLDER_TYPE, Flagged, Folder,
+    HashMap, HashSet, Item, ItemState, Lists, Look, Metadata, Mode, Names, OFlags, Path, Peers,
+    Result, Serialize, Settings, SettingsFileReport, Uncarried, Value, beside, bytes_of,
     carries_frontmatter, cleaned, document, executable, fields, identity, is_document, landing,
     line_of, name_of, names, path_of, placement, plainly_inside, read_file, stat_metadata, state,
     suited,
@@ -1615,7 +1615,6 @@ impl Folder {
                 &bound.into(),
                 rendering.members.contains(&item.id),
                 bytes_of(item, catalog).is_some(),
-                Among::Every,
             ) {
                 Look::Nowhere => {}
                 Look::Moved | Look::Arriving => {

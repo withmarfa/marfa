@@ -349,7 +349,7 @@ impl Registry {
     }
 
     /// Runs `act` under the lock every registration takes, unless `withheld` finds a reason in the folders listed, so no folder is listed between that judgment and `act`.
-    pub(crate) fn while_alone<W, T>(
+    pub(crate) fn while_listed<W, T>(
         &self,
         withheld: impl Fn(&[Registered]) -> Option<W>,
         act: impl FnOnce() -> T,
