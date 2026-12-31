@@ -30,6 +30,13 @@ pub struct Held {
     pub store_id: String,
     pub object: String,
     pub written: bool,
+    pub unread: bool,
+}
+
+impl Held {
+    pub fn vouches(&self) -> bool {
+        self.written && !self.unread
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -531,7 +538,8 @@ pub fn held_in(
 
 pub fn holders(tx: &Transaction<'_>, hash: &Hash) -> Result<Vec<Held>> {
     let mut statement = tx.prepare_cached(
-        "SELECT c.store_id, s.kind, c.object, c.written FROM blob_copies c \
+        "SELECT c.store_id, s.kind, c.object, c.written, c.unread_at IS NOT NULL \
+         FROM blob_copies c \
          JOIN stores s ON s.id = c.store_id \
          WHERE c.hash = ?1 AND s.detached_at IS NULL ORDER BY c.store_id",
     )?;
@@ -541,16 +549,18 @@ pub fn holders(tx: &Transaction<'_>, hash: &Hash) -> Result<Vec<Held>> {
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, bool>(3)?,
+            row.get::<_, bool>(4)?,
         ))
     })?;
     let mut found = Vec::new();
     for row in rows {
-        let (store_id, kind, object, written) = row?;
+        let (store_id, kind, object, written, unread) = row?;
         let object = object_of(hash, &kind, object)?;
         found.push(Held {
             store_id,
             object,
             written,
+            unread,
         });
     }
     Ok(found)
@@ -1092,7 +1102,6 @@ fn read_again(tx: &Transaction<'_>, hash: &Hash, store_id: &str, object: &str) -
     Ok(())
 }
 
-#[derive(Default)]
 pub struct Unreadable {
     pub files: u64,
     pub in_blob_folder: bool,

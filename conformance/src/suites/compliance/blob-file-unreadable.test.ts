@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
-import { attentionOf } from "../../utils/backups.js";
+import { afterFirstScheduledBackup, attentionOf } from "../../utils/backups.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -13,9 +13,16 @@ import {
   clientsFor,
   DISK_ONLY,
   pastInstant,
+  replicateUntilCaughtUp,
+  replicationIdle,
   runJob,
 } from "../../utils/own-blob-server.js";
-import { loseBlobs, unreadBlobs } from "../../utils/store-faults.js";
+import {
+  damageBlobs,
+  loseBlobs,
+  unreadBlobs,
+} from "../../utils/store-faults.js";
+import { tempFolder } from "../../utils/temp-folder.js";
 
 // Servers of their own: a run's counts are of every file the instance holds, and the entry in attention is one for the whole instance.
 interface Booted {
@@ -27,12 +34,12 @@ interface Booted {
 async function boot(
   label: string,
   count: number,
-  tuning = "",
+  settings: Record<string, string> = {},
 ): Promise<Booted> {
   const server = await bootFreshServer(label, {
     ...DISK_ONLY,
     MARFA_BLOB_CLEANUP_ENABLED: "false",
-    MARFA_TEST_TUNING: tuning,
+    ...settings,
   });
   const { operator, working } = clientsFor(server);
   const files = new Map<string, Uint8Array>();
@@ -131,7 +138,7 @@ describe("an integrity run over a store where one file can't be read", () => {
     const told = await fileConcerns(server);
     expect(told).toEqual([
       expect.objectContaining({
-        reference: "damaged",
+        reference: "unreadable",
         title: "3 files can't be read",
       }),
     ]);
@@ -189,6 +196,154 @@ describe("an integrity run over a store where one file can't be read", () => {
   });
 });
 
+describe("integrity runs over files that lost their copy or their bytes", () => {
+  it(
+    "checks the recorded copies in every run while three files with no copy recorded can't be read",
+    async ({ signal }) => {
+      const { server, operator, files } = await boot(
+        "blob-file-unreadable-search",
+        6,
+      );
+      const lost = [...files.keys()].slice(0, 3);
+      // Struck while the files are there, so their deletion waits.
+      await loseBlobs(server, lost);
+      await server.setFault("fail:blob-delete");
+      const struck = await runJob(operator, "blob-integrity", signal);
+      expect(struck.result).toMatchObject({ verified: 3, struck: 3 });
+      await server.clearFault();
+
+      await unreadBlobs(server, lost);
+      for (let at = 0; at < 2; at += 1) {
+        const run = await runJob(operator, "blob-integrity", signal);
+        expect(run.result).toEqual({
+          verified: 3,
+          struck: 0,
+          bytes: 300,
+          unreadable: 0,
+          unreachable: 0,
+        });
+      }
+
+      // The witness: the runs tried those files, and one records them once they read.
+      await server.clearFault();
+      const found = await runJob(operator, "blob-integrity", signal);
+      expect(found.result).toMatchObject({ verified: 6 });
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "tells of a damaged file and of one that can't be read in an entry each",
+    async ({ signal }) => {
+      const { server, operator, files } = await boot(
+        "blob-file-unreadable-both",
+        2,
+      );
+      const [damaged, unread] = [...files.keys()] as [string, string];
+      await damageBlobs(server, [damaged]);
+      await runJob(operator, "blob-integrity", signal);
+      const first = await fileConcerns(server);
+      expect(first.map((entry) => entry.reference)).toEqual(["damaged"]);
+
+      await unreadBlobs(server, [unread]);
+      await runJob(operator, "blob-integrity", signal);
+      const told = await fileConcerns(server);
+      expect(told.map((entry) => entry.reference).sort()).toEqual([
+        "damaged",
+        "unreadable",
+      ]);
+      const entry = told.find(({ reference }) => reference === "unreadable")!;
+      expect(entry.title).toBe("A file can't be read");
+      expect(entry.description).toContain(unread);
+      expect(entry.description).not.toContain(damaged);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+});
+
+describe("a copy the last check could not read beside a good one", () => {
+  let booted: Booted;
+  let stores: Record<string, string>;
+
+  beforeAll(async () => {
+    booted = await boot("blob-file-unreadable-second", 0, {
+      MARFA_BACKUP_PATH: tempFolder("marfa-unreadable-"),
+      MARFA_BACKUP_INTERVAL_SECONDS: "31536000",
+    });
+    const { server, operator } = booted;
+    // A backup that named a file would keep its copy in the folder.
+    await afterFirstScheduledBackup(
+      server,
+      AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS),
+    );
+    const listed = (await operator.listBlobStores()).data.data;
+    stores = Object.fromEntries(listed.map((store) => [store.kind, store.id]));
+  }, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await booted.server.clearFault();
+  });
+
+  async function inBothStores(
+    words: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const { working } = clientsFor(booted.server);
+    const upload = await working.uploadBlob(bytesOf(words, 100), "text/plain");
+    expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+    await replicateUntilCaughtUp(booted.operator, "the second copy", signal);
+    await replicationIdle(booted.operator, signal);
+    return upload.data.hash;
+  }
+
+  async function heldIn(hash: string): Promise<string[]> {
+    const copies = (await booted.operator.listBlobCopies(hash)).data.data;
+    return copies.map((copy) => copy.kind).sort();
+  }
+
+  it("refuses a drop while the last check could not read the only other copy, and allows it once a check reads that copy", async ({
+    signal,
+  }) => {
+    const { server, operator } = booted;
+    const hash = await inBothStores("dropped beside an unread copy", signal);
+    await unreadBlobs(server, [hash]);
+    const failed = await runJob(operator, "blob-integrity", signal);
+    expect(failed.result).toMatchObject({ unreadable: 1 });
+
+    // The disk answers for the file again, but no check has read it since.
+    await server.clearFault();
+    const refused = await operator.deleteBlobCopy(hash, stores.folder!);
+    expect(refused.status).toBe(409);
+    expect(refused.error?.error.code).toBe("copies_below_minimum");
+    expect(await heldIn(hash)).toEqual(["disk", "folder"]);
+
+    const read = await runJob(operator, "blob-integrity", signal);
+    expect(read.result).toMatchObject({ unreadable: 0 });
+    const dropped = await operator.deleteBlobCopy(hash, stores.folder!);
+    expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
+  });
+
+  it("keeps whole bytes whose deletion waits while the last check could not read their only other copy", async ({
+    signal,
+  }) => {
+    const { server, operator } = booted;
+    const hash = await inBothStores("left beside an unread copy", signal);
+    await server.setFault("fail:blob-delete");
+    const dropped = await operator.deleteBlobCopy(hash, stores.folder!);
+    expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
+    expect(await heldIn(hash)).toEqual(["disk"]);
+    // Reads fail while the disk still gives the file's size.
+    await server.setFault("fail:blob-read");
+    await runJob(operator, "blob-integrity", signal);
+    expect((await fileConcerns(server))[0]!.description).toContain(hash);
+    await server.clearFault();
+
+    // Bytes that stayed and are whole are recorded as the folder's copy again.
+    await runJob(operator, "blob-integrity", signal);
+    expect(await heldIn(hash)).toEqual(["disk", "folder"]);
+  });
+});
+
 describe("integrity runs that each take half of a store's files", () => {
   it(
     "puts a file it could not read behind the files it tried less recently, and tries it again",
@@ -196,7 +351,7 @@ describe("integrity runs that each take half of a store's files", () => {
       const { server, operator, files } = await boot(
         "blob-file-unreadable-order",
         20,
-        "blob_integrity_batch=10",
+        { MARFA_TEST_TUNING: "blob_integrity_batch=10" },
       );
       const [first] = files.keys();
       await unreadBlobs(server, [first!]);

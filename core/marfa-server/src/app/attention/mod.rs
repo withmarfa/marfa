@@ -130,7 +130,8 @@ impl Concern {
             "backup" => "The backups need a look.",
             "clock" => "The server's clock disagrees with the time it last trusted.",
             "setting" => "A secret must be set again.",
-            "file" => "Stored files are damaged or can't be read.",
+            "file" if self.reference == "unreadable" => "Stored files can't be read.",
+            "file" => "Files have no good copy, and their altered bytes are kept.",
             FAULT => faults::DESCRIPTION,
             _ => "A check of what needs attention could not answer.",
         };
@@ -382,25 +383,31 @@ async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
     found.extend(connector_secrets_to_set(app).await);
     found.extend(connector_sign_ins_to_redo(app).await);
     found.extend(webhook_secrets_to_set(app).await);
-    found.extend(damaged_files(app).await);
+    found.extend(stored_files(app).await);
     Ok(found)
 }
 
 // A failed read lists none, so it never hides the other concerns.
-async fn damaged_files(app: &Arc<App>) -> Option<Concern> {
-    let found = app.db.read(|tx| {
-        Ok((
-            blobs::kept_damaged(tx, PROBLEMS_NAMED)?,
-            blobs::unreadable_files(tx, PROBLEMS_NAMED)?,
-        ))
+async fn stored_files(app: &Arc<App>) -> Vec<Concern> {
+    let read = app.db.read(|tx| {
+        Ok([
+            blobs::kept_damaged(tx, PROBLEMS_NAMED).map(|kept| damaged(&kept)),
+            blobs::unreadable_files(tx, PROBLEMS_NAMED).map(|unread| unreadable(&unread)),
+        ])
     });
-    match found.await {
-        Ok((kept, unread)) => damaged(&kept, &unread),
-        Err(refused) => {
-            tracing::warn!(error = %refused, "The record of damaged and unreadable files was not read");
-            None
-        }
-    }
+    let found = match read.await {
+        Ok(found) => Vec::from(found),
+        Err(refused) => vec![Err(refused)],
+    };
+    found
+        .into_iter()
+        .filter_map(|concern| {
+            concern.unwrap_or_else(|refused| {
+                tracing::warn!(error = %refused, "The record of damaged or unreadable files was not read");
+                None
+            })
+        })
+        .collect()
 }
 
 fn counted(files: u64) -> String {
@@ -416,33 +423,12 @@ fn named_with_more(named: &[String], files: u64) -> String {
     listed
 }
 
-fn damaged(kept: &blobs::Damaged, unread: &blobs::Unreadable) -> Option<Concern> {
-    let title = match (kept.files, unread.files) {
-        (0, 0) => return None,
-        (1, 0) => "A file is damaged".to_string(),
-        (_, 0) => format!("{} are damaged", counted(kept.files)),
-        (0, 1) => "A file can't be read".to_string(),
-        (0, _) => format!("{} can't be read", counted(unread.files)),
-        (altered, unread) => format!(
-            "{} damaged, and {unread} can't be read",
-            plural(
-                i64::try_from(altered).unwrap_or(i64::MAX),
-                "file is",
-                "files are"
-            )
-        ),
+fn damaged(kept: &blobs::Damaged) -> Option<Concern> {
+    let title = match kept.files {
+        0 => return None,
+        1 => "A file is damaged".to_string(),
+        files => format!("{} are damaged", counted(files)),
     };
-    let mut said = Vec::new();
-    if kept.files > 0 {
-        said.push(altered_said(kept));
-    }
-    if unread.files > 0 {
-        said.push(unread_said(unread));
-    }
-    Some(Concern::new("file", "damaged", title, said.join(" ")))
-}
-
-fn altered_said(kept: &blobs::Damaged) -> String {
     let mut named: Vec<String> = Vec::new();
     for file in kept.named.chunk_by(|a, b| a.hash == b.hash) {
         let places: Vec<String> = file
@@ -469,7 +455,7 @@ fn altered_said(kept: &blobs::Damaged) -> String {
             ));
         }
     }
-    format!(
+    let said = format!(
         "The server found the bytes of {} altered and has no good copy of its own, so it kept \
          the altered bytes where they were instead of deleting them: {}. A store named here may \
          since have been detached or stopped answering. To give a file a good copy, upload it \
@@ -477,10 +463,16 @@ fn altered_said(kept: &blobs::Damaged) -> String {
          removed after those items leave the trash, once nothing else names the file.",
         counted(kept.files),
         named_with_more(&named, kept.files)
-    )
+    );
+    Some(Concern::new("file", "damaged", title, said))
 }
 
-fn unread_said(unread: &blobs::Unreadable) -> String {
+fn unreadable(unread: &blobs::Unreadable) -> Option<Concern> {
+    let title = match unread.files {
+        0 => return None,
+        1 => "A file can't be read".to_string(),
+        files => format!("{} can't be read", counted(files)),
+    };
     let named: Vec<String> = unread
         .named
         .iter()
@@ -500,11 +492,12 @@ fn unread_said(unread: &blobs::Unreadable) -> String {
     }
     if unread.in_second_copies {
         said.push_str(
-            " If a second copy in the backup folder or the object store stays unreadable, remove \
-             it there, and the server makes a new one from a copy that reads.",
+            " If a second copy in the backup folder or the object store stays unreadable and \
+             another copy of the file can be read, remove the unreadable one there, and the \
+             server makes a new one.",
         );
     }
-    said
+    Some(Concern::new("file", "unreadable", title, said))
 }
 
 // A failed read lists none, so it never hides the other concerns.
@@ -1547,44 +1540,44 @@ mod tests {
         }
     }
 
-    fn some_files(altered: u64, unread: u64) -> Option<Concern> {
-        let hash =
-            |letter: &str| blobs::Hash::parse(&format!("sha256:{}", letter.repeat(64))).unwrap();
-        damaged(
-            &blobs::Damaged {
-                files: altered,
-                named: vec![blobs::DamagedKept {
-                    hash: hash("a"),
-                    size: 10,
-                    store_id: "disk".into(),
-                    place: blobs::KeptPlace::File("/blobs/a".into()),
-                    found: 9,
-                }],
-            },
-            &blobs::Unreadable {
-                files: unread,
-                in_blob_folder: true,
-                in_second_copies: true,
-                named: vec![(hash("b"), vec!["disk".into(), "bucket".into()])],
-            },
-        )
+    fn file_hash(letter: &str) -> blobs::Hash {
+        blobs::Hash::parse(&format!("sha256:{}", letter.repeat(64))).unwrap()
+    }
+
+    fn damaged_files(files: u64) -> Option<Concern> {
+        damaged(&blobs::Damaged {
+            files,
+            named: vec![blobs::DamagedKept {
+                hash: file_hash("a"),
+                size: 10,
+                store_id: "disk".into(),
+                place: blobs::KeptPlace::File("/blobs/a".into()),
+                found: 9,
+            }],
+        })
+    }
+
+    fn unreadable_files(files: u64) -> Option<Concern> {
+        unreadable(&blobs::Unreadable {
+            files,
+            in_blob_folder: true,
+            in_second_copies: true,
+            named: vec![(file_hash("b"), vec!["disk".into(), "bucket".into()])],
+        })
     }
 
     #[test]
-    fn altered_and_unreadable_files_share_one_entry_that_counts_each() {
-        let entry = some_files(2, 5).unwrap();
-        assert_eq!(entry.title, "2 files are damaged, and 5 can't be read");
+    fn unreadable_files_make_one_entry_that_counts_them_and_names_a_few() {
+        assert!(unreadable_files(0).is_none());
+        assert_eq!(unreadable_files(1).unwrap().title, "A file can't be read");
+        let entry = unreadable_files(5).unwrap();
+        assert_eq!(entry.title, "5 files can't be read");
         for part in [
-            "bytes of 2 files altered",
             "couldn't read 5 files",
             "in store disk and bucket; and 4 more.",
         ] {
             assert!(entry.description.contains(part), "{}", entry.description);
         }
-        assert_eq!(
-            some_files(1, 1).unwrap().title,
-            "1 file is damaged, and 1 can't be read"
-        );
     }
 
     fn every_concern() -> Vec<Concern> {
@@ -1698,9 +1691,10 @@ mod tests {
                 .filter(|entry| entry.is_secret())
                 .map(|entry| secret_to_set(entry.key)),
         );
-        all.extend(some_files(1, 0));
-        all.extend(some_files(0, 1));
-        all.extend(some_files(2, 5));
+        all.extend(damaged_files(1));
+        all.extend(damaged_files(2));
+        all.extend(unreadable_files(1));
+        all.extend(unreadable_files(5));
         all.extend(claim_kept(&folder));
         all.extend(unlocked(&open));
         let (early, late) = (
@@ -1999,11 +1993,7 @@ mod tests {
         )
         .unwrap();
 
-        let entry = damaged(
-            &blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap(),
-            &blobs::Unreadable::default(),
-        )
-        .unwrap();
+        let entry = damaged(&blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap()).unwrap();
         assert_eq!(
             (entry.kind, entry.reference.as_str(), entry.title.as_str()),
             ("file", "damaged", "1000 files are damaged")
@@ -2031,12 +2021,6 @@ mod tests {
             [hash(kept)],
         )
         .unwrap();
-        assert!(
-            damaged(
-                &blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap(),
-                &blobs::Unreadable::default(),
-            )
-            .is_none()
-        );
+        assert!(damaged(&blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap()).is_none());
     }
 }

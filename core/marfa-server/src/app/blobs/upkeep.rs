@@ -57,6 +57,14 @@ impl Spent {
             self.unreachable.insert(store_id.to_string());
         }
     }
+
+    fn forget_unread(&mut self) {
+        for (store_id, in_a_row) in self.unread.drain() {
+            if in_a_row >= UNREAD_IN_A_ROW {
+                self.unreachable.remove(&store_id);
+            }
+        }
+    }
 }
 
 enum Proof {
@@ -198,7 +206,7 @@ impl App {
     ) -> bool {
         for other in self.blobs.attached() {
             let Some(copy) = held.iter().find(|held| {
-                held.store_id == other.id() && held.store_id != store.id() && held.written
+                held.store_id == other.id() && held.store_id != store.id() && held.vouches()
             }) else {
                 continue;
             };
@@ -207,11 +215,12 @@ impl App {
             }
             match self.blobs.answer_of(&other, &blob.hash, &copy.object).await {
                 Ok(Answer::Holds(size)) if size == blob.size_bytes => {
+                    spent.read(other.id());
                     if self.blobs.is_itself(&other).await {
                         return true;
                     }
                 }
-                Ok(_) => {}
+                Ok(_) => spent.read(other.id()),
                 Err(failure) => {
                     tracing::warn!(
                         ?failure,
@@ -954,6 +963,9 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
     };
     app.retry_deletions(&run, batch, false, &mut spent).await?;
     app.find_copyless(&run, batch, &mut spent).await?;
+    // Files with no copy recorded never move back in the order, so their failures would leave the
+    // store out of every run.
+    spent.forget_unread();
     let mut seen = spent.found.clone();
     let (mut verified, mut struck, mut checked, mut unreadable) = (0u64, 0u64, 0u64, 0u64);
     'run: loop {

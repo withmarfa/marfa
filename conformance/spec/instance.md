@@ -320,11 +320,11 @@ While the server keeps altered bytes under `stores/struck-altered-kept` of a blo
 
 ### `instance/attention-file-unreadable`
 
-While the last try of `blob-integrity` to read a copy in an attached store counted it as `unreadable` (`stores/integrity-unreadable-counted`), when `GET /attention` completes its checks, the server MUST include one entry of kind `file` with the reference `damaged`, the one `instance/attention-file-damaged` describes where both hold, whose description says how many blobs have such a copy and names up to three of them, each by its hash and the id of each store that holds such a copy.
+While the last try of `blob-integrity` to read a copy in an attached store counted it as `unreadable` (`stores/integrity-unreadable-counted`), when `GET /attention` completes its checks, the server MUST include one entry of kind `file` with the reference `unreadable`, whose description says how many blobs have such a copy and names up to three of them, each by its hash and the id of each store that holds such a copy.
 
-**Reason:** the file can be the only copy, and the owner can act while a disk still answers for the others. A blob that another store still serves is counted too, since the disk under this copy can be failing.
+**Reason:** the file can be the only copy, and the owner can act while a disk still answers for the others. A blob that another store still serves is counted too, since the disk under this copy can be failing. The entry is apart from the one of `instance/attention-file-damaged`, so that a damaged file that stays listed does not silence the news of an unreadable one.
 
-**Tests:** `compliance/blob-file-unreadable.test.ts › tells the owner how many files can't be read until each reads, is uploaded again or is gone`.
+**Tests:** `compliance/blob-file-unreadable.test.ts › tells the owner how many files can't be read until each reads, is uploaded again or is gone`, `compliance/blob-file-unreadable.test.ts › tells of a damaged file and of one that can't be read in an entry each`.
 
 ### `instance/attention-file-unreadable-path`
 
@@ -340,9 +340,15 @@ When a run of `blob-integrity` gets an answer for a copy that did not read, an u
 
 **Tests:** `compliance/blob-file-unreadable.test.ts › tells the owner how many files can't be read until each reads, is uploaded again or is gone`, `› stops telling of a file that can't be read once a restore puts its bytes back`.
 
+### `instance/attention-file-unreadable-none`
+
+While no copy counts under `instance/attention-file-unreadable`, the server MUST NOT include an entry of kind `file` with the reference `unreadable` in `GET /attention`.
+
+**Tests:** `compliance/blob-file-unreadable.test.ts › tells the owner how many files can't be read until each reads, is uploaded again or is gone`, `› stops telling of a file that can't be read once a restore puts its bytes back`.
+
 ### `instance/attention-file-clears`
 
-While the copy record holds a copy the server wrote of every blob whose altered bytes the server keeps under `stores/struck-altered-kept`, and no copy counts under `instance/attention-file-unreadable`, the server MUST NOT include an entry of kind `file` in `GET /attention`.
+While the copy record holds a copy the server wrote of every blob whose altered bytes the server keeps under `stores/struck-altered-kept`, the server MUST NOT include an entry of kind `file` with the reference `damaged` in `GET /attention`.
 
 **Tests:** `compliance/blob-store-folders.test.ts › puts an upload of the same file in place of the damaged bytes it kept, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy and names it in attention, and deletes it once an upload records the blob again`, `compliance/blob-purge-faults.test.ts › removes the damaged bytes it kept of the blob, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy beside a good one, names it not in attention, and deletes it once replication writes a new one`.
 

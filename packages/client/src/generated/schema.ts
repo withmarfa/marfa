@@ -35080,7 +35080,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `copies_below_minimum`: deleting the copy would leave fewer live copies than `min_copies`, or fewer that their stores confirm they hold within 15 seconds. Nothing changes.
+             * @description - `copies_below_minimum`: deleting the copy would leave fewer live copies than `min_copies`, or fewer that their stores confirm within 15 seconds, leaving out any the last check couldn't read. Nothing changes.
              *     - `copy_held_by_backup`: a backup kept where that store holds the files of backups names the blob, so its copy there stays until thinning deletes every such backup. Nothing changes.
              */
             409: {

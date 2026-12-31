@@ -1125,11 +1125,11 @@ fn keep_held(tx: &rusqlite::Transaction<'_>, hash: &Hash, store_id: &str) -> Res
     }
 }
 
-/// The copies but the one in `store_id` that count toward the minimum: those this server wrote.
+/// The copies but the one in `store_id` that count toward the minimum.
 fn own_others(holders: &[rows::Held], store_id: &str) -> usize {
     holders
         .iter()
-        .filter(|held| held.store_id != store_id && held.written)
+        .filter(|held| held.store_id != store_id && held.vouches())
         .count()
 }
 

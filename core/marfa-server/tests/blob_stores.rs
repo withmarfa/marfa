@@ -2584,6 +2584,16 @@ impl Instance {
         self.app.faults.clear(Some("fail:blob-delete"));
     }
 
+    async fn backup_folder_file(&self, hash: &str) -> PathBuf {
+        let listed = self.call(Method::GET, "/blobs/stores", None).await;
+        let stores = listed.body["data"].as_array().unwrap();
+        let folder = stores.iter().find(|store| store["kind"] == "folder");
+        let hex = hash.strip_prefix("sha256:").unwrap();
+        Path::new(folder.unwrap()["locator"].as_str().unwrap())
+            .join(&hex[0..4])
+            .join(hex)
+    }
+
     async fn holds_only(&self, hash: &str, kind: &str) -> bool {
         let copies = self.copies(hash).await;
         copies.len() == 1 && copies[0]["kind"] == kind
@@ -2598,14 +2608,7 @@ async fn a_waiting_deletion_leaves_whole_bytes_the_backup_folder_no_longer_holds
     let hash = instance.stored(b"whole on the disk alone").await;
     instance.run("blob-replicate").await;
     instance.dropped_with_its_bytes_left(&hash, "disk").await;
-    let listed = instance.call(Method::GET, "/blobs/stores", None).await;
-    let stores = listed.body["data"].as_array().unwrap();
-    let folder = stores.iter().find(|store| store["kind"] == "folder");
-    let hex = hash.strip_prefix("sha256:").unwrap();
-    let copy = Path::new(folder.unwrap()["locator"].as_str().unwrap())
-        .join(&hex[0..4])
-        .join(hex);
-    std::fs::remove_file(copy).unwrap();
+    std::fs::remove_file(instance.backup_folder_file(&hash).await).unwrap();
 
     let run = instance.run("blob-integrity").await;
     assert_eq!(run["struck"], 1, "{run}");
@@ -2877,12 +2880,18 @@ impl Instance {
     }
 }
 
+fn file_concerns(attention: &Reply) -> Vec<Value> {
+    let listed = attention.body["data"].as_array().unwrap().iter();
+    listed
+        .filter(|entry| entry["kind"] == "file")
+        .cloned()
+        .collect()
+}
+
 fn file_concern(attention: Reply) -> Option<Value> {
-    let listed = attention.body["data"].as_array().unwrap().clone();
-    let mut found = listed.into_iter().filter(|entry| entry["kind"] == "file");
-    let first = found.next();
-    assert!(found.next().is_none());
-    first
+    let mut found = file_concerns(&attention);
+    assert!(found.len() < 2, "{found:?}");
+    found.pop()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3006,7 +3015,7 @@ async fn an_unreadable_file_is_told_until_it_reads_is_uploaded_or_is_gone() {
     readable(&file(2), false);
     assert_eq!(instance.check_later().await["unreadable"], 2);
     let told = instance.unread_files().await.unwrap();
-    assert_eq!(told["reference"], "damaged");
+    assert_eq!(told["reference"], "unreadable");
     assert_eq!(told["title"], "2 files can't be read");
     let text = told["description"].as_str().unwrap();
     for expected in [&hashes[0], &hashes[2], "2 files", "upload it again"] {
@@ -3067,4 +3076,131 @@ async fn a_file_with_no_copy_recorded_that_never_answers_leaves_the_others_check
     let run = instance.check_later().await;
     assert_eq!(run["verified"], 4, "{run}");
     assert_eq!(run["unreachable"], 0, "{run}");
+}
+
+#[tokio::test]
+async fn files_with_no_copy_recorded_that_do_not_read_leave_the_others_checked_in_every_run() {
+    let instance = Instance::start(&[]).await;
+    let hashes = instance.files(6).await;
+    let lost: Vec<PathBuf> = hashes[..3].iter().map(|hash| instance.file(hash)).collect();
+    let bytes: Vec<Vec<u8>> = lost
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
+    for file in &lost {
+        std::fs::remove_file(file).unwrap();
+    }
+    assert_eq!(instance.run("blob-integrity").await["struck"], 3);
+    for (file, bytes) in lost.iter().zip(&bytes) {
+        std::fs::write(file, bytes).unwrap();
+        readable(file, false);
+    }
+
+    for _ in 0..2 {
+        let run = instance.check_later().await;
+        assert_eq!(run["verified"], 3, "{run}");
+        assert_eq!(run["unreachable"], 0, "{run}");
+    }
+
+    // The witness: they were tried, and are found once they read.
+    for file in &lost {
+        readable(file, true);
+    }
+    assert_eq!(instance.check_later().await["verified"], 6);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn late_answers_with_a_good_one_between_them_leave_no_store_out_of_the_waiting_deletions() {
+    let s3 = FakeS3::start().await;
+    let env = s3.settings(BUCKET, "blobs");
+    let instance = Instance::start(&pairs(&env)).await;
+    let hashes = instance.files(5).await;
+    instance.run("blob-replicate").await;
+    // In the order the run takes them.
+    for hash in &hashes {
+        instance.dropped_with_its_bytes_left(hash, "disk").await;
+        instance.app.clock.advance(1).unwrap();
+    }
+    for late in [0, 1, 3] {
+        s3.fail_heads(&object_key(&s3, "blobs", &hashes[late]), None);
+    }
+    instance.arm("store-check-deadline", Some("200"));
+
+    instance.run("blob-integrity").await;
+    let left: Vec<bool> = hashes
+        .iter()
+        .map(|hash| instance.file(hash).is_file())
+        .collect();
+    assert_eq!(left, [true, true, false, true, false]);
+}
+
+#[tokio::test]
+async fn a_drop_is_not_confirmed_by_a_copy_the_last_check_could_not_read() {
+    let backup = TempDir::new().unwrap();
+    let path = backup.path().to_str().unwrap();
+    let instance = Instance::start(&[("MARFA_BACKUP_PATH", path)]).await;
+    let hash = instance.stored(b"read from the disk alone").await;
+    instance.run("blob-replicate").await;
+    let second = instance.backup_folder_file(&hash).await;
+    let door = format!("/blobs/{hash}/copies/{}", instance.disk().await);
+
+    readable(&second, false);
+    assert_eq!(instance.check_later().await["unreadable"], 1);
+    let refused = instance.call(Method::DELETE, &door, None).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.code(), "copies_below_minimum");
+    assert_eq!(refused.body["error"]["details"]["live"], 1);
+    assert!(instance.file(&hash).is_file());
+
+    // The witness: the same copy confirms the drop once a check has read it.
+    readable(&second, true);
+    assert_eq!(instance.check_later().await["verified"], 2);
+    let dropped = instance.call(Method::DELETE, &door, None).await;
+    assert_eq!(dropped.status, StatusCode::OK, "{}", dropped.body);
+}
+
+#[tokio::test]
+async fn a_waiting_deletion_leaves_whole_bytes_while_the_other_copy_does_not_read() {
+    let backup = TempDir::new().unwrap();
+    let path = backup.path().to_str().unwrap();
+    let instance = Instance::start(&[("MARFA_BACKUP_PATH", path)]).await;
+    let hash = instance
+        .stored(b"whole on the disk, unread in the folder")
+        .await;
+    instance.run("blob-replicate").await;
+    instance.dropped_with_its_bytes_left(&hash, "disk").await;
+    readable(&instance.backup_folder_file(&hash).await, false);
+    instance.arm("fail:blob-delete", None);
+    assert_eq!(instance.check_later().await["unreadable"], 1);
+    instance.app.faults.clear(Some("fail:blob-delete"));
+
+    instance.check_later().await;
+    assert!(instance.file(&hash).is_file());
+    assert_eq!(instance.copies(&hash).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_damaged_file_and_an_unreadable_one_are_told_in_an_entry_each() {
+    let instance = Instance::start(&[]).await;
+    let hashes = instance.files(2).await;
+    std::fs::write(instance.file(&hashes[0]), b"FILE 0").unwrap();
+    readable(&instance.file(&hashes[1]), false);
+    let run = instance.check_later().await;
+    assert_eq!((&run["struck"], &run["unreadable"]), (&json!(1), &json!(1)));
+
+    let told = file_concerns(&instance.call(Method::GET, "/attention", None).await);
+    let named: Vec<_> = told
+        .iter()
+        .map(|entry| (&entry["reference"], &entry["title"]))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (&json!("damaged"), &json!("A file is damaged")),
+            (&json!("unreadable"), &json!("A file can't be read")),
+        ]
+    );
+    for (entry, hash) in told.iter().zip(&hashes) {
+        assert!(entry["description"].as_str().unwrap().contains(hash));
+    }
 }
