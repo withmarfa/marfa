@@ -125,12 +125,11 @@ fn remove(definition: &mut Obj, path: &[&str], name: &str) {
     }
 }
 
-/// `own` is a normalized field, and `inherited` the field as the types above resolve it.
-fn restates(name: &str, own: &Obj, inherited: &Value) -> bool {
+fn restates(name: &str, normalized: &Obj, inherited: &Value) -> bool {
     let Some(above) = inherited.as_object() else {
         return false;
     };
-    let mut own = own.clone();
+    let mut own = normalized.clone();
     if kind(&own) == Some("status") {
         for key in ["label", "description", "status_values"] {
             if let Some(value) = above.get(key).filter(|_| !own.contains_key(key)) {
@@ -146,7 +145,6 @@ fn restates(name: &str, own: &Obj, inherited: &Value) -> bool {
     same_object(&labelled(own), &labelled(inherited.clone()))
 }
 
-/// `obj` without what it gives exactly as its parent's chain gives it.
 pub(super) fn without_inherited(obj: &Obj, registry: &Registry) -> Written {
     let inherited = text(obj, "parent")
         .filter(|parent| !parent.is_empty() && Some(*parent) != text(obj, "id"))
@@ -162,13 +160,12 @@ pub(super) fn without_inherited(obj: &Obj, registry: &Registry) -> Written {
             continue;
         };
         let requires = required.contains(name);
-        let above_requires = super::required(&above);
         let above = Value::Object(above);
         let same = match sent.and_then(|fields| fields.get(name)) {
             Some(own) => own
                 .as_object()
                 .is_some_and(|own| restates(name, &normalize_field(own, Some(requires)), &above)),
-            None => requires && above_requires,
+            None => requires && above.get("required") == Some(&json!(true)),
         };
         if same {
             restated.push(Restated {
