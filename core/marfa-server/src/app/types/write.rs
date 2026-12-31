@@ -171,7 +171,7 @@ pub(super) fn as_stored(
     let bundle = plugins::bundle_of(tx, plugin)?;
     Ok(match installed_as(catalog, bundle.as_ref(), id) {
         Some(declared) => written.keeping_declared(&as_restored(declared, &catalog.types)),
-        None => written.keeping_restated(held),
+        None => written.keeping_declared(held),
     })
 }
 
@@ -386,7 +386,7 @@ async fn replacing(
             // A key without schema.write changes nothing by writing its own definition again, whatever of it the write no longer stores.
             let judged = stored.map_or_else(
                 || schema.clone(),
-                |held| settled(written.keeping_restated(held)),
+                |held| settled(written.keeping_declared(held)),
             );
             require_evolution(unit.tx(), caller, &family, stored, &judged)?;
             require_reach(caller, &schema, stored)?;

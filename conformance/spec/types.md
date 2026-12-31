@@ -790,7 +790,7 @@ If a type would give a `number` or `integer` field a `minimum` below, or a `maxi
 
 ### `types/inherited-not-stored`
 
-When `POST /types` or `PUT /types/{id}` gives a field, or a member of `version_policy`, `merge_policy` or `retention_policy`, exactly as the type inherits it from the types above it, the server MUST answer the type on `GET /types` without that field or member, unless `types/inherited-plugin-kept` keeps it.
+When `POST /types` or `PUT /types/{id}` gives a field, or a member of `version_policy`, `merge_policy` or `retention_policy`, exactly as the type inherits it from the types above it, the server MUST answer the type on `GET /types` without that field or member, unless `types/inherited-plugin-rewritten` keeps it.
 
 **Reason:** `GET /types/{id}` answers what a type inherits beside what it declares, so a caller that writes back what it read sends both. Stored as the type's own, the inherited part would stop following the types above, and a newer version of the type's plugin would be refused for leaving out a field the plugin never declared (`plugins/update-only-adds`). A type that sets a field differently and is later sent the inherited one follows the types above again.
 
@@ -810,11 +810,19 @@ When `POST /types` or `PUT /types/{id}` gives an inherited field that differs in
 
 ### `types/inherited-plugin-kept`
 
-When a plugin's definition of a type gives a field, or a member of `version_policy`, `merge_policy` or `retention_policy`, exactly as the type inherits it, the server MUST keep it as the type's own when the plugin is installed and when `PUT /types/{id}` gives it so again.
+When a plugin is installed, the server MUST keep as the type's own each field, and each member of `version_policy`, `merge_policy` or `retention_policy`, that the plugin's definition gives exactly as the type inherits it.
 
 **Reason:** a newer version is compared with the type as stored (`plugins/update-only-adds`, `plugins/update-owner-windows`), so a declaration the server left out would read as one the owner removed.
 
-**Tests:** `compliance/type-write-back.test.ts › keeps the declaration when it is installed and when it is written back, and takes the next version`, `› keeps the declaration through a write after the plugin is removed, and installs again`, `› refuses a version that narrows it again after the owner widened it to what it inherits`.
+**Tests:** `compliance/type-write-back.test.ts › keeps the declaration when it is installed and when it is written back, and takes the next version`.
+
+### `types/inherited-plugin-rewritten`
+
+When `PUT /types/{id}` gives a field or a policy member exactly as the type inherits it, and the installed plugin's definition of the type names that field or member, whatever it gives it, or the plugin is removed and the type as stored names it, the server MUST keep it as the type's own.
+
+**Reason:** the plugin's next version is compared with the type as stored. Left out, a range the owner widened to the inherited one would be narrowed again without a word.
+
+**Tests:** `compliance/type-write-back.test.ts › keeps the declaration when it is installed and when it is written back, and takes the next version`, `› keeps the declaration through a write after the plugin is removed, and installs again`, `› refuses a version that narrows it again after the owner widened it to what it inherits`, `› refuses to install the plugin again over a range its owner widened to what it inherits while it was removed`.
 
 ### `types/inherited-values-kept`
 

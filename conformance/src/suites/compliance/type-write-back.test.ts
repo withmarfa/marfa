@@ -474,4 +474,23 @@ describe("a plugin's type that declares again what it inherits", () => {
     const again = await install(name, 1, top, below);
     expect(again.status, JSON.stringify(again.error)).toBe(201);
   });
+
+  it("refuses to install the plugin again over a range its owner widened to what it inherits while it was removed", async () => {
+    const name = fresh();
+    const part = `${name}.thing.part`;
+    const narrow = {
+      fields: { score: { type: "number", minimum: 0, maximum: 5 } },
+    };
+    await installs(name, 0, top, narrow);
+    const removed = await client.rawRequest(`/plugins/${name}`, {
+      method: "DELETE",
+    });
+    expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
+    await writeBack(part, (definition) => {
+      definition.fields.score.maximum = 10;
+    });
+    const refused = await install(name, 1, top, narrow);
+    expect(refused.status).toBe(409);
+    expect((await read(part)).fields.score.maximum).toBe(10);
+  });
 });

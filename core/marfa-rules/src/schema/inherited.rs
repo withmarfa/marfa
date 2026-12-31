@@ -40,27 +40,17 @@ impl Written {
 
     /// Keeps as the type's own each member that `declared` names, whatever `declared` gives it.
     pub fn keeping_declared(&self, declared: &Obj) -> Obj {
-        self.keeping(declared, true)
-    }
-
-    /// Keeps as the type's own each member that `held` also gives exactly as the type inherits it.
-    pub fn keeping_restated(&self, held: &Obj) -> Obj {
-        self.keeping(held, false)
-    }
-
-    fn keeping(&self, by: &Obj, however_given: bool) -> Obj {
         let mut schema = self.schema.clone();
         for member in &self.restated {
-            let Some(own) = section(by, member.section).and_then(|held| held.get(&member.name))
+            let Some(own) =
+                section(declared, member.section).and_then(|given| given.get(&member.name))
             else {
                 continue;
             };
             let value = if member.is_given_by(own) {
                 own.clone()
-            } else if however_given {
-                without_words(&member.inherited)
             } else {
-                continue;
+                without_words(&member.inherited)
             };
             insert(&mut schema, member.section, &member.name, value);
         }
