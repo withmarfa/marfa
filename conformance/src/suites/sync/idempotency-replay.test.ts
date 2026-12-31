@@ -195,6 +195,32 @@ async function tableHolder(): Promise<MarfaItem> {
   return made.data.item;
 }
 
+async function movableTypes(): Promise<{ from: string; to: string }> {
+  const part = randomUUID().replaceAll("-", "_");
+  const from = `user.replay_from_${part}`;
+  const to = `user.replay_to_${part}`;
+  for (const id of [from, to]) {
+    const registered = await client.registerType({
+      id,
+      fields: { name: { type: "string" } },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    trackType(ctx, id, client);
+  }
+  return { from, to };
+}
+
+async function itemOfType(type: string): Promise<string> {
+  const made = await client.createItem({
+    type,
+    source: ctx.source,
+    properties: { name: "moving" },
+  });
+  expect(made.status, JSON.stringify(made.error)).toBe(201);
+  trackItem(ctx, made.data.item.id);
+  return made.data.item.id;
+}
+
 async function task(title = "A task"): Promise<MarfaItem> {
   const made = await client.createItem({
     type: "core.task",
@@ -943,6 +969,7 @@ const DOORS = [
   "PATCH /views/{id}",
   "DELETE /views/{id}",
   "POST /items/bulk-actions",
+  "POST /types/{id}/move",
   "POST /transfers",
   "POST /items/{id}/tags",
   "DELETE /items/{id}/tags/{tag}",
@@ -1127,6 +1154,11 @@ async function prepare(door: string): Promise<Prepared> {
         path: `/items/${(await note()).id}/extensions/replay-door`,
         body: { written: true },
       };
+    case "POST /types/{id}/move": {
+      const { from, to } = await movableTypes();
+      await itemOfType(from);
+      return { method, path: `/types/${from}/move`, body: { to } };
+    }
     case "DELETE /items/{id}/extensions/{namespace}": {
       const item = await note();
       expect(
@@ -1350,38 +1382,18 @@ describe("a type move sent again under its key", () => {
     signal,
   }) => {
     const actor = await mint();
-    const [from, to] = ["from", "to"].map(
-      (end) => `user.replay_move_${end}_${randomUUID().replaceAll("-", "_")}`,
-    ) as [string, string];
-    for (const id of [from, to]) {
-      const registered = await client.registerType({
-        id,
-        fields: { name: { type: "string" } },
-      } as never);
-      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-      trackType(ctx, id, client);
-    }
-    const add = async (): Promise<string> => {
-      const made = await client.createItem({
-        type: from,
-        source: ctx.source,
-        properties: { name: "moving" },
-      });
-      expect(made.status, JSON.stringify(made.error)).toBe(201);
-      trackItem(ctx, made.data.item.id);
-      return made.data.item.id;
-    };
+    const { from, to } = await movableTypes();
     const ask = (body: Record<string, unknown>) =>
       keyed(actor, "POST", `/types/${from}/move`, { to, ...body });
     const matched = (answer: Answer) =>
       (answer.data as { matched: number }).matched;
 
-    const early = await add();
+    const early = await itemOfType(from);
     const dry = ask({ dry_run: true });
     const planned = await dry();
     expectFirst(planned, 200);
     expect(matched(planned)).toBe(1);
-    await add();
+    await itemOfType(from);
     expectReplay(await dry(), planned);
     // The witness: a dry run under another key finds both items.
     const fresh = await ask({ dry_run: true })();
@@ -1397,7 +1409,7 @@ describe("a type move sent again under its key", () => {
     );
     expect(job.status, job.error).toBe("completed");
     expect((await client.getItem(early)).data.item.type).toBe(to);
-    const late = await add();
+    const late = await itemOfType(from);
     expectReplay(await move(), queued);
 
     // The witness: the same move under another key is a job of its own, and takes the late item.
