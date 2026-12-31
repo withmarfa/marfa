@@ -498,6 +498,17 @@ pub(super) fn left_unsent(
     let types = (&crate::catalog::load(conn)?, &EdgeTypes::load(conn)?);
     settle(conn, &mut settled, &rows, types)?;
     settled.writes.repeats = repeats;
+    // An edit that waits sends again what it carries of a refused one.
+    for queued in settled.writes.queued.clone() {
+        if let Some(row) = rows.iter().find(|row| row.id == queued.id)
+            && row.kind == WriteKind::UpdateItem
+            && row.item_id.as_ref() == Some(&bound.item_id)
+        {
+            let carries = |field: &state::Field| basing::carries(&row.body, field);
+            let last = queued.save - 1;
+            (settled.writes).replace_refused(&state::Change::Edit, last, carries);
+        }
+    }
     if shows(&settled) {
         settled.content_hash = state::UNTAKEN.into();
     }

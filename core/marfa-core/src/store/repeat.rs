@@ -1,7 +1,7 @@
 use super::verdicts::{RECEIPT_PENDING, SELF_CLEARING};
 use super::{
-    Cached, WRITE_STATE, edge_ends, hold_beneath_edge, hold_beneath_item, lay_edge_create,
-    meta_get, meta_set, put_back, queued_write, queued_writes_named, refuse_removing, removal_sent,
+    Cached, WRITE_STATE, edge_ends, hold_beneath, lay_edge_create, meta_get, meta_set, put_back,
+    queued_write, queued_writes_named, refuse_removing, removal_sent,
 };
 use crate::error::CoreError;
 use crate::model::{QueuedWrite, Subject, Verdict, WriteKind};
@@ -142,20 +142,16 @@ pub(crate) fn queue_repeats(
         if let Some(item) = &row.item_id {
             refuse_removing(conn, item)?;
         }
-        // Before the lay: the row beneath proves the version a file here names.
-        match (row.kind, row.kind.subject(), row.subject_id()) {
-            (WriteKind::CreateEdge, ..) => {
-                lay_edge_create(conn, &row, &[])?;
-                continue;
-            }
-            (_, Some(Subject::Item), Some(id)) => hold_beneath_item(conn, id)?,
-            (kind, Some(Subject::Edge), Some(id)) => {
-                hold_beneath_edge(conn, id)?;
-                if kind == WriteKind::DeleteEdge && edge_ends(conn, id)?.is_some() {
-                    removal_sent(conn, Subject::Edge, id)?;
-                }
-            }
-            _ => {}
+        if row.kind == WriteKind::CreateEdge {
+            lay_edge_create(conn, &row, &[])?;
+            continue;
+        }
+        hold_beneath(conn, &row)?;
+        if row.kind == WriteKind::DeleteEdge
+            && let Some(edge) = &row.edge_id
+            && edge_ends(conn, edge)?.is_some()
+        {
+            removal_sent(conn, Subject::Edge, edge)?;
         }
         put_back(conn, &row)?;
     }

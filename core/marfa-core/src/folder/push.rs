@@ -885,7 +885,8 @@ impl Folder {
         };
         let asks_again = bound.filter(|bound| {
             let shown = bound.presentation.as_ref();
-            shown.is_some_and(|shown| *shown.front() != document.front)
+            bound.content_hash == state::UNTAKEN
+                || shown.is_some_and(|shown| *shown.front() != document.front)
         });
         let own = own_changes(
             &read.lines,

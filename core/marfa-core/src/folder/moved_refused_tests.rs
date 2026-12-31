@@ -153,6 +153,38 @@ fn a_moved_note_is_let_go_at_the_first_look_only_with_nothing_unsent() {
 }
 
 #[test]
+fn a_refused_line_is_known_and_sent_again_where_its_note_moved_to() {
+    let tier = state::Field::Tier;
+    for changed_elsewhere in [false, true] {
+        let (_registry, _own) = registry::tests::own_registry();
+        let [from, to, _third] = folders();
+        let text = std::fs::read_to_string(path(&from)).unwrap();
+        std::fs::write(path(&from), text.replace("tier: library", "tier: feed")).unwrap();
+        assert_eq!(from.1.scan().unwrap().updated, 1);
+        assert_eq!(on_store(&from, REFUSED), 1);
+        from.1.settle_answers().unwrap();
+        if changed_elsewhere {
+            let item = bound_item(&from.1, "note.md").unwrap();
+            let mut theirs = to.1.core.get(&item).unwrap().unwrap().as_wire();
+            theirs.version += 1;
+            theirs.properties.insert("body".into(), "theirs\n".into());
+            let conn = to.1.core.conn().unwrap();
+            crate::store::upsert_item(&conn, &theirs, None, &Default::default()).unwrap();
+        }
+
+        std::fs::rename(path(&from), path(&to)).unwrap();
+        to.1.scan().unwrap();
+        let bound = state::bound_at(&to.1.core.conn().unwrap(), "note.md").unwrap();
+        assert!(bound.unwrap().writes.refuses(&tier), "{changed_elsewhere}");
+        let sent = to.1.core.queue().unwrap();
+        assert!(
+            sent.iter().any(|write| write.body["tier"] == "feed"),
+            "{changed_elsewhere}: {sent:?}"
+        );
+    }
+}
+
+#[test]
 fn a_create_with_no_answer_stays_with_the_folder_its_file_left() {
     let (_registry, _own) = registry::tests::own_registry();
     let [from, to, _third] = folders();

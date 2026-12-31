@@ -228,6 +228,15 @@ pub(super) fn keep_beneath_item(
     set_beneath(conn, Subject::Item, id, &serde_json::to_string(&held)?)
 }
 
+/// Holds the server's row beneath what `write` changes. Call before the write is laid over the copy.
+pub(crate) fn hold_beneath(conn: &Connection, write: &QueuedWrite) -> Result<(), CoreError> {
+    match (write.kind.subject(), write.subject_id()) {
+        (Some(Subject::Item), Some(item)) => hold_beneath_item(conn, item),
+        (Some(Subject::Edge), Some(edge)) => hold_beneath_edge(conn, edge),
+        _ => Ok(()),
+    }
+}
+
 pub fn hold_beneath_item(conn: &Connection, id: &str) -> Result<(), CoreError> {
     if beneath_row(conn, Subject::Item, id)?.is_some()
         || !untaken_creates_for_item(conn, id)?.is_empty()

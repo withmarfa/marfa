@@ -1745,7 +1745,7 @@ impl Folder {
                         if let Some(other) = self.replaced_at(&file.key, &item_id)? {
                             self.give_file_beside(&other, &file.key)?;
                         }
-                        let writes = self.take_over(&theirs.writes);
+                        let writes = self.take_over(&theirs);
                         let Some(writes) = removal_waits.of(writes, &file.key, report)? else {
                             continue;
                         };
@@ -3361,7 +3361,7 @@ impl Folder {
                     waiting.insert(at, reason);
                 }
                 None if self.core.get(&theirs.item_id)?.is_some() => {
-                    let writes = match self.take_over(&theirs.writes) {
+                    let writes = match self.take_over(&theirs) {
                         Err(error) if removal_holds(&error) => {
                             waiting.insert(at, error.to_string());
                             continue;
@@ -3412,8 +3412,9 @@ impl Folder {
     }
 
     // folder-files/moved-unsent-change: queues the requests that wait where the file was, and gives what its binding here keeps.
-    fn take_over(&self, theirs: &state::Writes) -> Result<state::Writes> {
-        let held = match theirs.repeats.as_slice() {
+    fn take_over(&self, theirs: &state::Bound) -> Result<state::Writes> {
+        let left = &theirs.writes;
+        let held = match left.repeats.as_slice() {
             [] => HashSet::new(),
             repeats => {
                 let cache = self.core.cache()?;
@@ -3425,26 +3426,30 @@ impl Folder {
                     .map(|at| Ok((at, std::fs::File::open(at)?)))
                     .collect();
                 // Let go of there since: the change stays with that folder.
-                let Ok(opened) = opened else {
-                    return Ok(state::Writes {
-                        misread: theirs.misread,
-                        ..state::Writes::default()
-                    });
-                };
-                for (at, bytes) in opened {
-                    cache.took(&cache.take_reader(at, bytes)?, true);
+                match opened {
+                    Err(_) => HashSet::new(),
+                    Ok(opened) => {
+                        for (at, bytes) in opened {
+                            cache.took(&cache.take_reader(at, bytes)?, true);
+                        }
+                        self.core
+                            .queueing(|tx| crate::store::queue_repeats(tx, repeats))?
+                    }
                 }
-                self.core
-                    .queueing(|tx| crate::store::queue_repeats(tx, repeats))?
             }
         };
         let mut writes = state::Writes {
-            save: theirs.save,
-            queued: theirs.queued.clone(),
-            linked: theirs.linked.clone(),
-            misread: theirs.misread,
+            save: left.save,
+            queued: left.queued.clone(),
+            linked: left.linked.clone(),
+            misread: left.misread,
             ..state::Writes::default()
         };
+        if theirs.content_hash == state::UNTAKEN {
+            let edits = left.refused.iter();
+            let edits = edits.filter(|refused| refused.change == state::Change::Edit);
+            writes.refused = edits.cloned().collect();
+        }
         writes.queued.retain(|write| held.contains(&write.id));
         writes.linked.retain(|id| held.contains(id));
         Ok(writes)
