@@ -460,6 +460,8 @@ impl Tree {
             EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
                 for path in &event.paths {
                     self.left(watcher, path);
+                    // A moved directory's own event names its old path, which another can hold by then.
+                    failures.extend(self.arrived(watcher, reach, path));
                 }
             }
             EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
@@ -1085,6 +1087,49 @@ mod tests {
         };
         let dir = folder_of(&["notes"]);
         assert!(asked_when_ready(&dir, replace, &[lost]).contains("notes"));
+    }
+
+    #[test]
+    fn a_directory_no_event_named_is_watched_before_a_full_pass() {
+        let dir = folder_of(&["notes"]);
+        let root = dir.path();
+        let (mut listening, _) =
+            Listening::by_directory(Recorder::default(), root, reaching(&[])).unwrap();
+        listening.watcher.asked.clear();
+        std::fs::create_dir(root.join("notes/unheard")).unwrap();
+        // The witness: a pass that reads only what events name asks for nothing.
+        listening.ready(false, &mut Touched::default());
+        assert!(listening.watcher.asked.is_empty());
+        listening.ready(true, &mut Touched::default());
+        assert_eq!(
+            relative(root, &listening.watcher.asked),
+            names(&["notes/unheard"])
+        );
+    }
+
+    #[test]
+    fn a_directory_that_took_a_moved_ones_name_stays_watched() {
+        let dir = folder_of(&["site", "site.new"]);
+        let root = dir.path();
+        let (mut listening, _) =
+            Listening::by_directory(Recorder::default(), root, reaching(&[])).unwrap();
+        std::fs::rename(root.join("site"), root.join("site.old")).unwrap();
+        std::fs::rename(root.join("site.new"), root.join("site")).unwrap();
+        let moved = |mode, name: &str| {
+            notify::Event::new(EventKind::Modify(ModifyKind::Name(mode))).add_path(root.join(name))
+        };
+        for event in [
+            moved(RenameMode::From, "site"),
+            moved(RenameMode::To, "site.old"),
+            moved(RenameMode::From, "site.new"),
+            moved(RenameMode::To, "site"),
+            // The moved directory's own event, under the name it had.
+            moved(RenameMode::From, "site"),
+        ] {
+            listening.follow(&event);
+        }
+        let held = &listening.tree.as_ref().unwrap().held;
+        assert!(held.contains(&root.join("site")));
     }
 
     #[cfg(target_os = "linux")]
