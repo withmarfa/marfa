@@ -61,6 +61,10 @@ fn row(tx: &Transaction<'_>, name: &str) -> Result<Option<Installed>> {
     held.map(read_row).transpose()
 }
 
+pub(super) fn bundle_of(tx: &Transaction<'_>, name: &str) -> Result<Option<Obj>> {
+    Ok(row(tx, name)?.map(|held| held.manifest))
+}
+
 type Stored = (
     String,
     String,

@@ -206,13 +206,12 @@ describe("what a restore says", () => {
       ]) {
         const refused = await client.exportArchive();
         expect(refused.status).toBe(409);
-        expect(
-          (
-            JSON.parse(new TextDecoder().decode(refused.data)) as {
-              error: { code: string };
-            }
-          ).error.code,
-        ).toBe("enforcement_unreadable");
+        const { error } = JSON.parse(
+          new TextDecoder().decode(refused.data),
+        ) as { error: { code: string; message: string; details?: unknown } };
+        expect(error.code).toBe("enforcement_unreadable");
+        expect(error.message).not.toContain("PATCH");
+        expect(error.details).toEqual({ setting: "enforcement" });
       }
 
       const run = await localOf(spoiled).runBackup();

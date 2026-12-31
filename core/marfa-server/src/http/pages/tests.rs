@@ -553,6 +553,8 @@ fn code_page(return_to: &str, app: Option<AppNamed>) -> String {
 fn the_setup_code_page_says_where_the_code_is_and_carries_return_to() {
     let plain = code_page("/", None);
     assert!(plain.contains("It’s in Marfa’s terminal, or its host’s log."));
+    assert!(plain.contains("<code>marfa setup code</code>"));
+    assert!(plain.contains("<code>docker exec CONTAINER marfa setup code</code>"));
     assert!(plain.contains("<input type=\"hidden\" name=\"return_to\" value=\"/\">"));
     assert!(!plain.contains("can connect"));
     let asked = code_page("/oauth/authorize?client_id=a", None);

@@ -18,6 +18,7 @@ pub enum OwnerCommand {
     /// keys and apps. Requires `sign_ins.manage`.
     Password(PasswordArgs),
     /// Recover the owner's password using private machine authority; revoke browser sessions.
+    /// Requires `--socket`.
     Recover(RecoverArgs),
 }
 
@@ -41,11 +42,11 @@ pub struct RecoverArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum SetupCommand {
-    /// Show whether this instance has been claimed (private socket required).
+    /// Show whether this instance has been claimed. Without `--socket`, it asks the one Marfa on this machine.
     Status,
-    /// Replace the setup code and invalidate earlier setup sessions (private socket required).
+    /// Replace the setup code and invalidate earlier setup sessions. Without `--socket`, it asks the one Marfa on this machine.
     Code,
-    /// Issue a single-use browser handoff and open it (private socket required).
+    /// Issue a single-use browser handoff and open it. Without `--socket`, it asks the one Marfa on this machine.
     Open {
         /// Print the handoff link without opening a browser.
         #[arg(long)]
@@ -140,8 +141,10 @@ fn require_local(remote: &Remote) -> Result<(), CliError> {
     if remote.is_local() {
         Ok(())
     } else {
-        Err(CliError::Usage(
-            "this operation requires --socket PATH".into(),
+        let args: Vec<_> = std::env::args_os().collect();
+        Err(crate::server::here::must_name(
+            "setting the address changes the Marfa it reaches",
+            &args,
         ))
     }
 }

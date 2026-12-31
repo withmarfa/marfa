@@ -37,8 +37,8 @@ impl Refused {
             }
             Refused::Credentials => {
                 "the address the object store's credentials are fetched from is not public, and \
-                 allow_private_addresses is false; set an access key and secret, or turn \
-                 allow_private_addresses on"
+                 allow_private_addresses is false; set object_store_access_key_id and \
+                 object_store_secret_access_key, or turn allow_private_addresses on"
             }
         }
     }
