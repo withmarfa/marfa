@@ -364,12 +364,11 @@ fn an_attachment_taken_away_elsewhere_stays_away_where_the_record_does_not_list_
 
 #[cfg(unix)]
 #[test]
-fn a_quick_pass_reads_no_file_after_a_file_that_cannot_be_read_kept_the_one_time_read_from_ending()
-{
+fn a_quick_pass_reads_no_file_after_an_unreadable_folder_kept_the_one_time_read_from_ending() {
     let (dir, folder) = settled_note("![[one.png]]");
     write(&dir, "one.png", PNG);
     quick(&folder);
-    note(&dir, "shut.md", "shut");
+    note(&dir, "shut/b.md", "shut");
     quick(&folder);
     as_the_rule_before(&folder, &[]);
     let marked = |folder: &Folder| {
@@ -377,9 +376,9 @@ fn a_quick_pass_reads_no_file_after_a_file_that_cannot_be_read_kept_the_one_time
             .unwrap()
             .unwrap()
     };
-    let shut = crate::test_folders::locked(dir.path().join("shut.md"), 0o000);
+    let shut = crate::test_folders::locked(dir.path().join("shut"), 0o000);
     folder.scan().unwrap();
-    assert_eq!(marked(&folder), "1", "the read ended with a file unread");
+    assert_eq!(marked(&folder), "1", "the read ended with a folder unread");
     assert_eq!(files_read(|| drop(quick(&folder))), 0);
 
     drop(shut);
