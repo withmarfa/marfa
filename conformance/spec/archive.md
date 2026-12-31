@@ -1750,7 +1750,7 @@ If an item line of an archive records `trashed_by_cascade` as other than `true`,
 
 When `POST /restore` takes a canonical item in a state that its lifecycle contains, the server MUST write the item in the state recorded.
 
-**Tests:** `compliance/restore-archive.test.ts › refuses an archive recording a state the type's lifecycle cannot produce, and writes nothing`.
+**Tests:** `compliance/restore-archive.test.ts › refuses an archive recording a state the type's lifecycle cannot produce, and writes nothing`, `compliance/upgrade-from-release.test.ts › keeps an excerpt out of the bin whose source was there before the upgrade, through a later write, a purge of the source and a restore of an archive`.
 
 ### `archive/restore-source`
 

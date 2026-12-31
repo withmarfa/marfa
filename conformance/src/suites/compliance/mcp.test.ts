@@ -480,6 +480,57 @@ describe("marfa_find", () => {
     );
   });
 
+  it("names a highlight in the bin after its source in the bin only for a caller that may read the source", async () => {
+    const tag = `mcp-excerpts-binned-${ctx.runId}`;
+    const minted = await client.createKey({
+      label: `${ctx.source}-excerpts`,
+      source: `${ctx.source}-excerpts`,
+      permissions: [],
+      type_permissions: { "core.highlight": "read" },
+    });
+    expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+    trackKey(ctx, minted.data.id);
+    const book = await client.createItem({
+      type: "core.media.book",
+      properties: { title: "Secret book" },
+    });
+    expect(book.status, JSON.stringify(book.error)).toBe(201);
+    trackItem(ctx, book.data.item.id);
+    const highlight = await client.createItem({
+      type: "core.highlight",
+      properties: { text: "A passage" },
+      tags: [tag],
+    });
+    expect(highlight.status, JSON.stringify(highlight.error)).toBe(201);
+    trackItem(ctx, highlight.data.item.id);
+    const edge = await client.createEdge({
+      from_id: highlight.data.item.id,
+      to_id: book.data.item.id,
+      edge_type: "excerpt-of",
+    });
+    expect(edge.status, JSON.stringify(edge.error)).toBe(201);
+    trackEdge(ctx, edge.data.edge.id);
+    expect((await client.deleteItem(book.data.item.id)).status).toBe(200);
+
+    const titles = async (caller: typeof mcp) => {
+      const found = toolResult(
+        await callTool(caller, "marfa_find", {
+          type: "core.highlight",
+          tags: [tag],
+          state: "trashed",
+        }),
+      ) as { items: { title: string }[] };
+      return found.items.map(({ title }) => title);
+    };
+    expect(await titles(mcp)).toEqual(["Excerpt From Secret book"]);
+    const reader = await connectMcp(apiUrl, minted.data.key);
+    try {
+      expect(await titles(reader)).toEqual(["Untitled"]);
+    } finally {
+      await reader.close();
+    }
+  });
+
   it("names a part after its oldest host when it has more hosts than an item read carries", async () => {
     const tag = `mcp-many-hosts-${ctx.runId}`;
     const reader = await connectMcp(apiUrl, apiKey);

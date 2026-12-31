@@ -13,4 +13,4 @@
 
 **Edges**
 
-- `excerpt-of` runs from this highlight to the item the passage came from. A highlight has one source.
+- `excerpt-of` runs from this highlight to the item the passage came from. A highlight has one source, and goes to the bin with it.

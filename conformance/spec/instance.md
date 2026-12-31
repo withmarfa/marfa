@@ -2324,7 +2324,7 @@ When the server upgrades a database, the server MUST answer every read a client 
 
 **Reason:** an upgrade that rebuilds what holds the data can lose what refers to it along the way.
 
-**Tests:** `compliance/upgrade-from-release.test.ts › answers the items, the edge and the list after an upgrade as v0.0.90 did`.
+**Tests:** `compliance/upgrade-from-release.test.ts › answers the items, the edge and the list after an upgrade as v0.0.90 did`, `› keeps an excerpt out of the bin whose source was there before the upgrade, through a later write, a purge of the source and a restore of an archive`.
 
 ### `instance/upgrade-copy-before`
 

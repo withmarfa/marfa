@@ -1467,6 +1467,129 @@
       },
       "name": "Comment On Fix login bug",
       "preview": "Looks good"
+    },
+    {
+      "description": "a highlight whose source is in the bin, still named after it",
+      "host": {
+        "type": "core.media.book",
+        "properties": {
+          "title": "Thinking, Fast and Slow"
+        },
+        "state": "trashed"
+      },
+      "edge_type": "excerpt-of",
+      "part": {
+        "type": "core.highlight",
+        "properties": {
+          "text": "A passage worth keeping"
+        }
+      },
+      "name": "Excerpt From Thinking, Fast and Slow",
+      "preview": "A passage worth keeping"
+    },
+    {
+      "description": "a comment whose host is in the bin, named by its own words",
+      "host": {
+        "type": "core.note",
+        "properties": {
+          "title": "Fix login bug"
+        },
+        "state": "trashed"
+      },
+      "edge_type": "comments-on",
+      "part": {
+        "type": "core.note",
+        "properties": {
+          "body": "LGTM\n\nShip it"
+        }
+      },
+      "name": "LGTM",
+      "preview": "Ship it"
+    },
+    {
+      "description": "an attachment whose host is in the bin, named by its filename",
+      "host": {
+        "type": "core.note",
+        "properties": {
+          "title": "Plan"
+        },
+        "state": "trashed"
+      },
+      "edge_type": "attached-to",
+      "part": {
+        "type": "core.note",
+        "properties": {
+          "filename": "scan.pdf"
+        }
+      },
+      "name": "scan.pdf",
+      "preview": null
+    },
+    {
+      "description": "a part with no name of its own whose host in the bin has none either",
+      "host": {
+        "type": "core.note",
+        "properties": {
+          "body": "  "
+        },
+        "state": "trashed"
+      },
+      "edge_type": "comments-on",
+      "part": {
+        "type": "core.note",
+        "properties": {
+          "body": "  "
+        }
+      },
+      "name": "Comment On Untitled",
+      "preview": null
+    },
+    {
+      "description": "a part with no name of its own, named after its later host while the oldest is in the bin",
+      "host": {
+        "type": "core.note",
+        "properties": {
+          "title": "First"
+        },
+        "state": "trashed"
+      },
+      "later_host": {
+        "type": "core.note",
+        "properties": {
+          "title": "Second"
+        }
+      },
+      "edge_type": "attached-to",
+      "part": {
+        "type": "core.note",
+        "properties": {}
+      },
+      "name": "Attached To Second",
+      "preview": null
+    },
+    {
+      "description": "a part with no name of its own, named after its oldest host while both are in the bin",
+      "host": {
+        "type": "core.note",
+        "properties": {
+          "title": "First"
+        },
+        "state": "trashed"
+      },
+      "later_host": {
+        "type": "core.note",
+        "properties": {
+          "title": "Second"
+        },
+        "state": "trashed"
+      },
+      "edge_type": "attached-to",
+      "part": {
+        "type": "core.note",
+        "properties": {}
+      },
+      "name": "Attached To First",
+      "preview": null
     }
   ]
 }

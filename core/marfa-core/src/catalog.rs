@@ -322,7 +322,7 @@ pub trait CatalogExt {
 
     fn shown_unreadable(&self, item: &Item, unreadable: &Unreadable) -> Shown;
 
-    /// A part or an excerpt is named after its host where `types/item-name-part` names it; a host with no name is `Untitled` (`types/item-name-empty`).
+    /// A part is named after its host where `types/item-name-part` or `types/item-name-binned-host` names it; a host with no name is `Untitled` (`types/item-name-empty`).
     fn display_held(
         &self,
         conn: &Connection,
@@ -365,6 +365,7 @@ impl CatalogExt for Catalog {
     ) -> Result<ItemDisplay, CoreError> {
         if marfa_rules::display::title_name(properties, self.title_field(type_id)).is_none()
             && let Some(host) = store::naming_host(conn, id)?
+            && (!host.in_bin || self.display_name(type_id, properties).is_none())
         {
             let host_name = self
                 .display_name(&host.r#type, &host.properties)

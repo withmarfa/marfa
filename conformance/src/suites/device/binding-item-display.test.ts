@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   copyItemEvent,
   copyReplay,
+  SCRIPTED_EDGE_TYPES,
   typeCatalog,
   wireEdge,
   wireItem,
@@ -126,6 +127,13 @@ describe("an item's name and preview on a device", () => {
               edges: on("stray", UNHELD),
             },
           },
+          {
+            item: {
+              id: "blank",
+              properties: { body: "  " },
+              edges: on("blank", "issue"),
+            },
+          },
         ],
       },
     });
@@ -137,6 +145,7 @@ describe("an item's name and preview on a device", () => {
           ["comment", { body: "LGTM\n\nShip it" }],
           ["reply", { body: "Agreed" }],
           ["stray", { body: "Seen it" }],
+          ["blank", { body: "  " }],
         ].map(([id, properties]) => ({
           id: id as string,
           type: "core.note",
@@ -153,6 +162,7 @@ describe("an item's name and preview on a device", () => {
       ["Comment On Fix login bug", "LGTM Ship it"],
       ["Comment On LGTM", "Agreed"],
       ["Seen it", null],
+      ["Comment On Fix login bug", null],
     ]);
 
     own.events.set(
@@ -190,6 +200,59 @@ describe("an item's name and preview on a device", () => {
     );
     const binned = await own.device.catchUp();
     expect(binned.ok, JSON.stringify(binned)).toBe(true);
-    expect((await named())[0]).toEqual(["LGTM", "Ship it"]);
+    const shown = await named();
+    expect(shown[0]).toEqual(["LGTM", "Ship it"]);
+    expect(shown[3]).toEqual(["Comment On Fix the login page", null]);
+  });
+
+  it("names an excerpt after its source under a catalog that does not call it a part", async () => {
+    const own = await bindingHarness("binding-item-display-older", {
+      setup: ({ server }) => {
+        server.copyAnswer("GET", "/edge-types", {
+          kind: "json",
+          status: 200,
+          body: {
+            data: SCRIPTED_EDGE_TYPES.map((type) =>
+              type.id === "excerpt-of"
+                ? { ...type, label: "Taken From", cascade_on_delete: "orphan" }
+                : type,
+            ),
+            next_cursor: null,
+          },
+        });
+      },
+      items: {
+        "core.note": [
+          { item: { id: "book", properties: { title: "Thinking" } } },
+          {
+            item: {
+              id: "excerpt",
+              properties: {},
+              edges: {
+                "excerpt-of": {
+                  data: [
+                    wireEdge({
+                      id: "edge-excerpt",
+                      from_id: "excerpt",
+                      to_id: "book",
+                      edge_type: "excerpt-of",
+                    }),
+                  ],
+                  next_cursor: null,
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    harness = own;
+    const shown = await own.device.itemDisplays([
+      { id: "excerpt", type: "core.note", properties: {} },
+    ]);
+    // The scripted label shows that the copy holds the catalog above.
+    expect(shown.ok && shown.value[0]?.name, JSON.stringify(shown)).toBe(
+      "Taken From Thinking",
+    );
   });
 });

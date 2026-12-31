@@ -390,17 +390,19 @@ pub fn link_field(conn: &Connection, type_id: &str) -> Result<Option<String>, Co
         .flatten())
 }
 
-/// The item a part or an excerpt is named after (`types/item-name-part`).
+/// The item a part is named after (`types/item-name-part`).
 pub(crate) struct NamingHost {
     pub label: String,
     pub r#type: String,
     pub properties: Map<String, Value>,
+    pub in_bin: bool,
 }
 
 pub(crate) fn naming_host(conn: &Connection, id: &str) -> Result<Option<NamingHost>, CoreError> {
-    let found: Option<(String, String, String)> = conn
+    // A server up to 0.0.194 answers `orphan` for `excerpt-of`, so its catalog alone names no highlight.
+    let found: Option<(String, String, String, bool)> = conn
         .prepare_cached(
-            "SELECT t.json, h.type, h.properties
+            "SELECT t.json, h.type, h.properties, h.state = 'trashed'
                FROM edges e
                JOIN edge_types t ON t.id = e.edge_type
                JOIN items h ON h.id = e.to_id
@@ -408,13 +410,14 @@ pub(crate) fn naming_host(conn: &Connection, id: &str) -> Result<Option<NamingHo
                 AND (e.edge_type = 'excerpt-of'
                      OR CASE WHEN json_valid(t.json)
                         THEN json_extract(t.json, '$.cascade_on_delete') END = 'with-hosts')
-                AND h.state <> 'trashed'
-              ORDER BY e.created_at, e.id
+              ORDER BY h.state = 'trashed', e.created_at, e.id
               LIMIT 1",
         )?
-        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .query_row([id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
         .optional()?;
-    let Some((edge_type, r#type, properties)) = found else {
+    let Some((edge_type, r#type, properties, in_bin)) = found else {
         return Ok(None);
     };
     let label = serde_json::from_str::<marfa_rules::wire::WireEdgeType>(&edge_type)
@@ -425,6 +428,7 @@ pub(crate) fn naming_host(conn: &Connection, id: &str) -> Result<Option<NamingHo
         label,
         r#type,
         properties,
+        in_bin,
     }))
 }
 

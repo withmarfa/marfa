@@ -662,31 +662,31 @@ pub(super) fn marked_with(tx: &Transaction<'_>, root: &str) -> Result<Vec<Item>>
 
 pub(super) fn purge(tx: &Transaction<'_>, item: &Item, at: &str) -> Result<()> {
     if let Some(link) = &item.link {
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO link_tombstones (type, value, purged_at, settled_at) \
              VALUES (?1, ?2, ?3, ?3) ON CONFLICT (type, value) \
              DO UPDATE SET purged_at = ?3, settled_at = ?3",
-            params![item.type_id, link, at],
-        )?;
+        )?
+        .execute(params![item.type_id, link, at])?;
     }
     if let Some(source_id) = &item.source_id {
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO natural_key_tombstones (type, source, source_id, purged_at, settled_at) \
              VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT (type, source, source_id) \
              DO UPDATE SET purged_at = ?4, settled_at = ?4",
-            params![item.type_id, item.source, source_id, at],
-        )?;
+        )?
+        .execute(params![item.type_id, item.source, source_id, at])?;
     }
     references::forget_item(tx, item.seq)?;
-    tx.execute("DELETE FROM item_tags WHERE item_seq = ?1", [item.seq])?;
-    tx.execute(
-        "DELETE FROM item_extensions WHERE item_seq = ?1",
-        [item.seq],
-    )?;
-    tx.execute("DELETE FROM item_versions WHERE item_seq = ?1", [item.seq])?;
+    let forget = |sql| -> Result<()> {
+        tx.prepare_cached(sql)?.execute([item.seq])?;
+        Ok(())
+    };
+    forget("DELETE FROM item_tags WHERE item_seq = ?1")?;
+    forget("DELETE FROM item_extensions WHERE item_seq = ?1")?;
+    forget("DELETE FROM item_versions WHERE item_seq = ?1")?;
     crate::app::tables::doom(tx, item.seq, at)?;
-    tx.execute("DELETE FROM items WHERE seq = ?1", [item.seq])?;
-    Ok(())
+    forget("DELETE FROM items WHERE seq = ?1")
 }
 
 #[derive(Serialize)]

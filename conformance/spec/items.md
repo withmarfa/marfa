@@ -2686,7 +2686,7 @@ When a query names `display` in `include` more than once in the one list, or wit
 
 ### `items/display-name`
 
-The server MUST compute the `name` of an item's `display` by `types/item-name-part`, `types/item-name-fields`, `types/item-name-markdown` and `types/item-name-text`.
+The server MUST compute the `name` of an item's `display` by `types/item-name-part`, `types/item-name-binned-host`, `types/item-name-fields`, `types/item-name-markdown` and `types/item-name-text`.
 
 **Tests:** `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`, `› names a part after a host only for a credential that reads the host's type, at each operation`, `› names a part in the bin after its host, and by its own fields once the host is in the bin`, `› bounds the name and the preview of a body of hundreds of kilobytes with no line end`, `› names an item whose type is gone by the fields any type falls back on`.
 
@@ -2708,7 +2708,7 @@ The server MUST compute the `preview` of an item's `display` by `device/item-pre
 
 ### `items/display-preview-part`
 
-When the server names an item by `types/item-name-part`, the server MUST compute the `preview` of its `display` as `device/item-preview-part` states.
+When the server names an item by `types/item-name-part` or `types/item-name-binned-host`, the server MUST compute the `preview` of its `display` as `device/item-preview-part` states.
 
 **Tests:** `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`, `› names a part of a host with no name by the host's placeholder, and an empty item by null`, `› names a part after a host only for a credential that reads the host's type, at each operation`.
 

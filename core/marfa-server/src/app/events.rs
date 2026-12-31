@@ -58,18 +58,18 @@ pub(super) fn append(
     fanout: bool,
     event: &Event<'_>,
 ) -> Result<()> {
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO event_log (event_type, item_id, type, source, at, payload, fanout) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            event.event_type,
-            event.item_id,
-            event.type_id,
-            event.source,
-            at,
-            event.payload,
-            fanout
-        ],
-    )?;
+    )?
+    .execute(params![
+        event.event_type,
+        event.item_id,
+        event.type_id,
+        event.source,
+        at,
+        event.payload,
+        fanout
+    ])?;
     Ok(())
 }

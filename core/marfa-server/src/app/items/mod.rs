@@ -635,12 +635,14 @@ fn naming_host(
     if display::title_name(properties, rules.title_field(&row.type_id)).is_some() {
         return Ok(None);
     }
-    edges::naming_host(tx, catalog, &row.id, readable)?
-        .map(|host| {
-            let name = hosts.name(tx, rules, &host)?;
-            Ok((host.label, name))
-        })
-        .transpose()
+    let Some(host) = edges::naming_host(tx, catalog, &row.id, readable)? else {
+        return Ok(None);
+    };
+    if host.in_bin && rules.display_name(&row.type_id, properties).is_some() {
+        return Ok(None);
+    }
+    let name = hosts.name(tx, rules, &host)?;
+    Ok(Some((host.label, name)))
 }
 
 fn summary_of(

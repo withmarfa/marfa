@@ -11,10 +11,12 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
+  bootFreshServer,
   bootRefused,
   FRESH_SERVER_TIMEOUT_MS,
   keepStatusLog,
   serverOutput,
+  stopFreshServers,
   type RefusedBoot,
 } from "../../utils/fresh-server.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
@@ -256,6 +258,8 @@ function itemIds(db: Database): string[] {
 
 const states: string[] = [];
 
+afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
+
 afterAll(async () => {
   for (const state of states.splice(0)) await stopServer({ state });
 }, FRESH_SERVER_TIMEOUT_MS);
@@ -470,6 +474,69 @@ describe("starting on a database an earlier release wrote", () => {
         });
       });
       expect(withInstanceDatabase(sqlitePath, userVersion)).toBe(made);
+    },
+    FRESH_SERVER_TIMEOUT_MS * 2,
+  );
+
+  it(
+    "keeps an excerpt out of the bin whose source was there before the upgrade, through a later write, a purge of the source and a restore of an archive",
+    async () => {
+      const [source, excerpt] = ITEM_IDS;
+      const stateOf = async (client: MarfaClient) =>
+        (await client.getItem(excerpt, "any")).data.item.state;
+      let archive: Uint8Array = new Uint8Array();
+      await startedOn(
+        async ({ client }) => {
+          expect(await stateOf(client)).toBe("active");
+          const written = await client.updateItem(excerpt, {
+            version: 1,
+            properties: { title: "written after the upgrade" },
+          });
+          expect(written.status, JSON.stringify(written.error)).toBe(200);
+          expect(await stateOf(client)).toBe("active");
+
+          const exported = await client.exportArchive({ state: "any" });
+          expect(exported.status).toBe(200);
+          archive = exported.data;
+
+          const purged = await client.purgeItem(source);
+          expect(purged.status, JSON.stringify(purged.error)).toBe(200);
+          expect(await stateOf(client)).toBe("active");
+        },
+        {
+          alter: (db) => {
+            db.prepare(
+              "UPDATE items SET state = 'trashed', trashed_at = updated_at WHERE id = ?",
+            ).run(source);
+            db.prepare(
+              "INSERT INTO edges (id, from_id, to_id, edge_type, properties, version, created_at, updated_at) SELECT ?, ?, ?, 'excerpt-of', properties, version, created_at, updated_at FROM edges WHERE id = ?",
+            ).run(
+              "01f00000-0000-7000-8000-0000000000e2",
+              excerpt,
+              source,
+              EDGE_ID,
+            );
+          },
+        },
+      );
+
+      const target = await bootFreshServer("upgrade-excerpt-restore");
+      const local = new MarfaClient({
+        baseUrl: target.apiUrl,
+        controlSocket: target.controlSocket,
+      });
+      const restored = await local.restoreArchive(archive);
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      expect(restored.data).toMatchObject({ imported: 3, edges_skipped: 0 });
+      const client = new MarfaClient({
+        baseUrl: target.apiUrl,
+        apiKey: target.workingKey,
+      });
+      expect(await stateOf(client)).toBe("active");
+      // The witness: the edge does take the excerpt once its source goes to the bin again.
+      expect((await client.restoreItem(source)).status).toBe(200);
+      expect((await client.deleteItem(source)).status).toBe(200);
+      expect(await stateOf(client)).toBe("trashed");
     },
     FRESH_SERVER_TIMEOUT_MS * 2,
   );
