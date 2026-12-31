@@ -22,8 +22,7 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zbus 6 replaces zvariant; keyring on Linux reaches it through secret-service, which uses zbus 5" },
     { id = "RUSTSEC-2026-0371", reason = "zbus 6 replaces zbus_names; keyring on Linux reaches it through secret-service, which uses zbus 5" },
     { id = "RUSTSEC-2026-0372", reason = "zbus 6 replaces zvariant_derive; keyring on Linux reaches it through secret-service, which uses zbus 5" },
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no vulnerability; object_store (the server's S3 file storage) and pdfium-render (PDF reading in a release build) depend on it, and no maintained release replaces it in either yet" },
-    { id = "RUSTSEC-2026-0542", reason = "humantime is unmaintained only because it wraps chrono; object_store depends on it and no maintained release replaces it yet" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no vulnerability; object_store (the server's S3 file storage) depends on it, and no release replaces it yet" },
 ]
 
 [licenses]
@@ -57,12 +56,8 @@ deny = [
 ]
 skip-tree = [
     { crate = "webauthn-rs", reason = "pins older RustCrypto, rand, thiserror and base64 releases" },
-    { crate = "object_store", reason = "pins its own quick-xml and tower-http" },
-    { crate = "opentelemetry_sdk", reason = "pins its own rand" },
-    { crate = "opentelemetry-otlp", reason = "pins its own prost, itertools and tower-http" },
-    { crate = "yaml-rust2", reason = "pins an older encoding_rs" },
-    { crate = "image", reason = "pins its own miniz_oxide" },
-    { crate = "sigstore-verify", reason = "pins jiff 0.2, which it reads instants with and looks no zone up in" },
+    { crate = "object_store", reason = "pins parking_lot 0.13, while tokio uses 0.12" },
+    { crate = "sigstore-verify", reason = "0.17 pins jiff 0.2, which it reads instants with and looks no zone up in" },
 ]
 
 # Zone rules come only from the database jiff bundles, never from the host.

@@ -1,4 +1,4 @@
-//! Whether an object store gives an object's bytes at once. `object_store` 0.14.2 passes on neither the
+//! Whether an object store gives an object's bytes at once. `object_store` 0.14.3 passes on neither the
 //! storage class a listing names nor the class or archive tier a `HEAD` does, so they are read
 //! from the answers to its own requests.
 

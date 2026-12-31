@@ -403,7 +403,7 @@ impl S3 {
             retry_timeout: Duration::from_secs(10),
         };
         let mut builder = AmazonS3Builder::new()
-            // object_store 0.14.2 signs the path as written, and SigV4 signs a colon escaped; do not drop the replace.
+            // object_store 0.14.3 signs the path as written, and SigV4 signs a colon escaped; do not drop the replace.
             .with_bucket_name(settings.bucket.replace(':', "%3A"))
             .with_region(&settings.region)
             .with_retry(retry)
@@ -777,7 +777,7 @@ impl S3 {
                     .is_none()
                     .then_some((name, meta.size, tag, class))
             }));
-            // object_store 0.14.2 returns the continuation token as given, and some stores end a listing with an empty one.
+            // object_store 0.14.3 returns the continuation token as given, and some stores end a listing with an empty one.
             let Some(next) = page.page_token.filter(|next| !next.is_empty()) else {
                 return Ok(found);
             };

@@ -160,7 +160,7 @@ impl<L: Source> AsyncWrite for Patient<L> {
         self.stream.is_write_vectored()
     }
 
-    // Neither waits on the reader: tokio 1.54's TCP and Unix streams answer both at once.
+    // Neither waits on the reader: tokio 1.55's TCP and Unix streams answer both at once.
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.stream).poll_flush(context)
     }
