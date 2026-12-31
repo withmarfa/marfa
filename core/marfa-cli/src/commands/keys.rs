@@ -16,10 +16,11 @@ pub enum KeysCommand {
     ///
     /// The key holds exactly what the flags name. A permission, a map entry
     /// or a claim each names a part of what it holds, and a part left
-    /// unnamed is held as nothing. `--all-access` names every permission and
-    /// every map at its widest. With none named, a key sent to a server takes
-    /// the caller's whole set, and through `--socket` the command is refused,
-    /// since the socket's authority has no limit to take.
+    /// unnamed is held as nothing. `--all-access` names every permission,
+    /// every map at its widest and every app's own data. With none named, a
+    /// key sent to a server takes the caller's whole set, and through
+    /// `--socket` the command is refused, since the socket's authority has no
+    /// limit to take.
     ///
     /// A key made through a sign-in or a key that holds `keys.manage`, as
     /// `marfa login`'s does, is the owner's: it carries no app, so it keeps working
@@ -236,8 +237,9 @@ pub struct KeyCreateArgs {
     /// A key that holds nothing at all, asked for out loud.
     #[arg(long, conflicts_with_all = ["permissions", "type_permissions", "extension_permissions", "edge_permissions", "metadata_permissions", "profile_permissions", "all_access"])]
     pub no_permissions: bool,
-    /// A key that holds every permission and, in each of the five maps,
-    /// `*=write`, asked for out loud.
+    /// A key that holds every permission, `*=write` in each of the five maps
+    /// and `app.*=write` in the type map, which reaches every app's own data,
+    /// asked for out loud.
     #[arg(long, conflicts_with_all = ["permissions", "type_permissions", "extension_permissions", "edge_permissions", "metadata_permissions", "profile_permissions", "no_permissions"])]
     pub all_access: bool,
 }
@@ -324,7 +326,6 @@ fn hold_everything(body: &mut Map<String, Value>) {
         ),
     );
     for map in [
-        "type_permissions",
         "extension_permissions",
         "edge_permissions",
         "metadata_permissions",
@@ -332,6 +333,10 @@ fn hold_everything(body: &mut Map<String, Value>) {
     ] {
         body.insert(map.into(), json!({ "*": "write" }));
     }
+    body.insert(
+        "type_permissions".into(),
+        json!({ "*": "write", "app.*": "write" }),
+    );
 }
 
 /// The sources a key may name on a write besides its own. Named, they are
@@ -448,8 +453,8 @@ pub fn create_request(args: &KeyCreateArgs, local: bool) -> Result<Request, CliE
             "keys create through --socket names no access, and local authority has no limit to take: \
              name what the key holds with --permission, --type-permission, --extension-permission, \
              --edge-permission, --metadata-permission, --profile-permission or --claim, \
-             --no-permissions for a key that holds nothing, or --all-access for every permission \
-             and every map at its widest"
+             --no-permissions for a key that holds nothing, or --all-access for every permission, \
+             every map at its widest and every app's own data"
                 .into(),
         ));
     }

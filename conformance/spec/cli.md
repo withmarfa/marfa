@@ -744,11 +744,11 @@ If `keys create` is given `--socket PATH` and no permission, no map entry, no cl
 
 ### `cli/keys-create-all-access`
 
-When `keys create` is given `--all-access`, the CLI MUST send every one of the fourteen permissions a key can be given and `*` at `write` in each of the five maps.
+When `keys create` is given `--all-access`, the CLI MUST send every one of the fourteen permissions a key can be given, `*` at `write` in each of the five maps, and `app.*` at `write` beside it in the type map.
 
-**Reason:** a claim says which source the key writes as, not what it may reach, so a `--claim` given with `--all-access` is sent as usual.
+**Reason:** the `*` of an app's sign-in reaches no app's own data (`keys-and-oauth/content-excludes-app`), so a key made from a `marfa login` sign-in with `*` alone would lack that data without saying so. With `app.*` named, the key reaches it, and a sign-in the owner did not approve for it is refused the key (`keys-and-oauth/mint-ceiling-words`). A claim says which source the key writes as, not what it may reach, so a `--claim` given with `--all-access` is sent as usual.
 
-**Tests:** `cli/owner-commands.test.ts › refuses a mint through the private socket that names no access, and mints every permission and map for --all-access`.
+**Tests:** `cli/owner-commands.test.ts › refuses a mint through the private socket that names no access, and mints every permission and map for --all-access`, `cli/app-data.test.ts › makes a key with --all-access from marfa login that reads and writes another app's item, and refuses it to a sign-in approved for all but every app's own data`.
 
 ### `cli/keys-create-all-access-alone`
 

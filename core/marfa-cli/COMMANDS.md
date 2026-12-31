@@ -2751,7 +2751,7 @@ marfa keys [OPTIONS] <COMMAND>
 
 Mint a key. Needs `keys.mint` or local authority.
 
-The key holds exactly what the flags name. A permission, a map entry or a claim each names a part of what it holds, and a part left unnamed is held as nothing. `--all-access` names every permission and every map at its widest. With none named, a key sent to a server takes the caller's whole set, and through `--socket` the command is refused, since the socket's authority has no limit to take.
+The key holds exactly what the flags name. A permission, a map entry or a claim each names a part of what it holds, and a part left unnamed is held as nothing. `--all-access` names every permission, every map at its widest and every app's own data. With none named, a key sent to a server takes the caller's whole set, and through `--socket` the command is refused, since the socket's authority has no limit to take.
 
 A key made through a sign-in or a key that holds `keys.manage`, as `marfa login`'s does, is the owner's: it carries no app, so it keeps working when the app sign-in that made it is disconnected or narrowed. An app's access token passed with `--key` or `MARFA_API_KEY` makes an app's key. With `keys.manage`, `--claim` can name any source but one starting `oauth:`, `restored:`, `connector-host:` or `import:`, which the server keeps for itself.
 
@@ -2776,7 +2776,7 @@ marfa keys create [OPTIONS] --label <LABEL> --source <SOURCE>
 | `--expires-in <DURATION>` | Stop the key working this long from now: a whole number and a unit, `s`, `m`, `h`, `d` or `w`, such as `90m` or `7d`. Measured on this machine's clock. |
 | `--expires-at <TIME>` | Stop the key working at this time, as an RFC 3339 time such as `2030-01-31T12:00:00Z`. |
 | `--no-permissions` | A key that holds nothing at all, asked for out loud. |
-| `--all-access` | A key that holds every permission and, in each of the five maps, `*=write`, asked for out loud. |
+| `--all-access` | A key that holds every permission, `*=write` in each of the five maps and `app.*=write` in the type map, which reaches every app's own data, asked for out loud. |
 
 ### marfa keys list
 
