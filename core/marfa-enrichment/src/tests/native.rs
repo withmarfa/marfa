@@ -548,7 +548,7 @@ fn text_outside_the_page_is_left_out() {
 #[test]
 fn a_character_left_out_of_a_turned_page_leaves_a_break() {
     // The line stands just past the edge: its letters reach onto the page and
-    // its spaces, which have no width, don't.
+    // its spaces, whose boxes have almost no height, don't.
     let content = placed("0 1 -1 0", 600, 120, "alpha bravo charlie delta");
     let entries = "/MediaBox [0 0 612 792] /CropBox [0 0 599 612] /Rotate 90";
     assert_eq!(

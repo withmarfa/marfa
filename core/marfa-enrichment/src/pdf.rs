@@ -169,8 +169,8 @@ mod native {
             .iter()
             .map(|c| {
                 let unit = c.unicode_value() as u16;
-                // A space has no width, so one on an edge is outside. A character
-                // left out still ends the word before it.
+                // A space's box can have almost no height, so one on an edge can be
+                // outside. A character left out still ends the word before it.
                 if c.is_generated().unwrap_or(false) || unit == 0x20 || lies_on(&c, bounds) {
                     unit
                 } else {
