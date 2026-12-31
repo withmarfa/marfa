@@ -241,6 +241,54 @@ fn a_dead_delete_is_settled_by_an_accepted_restore_but_release_restores_delete()
 }
 
 #[test]
+fn a_refused_restore_covers_every_earlier_move_into_the_bin_and_no_other_write() {
+    let binned = r#"{"state":"trashed","from":"active"}"#;
+    let out = r#"{"state":"active","from":"trashed"}"#;
+    let archived = r#"{"state":"archived","from":"active"}"#;
+    let unarchived = r#"{"state":"active","from":"archived"}"#;
+    let edit = r#"{"properties":{"title":"mine"}}"#;
+    let restore = ("restore_item", "{}");
+    for (kind, payload, (later, sent), covered) in [
+        ("delete_item", "{}", restore, true),
+        ("trash_named_item", "{}", restore, true),
+        ("transition_item", binned, restore, true),
+        ("delete_item", "{}", ("transition_item", out), true),
+        ("transition_item", archived, restore, false),
+        ("update_item", edit, restore, false),
+        ("delete_item", "{}", ("transition_item", unarchived), false),
+        ("delete_item", "{}", ("update_item", edit), false),
+    ] {
+        for verdict in ["blocked", "dead"] {
+            let conn = effect_fixture();
+            conn.execute(
+                "UPDATE queue SET kind = ?1, payload = ?2, read = NULL, verdict = ?3,
+                        reason = iif(?3 = 'blocked', 'conflict_unresolved', NULL)
+                  WHERE id = 'dead'",
+                params![kind, payload, verdict],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO queue (id,kind,item_id,idempotency_key,payload,sent,queued_at) VALUES ('later',?1,'held','later',?2,1,'2026-01-01T00:00:01Z')", [later, sent]).unwrap();
+            record_verdict(
+                &conn,
+                "later",
+                &Answered {
+                    verdict: Verdict::Refused,
+                    reason: Some("invalid_transition"),
+                    answer: None,
+                    conflicted_copy_id: None,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                current_item_writes(&conn, "held").unwrap().is_empty(),
+                covered,
+                "a {verdict} {kind} {payload} behind which {later} {sent} was refused"
+            );
+        }
+    }
+}
+
+#[test]
 fn delayed_pre_release_receipts_do_not_cover_the_new_attempt() {
     let conn = effect_fixture();
     conn.execute("INSERT INTO queue (id,kind,item_id,idempotency_key,payload,sent,queued_at) VALUES ('inflight','update_item','held','old-inflight',?1,1,'2026-01-01T00:00:01Z')", [r#"{"properties":{"title":"new","body":"new"},"properties_mode":"replace"}"#]).unwrap();

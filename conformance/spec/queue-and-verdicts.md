@@ -1488,7 +1488,7 @@ When a drain starts, a device MUST take every write blocked `credential_refused`
 
 ### `queue-and-verdicts/blocked-keeps-item`
 
-When a write is blocked, a device MUST keep it laid over the item or edge it names, without reading that item or edge again, except effects superseded under `queue-and-verdicts/blocked-covered-effects`.
+When a write is blocked, a device MUST keep it laid over the item or edge it names, without reading that item or edge again, except effects superseded under `queue-and-verdicts/blocked-covered-effects` or `queue-and-verdicts/undone-bin-covered`.
 
 **Tests:** `device/classification.test.ts › withdraws a write blocked ancestor_unavailable or conflict_unresolved, and puts the item back as the server holds it`.
 
@@ -2504,11 +2504,11 @@ When a drain sends a write the server last answered `409 instance_changed`, a de
 
 ## Writes laid over the copy
 
-A write waits until it is answered, and a `blocked` or `dead` write remains available for release. The local projection retains unresolved effects; a later accepted write can supersede effects of a `blocked` or `dead` write without removing its recoverable body.
+A write waits until it is answered, and a `blocked` or `dead` write remains available for release. The local projection retains unresolved effects; a later write that is accepted, or that takes an item out of the bin, can supersede effects of a `blocked` or `dead` write without removing its recoverable body.
 
 ### `queue-and-verdicts/waiting-over-answer`
 
-When a device takes an item or an edge from the answer to a write, or from the read after it, a device MUST lay every write still waiting to that item or edge back over it, except effects superseded under `queue-and-verdicts/dead-covered-effects` or `queue-and-verdicts/blocked-covered-effects`.
+When a device takes an item or an edge from the answer to a write, or from the read after it, a device MUST lay every write still waiting to that item or edge back over it, except effects superseded under `queue-and-verdicts/dead-covered-effects`, `queue-and-verdicts/blocked-covered-effects` or `queue-and-verdicts/undone-bin-covered`.
 
 **Reason:** a copy that took the answer to a create over the edit queued after it would show the edit as undone while the queue still sends it, and a tag or a delete answered later would never come back, because their answers carry no item to take.
 
@@ -2516,7 +2516,7 @@ When a device takes an item or an edge from the answer to a write, or from the r
 
 ### `queue-and-verdicts/waiting-over-event`
 
-When a device applies an event to an item or an edge, by a catch-up or on a held stream, a device MUST lay every write still waiting to that item or edge back over it, except effects superseded under `queue-and-verdicts/dead-covered-effects` or `queue-and-verdicts/blocked-covered-effects`.
+When a device applies an event to an item or an edge, by a catch-up or on a held stream, a device MUST lay every write still waiting to that item or edge back over it, except effects superseded under `queue-and-verdicts/dead-covered-effects`, `queue-and-verdicts/blocked-covered-effects` or `queue-and-verdicts/undone-bin-covered`.
 
 **Tests:** `device/catch-up.test.ts › applies an event beneath a write it has not had answered`, `› applies an edge event beneath an edge edit it has not had answered`, `› applies an event beneath a blocked write, which a release sends again`, `› applies an event on a held stream beneath a write it has not had answered`, `› applies an edge event on a held stream beneath an edge edit it has not had answered`.
 
@@ -2530,7 +2530,7 @@ When a device lays a waiting update that merges its properties over a version of
 
 ### `queue-and-verdicts/dead-over-event`
 
-When a later item or edge from the server comes beneath a `dead` write, a device MUST keep its unresolved effects laid over it, except effects superseded under `queue-and-verdicts/dead-covered-effects`.
+When a later item or edge from the server comes beneath a `dead` write, a device MUST keep its unresolved effects laid over it, except effects superseded under `queue-and-verdicts/dead-covered-effects` or `queue-and-verdicts/undone-bin-covered`.
 
 **Tests:** `device/waiting-projections.test.ts › keeps a %s edit visible after a newer server item arrives`, `› keeps a dead edge edit over a newer edge event`, `› keeps a dead edge create over an existing server edge`, `device/waiting-projections-live.test.ts › keeps a dead %s visible over real later changes and on release`.
 
@@ -2544,7 +2544,7 @@ When a later queued write to the same item or edge is answered `accepted` while 
 
 ### `queue-and-verdicts/dead-covered-persistent`
 
-When a caller clears answered writes or reopens a working copy, a device MUST preserve the suppression of dead effects established by `queue-and-verdicts/dead-covered-effects`.
+When a caller clears answered writes or reopens a working copy, a device MUST preserve the suppression of dead effects established by `queue-and-verdicts/dead-covered-effects` or `queue-and-verdicts/undone-bin-covered`.
 
 **Reason:** removing an accepted receipt from the queue does not make its older superseded content current again.
 
@@ -2552,7 +2552,7 @@ When a caller clears answered writes or reopens a working copy, a device MUST pr
 
 ### `queue-and-verdicts/dead-covered-release`
 
-When a caller releases a dead write whose effects were superseded, a device MUST restore the original write's full effects to the local projection independently of delayed receipts for attempts already queued when it was released.
+When a caller releases a dead write whose effects were superseded, a device MUST restore the original write's full effects to the local projection independently of answers the server replays to attempts already queued when it was released.
 
 **Reason:** explicit release renews the caller's intent without changing the original recoverable body (`queue-and-verdicts/release-lays-over` and `queue-and-verdicts/queue-shows-body`).
 
@@ -2568,19 +2568,27 @@ When a later queued write to the same item or edge is answered `accepted` while 
 
 ### `queue-and-verdicts/blocked-covered-persistent`
 
-When a caller clears answered writes or reopens a working copy, a device MUST preserve the suppression of blocked effects established by `queue-and-verdicts/blocked-covered-effects`.
+When a caller clears answered writes or reopens a working copy, a device MUST preserve the suppression of blocked effects established by `queue-and-verdicts/blocked-covered-effects` or `queue-and-verdicts/undone-bin-covered`.
 
 **Reason:** removing an accepted receipt from the queue does not make the older content it superseded current again.
 
-**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`.
+**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`, `device/undone-bin-live.test.ts › shows a note taken out of the bin again after its move there was blocked, by a %s and a %s`.
 
 ### `queue-and-verdicts/blocked-covered-release`
 
-When a caller releases a blocked write whose effects were superseded under `queue-and-verdicts/blocked-covered-effects`, a device MUST lay the write's full effects over the copy again.
+When a caller releases a blocked write whose effects were superseded under `queue-and-verdicts/blocked-covered-effects` or `queue-and-verdicts/undone-bin-covered`, a device MUST lay the write's full effects over the copy again.
 
 **Reason:** a release renews the caller's whole intent, and the write is sent with the body it carries (`queue-and-verdicts/queue-shows-body`).
 
-**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`.
+**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`, `device/undone-bin-live.test.ts › shows a note taken out of the bin again after its move there was blocked, by a %s and a %s`.
+
+### `queue-and-verdicts/undone-bin-covered`
+
+When the server refuses a restore of an item, or a transition of it from `trashed`, while an earlier move of the item into the bin is `blocked` or `dead`, a device MUST omit that move from the local projection, unless a caller released the move after the restore or transition was queued and the server's answer is a replay.
+
+**Reason:** the person took the item out of the bin after they put it there. The server refuses that where it never took the earlier move, since the item is not in the bin (`items/restore-live`, `items/transition-from`), so a copy that laid the earlier move over it would hide an item its person asked to keep. The earlier move keeps its verdict and body, as under `queue-and-verdicts/blocked-covered-effects`. A replay can repeat a refusal the server gave before the release, which the release overrides, so no replay covers a move released after the restore was queued. Where the server first refused the restore after the release and that answer was lost, the item therefore stays hidden on the device, although the server has it, until it is taken out of the bin again or the move is withdrawn.
+
+**Tests:** `device/undone-bin-live.test.ts › shows a note taken out of the bin again after its move there was blocked, by a %s and a %s`, `› shows a note taken out of the bin again where its blocked move there is released by %s before the restore is sent`, `› shows a note taken out of the bin again before any of it was sent, with no server reachable`, `› shows a note taken out of the bin again after the answer to its move there was lost, which the server %s`, `› keeps a note out of sight once it is moved into the bin again after it was taken out`, `› shows a note and its child once the note is taken out of the bin again after its move there was blocked`.
 
 ### `queue-and-verdicts/laid-transition-from`
 
@@ -2592,9 +2600,9 @@ When a device lays a waiting transition over an item that, as laid so far, is in
 
 ### `queue-and-verdicts/waiting-over-hydration`
 
-When a copy is hydrated again, a device MUST lay every write still waiting back over the items and edges the hydration pulled, except effects superseded under `queue-and-verdicts/dead-covered-effects` or `queue-and-verdicts/blocked-covered-effects`.
+When a copy is hydrated again, a device MUST lay every write still waiting back over the items and edges the hydration pulled, except effects superseded under `queue-and-verdicts/dead-covered-effects`, `queue-and-verdicts/blocked-covered-effects` or `queue-and-verdicts/undone-bin-covered`.
 
-**Tests:** `device/queue.test.ts › keeps the writes it has not had answered through a re-hydration`, `› keeps a blocked write through a re-hydration`.
+**Tests:** `device/queue.test.ts › keeps the writes it has not had answered through a re-hydration`, `› keeps a blocked write through a re-hydration`, `device/undone-bin-live.test.ts › shows a note taken out of the bin again after its move there was blocked, by a %s and a %s`.
 
 ### `queue-and-verdicts/rehydrated-own-create`
 

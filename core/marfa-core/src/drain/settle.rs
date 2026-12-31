@@ -1126,6 +1126,9 @@ pub(super) fn settle(
                 let mut conn = core.conn()?;
                 let tx = conn.transaction()?;
                 same_attempt(&tx, row)?;
+                if answer.as_ref().is_ok_and(|answer| !answer.replayed) {
+                    store::readmit_attempt(&tx, &row.idempotency_key)?;
+                }
                 store::record_verdict(
                     &tx,
                     &row.id,

@@ -213,7 +213,7 @@ Use `releaseIfBlocked(id:reason:)` in Swift or `releaseIfBlocked(id, reason)` in
 
 ## What the copy shows of a blocked or dead write
 
-A `blocked` or `dead` write stays laid over the copy until it is released or withdrawn. Once a later write from this copy to the same item or edge is accepted, the copy stops showing the earlier write's effect on each field, tag or state the later write set, and keeps showing the rest of it (`queue-and-verdicts/blocked-covered-effects`, `queue-and-verdicts/dead-covered-effects`). The earlier write keeps its verdict, reason and body in the queue, and clearing answered writes or opening the store again does not bring the covered effects back. A release shows the write's whole effect again and sends its whole body, as any release does.
+A `blocked` or `dead` write stays laid over the copy until it is released or withdrawn. Once a later write from this copy to the same item or edge is accepted, the copy stops showing the earlier write's effect on each field, tag or state the later write set, and keeps showing the rest of it (`queue-and-verdicts/blocked-covered-effects`, `queue-and-verdicts/dead-covered-effects`). The copy also stops showing a `blocked` or `dead` move into the bin once the server refuses a later restore of the item (`queue-and-verdicts/undone-bin-covered`). The earlier write keeps its verdict, reason and body in the queue, and clearing answered writes or opening the store again does not bring the covered effects back. A release shows the write's whole effect again and sends its whole body, as any release does.
 
 ## What a queued write survives
 

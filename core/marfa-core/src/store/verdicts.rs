@@ -2,8 +2,8 @@ use super::Cached;
 use super::attachments::forget_bytes_sent_again;
 use super::catalog::catalog_scope;
 use super::covered::{
-    CoveredEffect, edit_fields, effect_key, learn_covered_effects, same_tag_subject, supersedes,
-    tag_targets,
+    CoveredEffect, cover_undone_bins, edit_fields, effect_key, learn_covered_effects,
+    same_tag_subject, supersedes, tag_targets,
 };
 use super::laying::{put_back, record_refusal, replaces_properties};
 use super::marks::removal_accepted;
@@ -196,6 +196,7 @@ fn record_verdict_inner(
     if answered.verdict == Verdict::Refused
         && let Some(row) = queued_write(conn, id)?
     {
+        cover_undone_bins(conn, &row)?;
         super::restored::forget_undone(conn, &row)?;
     }
     if !matches!(answered.verdict, Verdict::Blocked | Verdict::Dead) {
@@ -741,7 +742,7 @@ pub fn release_tracking_instance_changes(
     Ok(true)
 }
 
-/// An answer to `attempt` the server did not replay was applied after every covered write's release.
+/// An answer to `attempt` the server did not replay was given after every covered write's release.
 pub(crate) fn readmit_attempt(conn: &Connection, attempt: &str) -> Result<(), CoreError> {
     for key in meta_keys(conn, "dead_effect/")? {
         let Some(json) = meta_get(conn, &key)? else {
