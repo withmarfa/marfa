@@ -361,3 +361,28 @@ fn an_attachment_taken_away_elsewhere_stays_away_where_the_record_does_not_list_
         assert_eq!(joined_by(&folder, witness, "one.png").len(), 2, "{witness}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_quick_pass_reads_no_file_after_a_file_that_cannot_be_read_kept_the_one_time_read_from_ending()
+{
+    let (dir, folder) = settled_note("![[one.png]]");
+    write(&dir, "one.png", PNG);
+    quick(&folder);
+    note(&dir, "shut.md", "shut");
+    quick(&folder);
+    as_the_rule_before(&folder, &[]);
+    let marked = |folder: &Folder| {
+        crate::store::meta_get(&folder.core.conn().unwrap(), scan::EMBEDS_REREAD)
+            .unwrap()
+            .unwrap()
+    };
+    let shut = crate::test_folders::locked(dir.path().join("shut.md"), 0o000);
+    folder.scan().unwrap();
+    assert_eq!(marked(&folder), "1", "the read ended with a file unread");
+    assert_eq!(files_read(|| drop(quick(&folder))), 0);
+
+    drop(shut);
+    assert!(files_read(|| drop(folder.scan().unwrap())) > 0);
+    assert_eq!(marked(&folder), "2", "a full pass did not end the read");
+}

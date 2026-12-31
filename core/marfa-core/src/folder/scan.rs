@@ -309,12 +309,6 @@ impl Sweep {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Reads {
-    every: bool,
-    full: bool,
-}
-
 /// A time this cannot read has not passed, since a delete cannot be taken back.
 pub(super) fn elapsed_past(since: &str, now_ms: i64, grace: Duration) -> bool {
     millis_of(since).is_some_and(|since| now_ms.saturating_sub(since) >= grace.as_millis() as i64)
@@ -386,9 +380,11 @@ impl Folder {
             self.settle_held_states()?;
         }
         self.look_at_copies(mode == Files::Write)?;
-        let reread_embeds = crate::store::meta_get(&*self.core.conn()?, EMBEDS_REREAD)?.as_deref()
-            != Some(EMBEDS_RULE);
-        let watching = !full && !reread_embeds && mode == Files::Write && settle.is_some();
+        // On a full pass alone: one file that cannot be read keeps the read from ending, and each quick pass would then read every file.
+        let reread_embeds = full
+            && crate::store::meta_get(&*self.core.conn()?, EMBEDS_REREAD)?.as_deref()
+                != Some(EMBEDS_RULE);
+        let watching = !full && mode == Files::Write && settle.is_some();
         let plan = match reading {
             Reading::Named(scope) if watching => {
                 self.plan_scoped(&start.settings, &start.lists, scope)?
@@ -399,11 +395,7 @@ impl Folder {
             }
         };
         let keep = watching && !matches!(reading, Reading::Walk);
-        let reads = Reads {
-            every: full || reread_embeds,
-            full,
-        };
-        let mut scan = match self.walk_for_scan(start, reads, settle, mode, plan)? {
+        let mut scan = match self.walk_for_scan(start, full, settle, mode, plan)? {
             ControlFlow::Break(report) => return Ok(report),
             ControlFlow::Continue(scan) => scan,
         };
@@ -595,7 +587,7 @@ impl Folder {
     fn walk_for_scan(
         &self,
         start: ScanStart,
-        reads: Reads,
+        full: bool,
         settle: Option<Duration>,
         mode: Files,
         plan: Option<Plan>,
@@ -648,7 +640,7 @@ impl Folder {
             }
         };
         let incomplete = walked.incomplete();
-        if reads.full && walked.kept_everywhere {
+        if full && walked.kept_everywhere {
             self.clear_unfound(&walked.kept)?;
             self.forget_unwalked(&walked.kept)?;
         }
@@ -720,7 +712,7 @@ impl Folder {
         }
         Ok(ControlFlow::Continue(ScanState {
             began,
-            full: reads.every,
+            full,
             journal: Journal::Sweep,
             guard,
             scope,

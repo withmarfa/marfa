@@ -2372,7 +2372,7 @@ When a document removes an embed, a device MUST NOT delete the embedded file's `
 
 ### `folder-documents/embed-rederived`
 
-When a folder has not read its files since its device came to read an embed as a `references` edge, or came to keep the embeds that no file answers for `folder-documents/embed-file-arrives`, a device MUST read every document in the directory that embeds a file again once, at the next scan, whether or not the file changed.
+When a folder has not read its files since its device came to read an embed as a `references` edge, or came to keep the embeds that no file answers for `folder-documents/embed-file-arrives`, a device MUST read every document in the directory that embeds a file again once, at the next scan that is not a quick pass, whether or not the file changed.
 
 **Reason:** an embed once made the file's `attached-to` edge instead, and the folder's record of each document says so. A folder added afresh reads its documents again too: its first pull records each document it writes as read, and a body written under the earlier rule has no reference until it is read. A picture sent after its document can also stand with no edge to it, where no record says that the embed waited. Reading once brings each document to these rules, and the folder reads no unchanged document again for them after it.
 
