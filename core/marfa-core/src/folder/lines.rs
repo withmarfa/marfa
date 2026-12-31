@@ -4,9 +4,9 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value};
 
 use super::edge_types::{self, EdgeTypes};
-use super::embeds::{self, ATTACHMENT_EDGE, Target};
+use super::embeds::{self, ATTACHMENT_EDGE, OnDisk, Target};
 use super::shown::MovedLines;
-use super::state::{self, Line};
+use super::state::{self, Awaited, Line};
 use super::{
     FILE_TYPE, Folder, LINK_EDGE, PLACEMENT_EDGE, bytes_of, fields, local_admission_refusal,
     local_refusal_reason,
@@ -42,7 +42,7 @@ pub(super) struct EdgeWork {
     pub had_lines: Vec<Line>,
     pub shown: Shown,
     pub names_original: bool,
-    pub embeds: Vec<(String, Target)>,
+    pub embeds: Vec<OnDisk>,
     pub refused_lookups: BTreeMap<String, String>,
 }
 
@@ -226,6 +226,7 @@ pub(super) struct Outcome {
     pub held: Option<super::Hold>,
     pub refused: Vec<(Line, String)>,
     pub embeds: Vec<String>,
+    pub awaited: Vec<Awaited>,
     pub refused_lookups: BTreeMap<String, String>,
     pub unmatched: bool,
     // folder-documents/old-buffer-edges-flagged
@@ -628,7 +629,8 @@ impl Folder {
 
         let mut embedded: Vec<String> = Vec::new();
         let mut embed_reasons: Vec<String> = Vec::new();
-        for (raw, target) in &work.embeds {
+        let mut awaited: Vec<Awaited> = Vec::new();
+        for OnDisk { raw, target, named } in &work.embeds {
             let item = match target {
                 Target::At(path) => self.embedded_item(path, catalog)?,
                 _ => None,
@@ -638,8 +640,11 @@ impl Folder {
                 (Some(_), _) => {}
                 (None, Target::Outside) => embed_reasons.push(embeds::reason(raw, target)),
                 (None, _) => {
-                    links_resolved = false;
-                    embed_reasons.push(embeds::reason(raw, target));
+                    if *target != Target::Unknown {
+                        links_resolved = false;
+                        embed_reasons.push(embeds::reason(raw, target));
+                    }
+                    awaited.extend(named.clone().filter(|named| !awaited.contains(named)));
                 }
             }
         }
@@ -1001,6 +1006,7 @@ impl Folder {
             held,
             refused,
             embeds: embed_reasons,
+            awaited,
             refused_lookups: unresolved.refused,
             unmatched: unresolved.unmatched,
             unsent: work.shown.reason(&unsent),

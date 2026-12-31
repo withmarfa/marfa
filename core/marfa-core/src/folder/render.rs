@@ -84,10 +84,17 @@ impl Folder {
                 text: Ok(body),
                 links,
                 embeds: Vec::new(),
+                unanswered: Vec::new(),
                 lines: Vec::new(),
             });
         }
-        let embeds = embedded_items(&*self.core.conn()?, item, path, &body, catalog)?;
+        let found = super::embeds::shown_in(&*self.core.conn()?, item, path, &body, catalog)?;
+        let unanswered = found
+            .iter()
+            .filter(|embed| embed.item.is_none())
+            .filter_map(|embed| embed.named.clone())
+            .collect();
+        let embeds = items_of(item, found);
         let mut shown = links.clone();
         shown.extend(embeds.iter().filter(|id| !links.contains(id)).cloned());
         let mut outside = embeds.clone();
@@ -144,6 +151,7 @@ impl Folder {
             },
             links,
             embeds,
+            unanswered,
             lines: written,
         })
     }
@@ -155,6 +163,8 @@ pub(super) struct Rendered {
     pub(super) text: Result<String>,
     pub(super) links: Vec<String>,
     pub(super) embeds: Vec<String>,
+    // The embeds that name no item the copy joins to this one.
+    pub(super) unanswered: Vec<state::Awaited>,
     pub(super) lines: Vec<state::Line>,
 }
 
@@ -165,14 +175,16 @@ pub(super) fn embedded_items(
     body: &str,
     catalog: &Catalog,
 ) -> Result<Vec<String>> {
+    let shown = super::embeds::shown_in(conn, item, path, body, catalog)?;
+    Ok(items_of(item, shown))
+}
+
+fn items_of(item: &Item, shown: Vec<super::embeds::Shown>) -> Vec<String> {
     let mut embeds: Vec<String> = Vec::new();
-    for id in super::embeds::shown_in(conn, item, path, body, catalog)?
-        .into_iter()
-        .filter_map(|shown| shown.item)
-    {
+    for id in shown.into_iter().filter_map(|shown| shown.item) {
         if id != item.id && !embeds.contains(&id) {
             embeds.push(id);
         }
     }
-    Ok(embeds)
+    embeds
 }

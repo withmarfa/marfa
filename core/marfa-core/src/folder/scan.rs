@@ -8,6 +8,7 @@ use super::beneath::PendingBeneath;
 use super::default_edges::default_edges_of;
 use super::detached::{self, Places, Unread, Volumes};
 use super::elsewhere::Taken;
+use super::embeds::{OnDisk, Target};
 use super::push::{admission_hold, file_item_draft, new_document};
 use super::scoped::{Guard, Inventory, Looked, Plan, Reading, linked_elsewhere};
 use super::settings::OutsideQuery;
@@ -127,6 +128,8 @@ struct ScanStart {
 
 /// folder-documents/embed-rederived
 pub(super) const EMBEDS_REREAD: &str = "folder_embeds_references";
+/// The rule the records follow: `2` keeps the embeds that await their file.
+const EMBEDS_RULE: &str = "2";
 
 struct ScanState {
     /// When the pass began, before it captured any file's size and time.
@@ -158,7 +161,7 @@ struct ScanState {
     stats: Vec<(String, String)>,
     unchanged: HashSet<String>,
     early: HashMap<PathBuf, Vec<u8>>,
-    shown: HashMap<String, Vec<(String, embeds::Target)>>,
+    shown: HashMap<String, Vec<OnDisk>>,
     embedded: HashSet<String>,
     only_embedded: HashSet<String>,
     files: Vec<Scanned>,
@@ -196,18 +199,37 @@ fn bound_by_path(snapshot: &[state::Bound]) -> HashMap<&str, &state::Bound> {
         .collect()
 }
 
+// The documents that embed a file which `came` and which their records await.
+fn awaiting<'b>(
+    snapshot: &'b [state::Bound],
+    index: &embeds::Files,
+    came: impl Fn(&str) -> bool,
+) -> Vec<&'b str> {
+    snapshot
+        .iter()
+        .filter(|bound| {
+            bound.writes.awaited.iter().any(|embed| {
+                index
+                    .answering(&bound.path, embed)
+                    .is_some_and(|at| came(&at))
+            })
+        })
+        .map(|bound| bound.path.as_str())
+        .collect()
+}
+
 fn embedded_by(
     files: &[Scanned],
     claims: &[Option<Claim>],
-    shown: &HashMap<String, Vec<(String, embeds::Target)>>,
+    shown: &HashMap<String, Vec<OnDisk>>,
 ) -> HashMap<String, HashSet<String>> {
     let mut by_path: HashMap<String, HashSet<String>> = HashMap::new();
     for (host, claim) in files.iter().zip(claims) {
         let (Some(found), Some(claim)) = (shown.get(&host.key), claim) else {
             continue;
         };
-        for (_, target) in found {
-            if let embeds::Target::At(at) = target {
+        for embed in found {
+            if let Target::At(at) = &embed.target {
                 by_path
                     .entry(marfa_rules::names::folded(at))
                     .or_default()
@@ -364,7 +386,8 @@ impl Folder {
             self.settle_held_states()?;
         }
         self.look_at_copies(mode == Files::Write)?;
-        let reread_embeds = crate::store::meta_get(&*self.core.conn()?, EMBEDS_REREAD)?.is_none();
+        let reread_embeds = crate::store::meta_get(&*self.core.conn()?, EMBEDS_REREAD)?.as_deref()
+            != Some(EMBEDS_RULE);
         let watching = !full && !reread_embeds && mode == Files::Write && settle.is_some();
         let plan = match reading {
             Reading::Named(scope) if watching => {
@@ -435,7 +458,7 @@ impl Folder {
         self.settle_default_edges(&scan.settings)?;
         self.settle_held_states()?;
         if scan.reread_embeds && !scan.incomplete {
-            crate::store::meta_set(&*self.core.conn()?, EMBEDS_REREAD, "1")?;
+            crate::store::meta_set(&*self.core.conn()?, EMBEDS_REREAD, EMBEDS_RULE)?;
         }
         self.record_stats(&scan)?;
         self.note_limit_holds(&scan.report, full)?;
@@ -798,6 +821,42 @@ impl Folder {
         } else {
             HashSet::new()
         };
+        // folder-documents/embed-file-arrives
+        let hosts = if full {
+            Vec::new()
+        } else {
+            let arrived: HashSet<&str> = paths
+                .iter()
+                .zip(keys.iter())
+                .filter(|(path, _)| {
+                    walked
+                        .opened
+                        .get(*path)
+                        .is_some_and(|captured| captured.metadata.borrow().len() > 0)
+                })
+                .map(|(_, key)| key.as_str())
+                .collect();
+            awaiting(&scan.snapshot, index, |at| {
+                by_path.contains_key(at) || arrived.contains(at)
+            })
+        };
+        for host in hosts.into_iter().filter(|host| seen.contains(*host)) {
+            unchanged.remove(host);
+            if let Some(scoping) = scope.as_ref()
+                && !in_scope.contains(host)
+            {
+                let Some(Looked::File(path, captured)) =
+                    self.look_at(lists, &scoping.inventory, host)
+                else {
+                    return Ok(ControlFlow::Break(()));
+                };
+                walked.opened.insert(path.clone(), *captured);
+                walked.files.push(path.clone());
+                paths.push(path);
+                in_scope.insert(host.to_string());
+                keys.push(host.to_string());
+            }
+        }
         let mut reading: Vec<usize> = (0..paths.len()).collect();
         while !reading.is_empty() {
             let mut named: HashSet<String> = HashSet::new();
@@ -838,12 +897,12 @@ impl Folder {
                 );
                 let mut found = Vec::new();
                 for embed in marfa_rules::body::embeds(&read.body) {
-                    if let Some(target) = embeds::on_disk(key, &embed, index) {
-                        if let embeds::Target::At(at) = &target {
+                    if let Some(embed) = embeds::on_disk(key, &embed, index) {
+                        if let Target::At(at) = &embed.target {
                             embedded.insert(at.clone());
                             targets.insert(at.clone());
                         }
-                        found.push((embed.raw().to_string(), target));
+                        found.push(embed);
                     }
                 }
                 if !found.is_empty() {
@@ -1380,8 +1439,8 @@ impl Folder {
             .shown
             .values()
             .flatten()
-            .filter_map(|(_, target)| match target {
-                embeds::Target::At(at) => Some(at.clone()),
+            .filter_map(|embed| match &embed.target {
+                Target::At(at) => Some(at.clone()),
                 _ => None,
             })
             .collect();
@@ -1416,7 +1475,7 @@ impl Folder {
         let (report, skipped_keys) = (&mut scan.report, &mut scan.skipped_keys);
         let withheld = self.withheld()?;
         let mut work: Vec<EdgeWork> = Vec::new();
-        let mut moved_since: Vec<(String, EdgeWork)> = Vec::new();
+        let mut later: Vec<(Later, EdgeWork)> = Vec::new();
         let mut unsettled: HashSet<String> = HashSet::new();
         let judged_names = OnceCell::new();
         let peers = OnceCell::new();
@@ -1801,8 +1860,16 @@ impl Folder {
                         match edges_again(&bound) {
                             Again::Now => work.push(unchanged()?),
                             _ if reread => work.push(unchanged()?),
-                            Again::IfMoved(at) => moved_since.push((at, unchanged()?)),
-                            Again::No => {}
+                            again => {
+                                let waits = Later::of(
+                                    again,
+                                    &bound.writes.awaited,
+                                    shown.get(&file.key).map_or(&[], Vec::as_slice),
+                                );
+                                if waits != Later::default() {
+                                    later.push((waits, unchanged()?));
+                                }
+                            }
                         }
                         // An editor's atomic save gives the same bytes a new inode, so a stale record would lose the next rename.
                         let recorded = file.recorded_mark();
@@ -1947,14 +2014,13 @@ impl Folder {
                 }
             }
         }
-        // After every create of the pass, so a name made in it resolves.
+        // After every create of the pass, so a name made in it resolves and a file sent in it is bound.
         let now = state::copy_moment(&*self.core.conn()?)?;
-        work.extend(
-            moved_since
-                .into_iter()
-                .filter(|(at, _)| *at != now)
-                .map(|(_, pending)| pending),
-        );
+        for (waits, pending) in later {
+            if waits.over(&*self.core.conn()?, &now)? {
+                work.push(pending);
+            }
+        }
         unsettled.extend(removal_waits.0.iter().cloned());
         scan.stats.retain(|(key, _)| !unsettled.contains(key));
         {
@@ -2053,6 +2119,7 @@ impl Folder {
             held: Some(Hold::edges_failed(&error)),
             refused: Vec::new(),
             embeds: Vec::new(),
+            awaited: Vec::new(),
             refused_lookups: pending.refused_lookups.clone(),
             unmatched: false,
             unsent: None,
@@ -2116,6 +2183,9 @@ impl Folder {
             }
             writes.refused_lookups = outcome.refused_lookups;
             writes.unattached = outcome.unattached;
+            if rejudged {
+                writes.awaited = outcome.awaited;
+            }
             let held = outcome.held.or(kept);
             let save = writes.save;
             writes
@@ -4683,6 +4753,52 @@ enum Again {
     Now,
     IfMoved(String),
     No,
+}
+
+// What an unchanged document's edges wait for.
+#[derive(Default, PartialEq)]
+struct Later {
+    // The copy moved since this moment.
+    moved: Option<String>,
+    // One of these paths is bound.
+    came: Vec<String>,
+    // The record awaits an embed the document does not show.
+    stale: bool,
+}
+
+impl Later {
+    fn of(again: Again, awaited: &[state::Awaited], shown: &[OnDisk]) -> Later {
+        let named = |embed: &OnDisk, by: &state::Awaited| embed.named.as_ref() == Some(by);
+        Later {
+            moved: match again {
+                Again::IfMoved(at) => Some(at),
+                Again::Now | Again::No => None,
+            },
+            came: shown
+                .iter()
+                .filter(|embed| awaited.iter().any(|by| named(embed, by)))
+                .filter_map(|embed| match &embed.target {
+                    Target::At(at) => Some(at.clone()),
+                    _ => None,
+                })
+                .collect(),
+            stale: awaited
+                .iter()
+                .any(|by| !shown.iter().any(|embed| named(embed, by))),
+        }
+    }
+
+    fn over(&self, conn: &rusqlite::Connection, now: &str) -> Result<bool> {
+        if self.stale || self.moved.as_ref().is_some_and(|at| at != now) {
+            return Ok(true);
+        }
+        for at in &self.came {
+            if state::bound_at(conn, at)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 fn edges_again(bound: &state::Bound) -> Again {

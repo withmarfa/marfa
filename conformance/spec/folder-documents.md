@@ -2324,6 +2324,14 @@ When a Markdown body comes to embed a local file the folder's query does not hol
 
 **Tests:** `device/folders-frontmatter.test.ts › references an embedded file, and attaches it only where the query does not hold it`, `› sends an embedded file with its file`.
 
+### `folder-documents/embed-file-arrives`
+
+When a scan finds a file that an unchanged document embeds, and no file the folder had sent answered that embed when the device last made the document's edges, a device MUST treat the document as one that comes to embed the file.
+
+**Reason:** an app saves a note and its pictures at one moment, and a watch can read the note while a picture is still being written. A picture outside the query that nothing attaches reaches no other copy of the folder.
+
+**Tests:** `device/folders-late-embeds-live.test.ts › joins a picture saved with its note to it under a watch, and a second copy of the folder receives it`, `› joins a picture written after its note was sent to it under a watch`, `› joins the pictures that come between separate scans and pushes, and leaves an attachment taken away elsewhere`.
+
 ### `folder-documents/embed-edge-held-line`
 
 When a document's `has-attachment` line that was held resolves or is taken out, a device MUST create the `attached-to` edge for each file outside the folder's query that the body embedded while the line was held and that no edge attaches to the document.
@@ -2356,11 +2364,11 @@ When a document removes an embed, a device MUST NOT delete the embedded file's `
 
 ### `folder-documents/embed-rederived`
 
-When a folder has not read its files since its device came to read an embed as a `references` edge, a device MUST read every document in the directory that embeds a file again once, at the next scan, whether or not the file changed.
+When a folder has not read its files since its device came to read an embed as a `references` edge, or came to keep the embeds that no file answers for `folder-documents/embed-file-arrives`, a device MUST read every document in the directory that embeds a file again once, at the next scan, whether or not the file changed.
 
-**Reason:** an embed once made the file's `attached-to` edge instead, and the folder's record of each document says so. A folder added afresh reads its documents again too: its first pull records each document it writes as read, and a body written under the earlier rule has no reference until it is read. Reading once brings each document to this rule, and the folder reads no unchanged document again after it.
+**Reason:** an embed once made the file's `attached-to` edge instead, and the folder's record of each document says so. A folder added afresh reads its documents again too: its first pull records each document it writes as read, and a body written under the earlier rule has no reference until it is read. A picture sent after its document can also stand with no edge to it, where no record says that the embed waited. Reading once brings each document to these rules, and the folder reads no unchanged document again for them after it.
 
-**Tests:** `device/folders-frontmatter.test.ts › reads its embeds again once, and keeps only an outside file's attachment the earlier rule made`, `› references the files a document already embeds when the folder is added afresh`.
+**Tests:** `device/folders-frontmatter.test.ts › reads its embeds again once, and keeps only an outside file's attachment the earlier rule made`, `› references the files a document already embeds when the folder is added afresh`, `› joins a picture that was sent with no edge to the document that embeds it, once`.
 
 ### `folder-documents/embed-rederived-attachment`
 

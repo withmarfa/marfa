@@ -395,10 +395,7 @@ impl Folder {
                 });
                 pending.embeds = marfa_rules::body::embeds(body)
                     .iter()
-                    .filter_map(|embed| {
-                        let target = embeds::on_disk(&bound.path, embed, &files)?;
-                        Some((embed.raw().to_string(), target))
-                    })
+                    .filter_map(|embed| embeds::on_disk(&bound.path, embed, &files))
                     .collect();
                 self.queue_edges(
                     pending,

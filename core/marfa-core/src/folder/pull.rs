@@ -92,6 +92,7 @@ struct Rendering<'a> {
     members: &'a HashSet<String>,
     pick: Option<&'a Pick>,
     in_place: InPlace<'a>,
+    bound_files: std::cell::OnceCell<super::embeds::Files>,
 }
 
 // Let go of together, because each letting go reads the whole queue.
@@ -124,6 +125,33 @@ impl Drop for InPlace<'_> {
 }
 
 impl Rendering<'_> {
+    // The embeds a pulled document waits on a file for: not one whose file the folder has, which no edge joins to it.
+    fn awaited(
+        &self,
+        conn: &rusqlite::Connection,
+        host: &str,
+        unanswered: Vec<state::Awaited>,
+    ) -> Result<Vec<state::Awaited>> {
+        if unanswered.is_empty() {
+            return Ok(unanswered);
+        }
+        let files = match self.bound_files.get() {
+            Some(files) => files,
+            None => {
+                let paths: Vec<String> = state::bound_paths(conn)?
+                    .into_iter()
+                    .map(|(path, _)| path)
+                    .collect();
+                self.bound_files
+                    .get_or_init(|| super::embeds::Files::of(&paths))
+            }
+        };
+        Ok(unanswered
+            .into_iter()
+            .filter(|embed| files.answering(host, embed).is_none())
+            .collect())
+    }
+
     fn bind(&self, conn: &rusqlite::Connection, bound: &state::Bound) -> Result<()> {
         self.context
             .borrow_mut()
@@ -556,6 +584,7 @@ impl Folder {
             members: &self.members(&settings)?,
             pick: None,
             in_place: InPlace::of(&self.core),
+            bound_files: Default::default(),
         };
         let withheld = self.withheld()?;
         self.write_placed(&entry, &rendering, &withheld, None, &mut report)?;
@@ -1132,6 +1161,7 @@ impl Folder {
             members: &members,
             pick: pick.as_ref(),
             in_place: InPlace::of(&self.core),
+            bound_files: Default::default(),
         };
         let mut refused: HashSet<String> = HashSet::new();
         let removing: HashSet<String> = state::taken(&*self.core.conn()?)?
@@ -1434,7 +1464,11 @@ impl Folder {
                 };
                 (
                     text.into_bytes(),
-                    (rendered.links, rendered.embeds),
+                    (
+                        rendered.links,
+                        rendered.embeds,
+                        rendering.awaited(&*self.core.conn()?, &want, rendered.unanswered)?,
+                    ),
                     rendered.lines,
                 )
             }
@@ -1684,7 +1718,10 @@ impl Folder {
                     lines: lines.clone(),
                     edit_line: None,
                     held: None,
-                    writes: state::Writes::default(),
+                    writes: state::Writes {
+                        awaited: wrote.2,
+                        ..state::Writes::default()
+                    },
                     bases: {
                         let mut bases = Bases::fresh();
                         bases.add_written(
@@ -1734,6 +1771,7 @@ impl Folder {
             .unwrap_or_default();
         writes.deferred_title = None;
         writes.misread = false;
+        writes.awaited = wrote.2.clone();
         // A file with a refused change is written only once it is gone, and shows none of it then.
         writes.refused.retain(|refused| !refused.change.shown());
         let mut edit_line = bound.as_ref().and_then(|bound| bound.edit_line);
@@ -3606,6 +3644,7 @@ mod tests {
                 members: &HashSet::new(),
                 pick: None,
                 in_place: InPlace::of(&folder.core),
+                bound_files: Default::default(),
             };
             let entry = Placing {
                 item: &item,
@@ -3761,6 +3800,7 @@ mod tests {
                 members: &HashSet::new(),
                 pick: None,
                 in_place: InPlace::of(&folder.core),
+                bound_files: Default::default(),
             };
             let entry = Placing {
                 item: &item,
