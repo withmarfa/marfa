@@ -690,6 +690,60 @@ If the server answers `setup claim` `401 setup_proof_invalid`, then the CLI MUST
 
 **Tests:** `device/contract.test.ts › exits 1, not 5, when the server refuses the setup code`.
 
+### `cli/setup-socket-found`
+
+When `setup status`, `setup code` or `setup open` runs without `--socket` and the CLI finds one Marfa on this machine that runs outside Docker, in the default folder of `marfa server install`, in the folder a service of this machine runs `marfa server` for or at `/data/control/marfa.sock`, the CLI MUST send the request through that Marfa's private socket.
+
+**Reason:** the setup page shows these commands to a person who cannot find the setup code, and who knows no socket. The container image keeps its socket at `/data/control/marfa.sock`, so the commands work the same inside a container.
+
+**Tests:** `cli/setup-socket.test.ts › asks the one Marfa on this machine for its status, a new code and a link, with no socket named`.
+
+### `cli/setup-socket-several`
+
+If `setup status`, `setup code` or `setup open` runs without `--socket` and the CLI finds more than one Marfa on this machine (`cli/setup-socket-found`), then the CLI MUST exit 2 with `usage`, naming the command for each and sending no request.
+
+**Reason:** a new setup code ends the last one, so a guess could end the code of another Marfa.
+
+**Tests:** `cli/setup-socket.test.ts › names each Marfa on this machine where there are two, and asks neither`.
+
+### `cli/setup-socket-none`
+
+If `setup status`, `setup code` or `setup open` runs without `--socket` and the CLI finds no Marfa on this machine (`cli/setup-socket-found`), then the CLI MUST exit 2 with `usage`, saying where the socket is in an install's folder and in a container.
+
+**Tests:** `cli/setup-socket.test.ts › says what to pass where no Marfa is on this machine`.
+
+### `cli/setup-socket-container`
+
+If `setup status`, `setup code` or `setup open` runs without `--socket` and the one Marfa the CLI finds on this machine (`cli/setup-socket-found`) is an install in Docker, then the CLI MUST exit 2 with `usage`, naming the `docker exec` command that runs it inside the container.
+
+**Reason:** the container's socket is not reached from the machine that runs it.
+
+**Tests:** `cli/setup-socket.test.ts › gives the command to run inside the container of an install in Docker`.
+
+### `cli/setup-socket-stopped`
+
+If no server answers on the private socket that `setup status`, `setup code` or `setup open` found, then the CLI MUST exit 3, saying that the Marfa isn't running.
+
+**Reason:** a stopped server can leave its socket's file behind, and a person told that no Marfa was found would look for the wrong thing.
+
+**Tests:** `cli/setup-socket.test.ts › says that a Marfa whose socket no server answers on isn't running`.
+
+### `cli/setup-socket-other-server`
+
+If `setup status`, `setup code` or `setup open` runs without `--socket` and with `--url`, `--key`, `--profile`, or a `MARFA_API_URL`, `MARFA_API_KEY` or `MARFA_PROFILE` that is not empty, then the CLI MUST exit 2 with `usage` and send no request.
+
+**Reason:** each names a server, which may not be the one on this machine.
+
+**Tests:** `cli/setup-socket.test.ts › asks no Marfa here when the command names a server another way`.
+
+### `cli/recover-socket-named`
+
+If `owner recover` runs without `--socket`, then the CLI MUST exit 2 with `usage`, naming the command for each Marfa on this machine and sending no request.
+
+**Reason:** recovering replaces the owner's password and ends every browser session, so the person says which Marfa.
+
+**Tests:** `cli/setup-socket.test.ts › recovers no password without a socket, and gives the command that names it`.
+
 ### `cli/local-socket-exclusive`
 
 When `--socket PATH` is supplied, the CLI MUST reject ordinary URL or credential selection.

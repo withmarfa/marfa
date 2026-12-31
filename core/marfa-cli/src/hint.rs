@@ -229,7 +229,7 @@ fn confirm_address(aim: &Aim, details: Option<&Value>) -> String {
 }
 
 /// Leaves out the arguments that name a server, which `--socket` replaces.
-fn same_command(args: &[OsString]) -> String {
+pub(crate) fn same_command(args: &[OsString]) -> String {
     let mut kept = Vec::new();
     let mut words = args.iter().skip(1);
     while let Some(word) = words.next() {
