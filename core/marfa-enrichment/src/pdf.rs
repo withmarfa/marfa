@@ -125,12 +125,13 @@ mod native {
         let rotation = page.rotation()?;
         if rotation != PdfPageRenderRotation::None {
             let text = page.text()?;
-            if is_turned(&text) {
+            if is_turned(&text, bounds) {
                 return Ok(characters_within(&text, bounds));
             }
             drop(text);
             // PDFium orders lines by the page as shown. For text stored upright
-            // that reverses them, and joins the wrong halves of hyphenated words.
+            // that reverses them, and joins the wrong halves of hyphenated words
+            // (PDFium chromium/8206).
             page.set_rotation(PdfPageRenderRotation::None);
         }
         let read = page.text().map(|text| text.inside_rect(bounds));
@@ -139,11 +140,17 @@ mod native {
         read
     }
 
-    fn is_turned(text: &PdfPageText) -> bool {
+    fn lies_on(character: &PdfPageTextChar, bounds: PdfRect) -> bool {
+        character
+            .tight_bounds()
+            .is_ok_and(|at| at.does_overlap(&bounds))
+    }
+
+    fn is_turned(text: &PdfPageText, bounds: PdfRect) -> bool {
         let chars = text.chars();
         let balance: i64 = chars
             .iter()
-            .filter(|c| !c.is_generated().unwrap_or(true))
+            .filter(|c| !c.is_generated().unwrap_or(true) && lies_on(c, bounds))
             .map(|c| match c.angle_radians() {
                 Ok(angle) if angle.cos() < 0.5 => 1,
                 _ => -1,
@@ -160,11 +167,16 @@ mod native {
         let units: Vec<u16> = text
             .chars()
             .iter()
-            .filter(|c| {
-                c.is_generated().unwrap_or(false)
-                    || c.tight_bounds().is_ok_and(|at| at.does_overlap(&bounds))
+            .map(|c| {
+                let unit = c.unicode_value() as u16;
+                // A space has no width, so one on an edge is outside. A character
+                // left out still ends the word before it.
+                if c.is_generated().unwrap_or(false) || unit == 0x20 || lies_on(&c, bounds) {
+                    unit
+                } else {
+                    u16::from(b'\n')
+                }
             })
-            .map(|c| c.unicode_value() as u16)
             .filter(|&unit| unit != 0)
             .collect();
         String::from_utf16_lossy(&units)
