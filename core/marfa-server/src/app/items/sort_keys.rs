@@ -79,11 +79,18 @@ pub fn add(tx: &Transaction<'_>, rules: &Rules, type_id: &str, name: &str) -> Re
     Ok(true)
 }
 
+fn undeclared(tx: &Transaction<'_>, rules: &Rules) -> Result<Vec<(String, String)>> {
+    let mut kept = kept(tx)?;
+    kept.retain(|(type_id, name)| !declares(rules, type_id, name));
+    Ok(kept)
+}
+
+pub fn queued(tx: &Transaction<'_>, rules: &Rules) -> Result<bool> {
+    Ok(more(tx)? || !undeclared(tx, rules)?.is_empty())
+}
+
 pub fn drop_undeclared(tx: &Transaction<'_>, rules: &Rules) -> Result<()> {
-    for (type_id, name) in kept(tx)? {
-        if declares(rules, &type_id, &name) {
-            continue;
-        }
+    for (type_id, name) in undeclared(tx, rules)? {
         tx.prepare_cached("DELETE FROM sort_indexes WHERE type = ?1 AND name = ?2")?
             .execute([&type_id, &name])?;
         tx.prepare_cached(

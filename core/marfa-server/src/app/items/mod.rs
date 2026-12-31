@@ -880,6 +880,10 @@ pub fn reindex_page(tx: &Transaction<'_>, rules: &Rules) -> Result<bool> {
     Ok(text || addressed)
 }
 
+pub fn reindex_queued(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(index::queued(tx)? || addresses::queued(tx)?)
+}
+
 pub fn rekey_changed(
     tx: &Transaction<'_>,
     before: &Rules,
