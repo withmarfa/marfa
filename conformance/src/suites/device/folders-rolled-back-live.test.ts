@@ -14,6 +14,7 @@ import { basename, join } from "node:path";
 import { MarfaClient } from "../../client/api.js";
 import { CliFolder } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
+import { png } from "../../utils/avatars.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { withFault } from "../../utils/device-faults.js";
 import { DAY_MS } from "../../utils/moved-clock.js";
@@ -1616,6 +1617,65 @@ describe("a folder whose server did not go back", () => {
       ).toMatchObject({ body: "after the purge\n" });
     },
     TIMEOUT,
+  );
+
+  // The clock moves on and the log loses events, which a second run could not undo.
+  it.for(["waits", "was sent and not read back before the log aged past it"])(
+    "goes on after a person releases a picture's change that Marfa had set aside, where the change %s, and the server keeps the change",
+    { retry: 0, timeout: TIMEOUT },
+    async (state, { signal }) => {
+      const w = await world("released-picture");
+      const made = await w.client().createFolder({
+        title: "released-picture",
+        query: { types: ["core.note", "core.file.image"] },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const a = mac(w, "released-picture").at("A");
+      value(await a.add(made.data.item.id));
+      writeFileSync(join(a.dir, "Pic.png"), png(8, 8, 1));
+      value(await a.push());
+      const cursor = value(await a.push()).catch_up.caught_up?.cursor;
+      expect(cursor).toBeDefined();
+      const pictures = async () =>
+        (await w.client().listItems({ type: "core.file.image" })).data.data;
+      const [before] = await pictures();
+      expect(before?.version).toBe(1);
+      writeFileSync(join(a.dir, "Pic.png"), png(8, 8, 2));
+      // Five answers the device cannot read set the upload aside, and refuse the change that waits for it.
+      w.answerInstead((method, path) =>
+        method === "POST" && path === "/blobs"
+          ? { status: 200, body: { unreadable: true } }
+          : undefined,
+      );
+      for (let push = 0; push < 5; push += 1) value(await a.push());
+      w.answerInstead(() => undefined);
+      const aside = value(await a.device().queue());
+      expect(aside.map((write) => [write.kind, write.verdict])).toEqual([
+        ["upload_blob", "dead"],
+        ["update_item", "refused"],
+      ]);
+      value(await a.device().release({ id: aside[0]!.id }));
+      if (state !== "waits") {
+        let sent = false;
+        w.answerInstead((method, path) => {
+          if (sent) return OUT_OF_REACH;
+          sent = method === "PATCH" && path === `/items/${before!.id}`;
+          return undefined;
+        });
+        value(await a.push());
+        w.answerInstead(() => undefined);
+        expect((await pictures())[0]?.version, "the change arrived").toBe(2);
+        await ageLogPast(w, w.original.stateDir, cursor!, signal);
+      }
+
+      value(await a.pullCatchingUp());
+      value(await a.push());
+      value(await a.push());
+      const [after] = await pictures();
+      expect(after).toMatchObject({ id: before!.id, version: 2 });
+      expect(after!.properties.blob_ref).not.toBe(before!.properties.blob_ref);
+      expect(value(await a.device().queue())).toEqual([]);
+    },
   );
 
   const waiting: [string, (dir: string, turn: number) => void][] = [

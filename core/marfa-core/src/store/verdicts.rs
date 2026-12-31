@@ -649,6 +649,13 @@ pub fn release_tracking_instance_changes(
         )?;
     }
     if refused_by_dependency {
+        // `queue-and-verdicts/release-keeps-server-row`: the refusal let that row go.
+        let write = queued_write(conn, id)?.expect("released row exists");
+        match (write.kind.subject(), write.subject_id()) {
+            (Some(Subject::Item), Some(item)) => super::stamps::hold_beneath_item(conn, item)?,
+            (Some(Subject::Edge), Some(edge)) => super::stamps::hold_beneath_edge(conn, edge)?,
+            _ => {}
+        }
         crate::folder::state::wait_on_released(conn, id)?;
     }
     let rows = kind.parse::<WriteKind>()?.rows();

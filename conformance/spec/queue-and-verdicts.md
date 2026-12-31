@@ -2152,6 +2152,14 @@ When a caller releases writes, a device MUST lay each of them back over the copy
 
 **Tests:** `device/waiting-projections.test.ts › sends an unsent dependent edit after release in %s order`, `› keeps a %s edit visible after a newer server item arrives`.
 
+### `queue-and-verdicts/release-keeps-server-row`
+
+When a caller releases a write, a device MUST NOT take a value of the write for the server's own at the version the copy held before the write.
+
+**Reason:** the copy shows the write over the item or edge (`queue-and-verdicts/release-lays-over`) at the version the server gave. The server's own value at that version is another, so a device that compared the write's value with it would take the server for one that was put back.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › goes on after a person releases a picture's change that Marfa had set aside, where the change %s, and the server keeps the change`.
+
 ### `queue-and-verdicts/withdraw-refused-reasons`
 
 When a caller withdraws a write that is not `dead` and not `blocked` `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, other than one `device/restored-kept-waits-withdrawn` takes out, a device MUST answer that it withdrew no write, changing nothing.
