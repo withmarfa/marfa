@@ -695,7 +695,8 @@ fn keep(remote: &Remote, out: &Printer, resume: &dyn Fn(&str)) -> Result<(), Cli
             }
             Err(error) => return Err(error),
         }
-        credentials::keep(remote.origin(), &Kept::Key { key })
+        credentials::keep(remote.origin(), &Kept::Key { key })?;
+        credentials::make_current(remote.origin())
     })?;
     resume(remote.origin());
     out.report(&json!({ "origin": remote.origin(), "kept": "key" }), |_| {

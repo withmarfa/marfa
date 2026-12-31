@@ -419,9 +419,9 @@ fn refresh_locked(origin: &str, refused: Option<&str>) -> Result<Kept, CliError>
     let token = match answer.and_then(token_set) {
         Ok(token) => token,
         // Only a dead grant, or a token endpoint that is no longer served,
-        // drops the token; a 429 or any other refusal leaves it. The origin
-        // stays current so the next command names the server and
-        // `marfa login`.
+        // drops the token; a 429 or any other refusal leaves it. The current
+        // server is not touched, so a bare command still names this one and
+        // `marfa login` where it was current.
         Err(CliError::Refused { code, status, .. })
             if code == "invalid_grant" || code == "invalid_client" || status == 404 =>
         {
@@ -1185,6 +1185,37 @@ mod tests {
     }
 
     #[test]
+    fn a_renewal_on_one_server_leaves_another_current() {
+        let (endpoint, door) = token_door(
+            "200 OK",
+            r#"{"access_token":"marfa_at_new","refresh_token":"marfa_rt_new","expires_in":3600}"#,
+        );
+        let watched = door.url.clone();
+        let chosen = format!("https://chosen.invalid:{}", std::process::id());
+        let _keychain = credentials::hold(&watched);
+        credentials::keep(&watched, &stale_token(&endpoint)).unwrap();
+        credentials::make_current(&chosen).unwrap();
+        assert_eq!(refresh(&watched, None).unwrap().bearer(), "marfa_at_new");
+        door.received();
+        assert_eq!(credentials::current().unwrap(), Some(chosen));
+    }
+
+    #[test]
+    fn a_renewal_with_no_current_server_sets_none() {
+        let (endpoint, door) = token_door(
+            "200 OK",
+            r#"{"access_token":"marfa_at_new","refresh_token":"marfa_rt_new","expires_in":3600}"#,
+        );
+        let watched = door.url.clone();
+        let _keychain = credentials::hold(&watched);
+        credentials::keep(&watched, &stale_token(&endpoint)).unwrap();
+        assert_eq!(credentials::current().unwrap(), None);
+        assert_eq!(refresh(&watched, None).unwrap().bearer(), "marfa_at_new");
+        door.received();
+        assert_eq!(credentials::current().unwrap(), None);
+    }
+
+    #[test]
     fn a_dead_grant_ends_the_sign_in_and_any_other_refusal_leaves_it() {
         let root = format!(
             r#"{{"name":"marfa","contract":{}}}"#,
@@ -1206,6 +1237,7 @@ mod tests {
         let origin = door.url.clone();
         let _keychain = credentials::hold(&origin);
         credentials::keep(&origin, &stale_token(&endpoint)).unwrap();
+        credentials::make_current(&origin).unwrap();
         let outcome = refresh(&origin, None);
         assert!(
             matches!(outcome, Err(CliError::Refused { status: 429, .. })),
@@ -1248,6 +1280,7 @@ mod tests {
         let origin = door.url.clone();
         let _keychain = credentials::hold(&origin);
         credentials::keep(&origin, &stale_token(&endpoint)).unwrap();
+        credentials::make_current(&origin).unwrap();
         let outcome = refresh(&origin, None);
         door.received();
         assert!(
