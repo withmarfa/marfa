@@ -461,7 +461,12 @@ describe("signing in again in a browser that holds a session", () => {
   }
 
   async function expectReplaced(
-    { elsewhere, others, held, heldId }: Awaited<ReturnType<typeof twoBrowsers>>,
+    {
+      elsewhere,
+      others,
+      held,
+      heldId,
+    }: Awaited<ReturnType<typeof twoBrowsers>>,
     signedIn: Response,
   ): Promise<void> {
     const fresh = sessionCookie(signedIn);

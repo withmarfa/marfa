@@ -900,7 +900,14 @@ async fn a_cookie_that_names_no_live_session_ends_nothing_and_is_answered_as_a_l
             .headers
             .get_all(header::SET_COOKIE)
             .iter()
-            .map(|line| line.to_str().unwrap().split('=').next().unwrap().to_string())
+            .map(|line| {
+                line.to_str()
+                    .unwrap()
+                    .split('=')
+                    .next()
+                    .unwrap()
+                    .to_string()
+            })
             .collect();
         let location = reply.headers.get(header::LOCATION).cloned();
         (reply.status, location, cookies)

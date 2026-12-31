@@ -836,8 +836,15 @@ mod tests {
             .expect("an attempt past the shared hour waited for the queue");
         assert_eq!(app.passwords.open_places_left(), places);
         drop(held);
-        let owner =
-            with_password(&app, USERNAME.into(), PASSWORD.into(), None, None, from(200)).await;
+        let owner = with_password(
+            &app,
+            USERNAME.into(),
+            PASSWORD.into(),
+            None,
+            None,
+            from(200),
+        )
+        .await;
         assert!(owner.is_ok());
     }
 
@@ -1057,9 +1064,15 @@ mod tests {
             let app = app.clone();
             let username = username.to_string();
             attempts.spawn(async move {
-                let answer =
-                    with_password(&app, username, "a guess".into(), None, None, from(first + k))
-                        .await;
+                let answer = with_password(
+                    &app,
+                    username,
+                    "a guess".into(),
+                    None,
+                    None,
+                    from(first + k),
+                )
+                .await;
                 answer.err().unwrap().code
             });
         }
@@ -1091,8 +1104,15 @@ mod tests {
     async fn attempts_together_past_the_shared_hour_wait_alike_at_the_owners_username_and_any_other()
      {
         let (_dir, app) = claimed().await;
-        let warmed =
-            with_password(&app, USERNAME.into(), "a guess".into(), None, None, from(199)).await;
+        let warmed = with_password(
+            &app,
+            USERNAME.into(),
+            "a guess".into(),
+            None,
+            None,
+            from(199),
+        )
+        .await;
         assert!(warmed.is_err());
         spend_the_shared_hour(&app);
         let places = app.passwords.open_places_left();
@@ -1118,7 +1138,14 @@ mod tests {
     async fn a_stand_in_queue_is_dropped_once_nothing_holds_it() {
         let (_dir, app) = claimed().await;
         spend_the_shared_hour(&app);
-        let attempt = with_password(&app, "someone".into(), "a guess".into(), None, None, from(1));
+        let attempt = with_password(
+            &app,
+            "someone".into(),
+            "a guess".into(),
+            None,
+            None,
+            from(1),
+        );
         let mut attempt = Box::pin(attempt);
         let held = async {
             while app.passwords.stand_ins_held() == 0 {

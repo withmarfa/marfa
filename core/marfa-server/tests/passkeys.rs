@@ -1062,9 +1062,8 @@ async fn a_passkey_sign_in_ends_the_session_its_browser_held_only_once_it_succee
     instance.add(&device).await;
     let held = &instance.owner;
     let elsewhere = instance.signed_in().await;
-    let is_live = async |cookie: &str| {
-        instance.get("/owner/passkeys", cookie).await.status == StatusCode::OK
-    };
+    let is_live =
+        async |cookie: &str| instance.get("/owner/passkeys", cookie).await.status == StatusCode::OK;
     let sign_in = "/auth/passkeys/sign-in/options";
 
     let asked = instance.asked(sign_in, held).await;

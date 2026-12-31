@@ -3718,9 +3718,7 @@ async fn a_code_that_asks_for_a_fresh_sign_in_is_approved_from_the_session_that_
         .send(post_form("/auth/device/consent", Some(&fresh), &fields))
         .await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.text);
-    let issued = instance
-        .poll(&client, text_at(&asked, "device_code"))
-        .await;
+    let issued = instance.poll(&client, text_at(&asked, "device_code")).await;
     assert_eq!(issued.status, StatusCode::OK, "{}", issued.text);
 }
 
