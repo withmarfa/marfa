@@ -317,8 +317,8 @@ pub fn location() -> Option<&'static std::path::Path> {
     keychain().location()
 }
 
-/// Every test that keeps a credential writes the one `current` entry, so
-/// tests running at once would read each other's origin back.
+// Tests share the one `current` entry, so those running at once would read
+// each other's origin back.
 #[cfg(test)]
 pub(crate) fn hold(origin: &str) -> Held {
     static KEYCHAIN: std::sync::Mutex<()> = std::sync::Mutex::new(());
