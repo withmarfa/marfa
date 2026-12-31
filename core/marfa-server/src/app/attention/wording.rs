@@ -1,9 +1,12 @@
 //! An error a concern repeats is written for the server's API as well, so it can name a setting
 //! by its key or a command. The owner reads neither: the keys go in the concern's own field.
 
-use crate::settings::registry;
+use crate::settings::registry::{
+    self, OBJECT_STORE_BUCKET, OBJECT_STORE_ENDPOINT, OBJECT_STORE_PATH_STYLE,
+    OBJECT_STORE_SECRET_ACCESS_KEY,
+};
 
-const PHRASES: [(&str, &str); 7] = [
+const PHRASES: [(&str, &str); 8] = [
     (
         "run `marfa backups folder adopt`",
         "adopt the backup folder",
@@ -22,6 +25,10 @@ const PHRASES: [(&str, &str); 7] = [
         "private addresses aren't allowed",
     ),
     ("turn allow_private_addresses on", "allow private addresses"),
+    (
+        "set object_store_access_key_id and object_store_secret_access_key",
+        "set the object store's access key ID and secret key",
+    ),
     (" (disk_reserve_bytes)", ""),
 ];
 
@@ -60,6 +67,22 @@ fn keys_in(text: &str) -> Vec<&'static str> {
         rest = &rest[end..];
     }
     found
+}
+
+// An error about path style names the bucket and the address only to say why it is needed.
+fn to_set(mut named: Vec<&'static str>) -> Vec<&'static str> {
+    let secret = OBJECT_STORE_SECRET_ACCESS_KEY.entry.key;
+    if named.contains(&OBJECT_STORE_PATH_STYLE.entry.key) {
+        return vec![OBJECT_STORE_PATH_STYLE.entry.key];
+    }
+    if named.contains(&OBJECT_STORE_BUCKET.entry.key)
+        || named.contains(&OBJECT_STORE_ENDPOINT.entry.key)
+    {
+        // Changing either removes the stored secret.
+        named.retain(|key| *key != secret);
+        named.push(secret);
+    }
+    named
 }
 
 fn listed(names: &[&str]) -> String {
@@ -102,9 +125,9 @@ pub fn capitalized(text: &str) -> String {
     }
 }
 
-// The error in words for the owner, with the settings it named by key, in the order it did.
+// The error in words for the owner, with the settings to change, in the order to set them.
 pub fn plain(error: &str) -> (String, Vec<&'static str>) {
-    let settings = keys_in(error);
+    let settings = to_set(keys_in(error));
     let mut text = unread(error).unwrap_or_else(|| error.to_string());
     for (phrase, words) in PHRASES {
         text = text.replace(phrase, words);
@@ -134,6 +157,7 @@ pub fn plain(error: &str) -> (String, Vec<&'static str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::outbound::store::Refused;
 
     #[test]
     fn an_error_that_names_settings_says_them_in_words_and_lists_their_keys() {
@@ -157,7 +181,31 @@ mod tests {
                 "The stored backup_path, object_store_bucket settings do not read.",
                 "The server can't read what is stored for the backup folder and the object store's \
                  bucket, so set each again.",
-                &["backup_path", "object_store_bucket"],
+                &[
+                    "backup_path",
+                    "object_store_bucket",
+                    "object_store_secret_access_key",
+                ],
+            ),
+            (
+                "object_store_path_style is false, so the bucket goes before the host of \
+                 object_store_endpoint, which must then be a name, not an IP address; set \
+                 object_store_path_style to true to reach the store at an address",
+                "Path-style addressing is off, so the bucket goes before the host of the object \
+                 store's address, which must then be a name, not an IP address; turn on \
+                 path-style addressing to reach the store at an address",
+                &["object_store_path_style"],
+            ),
+            (
+                Refused::Credentials.reason(),
+                "The address the object store's credentials are fetched from is not public, and \
+                 private addresses aren't allowed; set the object store's access key ID and \
+                 secret key, or allow private addresses",
+                &[
+                    "allow_private_addresses",
+                    "object_store_access_key_id",
+                    "object_store_secret_access_key",
+                ],
             ),
             (
                 "more than it can hold, which `max_bulk_request_bytes` sets.",

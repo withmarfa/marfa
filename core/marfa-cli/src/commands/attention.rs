@@ -55,6 +55,17 @@ fn describe_all(answer: &Value, here: &[Kept], server: &str) -> String {
 const FOLDER: &str = "backup_path";
 const STORE: &str = "object_store_";
 const STORE_SECRET: &str = "object_store_secret_access_key";
+const STORE_PLACE: [&str; 2] = ["object_store_bucket", "object_store_endpoint"];
+
+// Only the secret has an order: changing the bucket or the address removes it.
+fn order(keys: &[&str]) -> &'static str {
+    let moves = |key: &&str| STORE_PLACE.contains(key);
+    if keys.contains(&STORE_SECRET) && keys.iter().any(moves) {
+        ", in this order"
+    } else {
+        ""
+    }
+}
 
 // The commands that act on a concern, each reaching the server that `server` names.
 fn steps(concern: &Value, server: &str) -> Vec<String> {
@@ -79,7 +90,7 @@ fn steps(concern: &Value, server: &str) -> Vec<String> {
         settings.iter().partition(|key| key.starts_with(STORE));
     let in_order = |label: &str, keys: &[&str]| match keys {
         [one] => vec![format!("{label}: {}", set(one))],
-        several => std::iter::once(format!("{label}, in this order:"))
+        several => std::iter::once(format!("{label}{}:", order(several)))
             .chain(several.iter().map(|key| format!("  {}", set(key))))
             .collect(),
     };
@@ -237,6 +248,16 @@ mod tests {
             (
                 json!({ "kind": "setting", "reference": "heartbeat_url", "settings": ["heartbeat_url"] }),
                 &["To change it: `marfa --url http://h config set heartbeat_url`"],
+            ),
+            (
+                json!({ "kind": "health", "reference": "backups", "settings": [
+                    "allow_private_addresses", "object_store_access_key_id",
+                ] }),
+                &[
+                    "To change it:",
+                    "  `marfa --url http://h config set allow_private_addresses <value>`",
+                    "  `marfa --url http://h config set object_store_access_key_id <value>`",
+                ],
             ),
             (
                 json!({ "kind": "setting", "reference": "webhooks/w1/secret" }),

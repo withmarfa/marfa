@@ -1190,7 +1190,7 @@ describe("a stored store setting that does not read", () => {
         const told = await storeConcerns(server);
         expect(told).toHaveLength(1);
         expectPlainWords(told[0]!);
-        expect(told[0]!.settings).toContain("object_store_path_style");
+        expect(told[0]!.settings).toEqual(["object_store_path_style"]);
         expect(told[0]!.description).not.toContain(
           new URL(process.env.MARFA_OBJECT_STORE_ENDPOINT!).hostname,
         );

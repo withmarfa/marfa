@@ -48,7 +48,7 @@ The server MUST NOT name an operation of its API, a `marfa` command or the key o
 
 ### `instance/attention-settings`
 
-Where changing a stored setting can clear an entry, when the server answers `GET /attention`, the server MUST list in the entry's `settings` the key of each such setting, in the order to set them.
+Where an entry's description tells the owner to change a stored setting, when the server answers `GET /attention`, the server MUST list in the entry's `settings` the key of each setting to change, in the order to set them.
 
 **Reason:** a client offers the fix from the keys, without reading the description. The order matters where changing one setting removes another, as an object store's bucket removes its stored secret (`instance/store-secret-removed`).
 
@@ -64,7 +64,7 @@ When a caller that holds `instance.read` and not `config.manage` sends `GET /att
 
 ### `instance/attention-settings-absent`
 
-Where no stored setting can clear an entry, when the server answers `GET /attention`, the server MUST leave `settings` out of the entry.
+Where an entry's description tells the owner to change no stored setting, when the server answers `GET /attention`, the server MUST leave `settings` out of the entry.
 
 **Tests:** `compliance/connector-attention.test.ts › lists a connector with no registration by its plugin, once a day has passed since it was last expected to start`.
 

@@ -7310,7 +7310,7 @@ export interface components {
             title: string;
             /** @description What is wrong and what the owner can do, in plain words. It names no operation, command or setting's key, except in an error a connector reported. */
             description: string;
-            /** @description The settings to change to clear the concern, by the keys `GET /config/settings` lists, in the order to set them. Present only when a stored setting can clear it. A list can offer alternatives, such as a backup folder or an object store. */
+            /** @description The settings to change to clear the concern, by the keys `GET /config/settings` lists, in the order to set them. Present only when the description says to change a setting. A list can offer alternatives, such as a backup folder or an object store. */
             settings?: string[];
         };
         /** @description An error response. */
