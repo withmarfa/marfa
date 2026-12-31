@@ -127,6 +127,12 @@ function edges(): string[] {
     .sort();
 }
 
+function linked(door: EdgeDoor): string[] {
+  return [...door.edges.values()]
+    .filter((edge) => edge.edge_type === "references")
+    .map((edge) => edge.to_id);
+}
+
 function lookups(): number {
   return titleCalls().length;
 }
@@ -276,36 +282,74 @@ describe("links held until their target exists", () => {
     expect(text("Ticket.md")).toContain("theirs\n");
   });
 
-  it("writes no line for a link taken out while another names no item, and removes its edge once every link resolves", async () => {
+  it("writes nothing over a note whose link or edge line was taken out, until its other link names an item", async () => {
+    for (const [own, shown, version] of [
+      ["See [[Decision]] and [[Plan]].\n", "[[Decision]] and ", 3],
+      [
+        '---\nreferences: "[[Decision]]"\n---\nSee [[Plan]].\n',
+        'references: "[[Decision]]"\n',
+        2,
+      ],
+    ] as const) {
+      const { elsewhere, door } = await seed();
+      put("Decision.md", "The decision.\n");
+      put("Ticket.md", own);
+      await push();
+      expect(text("Ticket.md"), "the witness").toContain(shown);
+      put("Ticket.md", text("Ticket.md").replace(shown, ""));
+      await push();
+      elsewhere(
+        {
+          id: created("Ticket"),
+          version,
+          properties: { title: "Ticket", body: "See [[Plan]] soon.\n" },
+        },
+        "item.updated",
+      );
+      await push();
+      expect(text("Ticket.md")).not.toContain("soon");
+      expect(text("Ticket.md")).not.toContain("Decision");
+      expect(linked(door)).toEqual([created("Decision")]);
+      const held = await fileAt("Ticket.md");
+      expect(held).toMatchObject({ status: "held", flag: "edges" });
+      expect(held.reason).toContain("[[Plan]] in its body matches no item");
+      expect(held.reason).toContain("the link to “Decision” was taken out");
+
+      put("Plan.md", "The plan.\n");
+      await push();
+      await push();
+      expect(linked(door)).toEqual([created("Plan")]);
+      expect(text("Ticket.md")).toContain("See [[Plan]] soon.\n");
+      expect(text("Ticket.md")).not.toContain("Decision");
+      expect((await fileAt("Ticket.md")).flag).toBeUndefined();
+      await folder!.stop();
+      folder = undefined;
+    }
+  });
+
+  it("keeps the edge of a link that an edit made elsewhere took out, as a line of the file", async () => {
     const { elsewhere, door } = await seed();
-    const linked = () =>
-      [...door.edges.values()]
-        .filter((edge) => edge.edge_type === "references")
-        .map((edge) => edge.to_id);
     put("Decision.md", "The decision.\n");
     put("Ticket.md", "See [[Decision]] and [[Plan]].\n");
-    await push();
-    put("Ticket.md", text("Ticket.md").replace("[[Decision]] and ", ""));
     await push();
     elsewhere(
       {
         id: created("Ticket"),
-        version: 3,
-        properties: { title: "Ticket", body: "See [[Plan]] soon.\n" },
+        version: 2,
+        properties: { title: "Ticket", body: "See [[Plan]].\n" },
       },
       "item.updated",
     );
     await push();
-    expect(text("Ticket.md")).toContain("See [[Plan]] soon.\n");
-    expect(text("Ticket.md")).not.toContain("references");
-    expect(linked(), "the edge stays while a link names no item").toEqual([
-      created("Decision"),
-    ]);
+    expect(text("Ticket.md")).toContain("\nSee [[Plan]].\n");
+    expect(text("Ticket.md")).toMatch(/references:\s+- "\[\[Decision\]\]"/);
 
     put("Plan.md", "The plan.\n");
     await push();
-    expect(linked()).toEqual([created("Plan")]);
-    expect(text("Ticket.md")).not.toContain("references");
+    await push();
+    expect(linked(door).sort()).toEqual(
+      [created("Decision"), created("Plan")].sort(),
+    );
   });
 
   it("resolves a link once its target, created on another device, is pulled in", async () => {
