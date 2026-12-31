@@ -1,6 +1,6 @@
 # Events
 
-`GET /events` is a server-sent event stream of the writes to items and edges, resumable by cursor, and outbound webhooks deliver those events to a URL, except the writes `items/bulk-fanout` holds back. The audit log, which records the writes the events announce, closes the chapter.
+`GET /events` is a server-sent event stream of the writes to items and edges, resumable by cursor, and outbound webhooks deliver those events to a URL, except the writes `items/bulk-fanout` holds back and the items of hidden types a webhook does not ask for (`items/hidden-types-webhooks`). The audit log, which records the writes the events announce, closes the chapter.
 
 Every rule about a stream is about the plain stream unless it says otherwise. The copy stream, `GET /events?edges=all&copy=true`, is `reach/copy-bootstrap` and the rules after it in `reach.md`. What a stream does when the server stops is `instance/stop-ends-streams` and the rules after it. The answer to a viewer past the instance's cap is `errors/stream-capacity`.
 
@@ -1450,7 +1450,7 @@ If `POST /webhooks` names no `url` or no `events`, then the server MUST answer `
 
 If `POST /webhooks` carries a top-level body key the operation does not declare, then the server MUST answer `400 validation_error` naming each such key in `details.unknown_body_fields`.
 
-**Reason:** a misspelled `type_filter` would otherwise be dropped, and the subscription would send every event of every type.
+**Reason:** a misspelled `type_filter` would otherwise be dropped, and the subscription would send item events of types nobody asked for.
 
 **Tests:** `compliance/undeclared-body-keys.test.ts › refuses %j as undeclared, naming each key, and writes nothing`.
 
@@ -1752,7 +1752,7 @@ When a refresh issues an access token with fewer scopes than an app's subscripti
 
 ### `events/delivery-matches`
 
-When an event that fans out is one an active subscription names, the subscription's `type_filter` and credential admit it, and its delivery would take the subscription past neither `webhook_backlog_deliveries` nor `webhook_backlog_bytes` (`events/backlog-deliveries`, `events/backlog-bytes`), the server MUST deliver it to the subscription's `url`.
+When an event that fans out is one an active subscription names, the subscription's `type_filter` and credential admit it (`items/hidden-types-webhooks`), and its delivery would take the subscription past neither `webhook_backlog_deliveries` nor `webhook_backlog_bytes` (`events/backlog-deliveries`, `events/backlog-bytes`), the server MUST deliver it to the subscription's `url`.
 
 **Tests:** `compliance/webhooks.test.ts › delivers a matching event to the URL with a verifiable signature`.
 

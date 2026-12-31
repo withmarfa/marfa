@@ -844,6 +844,46 @@ describe("tables reach the other doors", () => {
     });
   });
 
+  it("keeps the order of the fields and tables that remain when marfa_save_type removes one", async () => {
+    await withSchemaTool("type-tables-mcp-order", async (schema, owner) => {
+      const id = typeId("mcp-order");
+      const table = { columns: { amount: { type: "number" } } };
+      const registered = await owner.registerType(
+        declared(
+          id,
+          { first: table, second: table, third: table },
+          {
+            fields: {
+              a: { type: "string" },
+              b: { type: "string" },
+              c: { type: "string" },
+              d: { type: "string" },
+            },
+          },
+        ),
+      );
+      expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+      ctx.trackedTypes.push({ id, createdBy: owner });
+
+      toolResult(
+        await callTool(schema, "marfa_save_type", {
+          action: "change",
+          id,
+          fields: { a: null },
+          tables: { first: null },
+        }),
+      );
+
+      const listed = (await owner.listTypes()).data.data.find(
+        (type) => type.id === id,
+      );
+      for (const type of [(await owner.getType(id)).data, listed!]) {
+        expect(Object.keys(type.fields)).toEqual(["b", "c", "d"]);
+        expect(Object.keys(type.tables!)).toEqual(["second", "third"]);
+      }
+    });
+  });
+
   it(
     "carries a type's tables in an archive and registers them when the archive is restored",
     async () => {

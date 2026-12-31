@@ -1002,7 +1002,7 @@ impl Batch<'_, '_> {
                 let mut next = held.values.clone();
                 for (column, value) in values {
                     if value.is_null() {
-                        next.remove(&column);
+                        next.shift_remove(&column);
                     } else {
                         next.insert(column, value);
                     }

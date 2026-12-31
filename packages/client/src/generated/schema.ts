@@ -8602,7 +8602,7 @@ export interface components {
             url: string;
             /** @description The events Marfa sends, such as `item.created`. */
             events: string[];
-            /** @description The type, with its subtypes, or the pattern whose item events Marfa sends. `null` when Marfa sends item events of every type. Edge events aren't filtered. */
+            /** @description The type, with its subtypes, or the pattern whose item events Marfa sends. `null` when Marfa sends item events of every type but hidden ones (`system.*`, `app.*`). Edge events aren't filtered. */
             type_filter: string | null;
             /** @description The key Marfa signs each delivery with. Only `POST /webhooks` and `POST /webhooks/{id}/secret` return it whole; other responses show `****` and its last four characters. */
             secret: string;
@@ -12134,7 +12134,7 @@ export interface components {
             url: string;
             /** @description The events Marfa sends, such as `item.created`. */
             events: string[];
-            /** @description The type, with its subtypes, or the pattern whose item events Marfa sends, or `null` for every type. */
+            /** @description The type, with its subtypes, or the pattern whose item events Marfa sends, or `null` for every type but hidden ones (`system.*`, `app.*`). */
             type_filter: string | null;
             /** @description Whether Marfa sends events. */
             active: boolean;
@@ -35766,7 +35766,7 @@ export interface operations {
                     url: string;
                     /** @description The events to send. Name each one: there's no wildcard. */
                     events: ("item.created" | "item.updated" | "item.trashed" | "item.restored" | "item.purged" | "item.state_changed" | "metadata.changed" | "rows.changed" | "edge.created" | "edge.updated" | "edge.deleted" | "attention.raised")[];
-                    /** @description Send item events only for this type and its subtypes, such as `core.media`, or for every type a pattern such as `app.*` matches. The type needn't be registered. Edge events aren't filtered. Leave it out, blank or `null` for every type. */
+                    /** @description Send item events only for this type and its subtypes, or a pattern such as `app.*`. It needn't be registered. Hidden types (`system.*`, `app.*`) are sent only if named, or by an `app.` pattern. Edge events aren't filtered. Omit for every other type. */
                     type_filter?: string | null;
                     /** @description The key Marfa signs each delivery with. Leave it out for Marfa to generate one. */
                     secret?: string;
@@ -36286,7 +36286,7 @@ export interface operations {
                     url?: string;
                     /** @description The events to send. Name each one: there's no wildcard. */
                     events?: ("item.created" | "item.updated" | "item.trashed" | "item.restored" | "item.purged" | "item.state_changed" | "metadata.changed" | "rows.changed" | "edge.created" | "edge.updated" | "edge.deleted" | "attention.raised")[];
-                    /** @description Send item events only for this type and its subtypes, such as `core.media`, or for every type a pattern such as `app.*` matches. The type needn't be registered. Edge events aren't filtered. Blank or `null` removes it. */
+                    /** @description Send item events only for this type and its subtypes, or a pattern such as `app.*`. It needn't be registered. Hidden types (`system.*`, `app.*`) are sent only if named, or by an `app.` pattern. Edge events aren't filtered. `null` removes it. */
                     type_filter?: string | null;
                     /** @description `false` stops sending events and cancels pending deliveries. `true` starts again. */
                     active?: boolean;

@@ -74,7 +74,7 @@ impl<'a> Shown<'a> {
         let fingerprint = held.fingerprint.filter(|_| withheld.is_empty());
         let mut values = held.values;
         for column in &withheld {
-            values.remove(column);
+            values.shift_remove(column);
         }
         if let Some(chosen) = &self.chosen {
             values.retain(|column, _| chosen.contains(column));

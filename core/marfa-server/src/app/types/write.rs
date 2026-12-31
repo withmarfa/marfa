@@ -235,7 +235,7 @@ fn merged(catalog: &Catalog, id: &str, stored: &Obj, merge: Merge) -> Result<Obj
     for (name, value) in merge.fields {
         if !value.is_null() {
             fields.insert(name, value);
-        } else if fields.remove(&name).is_none()
+        } else if fields.shift_remove(&name).is_none()
             && let Some(owner) = inherited_from(catalog, stored, "fields", &name)
         {
             return Err(inherited_removal(id, &name, owner));
@@ -250,7 +250,7 @@ fn merged(catalog: &Catalog, id: &str, stored: &Obj, merge: Merge) -> Result<Obj
     for (name, value) in merge.tables {
         if !value.is_null() {
             tables.insert(name, value);
-        } else if tables.remove(&name).is_none()
+        } else if tables.shift_remove(&name).is_none()
             && let Some(owner) = inherited_from(catalog, stored, "tables", &name)
         {
             return Err(inherited_removal(id, &name, owner));

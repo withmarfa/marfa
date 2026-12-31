@@ -126,7 +126,7 @@ impl Rows {
                     .sight
                     .withheld(tx, &self.caller, &items, &values, &refs)?
                 {
-                    values.remove(&column);
+                    values.shift_remove(&column);
                     refs.remove(&column);
                 }
                 let mut row = ArchivedRow {
