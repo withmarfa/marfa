@@ -505,7 +505,17 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 56,
-        sql: include_str!("migrations/0056_backup_connector_changes.sql"),
+        sql: include_str!("migrations/0056_unread_copies.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('blob_copies') \
+             WHERE name = 'unread_at')",
+        ),
+        fill: None,
+        vacuum: false,
+    },
+    Migration {
+        version: 57,
+        sql: include_str!("migrations/0057_backup_connector_changes.sql"),
         done: None,
         fill: None,
         vacuum: false,

@@ -4047,9 +4047,9 @@ async fn a_schema_52_database_upgrades_through_53_keeping_the_fetch_settings_it_
 }
 
 #[tokio::test]
-async fn a_schema_55_database_upgrades_through_56_with_what_no_backup_counted_left_to_back_up() {
+async fn a_schema_56_database_upgrades_through_57_with_what_no_backup_counted_left_to_back_up() {
     let place = folder();
-    db_open(&options(&place.file, &MIGRATIONS[..55]), Arc::default())
+    db_open(&options(&place.file, &MIGRATIONS[..56]), Arc::default())
         .map_err(|f| f.message)
         .unwrap()
         .close()
@@ -4081,13 +4081,13 @@ async fn a_schema_55_database_upgrades_through_56_with_what_no_backup_counted_le
     );
     drop(conn);
 
-    db_open(&options(&place.file, &MIGRATIONS[..56]), Arc::default())
+    db_open(&options(&place.file, &MIGRATIONS[..57]), Arc::default())
         .map_err(|f| f.message)
         .unwrap()
         .close()
         .await;
 
-    assert_eq!(version_of(&place.file), 56);
+    assert_eq!(version_of(&place.file), 57);
     let conn = Connection::open(&place.file).unwrap();
     let (upgraded, backed_up) = held(&conn);
     assert!(upgraded > backed_up);

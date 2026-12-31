@@ -30,6 +30,13 @@ pub struct Held {
     pub store_id: String,
     pub object: String,
     pub written: bool,
+    pub unread: bool,
+}
+
+impl Held {
+    pub fn vouches(&self) -> bool {
+        self.written && !self.unread
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -300,6 +307,7 @@ pub fn record_upload(
     if recorded > 0 {
         settle_kept(tx, &blob.hash, store_id, "", at)?;
     }
+    read_again(tx, &blob.hash, store_id, "")?;
     if let Some(holder) = holder {
         tx.execute(
             "INSERT INTO blob_proofs (hash, holder) VALUES (?1, ?2) \
@@ -530,7 +538,8 @@ pub fn held_in(
 
 pub fn holders(tx: &Transaction<'_>, hash: &Hash) -> Result<Vec<Held>> {
     let mut statement = tx.prepare_cached(
-        "SELECT c.store_id, s.kind, c.object, c.written FROM blob_copies c \
+        "SELECT c.store_id, s.kind, c.object, c.written, c.unread_at IS NOT NULL \
+         FROM blob_copies c \
          JOIN stores s ON s.id = c.store_id \
          WHERE c.hash = ?1 AND s.detached_at IS NULL ORDER BY c.store_id",
     )?;
@@ -540,16 +549,18 @@ pub fn holders(tx: &Transaction<'_>, hash: &Hash) -> Result<Vec<Held>> {
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, bool>(3)?,
+            row.get::<_, bool>(4)?,
         ))
     })?;
     let mut found = Vec::new();
     for row in rows {
-        let (store_id, kind, object, written) = row?;
+        let (store_id, kind, object, written, unread) = row?;
         let object = object_of(hash, &kind, object)?;
         found.push(Held {
             store_id,
             object,
             written,
+            unread,
         });
     }
     Ok(found)
@@ -658,6 +669,7 @@ pub fn record_copy(
         .execute(params![hash.as_str(), store_id, object, written, at])?;
     tx.prepare_cached("DELETE FROM blob_copy_failures WHERE hash = ?1 AND store_id = ?2")?
         .execute(params![hash.as_str(), store_id])?;
+    read_again(tx, hash, store_id, object)?;
     if recorded == 0 {
         return Ok(Recorded::Surplus);
     }
@@ -990,8 +1002,8 @@ pub fn to_check(tx: &Transaction<'_>, left_out: &[String], limit: u64) -> Result
         "SELECT c.hash, b.size_bytes, c.store_id, s.kind, c.object FROM blob_copies c \
          JOIN blobs b ON b.hash = c.hash JOIN stores s ON s.id = c.store_id \
          WHERE s.detached_at IS NULL AND c.store_id NOT IN (SELECT value FROM json_each(?1)) \
-         ORDER BY c.verified_at IS NOT NULL OR c.archived_at IS NOT NULL, \
-         max(coalesce(c.verified_at, ''), coalesce(c.archived_at, '')), c.hash, c.store_id \
+         ORDER BY max(coalesce(c.verified_at, ''), coalesce(c.archived_at, ''), \
+         coalesce(c.unread_at, '')), c.hash, c.store_id \
          LIMIT ?2",
     )?;
     let rows = statement.query_map(
@@ -1032,7 +1044,7 @@ pub fn archived(
 ) -> Result<bool> {
     let noted = tx
         .prepare_cached(
-            "UPDATE blob_copies SET archived_at = ?4 \
+            "UPDATE blob_copies SET archived_at = ?4, unread_at = NULL \
              WHERE hash = ?1 AND store_id = ?2 AND object = ?3",
         )?
         .execute(params![hash.as_str(), store_id, object, at])?;
@@ -1058,11 +1070,74 @@ pub fn verified(
 ) -> Result<bool> {
     let stamped = tx
         .prepare_cached(
-            "UPDATE blob_copies SET verified_at = ?4, archived_at = NULL \
+            "UPDATE blob_copies SET verified_at = ?4, archived_at = NULL, unread_at = NULL \
              WHERE hash = ?1 AND store_id = ?2 AND object = ?3",
         )?
         .execute(params![hash.as_str(), store_id, object, at])?;
     Ok(stamped > 0)
+}
+
+pub fn unreadable(
+    tx: &Transaction<'_>,
+    hash: &Hash,
+    store_id: &str,
+    object: &str,
+    at: &str,
+) -> Result<bool> {
+    let noted = tx
+        .prepare_cached(
+            "UPDATE blob_copies SET unread_at = ?4 \
+             WHERE hash = ?1 AND store_id = ?2 AND object = ?3",
+        )?
+        .execute(params![hash.as_str(), store_id, object, at])?;
+    Ok(noted > 0)
+}
+
+fn read_again(tx: &Transaction<'_>, hash: &Hash, store_id: &str, object: &str) -> Result<()> {
+    tx.prepare_cached(
+        "UPDATE blob_copies SET unread_at = NULL \
+         WHERE hash = ?1 AND store_id = ?2 AND object = ?3 AND unread_at IS NOT NULL",
+    )?
+    .execute(params![hash.as_str(), store_id, object])?;
+    Ok(())
+}
+
+pub struct Unreadable {
+    pub files: u64,
+    pub in_blob_folder: bool,
+    pub in_second_copies: bool,
+    pub named: Vec<(Hash, Vec<String>)>,
+}
+
+const UNREAD_COPIES: &str = "FROM blob_copies c JOIN stores s ON s.id = c.store_id \
+     WHERE c.unread_at IS NOT NULL AND s.detached_at IS NULL";
+
+pub fn unreadable_files(tx: &Transaction<'_>, named: usize) -> Result<Unreadable> {
+    let (files, in_blob_folder, in_second_copies) = tx
+        .prepare_cached(&format!(
+            "SELECT count(DISTINCT c.hash), coalesce(max(s.kind = 'disk'), 0), \
+             coalesce(max(s.kind <> 'disk'), 0) {UNREAD_COPIES}"
+        ))?
+        .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    let mut statement = tx.prepare_cached(&format!(
+        "SELECT c.hash, json_group_array(c.store_id ORDER BY c.store_id) {UNREAD_COPIES} \
+         GROUP BY c.hash ORDER BY c.hash LIMIT ?1"
+    ))?;
+    let rows = statement.query_map([i64::try_from(named).unwrap_or(i64::MAX)], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (hash, stores) = row?;
+        let stores = serde_json::from_str(&stores).map_err(|_| unread("store id"))?;
+        found.push((hash_of(&hash)?, stores));
+    }
+    Ok(Unreadable {
+        files: size_of(files)?,
+        in_blob_folder,
+        in_second_copies,
+        named: found,
+    })
 }
 
 fn kept(hash: &str) -> String {
@@ -1612,6 +1687,64 @@ mod tests {
         assert_eq!(
             deletion(&tx, &blob.hash, "bucket").unwrap(),
             [(kept, false)]
+        );
+    }
+
+    #[test]
+    fn a_database_from_before_unread_copies_were_noted_upgrades_with_its_order_kept() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let (before, after) = crate::db::migrate::MIGRATIONS.split_at(55);
+        for migration in before {
+            conn.execute_batch(migration.sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO stores (id, kind, locator, attached_at) VALUES ('disk', 'disk', '/b', 'a');",
+        )
+        .unwrap();
+        for (letter, verified) in [("a", Some(AT)), ("b", None)] {
+            let hash = format!("sha256:{}", letter.repeat(64));
+            conn.execute(
+                "INSERT INTO blobs (hash, mime_type, size_bytes, recorded_at) \
+                 VALUES (?1, 'text/plain', 1, 'a')",
+                [&hash],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO blob_copies (hash, store_id, written, recorded_at, verified_at) \
+                 VALUES (?1, 'disk', 1, 'a', ?2)",
+                params![hash, verified],
+            )
+            .unwrap();
+        }
+        for migration in after {
+            conn.execute_batch(migration.sql).unwrap();
+        }
+        let tx = conn.transaction().unwrap();
+        let order: Vec<String> = to_check(&tx, &[], 9)
+            .unwrap()
+            .iter()
+            .map(|copy| copy.hash.hex()[..1].to_string())
+            .collect();
+        assert_eq!(order, ["b", "a"]);
+        assert_eq!(unreadable_files(&tx, 3).unwrap().files, 0);
+    }
+
+    #[test]
+    fn the_unreadable_files_are_found_without_reading_every_copy() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let plan: Vec<String> = conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN SELECT count(DISTINCT c.hash) {UNREAD_COPIES}"
+            ))
+            .unwrap()
+            .query_map([], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("blob_copies_unread")),
+            "{plan:?}"
         );
     }
 

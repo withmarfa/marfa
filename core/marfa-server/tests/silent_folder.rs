@@ -406,3 +406,28 @@ async fn a_restore_waits_for_a_slow_disk_to_sync_a_large_file() {
     }))
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_puts_a_good_file_in_place_of_one_that_does_not_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let backups = TempDir::new().unwrap();
+    let instance = Instance::start(backups.path()).await;
+    let hash = instance.file(vec![7; 100]).await;
+    let archive = instance.archive().await;
+    let hex = hash.strip_prefix("sha256:").unwrap();
+    let file = instance.data.path().join("blobs").join(&hex[..4]).join(hex);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    let told = async || {
+        let attention = instance.get("/attention").await.body;
+        let listed = attention["data"].as_array().unwrap().clone();
+        listed.iter().any(|entry| entry["kind"] == "file")
+    };
+    let run = instance.run("blob-integrity").await.body;
+    assert_eq!(run["result"]["unreadable"], 1, "{run}");
+    assert!(told().await);
+
+    let restored = instance.send(Method::POST, "/restore", archive, TAR).await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert_eq!(fs::read(&file).unwrap(), [7; 100]);
+    assert!(!told().await);
+}

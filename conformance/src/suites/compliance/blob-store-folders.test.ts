@@ -107,6 +107,7 @@ describe("the copy record on an instance with one disk store", () => {
       verified: 2,
       struck: 0,
       bytes: sizes.first + sizes.second,
+      unreadable: 0,
       unreachable: 0,
     });
     const afterFirst = await Promise.all(
@@ -159,6 +160,7 @@ describe("the copy record on an instance with one disk store", () => {
       verified: 4,
       struck: 0,
       bytes: sizes.first + sizes.second + sizes.altered + sizes.missing,
+      unreadable: 0,
       unreachable: 0,
     });
     for (const hash of [hashes.altered, hashes.missing]) {
@@ -179,6 +181,7 @@ describe("the copy record on an instance with one disk store", () => {
       verified: 2,
       struck: 2,
       bytes: sizes.first + sizes.second + sizes.altered + sizes.missing,
+      unreadable: 0,
       unreachable: 0,
     });
 
@@ -512,6 +515,7 @@ describe("a store whose folder is away", () => {
       verified: 0,
       struck: 0,
       bytes: 0,
+      unreadable: 0,
       unreachable: 1,
     });
     expect(await copies(hash)).toEqual(recorded);

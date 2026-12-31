@@ -24,12 +24,14 @@ use crate::settings::registry::{
 };
 
 const LEFTOVERS: u64 = 500;
+const UNREAD_IN_A_ROW: u32 = 3;
 const SOURCE_SILENT: &str = "a store that holds it did not answer";
 
 // What one run read to prove the bytes that no recorded copy names, and the stores it asks no more.
 #[derive(Default)]
 pub(super) struct Spent {
     unreachable: BTreeSet<String>,
+    unread: HashMap<String, u32>,
     limit: Option<u64>,
     bytes: u64,
     found: HashSet<(Hash, String)>,
@@ -42,6 +44,26 @@ impl Spent {
             || self
                 .limit
                 .is_none_or(|limit| self.bytes.saturating_add(size) <= limit)
+    }
+
+    fn read(&mut self, store_id: &str) {
+        self.unread.remove(store_id);
+    }
+
+    fn not_read(&mut self, store_id: &str) {
+        let in_a_row = self.unread.entry(store_id.to_string()).or_default();
+        *in_a_row += 1;
+        if *in_a_row >= UNREAD_IN_A_ROW {
+            self.unreachable.insert(store_id.to_string());
+        }
+    }
+
+    fn forget_unread(&mut self) {
+        for (store_id, in_a_row) in self.unread.drain() {
+            if in_a_row >= UNREAD_IN_A_ROW {
+                self.unreachable.remove(&store_id);
+            }
+        }
     }
 }
 
@@ -184,7 +206,7 @@ impl App {
     ) -> bool {
         for other in self.blobs.attached() {
             let Some(copy) = held.iter().find(|held| {
-                held.store_id == other.id() && held.store_id != store.id() && held.written
+                held.store_id == other.id() && held.store_id != store.id() && held.vouches()
             }) else {
                 continue;
             };
@@ -193,11 +215,12 @@ impl App {
             }
             match self.blobs.answer_of(&other, &blob.hash, &copy.object).await {
                 Ok(Answer::Holds(size)) if size == blob.size_bytes => {
+                    spent.read(other.id());
                     if self.blobs.is_itself(&other).await {
                         return true;
                     }
                 }
-                Ok(_) => {}
+                Ok(_) => spent.read(other.id()),
                 Err(failure) => {
                     tracing::warn!(
                         ?failure,
@@ -205,7 +228,7 @@ impl App {
                         "A store did not say whether it holds a file whose deletion waits"
                     );
                     if matches!(failure, Failed::Late) {
-                        spent.unreachable.insert(other.id().to_string());
+                        self.judge_unread(&other, spent).await;
                     }
                 }
             }
@@ -224,11 +247,14 @@ impl App {
     ) -> std::result::Result<Proof, Failed> {
         let altered = match self.reread(store, object, blob).await {
             Ok(altered) => altered,
-            Err(error) if error.kind() == io::ErrorKind::TimedOut => return Err(Failed::Late),
             Err(_) if !self.stands(store).await => return Err(Failed::Late),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Proof::Missing),
-            Err(error) => return Err(Failed::Io(error)),
+            Err(error) => {
+                spent.not_read(store.id());
+                return Err(Failed::Io(error));
+            }
         };
+        spent.read(store.id());
         spent.bytes = spent.bytes.saturating_add(blob.size_bytes);
         if let Some(found) = altered {
             return Ok(Proof::Altered(found));
@@ -255,7 +281,15 @@ impl App {
         Ok(Proof::Whole)
     }
 
-    // Asked after a late read, because one file can hang in a store that answers for the others.
+    async fn judge_unread(&self, store: &Store, spent: &mut Spent) {
+        if self.stands(store).await {
+            spent.not_read(store.id());
+        } else {
+            spent.unreachable.insert(store.id().to_string());
+        }
+    }
+
+    // Asked after a failed read, because one file can fail in a store that answers for the others.
     async fn stands(&self, store: &Store) -> bool {
         match store {
             Store::Disk(disk) | Store::Folder(disk) => {
@@ -291,7 +325,7 @@ impl App {
                     Ok(Some(there)) if there.size == blob.size_bytes => there,
                     Ok(_) => continue,
                     Err(_) => {
-                        spent.unreachable.insert(store.id().to_string());
+                        self.judge_unread(&store, spent).await;
                         continue;
                     }
                 };
@@ -849,9 +883,24 @@ enum Checked {
     Intact,
     Damaged(u64),
     Missing,
+    Unread,
     Silent,
     Unnamed,
     Archived,
+}
+
+async fn unread(app: &App, store: &Store, hash: &Hash) -> Checked {
+    if !app.stands(store).await {
+        return Checked::Silent;
+    }
+    if let Store::Disk(disk) | Store::Folder(disk) = store {
+        let hash = hash.clone();
+        let there = disk.within(app.blobs.check(), 0, move |disk| disk.judged_size(&hash));
+        if matches!(there.await, Ok(None)) {
+            return Checked::Missing;
+        }
+    }
+    Checked::Unread
 }
 
 async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
@@ -874,8 +923,12 @@ async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
                 Ok(Some((size, _))) => Checked::Damaged(size),
                 Ok(None) => Checked::Missing,
                 Err(failure) => {
-                    tracing::warn!(?failure, "The disk store did not read a copy");
-                    Checked::Silent
+                    tracing::warn!(
+                        ?failure,
+                        store = store.kind(),
+                        "A store did not read a copy"
+                    );
+                    unread(app, store, &copy.hash).await
                 }
             }
         }
@@ -890,7 +943,7 @@ async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
             Ok(Answer::Missing) => Checked::Missing,
             Err(failure) => {
                 tracing::warn!(?failure, "The object store did not answer for a copy");
-                Checked::Silent
+                unread(app, store, &copy.hash).await
             }
         },
     }
@@ -911,8 +964,11 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
     };
     app.retry_deletions(&run, batch, false, &mut spent).await?;
     app.find_copyless(&run, batch, &mut spent).await?;
+    // Files with no copy recorded never move back in the order, so their failures would leave the
+    // store out of every run.
+    spent.forget_unread();
     let mut seen = spent.found.clone();
-    let (mut verified, mut struck, mut checked) = (0u64, 0u64, 0u64);
+    let (mut verified, mut struck, mut checked, mut unreadable) = (0u64, 0u64, 0u64, 0u64);
     'run: loop {
         let left_out: Vec<String> = spent.unreachable.iter().cloned().collect();
         let limit = batch.saturating_add(seen.len() as u64);
@@ -927,7 +983,7 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
                 continue;
             }
             any = true;
-            if checked >= batch || !run.go_on().await {
+            if checked + unreadable >= batch || !run.go_on().await {
                 break 'run;
             }
             if checked > 0 && spent.bytes.saturating_add(copy.size) > batch_bytes {
@@ -950,10 +1006,30 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
             {
                 checked_now = Checked::Silent;
             }
+            if !matches!(checked_now, Checked::Unread) {
+                spent.read(&copy.store_id);
+            }
             match checked_now {
                 Checked::Silent => {
                     spent.unreachable.insert(copy.store_id.clone());
                     break;
+                }
+                // Its size stays out of the run's bytes, so a large one ends no run.
+                Checked::Unread => {
+                    let (hash, id, at) = (copy.hash, copy.store_id.clone(), app.clock.stamp());
+                    let object = copy.object;
+                    let noted = app
+                        .db
+                        .write(Write::own(), move |tx| {
+                            rows::unreadable(tx, &hash, &id, &object, &at)
+                        })
+                        .await?;
+                    unreadable += u64::from(noted);
+                    spent.not_read(&copy.store_id);
+                    if spent.unreachable.len() > before {
+                        break;
+                    }
+                    continue;
                 }
                 Checked::Unnamed => {
                     spent.unreachable.insert(copy.store_id.clone());
@@ -1035,6 +1111,7 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
         "verified": verified + spent.found.len() as u64,
         "struck": struck,
         "bytes": spent.bytes,
+        "unreadable": unreadable,
         "unreachable": spent.unreachable.len(),
     })))
 }

@@ -8733,7 +8733,7 @@
               "file",
               "unavailable"
             ],
-            "description": "health: degraded or down; job: run failed; connector: failing or silent; folder: sync issues; key: expiring; webhook: failing; backup: needs a look; setting: secret to set; clock: ahead or behind; fault: recent; file: damaged; unavailable: no answer."
+            "description": "health: degraded or down; job: run failed; connector: failing or silent; folder: sync issues; key: expiring; webhook: failing; backup: trouble; setting: secret to set; clock: wrong; fault: recent; file: damaged or unreadable; unavailable: no answer."
           },
           "reference": {
             "type": "string",
@@ -59045,7 +59045,7 @@
             }
           },
           "409": {
-            "description": "- `copies_below_minimum`: deleting the copy would leave fewer live copies than `min_copies`, or fewer that their stores confirm they hold within 15 seconds. Nothing changes.\n- `copy_held_by_backup`: a backup kept where that store holds the files of backups names the blob, so its copy there stays until thinning deletes every such backup. Nothing changes.",
+            "description": "- `copies_below_minimum`: deleting the copy would leave fewer live copies than `min_copies`, or fewer that their stores confirm within 15 seconds, leaving out any the last check couldn't read. Nothing changes.\n- `copy_held_by_backup`: a backup kept where that store holds the files of backups names the blob, so its copy there stays until thinning deletes every such backup. Nothing changes.",
             "content": {
               "application/json": {
                 "schema": {
