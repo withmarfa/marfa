@@ -83,15 +83,26 @@ describe("a reader that goes away", () => {
       "--yes",
     ]);
     // A pass with nothing to say prints nothing, so it is given a note to send.
+    const title = unique("unread");
     writeFileSync(
       join(directory, "unread.md"),
-      `---\ntitle: ${unique("unread")}\n---\nfixture\n`,
+      `---\ntitle: ${title}\n---\nfixture\n`,
     );
     const watched = await c.cli.run(
       ["folders", "watch", directory, "--for-seconds", "3600"],
       { unread: { after: 0 } },
     );
+    const sent = await c.cli.json<{ data: { id: string }[] }>([
+      "items",
+      "list",
+      "--type",
+      "core.note",
+      "--filter",
+      `properties.title eq "${title}"`,
+    ]);
+    for (const item of sent.data) trackItem(c.ctx, item.id);
     expect(watched.code, watched.stderr).toBe(0);
+    expect(sent.data).toHaveLength(1);
   });
 });
 

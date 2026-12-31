@@ -244,7 +244,9 @@ describe("items import under a key and a name", () => {
         unread: { after: 0, stderr },
       });
       expect(out.code, out.stderr).toBe(0);
-      expect(await held(sourceOf(name))).toHaveLength(2);
+      const saved = await held(sourceOf(name));
+      for (const item of saved) trackItem(c.ctx, item.id);
+      expect(saved).toHaveLength(2);
     }
   });
 
