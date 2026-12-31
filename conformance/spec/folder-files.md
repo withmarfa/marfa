@@ -4,6 +4,24 @@ A folder is a `system.folder` item on the instance, with its settings, query and
 
 This chapter holds what a file on disk is to a folder: its identity and placement, how a folder writes, recovers and deletes files, how it treats paths and links, and how it treats a file another directory on the machine holds.
 
+What Marfa promises for a synced directory is short. Each promise names the statements that carry it.
+
+Marfa always:
+
+- **Keeps a change it hasn't sent** until the server takes it or the person drops it (`queue-and-verdicts/queue-survives-restart`, `queue-and-verdicts/rehydration-keeps-queue`, `queue-and-verdicts/clear-keeps-content`, `folder-sync/pull-keeps-unsent-edit`, `folder-files/departed-unsent-edit-kept`).
+- **Keeps a copy of text it replaces:** in the file (`folder-files/write-editor-race`, `folder-files/write-displaced-put-back`), in a conflicted copy (`folder-files/unproven-different-copy`, `versions/copy-written`) or in the item's history (`versions/snapshot-written`), which the server thins as it ages (`housekeeping/thinning-policy`).
+- **Moves a deleted file's item to the bin** (`folder-files/missing-file-trashed`), or holds the file and says why (`folder-files/missing-file-held-reported`). A large removal waits for the owner (`folder-guards/removal-threshold`, `folder-guards/disk-removal-paused-deletions-unsent`).
+- **Says "in step" only when that's true** (`folder-guards/status-files`, `folder-sync/report-full-success`), and tells the owner when a directory reports that it can't sync, in `folders status` (`folder-sync/status-unavailable`) and in `marfa attention` (`folder-sync/report-unavailable`, `instance/attention-concerns`). A computer that sends no report, such as one that's off or whose sign-in ended, shows only by the age of its last one (`folder-status/read`).
+- **Stops a folder once it finds that its server was put back to an earlier copy,** and says how to go on (`folder-setup/restored-stops`, `folder-setup/restored-nothing-sent`, `folder-setup/restored-said`).
+
+Marfa doesn't promise:
+
+- Which name or place wins when two computers change one file at the same time.
+- That nobody sees a conflicted copy that wasn't needed. A file that moves between two directories with an unsent change keeps both texts.
+- What `device.md` lists under "A server restored to an earlier point". It names the three cases in which text can go without a notice.
+
+In every other case a device keeps both texts, or stops and says so.
+
 ## File identity
 
 ### `folder-files/markdown-extensions`
@@ -3528,9 +3546,9 @@ When a file bound to an item moves to another registered directory, a device MUS
 
 ### `folder-files/move-keeps-edits`
 
-When a file bound to an item moves to another registered directory and the moved file stays bound to that item, a device MUST deliver to the item every edit made to the file before the move and every edit made to it after.
+When a file bound to an item moves to another registered directory and the moved file stays bound to that item, a device MUST send for the item every edit made to the file before the move and every edit made to it after.
 
-**Reason:** an edit read before the move reaches the item whether the move came before or after the scan that read it, and the receiving directory reads the edits made after. An edit the directory it left had queued and not yet sent is sent beside the receiving folder's own read of the same words from the same version, so the server keeps the later send as a conflicted copy of the item with the same words. One that the server refused there is sent again by the receiving directory (`folder-files/moved-refused-change`). No edit is lost, and the move itself makes no item. Where the moved file becomes a new item instead (`folder-files/moved-arrival-markdown-new`, `folder-files/cross-folder-hidden-item`), the edits go to the new item.
+**Reason:** an edit read before the move is sent whether the move came before or after the scan that read it, and the receiving directory reads the edits made after. An edit the directory it left had queued and not yet sent is sent beside the receiving folder's own read of the same words from the same version, so the server keeps the later send as a conflicted copy of the item with the same words. One that the server refused there is sent again by the receiving directory (`folder-files/moved-refused-change`). The move itself makes no item. Where the moved file becomes a new item instead (`folder-files/moved-arrival-markdown-new`, `folder-files/cross-folder-hidden-item`), the edits go to the new item.
 
 **Tests:** `device/folders-one-mac-moves.test.ts › keeps one item, and every edit made before and after the move, of a bound file moved to another folder`, `device/folders-one-mac-moves.test.ts › keeps an edit already queued in the folder a bound file left, and makes no item for the move`.
 

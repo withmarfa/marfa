@@ -137,7 +137,7 @@ A reason says why the rule exists, in one or two sentences, so that an agent cha
 ## Words
 
 - The words are the ones in `GLOSSARY.md`, in American English.
-- Nothing but rules. A section may open with a sentence or two of context; no prose restates a rule or explains Marfa.
+- Nothing but rules. A section may open with a sentence or two of context; no prose restates a rule or explains Marfa. The heads of `folder-files.md` and of "A server restored to an earlier point" in `device.md` also list what Marfa promises and what it doesn't. Each promise names the statements that carry it, and a case that the list says Marfa doesn't promise is a limit, not a missing rule.
 - No em dashes.
 - No history: a chapter says what holds now, never what changed or what was removed.
 

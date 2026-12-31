@@ -1722,7 +1722,25 @@ While its cursor is `0`, a device MUST resume a catch-up from it and apply the f
 
 ## A server restored to an earlier point
 
-A server put back to an earlier copy of its database no longer holds what it took after that point, and its log gives the ids it gave after that point to other events. It can give a version it gave after that point to other content, so a device judges what the server holds by fingerprint (`versions/fingerprint-item`, `edges/fingerprint`, `tables/row-fingerprint`), never by a version or a time alone. A write's base is the version and fingerprint the copy held of what it changes when the write was queued, or the outcome the server answered for the write before it (`device/receipt-dependent-base`); the base is proven where the server holds that version with that fingerprint, now or in its history, and unproven otherwise. What a device keeps of a write it can put back after a restore is the write as sent, its base and its outcome (`device/receipt-keeps-base`). A copy taken before devices kept fingerprints holds none, and is compared by number and time as before (`device/fingerprint-missing-compared`). Two servers on copies of the same data can each take an exact write at the base they share, and neither can refuse it; what this section promises is that a device keeps what it wrote, and puts it back beside the other's content when it meets the other server.
+A restored server is one whose data directory was put back to an earlier copy: someone copied an old one over it, restored a volume or a disk snapshot, or went back to an earlier release with the copy of the database from before the upgrade (`instance/upgrade-copy-before`). `marfa restore` and `marfa backups restore` never make one. They add what the instance lacks, leave what it holds (`archive/restore-duplicate-kept`) and write their own events, so the log goes on (`device/restore-archive-not-expired`).
+
+After a server is put back, Marfa always:
+
+- **Keeps what a device hasn't sent** (`device/expire-keeps-queue`, `queue-and-verdicts/rehydration-keeps-queue`).
+- **Asks before an app gives anything back.** What the server lost waits in the queue, blocked, until the person releases or withdraws it (`device/restored-kept`, `device/restored-kept-blocked`). A folder stops instead (`folder-setup/restored-stops`).
+- **Keeps both texts of a note** where what the person releases meets other text (`device/restored-release-collision`, `device/restored-release-copy`).
+
+Marfa doesn't promise that tidying done after the earlier copy was made comes back: moves to the bin, archives and links.
+
+In three cases text can go without a notice:
+
+- **A device was away for longer than the server keeps its event log,** 30 days by default. What it had already sent can go. For example, a tablet sends its notes and then lies in a drawer. The owner puts the server back to a copy from before those notes, and the tablet comes back six weeks later. The log no longer reaches back to what the tablet last read, so nothing tells a restore from notes that someone deleted. The device makes no guess: it fills its copy again without the notes (`device/refill-sweep`). In a synced directory the file stays on the disk, held (`folder-files/lost-item-unchanged-held`).
+- **Two writers changed one note around the time the server was put back.** The text of one can go. For example, a note was edited after the earlier copy was made, and is open in an app when the owner puts the server back. An agent then edits the note, and the server gives the agent's text the version number that the app opened. The app's next save takes the place of the agent's text, which the person never saw. That text is then only in the item's history.
+- **A backup went into a new install,** which isn't a restored server. What an app had sent since that backup can go. For example, a server's disk fails, and the owner restores last night's backup into a new install at the same address. A note that the phone sent this morning is in no backup. Once the phone is signed in to the new instance, it fills its copy again from there, without the note (`device/instance-marker`, `device/hydrate-replaces`). What the phone hadn't sent waits, blocked (`device/queue-other-instance-held`), and a synced directory stops with its files on the disk (`folder-sync/watch-instance-changed-stops`, `folder-setup/remove-instance-changed`).
+
+In every other case a device keeps both texts, or stops and says so.
+
+A restored server no longer holds what it took after the earlier copy was made, and its log gives the ids it gave after that point to other events. It can give a version it gave after that point to other content, so a device judges what the server holds by fingerprint (`versions/fingerprint-item`, `edges/fingerprint`, `tables/row-fingerprint`), never by a version or a time alone. A write's base is the version and fingerprint the copy held of what it changes when the write was queued, or the outcome the server answered for the write before it (`device/receipt-dependent-base`); the base is proven where the server holds that version with that fingerprint, now or in its history, and unproven otherwise. What a device keeps of a write it can put back after a restore is the write as sent, its base and its outcome (`device/receipt-keeps-base`). A copy taken before devices kept fingerprints holds none, and is compared by number and time as before (`device/fingerprint-missing-compared`). Two servers on copies of the same data can each take an exact write at the base they share, and neither can refuse it.
 
 ### `device/resume-names-fingerprint`
 
@@ -2876,7 +2894,7 @@ When a person releases every blocked write at once, a device MUST NOT send a row
 
 When a hydration brings an item, an edge or a row that a kept answer to a write of this device names, at that answer's version or a later one and at its time or later, a device MUST NOT take the write as held unless the item, its history, the edge, the row or an event the device took holds the answered version with the answered fingerprint.
 
-**Reason:** a restored server gives a number and a time again to other content, so an equal or later number or time on a refill proves nothing of the write. Two servers on copies of the same data can each take an exact write at the base they share; a device that wrote to one keeps its work, and puts it back beside the other's content when it meets the other server.
+**Reason:** a restored server gives a number and a time again to other content, so an equal or later number or time on a refill proves nothing of the write. Two servers on copies of the same data can each take an exact write at the base they share, so a device that wrote to one and meets the other can find another writer's content at the version its own answer gave.
 
 **Tests:** `device/server-restored-fingerprints-live.test.ts › takes the copy's edit as lost where another writer has written the item %s since the backup and the server holds other content`, `› takes this device's edge update as %s where the restored server %s`.
 
