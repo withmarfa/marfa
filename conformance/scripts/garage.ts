@@ -14,7 +14,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
+import { type AddressInfo, createServer } from "node:net";
 import { resolve } from "node:path";
 import { maskInActions } from "../src/utils/target.js";
 
@@ -65,16 +65,26 @@ function paths(state: string) {
   };
 }
 
-async function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      probe.close(() => resolvePort(port));
-    });
-  });
+/** The ports asked for, with a free one for each `0`. Every probe stays open until all are chosen, so no two are the same. */
+async function claimPorts(wanted: number[]): Promise<number[]> {
+  const probes = wanted.map(() => createServer());
+  try {
+    return await Promise.all(
+      probes.map(
+        (probe, i) =>
+          new Promise<number>((resolvePort, reject) => {
+            probe.once("error", reject);
+            probe.listen(wanted[i], "127.0.0.1", () => {
+              resolvePort((probe.address() as AddressInfo).port);
+            });
+          }),
+      ),
+    );
+  } finally {
+    await Promise.all(
+      probes.map((probe) => new Promise((closed) => probe.close(closed))),
+    );
+  }
 }
 
 function requireGarage(): void {
@@ -126,6 +136,25 @@ async function waitForNode(config: string): Promise<void> {
   throw new Error("garage did not answer its status call in time");
 }
 
+/** Garage keeps running, and answers `status`, when its S3 API could not start. */
+async function waitForS3(port: number, log: string): Promise<void> {
+  const deadline = Date.now() + READY_BUDGET_MS;
+  while (Date.now() < deadline) {
+    try {
+      const answer = await fetch(`http://127.0.0.1:${String(port)}/`, {
+        signal: AbortSignal.timeout(POLL_MS * 4),
+      });
+      await answer.body?.cancel();
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+  }
+  throw new Error(
+    `garage's S3 API did not answer on port ${String(port)} in time; the start of its log:\n${readFileSync(log, "utf8").slice(0, 4000)}`,
+  );
+}
+
 async function up(args: Args): Promise<void> {
   requireGarage();
   const p = paths(args.state);
@@ -140,9 +169,7 @@ async function up(args: Args): Promise<void> {
   mkdirSync(p.data, { recursive: true });
   writeFileSync(resolve(args.state, ".gitignore"), "*\n");
 
-  const s3Port = args.port ?? (await freePort());
-  const rpcPort = await freePort();
-  const adminPort = await freePort();
+  const [s3Port, rpcPort, adminPort] = await claimPorts([args.port ?? 0, 0, 0]);
   writeFileSync(
     p.config,
     [
@@ -179,6 +206,7 @@ async function up(args: Args): Promise<void> {
   );
 
   await waitForNode(p.config);
+  await waitForS3(s3Port, p.log);
 
   const status = garage(p.config, ["status"]);
   const node = /^([0-9a-f]{16})\s/m.exec(status)?.[1];
