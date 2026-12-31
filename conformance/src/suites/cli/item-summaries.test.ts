@@ -122,6 +122,42 @@ it("manages trash through local authority with summary responses", async () => {
   expect(result.failures).toEqual([]);
 });
 
+it("lists a highlight in the bin by the name of the source it went there with", async () => {
+  const made = async (type: string, properties: Record<string, string>) =>
+    (
+      await cli.json<{ item: { id: string } }>([
+        "items",
+        "create",
+        "--type",
+        type,
+        "--properties",
+        JSON.stringify(properties),
+      ])
+    ).item.id;
+  const book = await made("core.media.book", { title: "Binned book" });
+  const highlight = await made("core.highlight", { text: "A passage" });
+  await cli.json([
+    "edges",
+    "create",
+    "--from-id",
+    highlight,
+    "--to-id",
+    book,
+    "--type",
+    "excerpt-of",
+  ]);
+  const local = cli.viaSocket(server.controlSocket);
+  await local.json(["items", "trash", book, "--version", "1"]);
+  const page = await local.json<{ data: { id: string; name: string }[] }>([
+    "items",
+    "bin",
+    "list",
+  ]);
+  expect(page.data.find((row) => row.id === highlight)?.name).toBe(
+    "Excerpt From Binned book",
+  );
+});
+
 it("stops an uncertain bin emptying and exposes its outcome through the real socket CLI", async () => {
   const local = cli.viaSocket(server.controlSocket);
   const ids: string[] = [];

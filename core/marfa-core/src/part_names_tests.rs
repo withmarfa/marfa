@@ -178,7 +178,41 @@ fn names_a_highlight_after_its_source_and_never_by_its_passage() {
         }
     );
     put(&core, &row("book", "core.media.book", "trashed", book));
+    assert_eq!(
+        name(&core, "highlight").as_deref(),
+        Some("Excerpt From Thinking, Fast and Slow")
+    );
+}
+
+#[test]
+fn names_an_excerpt_after_its_source_under_a_catalog_from_an_older_server() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    let mut older = marfa_rules::builtin::catalog().unwrap();
+    let excerpt_of = older
+        .edge_types
+        .iter_mut()
+        .find(|edge_type| edge_type["id"] == "excerpt-of")
+        .unwrap();
+    excerpt_of["cascade_on_delete"] = json!("orphan");
+    store::replace_catalog(&core.conn().unwrap(), &older).unwrap();
+    for (id, item_type, properties) in [
+        ("book", "core.media.book", json!({ "title": "Thinking" })),
+        (
+            "highlight",
+            "core.highlight",
+            json!({ "text": "A passage" }),
+        ),
+    ] {
+        put(&core, &row(id, item_type, "active", properties));
+    }
+    edge(&core, "e1", "highlight", "book", "references", AT);
     assert_eq!(name(&core, "highlight"), None);
+    edge(&core, "e2", "highlight", "book", "excerpt-of", AT);
+    assert_eq!(
+        name(&core, "highlight").as_deref(),
+        Some("Excerpt From Thinking")
+    );
 }
 
 #[test]
@@ -295,6 +329,7 @@ struct Shared {
 struct PartCase {
     description: String,
     host: Shaped,
+    later_host: Option<Shaped>,
     edge_type: String,
     part: Shaped,
     name: Option<String>,
@@ -305,6 +340,7 @@ struct PartCase {
 struct Shaped {
     r#type: String,
     properties: Value,
+    state: Option<String>,
 }
 
 #[test]
@@ -322,16 +358,7 @@ fn names_every_shared_part_case_as_the_server_does() {
     store::replace_catalog(&core.conn().unwrap(), &listed).unwrap();
     let mut failed = Vec::new();
     for (at, case) in shared.parts.iter().enumerate() {
-        let (host, part) = (format!("host-{at}"), format!("part-{at}"));
-        put(
-            &core,
-            &row(
-                &host,
-                &case.host.r#type,
-                "active",
-                case.host.properties.clone(),
-            ),
-        );
+        let part = format!("part-{at}");
         put(
             &core,
             &row(
@@ -341,14 +368,25 @@ fn names_every_shared_part_case_as_the_server_does() {
                 case.part.properties.clone(),
             ),
         );
-        edge(
-            &core,
-            &format!("edge-{at}"),
-            &part,
-            &host,
-            &case.edge_type,
-            AT,
-        );
+        for (nth, shaped) in std::iter::once(&case.host)
+            .chain(&case.later_host)
+            .enumerate()
+        {
+            let host = format!("host-{at}-{nth}");
+            let state = shaped.state.as_deref().unwrap_or("active");
+            put(
+                &core,
+                &row(&host, &shaped.r#type, state, shaped.properties.clone()),
+            );
+            edge(
+                &core,
+                &format!("edge-{at}-{nth}"),
+                &part,
+                &host,
+                &case.edge_type,
+                &format!("2026-01-0{}T00:00:00Z", nth + 1),
+            );
+        }
         let got = shown(&core, &part);
         let want = ItemDisplay {
             name: case.name.clone(),

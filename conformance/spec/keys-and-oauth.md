@@ -3320,7 +3320,7 @@ When the owner's browser session, the local command or a caller holding `grants.
 
 ### `keys-and-oauth/app-data-list-names`
 
-When the owner's browser session sends `GET /app-vendors/{vendor}/data`, the server MUST name each item as `types/item-name-part` states for a credential that may read every type.
+When the owner's browser session sends `GET /app-vendors/{vendor}/data`, the server MUST name each item as `types/item-name-part` and `types/item-name-binned-host` state for a credential that may read every type.
 
 **Reason:** the session holds no type map, and the owner tells an app's comments and attached files apart by the items they belong to.
 

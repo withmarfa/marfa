@@ -91,6 +91,7 @@ An `ItemType` read from the copy carries `revision`, the opaque string the serve
 
 - The name follows the server's rule in `conformance/spec/types.md`, so a name taken from a body has its Markdown removed, and is none where the server would say `Untitled`.
 - A part with no title of its own, passed with its ID, is named after its host, such as "Comment On Fix login bug" (`device/item-name-part`); its preview then leaves out no line for the name.
+- A part whose hosts are all in the bin is named by its own fields, and after its oldest host there where they give no name, as a highlight's do not (`device/item-name-binned-host`).
 - The preview is the type's body field with its Markdown removed and the headings it starts with left out (`device/item-preview-headings`), at most 240 code points (`device/item-preview-field` and the statements after it).
 
 Both bindings expose it as `item_displays` (`itemDisplays` in Node). `conformance/fixtures/item-display.json` holds the cases that the core's unit tests, the server's tests and both halves of the contract are held to.

@@ -35,7 +35,8 @@ const SHARED = JSON.parse(
   cases: (Shaped & Display & { description: string })[];
   parts: (Display & {
     description: string;
-    host: Shaped;
+    host: Shaped & { state?: "trashed" };
+    later_host?: Shaped & { state?: "trashed" };
     edge_type: string;
     part: Shaped;
   })[];
@@ -96,7 +97,7 @@ async function displays(ids: string[]): Promise<Map<string, Display>> {
 }
 
 const displayOf = async (id: string): Promise<Display> =>
-  (await done("GET", `/items/${id}?include=display`)).item.display;
+  (await done("GET", `/items/${id}?state=any&include=display`)).item.display;
 
 // A type of its own for each run of a test, so a second run registers it again.
 const freshType = (name: string) => `user.${name}-${randomUUID().slice(0, 8)}`;
@@ -118,15 +119,21 @@ describe("the shared cases", () => {
     for (const {
       description,
       host,
+      later_host,
       edge_type,
       part,
       name,
       preview,
     } of SHARED.parts) {
-      const hostId = await made(host.type, host.properties);
       const partId = await made(part.type, part.properties);
-      await joined(partId, hostId, edge_type);
-      expected.set(partId, [description, { name, preview }]);
+      const binned: string[] = [];
+      for (const each of later_host ? [host, later_host] : [host]) {
+        const hostId = await made(each.type, each.properties);
+        await joined(partId, hostId, edge_type);
+        if (each.state === "trashed") binned.push(hostId);
+      }
+      for (const id of binned) await done("DELETE", `/items/${id}`);
+      expect(await displayOf(partId), description).toEqual({ name, preview });
     }
     const found = await displays([...expected.keys()]);
     for (const [id, [description, display]] of expected)
@@ -342,16 +349,40 @@ describe("untidy items", () => {
     const host = await made("core.note", { title: "Plan" });
     const part = await made("core.note", { body: "Looks good" });
     await joined(part, host, "comments-on");
-    const read = async () =>
-      (await done("GET", `/items/${part}?state=any&include=display`)).item
-        .display;
     await done("DELETE", `/items/${part}`);
-    expect(await read()).toEqual({
+    expect(await displayOf(part)).toEqual({
       name: "Comment On Plan",
       preview: "Looks good",
     });
     await done("DELETE", `/items/${host}`);
-    expect(await read()).toEqual({ name: "Looks good", preview: null });
+    expect(await displayOf(part)).toEqual({
+      name: "Looks good",
+      preview: null,
+    });
+  });
+
+  it("names a part after a host in the bin only for a credential that reads the host's type", async () => {
+    const book = await made("core.media.book", { title: "Secret book" });
+    const highlight = await made("core.highlight", { text: "A passage" });
+    await joined(highlight, book, "excerpt-of");
+    await done("DELETE", `/items/${book}`);
+    for (const [reads, name] of [
+      [{ "core.media.book": "read" }, "Excerpt From Secret book"],
+      [{}, null],
+    ] as const) {
+      const minted = await mint(server, `display-${randomUUID()}`, [], {
+        "core.highlight": "read",
+        ...reads,
+      });
+      const read = await send(
+        "GET",
+        `/items/${highlight}?state=any&include=display`,
+        undefined,
+        minted.key,
+      );
+      expect(read.status).toBe(200);
+      expect(read.body.item.display).toEqual({ name, preview: "A passage" });
+    }
   });
 
   it("bounds the name and the preview of a body of hundreds of kilobytes with no line end", async () => {

@@ -2364,7 +2364,7 @@ If a credential whose type map reaches no type sends `GET /items/summaries`, the
 
 ### `search-and-filters/owner-summaries-projection`
 
-When `GET /items/summaries` succeeds, the server MUST return each item as exactly `id`, `type`, `version`, `name`, `source`, `created_at`, `web_url` and `app_url`, with its name computed as in `types/item-name-part`, `types/item-name-fields`, `types/item-name-markdown`, `types/item-name-text` and `types/item-name-empty`.
+When `GET /items/summaries` succeeds, the server MUST return each item as exactly `id`, `type`, `version`, `name`, `source`, `created_at`, `web_url` and `app_url`, with its name computed as in `types/item-name-part`, `types/item-name-binned-host`, `types/item-name-fields`, `types/item-name-markdown`, `types/item-name-text` and `types/item-name-empty`.
 
 **Tests:** `compliance/item-summaries.test.ts › pages name matches without leaking content or widening other owner reads`, `› names a part after a host only for a credential that reads the host's type, in the summaries, the bin and a q match`.
 

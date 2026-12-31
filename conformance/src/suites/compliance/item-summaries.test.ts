@@ -137,6 +137,11 @@ it("names every built-in and custom type with bounded plain text and fallback fi
   }
 });
 
+interface SharedHost {
+  type: string;
+  properties: Record<string, unknown>;
+  state?: "trashed";
+}
 const SHARED = JSON.parse(
   readFileSync(
     new URL("../../../fixtures/item-display.json", import.meta.url),
@@ -152,7 +157,8 @@ const SHARED = JSON.parse(
   }[];
   parts: {
     description: string;
-    host: { type: string; properties: Record<string, unknown> };
+    host: SharedHost;
+    later_host?: SharedHost;
     edge_type: string;
     part: { type: string; properties: Record<string, unknown> };
     name: string;
@@ -188,16 +194,34 @@ it("names every shared part case as a device does", async () => {
     return undefined;
   };
   expect(SHARED.parts.length).toBeGreaterThan(0);
-  for (const { description, host, edge_type, part, name } of SHARED.parts) {
-    const hostId = await made(host);
+  for (const shared of SHARED.parts) {
+    const { description, host, later_host, edge_type, part, name } = shared;
     const partId = await made(part);
-    const edge = await key("/edges", {
-      from_id: partId,
-      to_id: hostId,
-      edge_type,
-    });
-    expect(edge.status, `${description}: ${await edge.text()}`).toBe(201);
-    expect(await nameOf(part.type, partId), description).toBe(name);
+    const hosts = later_host ? [host, later_host] : [host];
+    const binned: string[] = [];
+    for (const { type, properties, state } of hosts) {
+      const hostId = await made({ type, properties });
+      const edge = await key("/edges", {
+        from_id: partId,
+        to_id: hostId,
+        edge_type,
+      });
+      expect(edge.status, `${description}: ${await edge.text()}`).toBe(201);
+      if (state === "trashed") binned.push(hostId);
+    }
+    for (const id of binned) {
+      const gone = await owner(`/items/${id}?version=1`, { method: "DELETE" });
+      expect(gone.status, description).toBe(200);
+    }
+    // The bin takes the part once every host is there.
+    if (binned.length === hosts.length) {
+      const bin = await owner(`/trash?ids=${partId}`);
+      expect(((await bin.json()) as Page).data, description).toEqual([
+        expect.objectContaining({ id: partId, name: name ?? "Untitled" }),
+      ]);
+    } else {
+      expect(await nameOf(part.type, partId), description).toBe(name);
+    }
   }
 });
 
@@ -429,7 +453,9 @@ it("names a highlight after the item it is an excerpt of, and never by its passa
 
   await send("DELETE", `/items/${book.id}`);
   await send("POST", `/items/${first.id}/restore`);
-  expect(await nameOf("core.highlight", first.id)).toBe("Untitled");
+  expect(await nameOf("core.highlight", first.id)).toBe(
+    "Excerpt From Thinking, Fast and Slow",
+  );
   await send("POST", `/items/${book.id}/restore`);
   expect(await nameOf("core.highlight", first.id)).toBe(
     "Excerpt From Thinking, Fast and Slow",
@@ -531,27 +557,38 @@ it("names a part after a host only for a credential that reads the host's type, 
     expect(answer.status).toBe(201);
     return ((await answer.json()) as { item: Summary }).item.id;
   };
+  const goneTitle = `Gone ${unique}`;
   const host = await made("core.note", { title });
-  const [listed, binned] = [
+  const goneHost = await made("core.note", { title: goneTitle });
+  const [listed, binned, goneWithHost] = [
     await made("core.highlight", { text: "a passage" }),
     await made("core.highlight", { text: "another" }),
+    await made("core.highlight", { text: "a third" }),
   ];
-  for (const from_id of [listed, binned]) {
-    const edge = { from_id, to_id: host, edge_type: "excerpt-of" };
+  for (const [from_id, to_id] of [
+    [listed, host],
+    [binned, host],
+    [goneWithHost, goneHost],
+  ]) {
+    const edge = { from_id, to_id, edge_type: "excerpt-of" };
     expect((await key("/edges", edge)).status).toBe(201);
   }
-  const trashed = await owner(`/items/${binned}?version=1`, {
-    method: "DELETE",
-  });
-  expect(trashed.status).toBe(200);
+  for (const id of [binned, goneHost]) {
+    const trashed = await fetch(`${server.apiUrl}/items/${id}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${server.workingKey}` },
+    });
+    expect(trashed.status).toBe(200);
+  }
 
   const doors = [
-    ["/items/summaries", listed],
-    ["/trash", binned],
+    ["/items/summaries", listed, title],
+    ["/trash", binned, title],
+    ["/trash", goneWithHost, goneTitle],
   ] as const;
-  for (const [reads, name, matches] of [
-    [{ "core.note": "read" }, `Excerpt From ${title}`, true],
-    [{}, "Untitled", false],
+  for (const [reads, readable] of [
+    [{ "core.note": "read" }, true],
+    [{}, false],
   ] as const) {
     const minted = await mint(
       server,
@@ -559,7 +596,7 @@ it("names a part after a host only for a credential that reads the host's type, 
       ["items.purge"],
       { "core.highlight": "write", ...reads },
     );
-    for (const [door, id] of doors) {
+    for (const [door, id, hostTitle] of doors) {
       const page = async (query: string) => {
         const answer = await fetch(
           `${server.apiUrl}${door}?type=core.highlight&${query}`,
@@ -569,12 +606,14 @@ it("names a part after a host only for a credential that reads the host's type, 
         return ((await answer.json()) as Page).data;
       };
       const row = (await page("limit=100")).find((held) => held.id === id);
-      expect(row?.name, door).toBe(name);
-      const found = await page(`q=${encodeURIComponent(title)}`);
+      expect(row?.name, door).toBe(
+        readable ? `Excerpt From ${hostTitle}` : "Untitled",
+      );
+      const found = await page(`q=${encodeURIComponent(hostTitle)}`);
       expect(
         found.map((held) => held.id),
         door,
-      ).toEqual(matches ? [id] : []);
+      ).toEqual(readable ? [id] : []);
     }
   }
 });

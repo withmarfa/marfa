@@ -6488,13 +6488,29 @@ When an app asks a device for an item's name, a device MUST compute it by `types
 
 When an app asks a device for the name of an item and names the item's id, a device MUST name it by `types/item-name-part` from the edges and items the copy holds, judging only a host the copy holds out of the bin, and naming the host `Untitled` where `device/item-name` gives it no name.
 
-**Reason:** an app shows "Comment On Plan" or "Excerpt From Thinking, Fast and Slow" offline where the server's summaries show it online. A host the copy does not hold has no name the copy can read, so the part is named by its own fields.
+**Reason:** an app shows "Comment On Plan" or "Excerpt From Thinking, Fast and Slow" offline where the server's summaries show it online. A host the copy does not hold has no name the copy can read, so the part is named by its own fields, and then by a host the copy holds in the bin (`device/item-name-binned-host`).
 
 **Tests:** `device/binding-item-display.test.ts › names a part after the host the copy holds out of the bin, and by its body where it holds none`.
 
+### `device/item-name-binned-host`
+
+When an app asks a device for the name of an item and names the item's id, and neither `device/item-name-part` nor `device/item-name` names the item, a device MUST name it by `types/item-name-binned-host` from the edges and items the copy holds, judging only a host the copy holds in the bin, and naming the host `Untitled` where `device/item-name` gives it no name.
+
+**Reason:** an app that lists a bin offline shows the highlights of a binned book by the book's name, as the server's bin does.
+
+**Tests:** `device/binding-item-display.test.ts › names a part after the host the copy holds out of the bin, and by its body where it holds none`.
+
+### `device/item-name-older-catalog`
+
+Where the catalog a copy holds gives the edge type `excerpt-of` a `cascade_on_delete` other than `with-hosts`, a device MUST name an item from an `excerpt-of` edge as it does from an edge of a `with-hosts` type.
+
+**Reason:** a server from 0.0.160 to 0.0.194 answers `orphan` for `excerpt-of`, and so does a copy filled from one until its next catch-up. A highlight has no name of its own, so it would have none there.
+
+**Tests:** `device/binding-item-display.test.ts › names an excerpt after its source under a catalog that does not call it a part`.
+
 ### `device/item-preview-part`
 
-When a device names an item by `device/item-name-part`, a device MUST compute its preview from the property `device/item-preview-field` names, leaving out no line as the one the name was taken from.
+When a device names an item by `device/item-name-part` or `device/item-name-binned-host`, a device MUST compute its preview from the property `device/item-preview-field` names, leaving out no line as the one the name was taken from.
 
 **Reason:** the part's name is not taken from its body, so no line of the body is already shown.
 
