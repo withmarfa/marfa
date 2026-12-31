@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
+use tokio::time::Instant;
 
 use super::access::{Caller, Permission};
 use super::clock::{Clock, Confirmation, Stamp, Standing};
@@ -74,6 +75,8 @@ pub struct Job {
     wakes_on_files: bool,
     unclaimed: bool,
     keeps_result: bool,
+    // Where it is set, the deadline bounds the time without progress, not the whole run.
+    progress: Option<fn(&App) -> &Progress>,
     run: Body,
 }
 
@@ -128,6 +131,7 @@ impl Job {
             wakes_on_files: false,
             unclaimed: false,
             keeps_result: false,
+            progress: None,
             run,
         }
     }
@@ -139,6 +143,11 @@ impl Job {
 
     const fn keeping_result(mut self) -> Job {
         self.keeps_result = true;
+        self
+    }
+
+    const fn going_on_with(mut self, progress: fn(&App) -> &Progress) -> Job {
+        self.progress = Some(progress);
         self
     }
 
@@ -186,9 +195,29 @@ impl Report {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct Progress(Arc<Mutex<Instant>>);
+
+impl Default for Progress {
+    fn default() -> Progress {
+        Progress(Arc::new(Mutex::new(Instant::now())))
+    }
+}
+
+impl Progress {
+    pub fn tick(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    fn last(&self) -> Instant {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 pub struct Run {
     pub job: &'static str,
     pub interval_ms: i64,
+    deadline: Duration,
     given_up: Arc<AtomicBool>,
     stopping: watch::Receiver<bool>,
     unfinished: Arc<AtomicBool>,
@@ -205,6 +234,10 @@ impl Run {
     pub async fn go_on(&self) -> bool {
         tokio::task::yield_now().await;
         !self.given_up.load(Ordering::Acquire) && !*self.stopping.borrow()
+    }
+
+    pub fn stands_still(&self, progress: &Progress) -> bool {
+        progress.last().elapsed() >= self.deadline
     }
 
     pub async fn stopped(&self) {

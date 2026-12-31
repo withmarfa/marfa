@@ -34,7 +34,7 @@ use super::blobs::{
 };
 use super::clock::Stamp;
 use super::faults::{HOLD_BACKUP_PUT, HOLD_BACKUP_READ};
-use super::housekeeping::{self, Report, Run};
+use super::housekeeping::{self, Progress, Report, Run};
 use super::refusal::{Code, Refusal, Result};
 use crate::db::Write;
 use crate::settings::registry::BACKUP_INTERVAL_SECONDS;
@@ -67,6 +67,10 @@ pub struct Backups {
     adopting: AtomicBool,
     /// Set while a look at the backup folder is in flight, which a mount that hangs holds.
     looking: Arc<AtomicBool>,
+    // Of the backup that holds `running`.
+    pub(super) progress: Progress,
+    // The file the backup waits for a copy of, which `blob-replicate` may be the one to copy.
+    copying: Arc<std::sync::Mutex<Option<Hash>>>,
     /// Manifests this process began to write and saw fail, which may still land: a write that
     /// timed out can finish after its answer. No part is deleted while one is neither found nor
     /// forgotten.
@@ -78,6 +82,27 @@ impl Backups {
         self.unsettled
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn wait_for_copy(&self, hash: &Hash) {
+        *self
+            .copying
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hash.clone());
+    }
+
+    pub(super) fn followed(&self, hash: &Hash, bytes: ByteStream) -> ByteStream {
+        let (progress, copying, hash) = (self.progress.clone(), self.copying.clone(), hash.clone());
+        bytes
+            .inspect(move |_| {
+                let copying = copying
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if copying.as_ref() == Some(&hash) {
+                    progress.tick();
+                }
+            })
+            .boxed()
     }
 
     fn holder(&self) -> Holder {
@@ -254,7 +279,10 @@ impl Outcome {
     }
 }
 
-pub async fn job(app: Arc<App>, _run: Run) -> Result<Report> {
+const STANDS_STILL: &str = "No backup was taken, because an earlier one stopped making progress \
+     and has not ended. If it does not end, restart the server.";
+
+pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
     let began = app.blobs.attachment();
     let mut outcome = back_up(&app, false, None).await;
     if outcome.is_err() {
@@ -265,7 +293,17 @@ pub async fn job(app: Arc<App>, _run: Run) -> Result<Report> {
             outcome = back_up(&app, false, None).await;
         }
     }
-    Ok(Report::done(outcome?.report()))
+    let outcome = outcome?;
+    let stuck = matches!(
+        outcome,
+        Outcome::Running {
+            holder: Holder::Backup
+        }
+    ) && run.stands_still(&app.backups.progress);
+    Ok(Report {
+        failure: stuck.then(|| STANDS_STILL.to_string()),
+        ..Report::done(outcome.report())
+    })
 }
 
 /// Past one part, so a multipart upload has begun before `backup:put` holds.
@@ -481,6 +519,7 @@ async fn nothing_to_add(app: &App, held: &State) -> Result<bool> {
         if app.given_again(&hash).await? {
             return Ok(false);
         }
+        app.backups.progress.tick();
     }
     Ok(true)
 }
@@ -492,6 +531,7 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
             holder: app.backups.holder(),
         });
     };
+    app.backups.progress.tick();
     // The backup's record would wait behind the restore's write hold.
     if forced && let Some(refusal) = app.db.writes_held() {
         return Err(refusal);
@@ -712,7 +752,9 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
         {
             let bytes = file_stream(sealed.file(), 0, sealed.size);
             let (bytes, owed) = given(bytes);
-            let bytes = pause.watch(parts::checked(bytes, &part), last == Some(at));
+            let progress = app.backups.progress.clone();
+            let bytes = parts::checked(bytes, &part).inspect(move |_| progress.tick());
+            let bytes = pause.watch(bytes.boxed(), last == Some(at));
             let stored = destination
                 .put(
                     app,
@@ -735,6 +777,7 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
                 .told("storing a part of the backup", stored)
                 .await?;
             stock.stored(app, &part, tag).await?;
+            app.backups.progress.tick();
             sent += part.size_bytes;
         }
     }
@@ -905,6 +948,7 @@ async fn prune(
     let mut archived = Vec::new();
     let mut unread = false;
     for name in names {
+        app.backups.progress.tick();
         match destination
             .manifest(&own, &name, app.blob_read_idle())
             .await
@@ -973,6 +1017,7 @@ async fn prune(
         .cloned()
         .collect();
     for sha256 in unnamed {
+        app.backups.progress.tick();
         stock.unnamed(&sha256);
         match destination
             .delete(Area::Parts, &own, &parts::name_of(&sha256))
@@ -1033,6 +1078,7 @@ async fn readable_nowhere(app: &Arc<App>, hashes: Vec<String>) -> Result<Vec<Str
         if app.readable(&parsed).await? == Readable::Nowhere {
             lost.push(hash);
         }
+        app.backups.progress.tick();
     }
     Ok(lost)
 }
@@ -1061,7 +1107,9 @@ async fn copy_files(
         let Some(blob) = blob else {
             return Err(purged_while_taken(&hash));
         };
+        app.backups.wait_for_copy(&blob.hash);
         let copied = replicate_one(app, &target, &blob, &mut unreachable, shared).await?;
+        app.backups.progress.tick();
         let (why, unanswered) = match copied {
             Replicated::Copied | Replicated::Passed => ("another task holds it".to_string(), false),
             Replicated::Unreadable => {
@@ -1132,6 +1180,7 @@ async fn thin(app: &Arc<App>, destination: &Destination, taken: Stamp) -> (usize
         .into_iter()
         .filter(|name| put.contains(name))
     {
+        app.backups.progress.tick();
         match destination
             .delete(Area::Backups, &app.instance_id, &name)
             .await

@@ -414,7 +414,7 @@ impl App {
         };
         let rows = PartedRows {
             reuse,
-            room: self.room(),
+            room: self.room().ticking(&self.backups.progress),
             scratches: Box::new(self.scratches()),
         };
         let backup_store = Some(backup_store.to_string());
@@ -467,7 +467,10 @@ impl App {
             self.scratch().await?,
         ];
         let files_scratch = self.scratch().await?;
-        let room = self.room();
+        let room = match &backup_store {
+            Some(_) => self.room().ticking(&self.backups.progress),
+            None => self.room(),
+        };
         let caps = Caps {
             bulk: self.bulk_cap(),
             line: self.archive_line_cap(),

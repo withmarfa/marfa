@@ -5,6 +5,7 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use serde_json::json;
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use super::super::attention::faults::Place;
 use super::super::clock::Stamp;
@@ -206,16 +207,17 @@ fn next_unclaimed_ms(app: &App, job: &Job) -> i64 {
 
 /// Keeps a timed-out body's hold until that body ends.
 async fn run_unclaimed(app: &Arc<App>, job: &'static Job, hold: Option<UnclaimedRun>) {
+    let deadline = app.faults.deadline(job.name).unwrap_or(job.deadline);
     let run = Run {
         job: job.name,
         interval_ms: interval_ms(app, job),
+        deadline,
         given_up: Arc::new(AtomicBool::new(false)),
         stopping: app.housekeeping.stopping.subscribe(),
         unfinished: Arc::new(AtomicBool::new(false)),
         kept_unread: Arc::new(AtomicI64::new(0)),
     };
     let given_up = run.given_up.clone();
-    let deadline = app.faults.deadline(job.name).unwrap_or(job.deadline);
     let mut cut = app.housekeeping.cut.subscribe();
     let paced = hold.is_some();
     let body = tokio::spawn({
@@ -438,6 +440,19 @@ enum Ending {
     Cut,
 }
 
+async fn overrun(app: &App, job: &Job, deadline: Duration) {
+    let began = Instant::now();
+    let mut from = began;
+    loop {
+        tokio::time::sleep_until(from + deadline).await;
+        let last = job.progress.map_or(began, |of| of(app).last().max(began));
+        if last <= from {
+            return;
+        }
+        from = last;
+    }
+}
+
 /// A stop that outruns the run leaves its claim for the next start to clear.
 pub async fn supervise(
     app: Arc<App>,
@@ -467,6 +482,7 @@ pub async fn supervise(
     let run = Run {
         job: job.name,
         interval_ms: interval_ms(&app, job),
+        deadline,
         given_up: given_up.clone(),
         stopping: app.housekeeping.stopping.subscribe(),
         unfinished: unfinished.clone(),
@@ -483,7 +499,7 @@ pub async fn supervise(
                 Err(Arc::new(Fault::internal("a housekeeping run's task ended early")).into())
             }))
         },
-        () = tokio::time::sleep(deadline) => Ending::Late(deadline),
+        () = overrun(&app, job, deadline) => Ending::Late(deadline),
         _ = cut.wait_for(|cut| *cut) => Ending::Cut,
     };
     let (result, failure, again, next_at) = match ending {
@@ -500,11 +516,15 @@ pub async fn supervise(
         Ending::Finished(Err(failed)) => (None, Some(failed), false, None),
         Ending::Late(deadline) => {
             given_up.store(true, Ordering::Release);
+            let limit = deadline.as_millis();
             let failed = Failed {
-                message: format!(
-                    "The run did not finish within {} ms and was given up on.",
-                    deadline.as_millis()
-                ),
+                message: if job.progress.is_some() {
+                    format!(
+                        "The run did not finish: it made no progress for {limit} ms and was given up on."
+                    )
+                } else {
+                    format!("The run did not finish within {limit} ms and was given up on.")
+                },
                 fault: Some(Arc::new(Fault::internal(
                     "a housekeeping run did not finish in time",
                 ))),

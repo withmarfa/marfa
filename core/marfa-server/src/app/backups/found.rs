@@ -263,6 +263,7 @@ pub(super) async fn survey(
         .collect();
     for name in unread {
         read(app, destination, name).await?;
+        app.backups.progress.tick();
     }
     let (mut listed, now): (HashSet<String>, Stamp) =
         (listed.iter().cloned().collect(), app.clock.instant());
