@@ -205,11 +205,14 @@ describe("integrity runs over files that lost their copy or their bytes", () => 
         6,
       );
       const lost = [...files.keys()].slice(0, 3);
-      // Struck while the files are there, so their deletion waits.
-      await loseBlobs(server, lost);
-      await server.setFault("fail:blob-delete");
-      const struck = await runJob(operator, "blob-integrity", signal);
-      expect(struck.result).toMatchObject({ verified: 3, struck: 3 });
+      // Struck while the files are there, so their deletion waits. One a run, since the fault fails one deletion.
+      for (const [at, hash] of lost.entries()) {
+        if (at > 0) await unreadBlobs(server, lost.slice(0, at));
+        await loseBlobs(server, [hash]);
+        await server.setFault("fail:blob-delete");
+        const struck = await runJob(operator, "blob-integrity", signal);
+        expect(struck.result).toMatchObject({ struck: 1 });
+      }
       await server.clearFault();
 
       await unreadBlobs(server, lost);
@@ -262,86 +265,85 @@ describe("integrity runs over files that lost their copy or their bytes", () => 
 });
 
 describe("a copy the last check could not read beside a good one", () => {
-  let booted: Booted;
-  let stores: Record<string, string>;
-
-  beforeAll(async () => {
-    booted = await boot("blob-file-unreadable-second", 0, {
+  // A server each: the faults act on the first read and the first deletion of a run.
+  async function inBothStores(label: string, signal: AbortSignal) {
+    const { server, operator } = await boot(label, 0, {
       MARFA_BACKUP_PATH: tempFolder("marfa-unreadable-"),
       MARFA_BACKUP_INTERVAL_SECONDS: "31536000",
     });
-    const { server, operator } = booted;
-    // A backup that named a file would keep its copy in the folder.
-    await afterFirstScheduledBackup(
-      server,
-      AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS),
+    // A backup that named the file would keep its copy in the folder.
+    await afterFirstScheduledBackup(server, signal);
+    const upload = await clientsFor(server).working.uploadBlob(
+      bytesOf(label, 100),
+      "text/plain",
     );
-    const listed = (await operator.listBlobStores()).data.data;
-    stores = Object.fromEntries(listed.map((store) => [store.kind, store.id]));
-  }, 2 * FRESH_SERVER_TIMEOUT_MS);
-
-  afterEach(async () => {
-    await booted.server.clearFault();
-  });
-
-  async function inBothStores(
-    words: string,
-    signal: AbortSignal,
-  ): Promise<string> {
-    const { working } = clientsFor(booted.server);
-    const upload = await working.uploadBlob(bytesOf(words, 100), "text/plain");
     expect(upload.status, JSON.stringify(upload.error)).toBe(201);
-    await replicateUntilCaughtUp(booted.operator, "the second copy", signal);
-    await replicationIdle(booted.operator, signal);
-    return upload.data.hash;
+    await replicateUntilCaughtUp(operator, "the second copy", signal);
+    await replicationIdle(operator, signal);
+    const { hash } = upload.data;
+    const stores = (await operator.listBlobStores()).data.data;
+    return {
+      server,
+      operator,
+      hash,
+      folder: stores.find((store) => store.kind === "folder")!.id,
+      heldIn: async () =>
+        (await operator.listBlobCopies(hash)).data.data
+          .map((copy) => copy.kind)
+          .sort(),
+    };
   }
 
-  async function heldIn(hash: string): Promise<string[]> {
-    const copies = (await booted.operator.listBlobCopies(hash)).data.data;
-    return copies.map((copy) => copy.kind).sort();
-  }
+  it(
+    "refuses a drop while the last check could not read the only other copy, and allows it once a check reads that copy",
+    async ({ signal }) => {
+      const { server, operator, hash, folder, heldIn } = await inBothStores(
+        "blob-file-unreadable-drop",
+        signal,
+      );
+      await unreadBlobs(server, [hash]);
+      const failed = await runJob(operator, "blob-integrity", signal);
+      expect(failed.result).toMatchObject({ unreadable: 1 });
 
-  it("refuses a drop while the last check could not read the only other copy, and allows it once a check reads that copy", async ({
-    signal,
-  }) => {
-    const { server, operator } = booted;
-    const hash = await inBothStores("dropped beside an unread copy", signal);
-    await unreadBlobs(server, [hash]);
-    const failed = await runJob(operator, "blob-integrity", signal);
-    expect(failed.result).toMatchObject({ unreadable: 1 });
+      // The disk answers for the file again, but no check has read it since.
+      await server.clearFault();
+      const refused = await operator.deleteBlobCopy(hash, folder);
+      expect(refused.status).toBe(409);
+      expect(refused.error?.error.code).toBe("copies_below_minimum");
+      expect(await heldIn()).toEqual(["disk", "folder"]);
 
-    // The disk answers for the file again, but no check has read it since.
-    await server.clearFault();
-    const refused = await operator.deleteBlobCopy(hash, stores.folder!);
-    expect(refused.status).toBe(409);
-    expect(refused.error?.error.code).toBe("copies_below_minimum");
-    expect(await heldIn(hash)).toEqual(["disk", "folder"]);
+      const read = await runJob(operator, "blob-integrity", signal);
+      expect(read.result).toMatchObject({ unreadable: 0 });
+      const dropped = await operator.deleteBlobCopy(hash, folder);
+      expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
 
-    const read = await runJob(operator, "blob-integrity", signal);
-    expect(read.result).toMatchObject({ unreadable: 0 });
-    const dropped = await operator.deleteBlobCopy(hash, stores.folder!);
-    expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
-  });
+  it(
+    "keeps whole bytes whose deletion waits while the last check could not read their only other copy",
+    async ({ signal }) => {
+      const { server, operator, hash, folder, heldIn } = await inBothStores(
+        "blob-file-unreadable-left",
+        signal,
+      );
+      await server.setFault("fail:blob-delete");
+      const dropped = await operator.deleteBlobCopy(hash, folder);
+      expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
+      expect(await heldIn()).toEqual(["disk"]);
+      // Reads fail while the disk still gives the file's size.
+      await server.setFault("fail:blob-delete");
+      await server.setFault("fail:blob-read");
+      await runJob(operator, "blob-integrity", signal);
+      expect((await fileConcerns(server))[0]!.description).toContain(hash);
+      await server.clearFault();
 
-  it("keeps whole bytes whose deletion waits while the last check could not read their only other copy", async ({
-    signal,
-  }) => {
-    const { server, operator } = booted;
-    const hash = await inBothStores("left beside an unread copy", signal);
-    await server.setFault("fail:blob-delete");
-    const dropped = await operator.deleteBlobCopy(hash, stores.folder!);
-    expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
-    expect(await heldIn(hash)).toEqual(["disk"]);
-    // Reads fail while the disk still gives the file's size.
-    await server.setFault("fail:blob-read");
-    await runJob(operator, "blob-integrity", signal);
-    expect((await fileConcerns(server))[0]!.description).toContain(hash);
-    await server.clearFault();
-
-    // Bytes that stayed and are whole are recorded as the folder's copy again.
-    await runJob(operator, "blob-integrity", signal);
-    expect(await heldIn(hash)).toEqual(["disk", "folder"]);
-  });
+      // Bytes that stayed and are whole are recorded as the folder's copy again.
+      await runJob(operator, "blob-integrity", signal);
+      expect(await heldIn()).toEqual(["disk", "folder"]);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
 });
 
 describe("integrity runs that each take half of a store's files", () => {
