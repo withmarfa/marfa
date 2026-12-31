@@ -128,7 +128,7 @@ struct ScanStart {
 
 /// folder-documents/embed-rederived
 pub(super) const EMBEDS_REREAD: &str = "folder_embeds_references";
-/// The rule the records follow: `2` keeps the embeds that await their file.
+// The rule the records follow: `2` keeps the embeds that await their file.
 const EMBEDS_RULE: &str = "2";
 
 struct ScanState {
@@ -199,12 +199,12 @@ fn bound_by_path(snapshot: &[state::Bound]) -> HashMap<&str, &state::Bound> {
         .collect()
 }
 
-// The documents that embed a file which `came` and which their records await.
+// The documents whose records await an embed that names a file which `came`: folder-documents/embed-file-arrives.
 fn awaiting<'b>(
     snapshot: &'b [state::Bound],
     index: &embeds::Files,
     came: impl Fn(&str) -> bool,
-) -> Vec<&'b str> {
+) -> HashSet<&'b str> {
     snapshot
         .iter()
         .filter(|bound| {
@@ -821,44 +821,20 @@ impl Folder {
         } else {
             HashSet::new()
         };
-        // folder-documents/embed-file-arrives
         let hosts = if full {
-            Vec::new()
+            HashSet::new()
         } else {
-            let arrived: HashSet<&str> = paths
-                .iter()
-                .zip(keys.iter())
-                .filter(|(path, _)| {
-                    walked
-                        .opened
-                        .get(*path)
-                        .is_some_and(|captured| captured.metadata.borrow().len() > 0)
-                })
-                .map(|(_, key)| key.as_str())
-                .collect();
             awaiting(&scan.snapshot, index, |at| {
-                by_path.contains_key(at) || arrived.contains(at)
+                by_path.contains_key(at)
+                    || keys
+                        .iter()
+                        .position(|key| key == at)
+                        .and_then(|found| walked.opened.get(&paths[found]))
+                        .is_some_and(|captured| captured.metadata.borrow().len() > 0)
             })
         };
-        for host in hosts.into_iter().filter(|host| seen.contains(*host)) {
-            unchanged.remove(host);
-            if let Some(scoping) = scope.as_ref()
-                && !in_scope.contains(host)
-            {
-                let Some(Looked::File(path, captured)) =
-                    self.look_at(lists, &scoping.inventory, host)
-                else {
-                    return Ok(ControlFlow::Break(()));
-                };
-                walked.opened.insert(path.clone(), *captured);
-                walked.files.push(path.clone());
-                paths.push(path);
-                in_scope.insert(host.to_string());
-                keys.push(host.to_string());
-            }
-        }
         let mut reading: Vec<usize> = (0..paths.len()).collect();
-        while !reading.is_empty() {
+        loop {
             let mut named: HashSet<String> = HashSet::new();
             let mut targets: HashSet<String> = HashSet::new();
             for at in reading {
@@ -913,9 +889,9 @@ impl Folder {
             let mut next: Vec<usize> = (0..paths.len())
                 .filter(|at| {
                     unchanged.contains(&keys[*at])
-                        && by_path
-                            .get(keys[*at].as_str())
-                            .is_some_and(|bound| named.contains(&bound.item_id))
+                        && by_path.get(keys[*at].as_str()).is_some_and(|bound| {
+                            named.contains(&bound.item_id) || hosts.contains(bound.path.as_str())
+                        })
                 })
                 .collect();
             for at in &next {
@@ -931,6 +907,7 @@ impl Folder {
                             .map(String::as_str)
                             .filter(|key| scoping.inventory.skipped.contains(*key)),
                     )
+                    .chain(hosts.iter().copied())
                     .filter(|key| seen.contains(*key) && !in_scope.contains(*key))
                     .map(str::to_string)
                     .collect::<std::collections::BTreeSet<String>>();
@@ -947,6 +924,9 @@ impl Folder {
                     in_scope.insert(key.clone());
                     keys.push(key);
                 }
+            }
+            if next.is_empty() {
+                break;
             }
             reading = next;
         }

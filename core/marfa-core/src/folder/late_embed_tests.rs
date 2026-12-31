@@ -248,6 +248,23 @@ fn a_late_picture_leaves_the_note_s_held_lines_as_they_were() {
     assert_eq!(joined_by(&folder, "a.md", "photo.png").len(), 2);
 }
 
+#[test]
+fn a_pull_that_writes_a_note_again_awaits_no_picture_the_folder_has() {
+    let (dir, folder) = scanned_folder_with(notes_alone(), None);
+    write(&dir, "one.png", PNG);
+    note(&dir, "a.md", "![[one.png]]");
+    folder.scan().unwrap();
+    let id = landed(&folder, "a.md");
+    landed(&folder, "one.png");
+    taken_away(&folder, ATTACHMENT_EDGE);
+    taken_away(&folder, LINK_EDGE);
+    changed_elsewhere(&folder, &id, "again ![[one.png]] ![[two.png]]\n");
+    folder.pull().unwrap();
+    assert_eq!(awaited(&folder, "a.md"), ["two.png"]);
+    folder.scan().unwrap();
+    assert_eq!(queued_edge_writes(&folder), []);
+}
+
 fn taken_away(folder: &Folder, edge_type: &str) {
     let conn = folder.core.conn().unwrap();
     conn.execute("DELETE FROM queue", []).unwrap();
