@@ -1694,6 +1694,7 @@ impl Folder {
             part: lines::Part::Whole,
             path: file.key.clone(),
             item_id: item_id.to_string(),
+            unchanged: false,
             links: document.links,
             front: document.front,
             had_links: bound.map(|bound| bound.links.clone()).unwrap_or_default(),

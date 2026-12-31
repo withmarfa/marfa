@@ -374,6 +374,7 @@ impl Folder {
                 part: Part::Known,
                 path: bound.path.clone(),
                 item_id: copy,
+                unchanged: false,
                 links: Vec::new(),
                 front: Map::new(),
                 had_links: bound.links,

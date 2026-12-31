@@ -1834,6 +1834,7 @@ impl Folder {
                                 }));
                         let unchanged = || -> Result<EdgeWork> {
                             let mut pending = self.edge_work(file, &item_id, Some(&bound))?;
+                            pending.unchanged = true;
                             pending.refused_lookups = bound.writes.refused_lookups.clone();
                             Ok(pending)
                         };

@@ -34,6 +34,8 @@ pub(super) struct EdgeWork {
     pub part: Part,
     pub path: String,
     pub item_id: String,
+    // The file holds the bytes its record does.
+    pub unchanged: bool,
     pub links: Vec<String>,
     pub front: Map<String, Value>,
     pub had_links: Vec<String>,
@@ -650,9 +652,14 @@ impl Folder {
         }
         embedded.retain(|id| id != item_id);
         let attach: Vec<String> = {
+            // folder-documents/embed-attachment-left
+            let known = |id: &String| {
+                work.had_embeds.contains(id)
+                    || work.unchanged && standing.contains(id) && !named.contains(id)
+            };
             let new: Vec<String> = embedded
                 .iter()
-                .filter(|id| !work.had_embeds.contains(id) || work.had_unattached.contains(id))
+                .filter(|id| !known(id) || work.had_unattached.contains(id))
                 .cloned()
                 .collect();
             if removals.is_some() || new.is_empty() {

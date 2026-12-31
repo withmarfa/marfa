@@ -286,19 +286,11 @@ fn an_attachment_taken_away_elsewhere_stays_away_when_another_picture_comes() {
     assert_eq!(joined_by(&folder, "a.md", "one.png"), [LINK_EDGE]);
 }
 
-#[test]
-fn a_folder_that_kept_no_awaited_embeds_joins_its_pictures_to_their_notes_once() {
-    let (dir, folder) = scanned_folder_with(notes_alone(), None);
-    write(&dir, "kept.png", PNG);
-    write(&dir, "late.png", [PNG, b"2"].concat());
-    note(&dir, "a.md", "![[kept.png]]");
-    note(&dir, "b.md", "![[late.png]] ![[never.png]]");
-    folder.scan().unwrap();
-    let host = id_at(&folder, "b.md");
-    {
-        // As the rule before left them: the late picture sent with no edge and in no record.
-        let conn = folder.core.conn().unwrap();
-        let bound = state::bound_at(&conn, "b.md").unwrap().unwrap();
+// The mark a folder has before its one-time read, and records of these notes that list no embed.
+fn as_the_rule_before(folder: &Folder, notes: &[&str]) {
+    let conn = folder.core.conn().unwrap();
+    for note in notes {
+        let bound = state::bound_at(&conn, note).unwrap().unwrap();
         state::bind(
             &conn,
             &state::Bound {
@@ -311,15 +303,32 @@ fn a_folder_that_kept_no_awaited_embeds_joins_its_pictures_to_their_notes_once()
             },
         )
         .unwrap();
-        conn.execute(
+    }
+    crate::store::meta_set(&conn, scan::EMBEDS_REREAD, "1").unwrap();
+}
+
+#[test]
+fn a_folder_that_kept_no_awaited_embeds_joins_its_pictures_to_their_notes_once() {
+    let (dir, folder) = scanned_folder_with(notes_alone(), None);
+    write(&dir, "kept.png", PNG);
+    write(&dir, "late.png", [PNG, b"2"].concat());
+    note(&dir, "a.md", "![[kept.png]]");
+    note(&dir, "b.md", "![[late.png]] ![[never.png]]");
+    folder.scan().unwrap();
+    let host = id_at(&folder, "b.md");
+    // As the rule before left them: the late picture sent with no edge and in no record.
+    as_the_rule_before(&folder, &["b.md"]);
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute(
             "DELETE FROM edges WHERE edge_type = ?1 AND from_id = ?2",
             [LINK_EDGE, host.as_str()],
         )
         .unwrap();
-        crate::store::meta_set(&conn, scan::EMBEDS_REREAD, "1").unwrap();
-    }
     taken_away(&folder, ATTACHMENT_EDGE);
-    quick(&folder);
+    folder.scan().unwrap();
     assert_eq!(joined_by(&folder, "b.md", "late.png").len(), 2);
     assert_eq!(awaited(&folder, "b.md"), ["never.png"]);
     assert_eq!(
@@ -331,4 +340,24 @@ fn a_folder_that_kept_no_awaited_embeds_joins_its_pictures_to_their_notes_once()
     taken_away(&folder, ATTACHMENT_EDGE);
     folder.scan().unwrap();
     assert_eq!(queued_edge_writes(&folder), []);
+}
+
+#[test]
+fn an_attachment_taken_away_elsewhere_stays_away_where_the_record_does_not_list_its_embed() {
+    let (dir, folder) = scanned_folder_with(notes_alone(), None);
+    write(&dir, "one.png", PNG);
+    note(&dir, "a.md", "![[one.png]]");
+    note(&dir, "linked.md", "![[one.png]] [[one.png]]");
+    note(&dir, "edited.md", "![[one.png]]");
+    folder.scan().unwrap();
+    as_the_rule_before(&folder, &["a.md", "linked.md", "edited.md"]);
+    taken_away(&folder, ATTACHMENT_EDGE);
+    landed(&folder, "edited.md");
+    note(&dir, "edited.md", "again ![[one.png]]");
+    folder.scan().unwrap();
+    assert_eq!(joined_by(&folder, "a.md", "one.png"), [LINK_EDGE]);
+    // The witnesses: a link's edge says nothing of the embed, and an edit takes an embed as new.
+    for witness in ["linked.md", "edited.md"] {
+        assert_eq!(joined_by(&folder, witness, "one.png").len(), 2, "{witness}");
+    }
 }

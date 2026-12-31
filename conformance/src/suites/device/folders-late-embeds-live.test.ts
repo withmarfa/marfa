@@ -213,3 +213,42 @@ it("joins the pictures that come between separate scans and pushes, and leaves a
   expect(readFileSync(join(there.dir, "two.png"))).toEqual(png("two"));
   expect(await itemAt("never.png")).toBeUndefined();
 });
+
+it("leaves an attachment taken away before a second copy read the embed, and joins the picture that comes later", async () => {
+  const { here, there, save, joined } = await twoCopies();
+  save("Note.md", "![[one.png]] ![[two.png]]\n");
+  save("Linked.md", "![[linked.png]] and [[linked.png]]\n");
+  value(await here.push());
+  value(await there.push());
+  save("one.png", png("one"));
+  save("linked.png", png("linked"));
+  value(await here.push());
+  // The second copy receives the pictures, and reads no note after them.
+  value(await there.pullCatchingUp());
+  expect(readFileSync(join(there.dir, "one.png"))).toEqual(png("one"));
+
+  for (const [path, note] of [
+    ["one.png", "Note.md"],
+    ["linked.png", "Linked.md"],
+  ] as const) {
+    const attachment = (await joined(path, note))?.find(
+      (edge) => edge.edge_type === "attached-to",
+    );
+    expect((await client.deleteEdge(String(attachment?.id))).ok).toBe(true);
+  }
+  value(await here.push());
+  save("two.png", png("two"));
+  value(await here.push());
+
+  value(await there.pullCatchingUp());
+  value(await there.push());
+  value(await there.push());
+  expect(types(await joined("two.png"))).toEqual(["attached-to", "references"]);
+  // The witness: the second copy read its notes again, and a link's reference says nothing of an embed.
+  expect(types(await joined("linked.png", "Linked.md"))).toEqual([
+    "attached-to",
+    "references",
+  ]);
+  expect(types(await joined("one.png"))).toEqual(["references"]);
+  expect(readFileSync(join(there.dir, "two.png"))).toEqual(png("two"));
+});
