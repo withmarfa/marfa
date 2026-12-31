@@ -582,10 +582,14 @@ impl Folder {
             },
             _ => entry,
         };
-        if let Some(held) = &bound.held
-            && super::lines::text_held(&*self.core.conn()?, bound)?
-        {
-            return Ok(over(entry.flagged(Flagged::of(&bound.path, held))));
+        let text = super::lines::held_text(&*self.core.conn()?, bound)?;
+        if let (Some(held), Some(text)) = (&bound.held, text) {
+            let mut flagged = Flagged::of(&bound.path, held);
+            if let super::lines::Held::Unlinked(id) = text {
+                let title = self.title_or_id(&id, catalog)?;
+                flagged.reason.push_str(&format!("; the link to “{title}” was taken out, and Marfa removes it once every link in the file names an item or is taken out too"));
+            }
+            return Ok(over(entry.flagged(flagged)));
         }
         if let Some(refused) = bound
             .writes

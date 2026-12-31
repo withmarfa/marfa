@@ -533,7 +533,7 @@ impl Folder {
         Ok((lines, written))
     }
 
-    fn title_or_id(&self, id: &str, catalog: &Catalog) -> Result<String> {
+    pub(super) fn title_or_id(&self, id: &str, catalog: &Catalog) -> Result<String> {
         Ok(self
             .core
             .get(id)?
@@ -706,7 +706,7 @@ impl Folder {
         }
 
         let mut unattached: Vec<String> = Vec::new();
-        let mut taken_out: Vec<String> = Vec::new();
+        let mut had_links = work.had_links.clone();
         let mut lines: Vec<Line> = Vec::new();
         let mut kept: BTreeSet<Line> = BTreeSet::new();
         let mut unmade: BTreeSet<Line> = BTreeSet::new();
@@ -805,20 +805,13 @@ impl Folder {
             };
             let droppable =
                 |other: &String| may_remove && had.contains(other) && !wanted.contains(other);
+            if !may_remove {
+                let taken_out = |id: &&String| !shown.contains(id) && !unshown(id);
+                had_links.extend(recorded.iter().filter(taken_out).cloned());
+            }
             let mut removes: Vec<&Edge> = Vec::new();
             for edge in current.iter().copied() {
                 let other = other_of(edge);
-                if !may_remove && had.contains(&other) && !wanted.contains(&other) {
-                    // An embed that no file answers can still be in the text.
-                    let mut seen = unshown(&other)
-                        || work.had_embeds.contains(&other) && !embed_reasons.is_empty();
-                    for raw in links {
-                        seen = seen || names(&*self.core.conn()?, catalog, item_id, raw, &other)?;
-                    }
-                    if !seen {
-                        taken_out.push(other.clone());
-                    }
-                }
                 if !droppable(&other) {
                     continue;
                 }
@@ -986,16 +979,7 @@ impl Folder {
             }
             found
         };
-        let mut links = kept_too(named, &work.had_links);
-        for id in taken_out {
-            if !reasons.is_empty() {
-                let title = self.title_or_id(&id, catalog)?;
-                reasons.push(format!("the link to “{title}” was taken out, and Marfa removes it once every link in the file names an item or is taken out too"));
-            }
-            if !links.contains(&id) {
-                links.push(id);
-            }
-        }
+        let links = kept_too(named, &had_links);
         let embedded = kept_too(embedded, &work.had_embeds);
         let mut unsent = Vec::new();
         let removed = kept
@@ -1196,18 +1180,28 @@ impl Folder {
     }
 }
 
-// folder-documents/edges-flag-own-line
 pub(super) fn text_held(conn: &Connection, bound: &state::Bound) -> Result<bool> {
+    Ok(held_text(conn, bound)?.is_some())
+}
+
+pub(super) enum Held {
+    Text,
+    // The item whose link was taken out.
+    Unlinked(String),
+}
+
+// folder-documents/edges-flag-own-line
+pub(super) fn held_text(conn: &Connection, bound: &state::Bound) -> Result<Option<Held>> {
     let Some(held) = &bound.held else {
-        return Ok(false);
+        return Ok(None);
     };
     let host = crate::store::item_by_id(conn, &bound.item_id)?;
     let (true, Some(shown), Some(host)) = (held.links(), &bound.presentation, host) else {
-        return Ok(true);
+        return Ok(Some(Held::Text));
     };
     // The folder wrote these bytes, whatever has become of a name in them since.
     if bound.written_hash.as_ref() == Some(&bound.content_hash) {
-        return Ok(false);
+        return Ok(None);
     }
     let types = EdgeTypes::load(conn)?;
     let catalog = crate::catalog::load(conn)?;
@@ -1216,7 +1210,7 @@ pub(super) fn text_held(conn: &Connection, bound: &state::Bound) -> Result<bool>
             continue;
         };
         let Ok(names) = edge_types::typed(value) else {
-            return Ok(true);
+            return Ok(Some(Held::Text));
         };
         for typed in names {
             let mut made = false;
@@ -1226,7 +1220,7 @@ pub(super) fn text_held(conn: &Connection, bound: &state::Bound) -> Result<bool>
                     && resolve::answers_to(conn, &catalog, &BoundFiles, &typed.name, &line.other)?;
             }
             if !made {
-                return Ok(true);
+                return Ok(Some(Held::Text));
             }
         }
     }
@@ -1241,10 +1235,10 @@ pub(super) fn text_held(conn: &Connection, bound: &state::Bound) -> Result<bool>
             stands = stands || names(conn, &catalog, &host.id, &raw, &id)?;
         }
         if !stands {
-            return Ok(true);
+            return Ok(Some(Held::Unlinked(id)));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn references_of(conn: &Connection, item_id: &str) -> Result<Vec<String>> {
