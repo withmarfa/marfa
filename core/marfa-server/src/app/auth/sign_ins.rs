@@ -242,7 +242,7 @@ pub(crate) fn end_in(
             visit,
             &session.id,
             &session.owner_id,
-            false,
+            None,
         )
         .map(|()| Ended::default()),
         Named::App(consent) => grants::withdraw(unit, cache, &consent, ending),

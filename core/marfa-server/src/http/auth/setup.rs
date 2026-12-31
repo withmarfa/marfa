@@ -150,7 +150,8 @@ pub(super) async fn make_claim(
     if origin::said(headers, &own_origins(app)) != Source::Own {
         return Ok((owner, Vec::new()));
     }
-    let opening = sign_in::with_password(app, owner.username.clone(), password, None, visit).await;
+    let opening =
+        sign_in::with_password(app, owner.username.clone(), password, None, None, visit).await;
     let cookies = match opening {
         Ok(signed) => signed_in_cookies(app, &signed)?.to_vec(),
         Err(refusal) => {

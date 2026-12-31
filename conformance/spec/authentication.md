@@ -246,6 +246,14 @@ When the server sets the session a confirmation made, the server MUST end the se
 
 **Tests:** `compliance/confirm-sign-in.test.ts › replaces a stale session with a new one, so the change that was refused runs`.
 
+### `authentication/sign-in-ends-held`
+
+When a sign-in with a password or a passkey opens a browser session and its request carries the cookie of an earlier live session, the server MUST end the earlier session in the same step.
+
+**Reason:** The new session's cookie takes the place of the earlier one, so no browser holds the earlier session, which would otherwise stay in the owner's list of sign-ins and accept a copy of its cookie for a week after its last use.
+
+**Tests:** `compliance/confirm-sign-in.test.ts › ends the session a browser held when it signs in again with the password, and no other browser's`, `› ends the session a browser held when it signs in again with a passkey, and no other browser's`.
+
 ### `authentication/confirm-wrong-password`
 
 If the password sent to `POST /auth/confirm` is wrong, then the server MUST answer `401 unauthorized`.
@@ -316,7 +324,7 @@ When the server refuses a passkey assertion sent to `POST /auth/confirm` for a p
 
 When the server records a refused confirmation in the audit log, the server MUST record the browser session that sent it as the entry's `actor`.
 
-**Reason:** Unlike a sign-in, a confirmation comes from a signed-in session, and `events/audit-actor-snapshot` names the sign-in that acted.
+**Reason:** A confirmation always comes from a signed-in session, and `events/audit-actor-snapshot` names the sign-in that acted.
 
 **Tests:** `compliance/confirm-sign-in.test.ts › records a refused confirmation in the audit log as a refused password sign-in, with its reason`, `› records a refused passkey confirmation in the audit log as a refused passkey sign-in`.
 

@@ -438,6 +438,97 @@ describe("confirming with a passkey", () => {
   });
 });
 
+async function browserSessions(): Promise<string[]> {
+  const listed = await controlRequest(server.controlSocket, "/owner/sign-ins");
+  expect(listed.status).toBe(200);
+  const { data } = listed.body as unknown as {
+    data: { id: string; kind: string }[];
+  };
+  return data.filter((row) => row.kind === "browser").map((row) => row.id);
+}
+
+describe("signing in again in a browser that holds a session", () => {
+  // The witness: `held` signs in with no cookie, which leaves `elsewhere` listed.
+  async function twoBrowsers() {
+    const elsewhere = await signIn();
+    const others = await browserSessions();
+    const held = await signIn();
+    const listed = await browserSessions();
+    expect(listed).toEqual(expect.arrayContaining(others));
+    const heldId = listed.find((id) => !others.includes(id));
+    expect(heldId).toBeDefined();
+    return { elsewhere, others, held, heldId: heldId! };
+  }
+
+  async function expectReplaced(
+    {
+      elsewhere,
+      others,
+      held,
+      heldId,
+    }: Awaited<ReturnType<typeof twoBrowsers>>,
+    signedIn: Response,
+  ): Promise<void> {
+    const fresh = sessionCookie(signedIn);
+    expect(fresh, "sign-in set no session cookie").toBeTruthy();
+    const left = await browserSessions();
+    expect(left).toHaveLength(others.length + 1);
+    expect(left).toEqual(expect.arrayContaining(others));
+    expect(left).not.toContain(heldId);
+    expect((await get("/owner/passkeys", held)).status).toBe(401);
+    expect((await get("/owner/passkeys", elsewhere)).status).toBe(200);
+    expect((await get("/owner/passkeys", fresh!)).status).toBe(200);
+  }
+
+  it("ends the session a browser held when it signs in again with the password, and no other browser's", async () => {
+    const browsers = await twoBrowsers();
+    const send = (password: string) =>
+      postSignInForm(
+        server.apiUrl,
+        origin,
+        { ...TEST_OWNER, password },
+        { [CLIENT_HEADER]: nextAddress(), cookie: browsers.held },
+      );
+    expect(signInOutcome(await send("not the password"))).toBe(
+      "invalid_credentials",
+    );
+    expect((await get("/owner/passkeys", browsers.held)).status).toBe(200);
+
+    const again = await send(TEST_OWNER.password);
+    expect(signInOutcome(again)).toBe("signed_in");
+    await expectReplaced(browsers, again);
+  });
+
+  it("ends the session a browser held when it signs in again with a passkey, and no other browser's", async () => {
+    const browsers = await twoBrowsers();
+    const rpID = new URL(origin).hostname;
+    const device = testAuthenticator();
+    const added = await registerPasskey(browsers.held, device, "Again key");
+    expect(added.status).toBe(201);
+    const send = async (signer: ReturnType<typeof testAuthenticator>) => {
+      const asked = await passkeyOptions("sign-in", browsers.held);
+      return fetch(`${server.apiUrl}/auth/passkeys/sign-in`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin,
+          cookie: asked.cookie,
+          [CLIENT_HEADER]: nextAddress(),
+        },
+        body: JSON.stringify({
+          response: signer.authentication(asked.challenge, origin, 1, rpID),
+        }),
+      });
+    };
+    expect((await send(testAuthenticator())).status).toBe(401);
+    expect((await get("/owner/passkeys", browsers.held)).status).toBe(200);
+
+    const again = await send(device);
+    expect(again.status, await again.clone().text()).toBe(200);
+    await expectReplaced(browsers, again);
+  });
+});
+
 interface AuditEntry {
   actor: { kind: string; id: string; name: string } | null;
   resource_type: string;
