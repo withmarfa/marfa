@@ -428,6 +428,7 @@ it("names a highlight after the item it is an excerpt of, and never by its passa
   );
 
   await send("DELETE", `/items/${book.id}`);
+  await send("POST", `/items/${first.id}/restore`);
   expect(await nameOf("core.highlight", first.id)).toBe("Untitled");
   await send("POST", `/items/${book.id}/restore`);
   expect(await nameOf("core.highlight", first.id)).toBe(

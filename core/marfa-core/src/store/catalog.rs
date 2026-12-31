@@ -390,7 +390,7 @@ pub fn link_field(conn: &Connection, type_id: &str) -> Result<Option<String>, Co
         .flatten())
 }
 
-/// The item a part or an excerpt is named after (`types/item-name-part`).
+/// The item a part is named after (`types/item-name-part`).
 pub(crate) struct NamingHost {
     pub label: String,
     pub r#type: String,
@@ -405,9 +405,8 @@ pub(crate) fn naming_host(conn: &Connection, id: &str) -> Result<Option<NamingHo
                JOIN edge_types t ON t.id = e.edge_type
                JOIN items h ON h.id = e.to_id
               WHERE e.from_id = ?1
-                AND (e.edge_type = 'excerpt-of'
-                     OR CASE WHEN json_valid(t.json)
-                        THEN json_extract(t.json, '$.cascade_on_delete') END = 'with-hosts')
+                AND CASE WHEN json_valid(t.json)
+                    THEN json_extract(t.json, '$.cascade_on_delete') END = 'with-hosts'
                 AND h.state <> 'trashed'
               ORDER BY e.created_at, e.id
               LIMIT 1",

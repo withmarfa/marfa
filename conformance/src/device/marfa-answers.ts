@@ -532,6 +532,7 @@ export const SCRIPTED_EDGE_TYPES: ReadonlyArray<WireEdgeType> = [
   shipped("derived-from", "Derived From", "Basis For"),
   shipped("excerpt-of", "Excerpt From", "Excerpts", {
     cardinality: "many-to-one",
+    cascade_on_delete: "with-hosts",
   }),
   shipped("in-collection", "In Collection", "Contents", {
     to_type_constraints: ["role:container"],

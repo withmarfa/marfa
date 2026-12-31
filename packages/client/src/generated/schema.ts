@@ -67,7 +67,7 @@ export interface paths {
         put?: never;
         /**
          * Preview trashing items
-         * @description Returns what `POST /items/trash` would move to the trash for the same `ids`: each item and every item you can read that a cascading edge such as `parent-of` reaches, or comment or attachment whose hosts would all be in the trash. Nothing changes.
+         * @description Returns what `POST /items/trash` would move to the trash for the same `ids`: each item and every item you can read that a cascading edge such as `parent-of` reaches, or comment, attachment or excerpt whose hosts would all be in the trash. Nothing changes.
          */
         post: operations["previewItemTrash"];
         delete?: never;
@@ -5023,7 +5023,7 @@ export interface components {
              * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
              */
             fingerprint: string | null;
-            /** @description The other items you can read that trashing the named items would take into the trash with this item, leaves first, at most 100: what a cascading edge such as `parent-of` reaches, and each comment or attachment whose hosts would all be in the trash. */
+            /** @description The other items you can read that trashing the named items would take into the trash with this item, leaves first, at most 100: what a cascading edge such as `parent-of` reaches, and each comment, attachment or excerpt whose hosts would all be in the trash. */
             takes: components["schemas"]["TrashPreviewEntry"][];
             /** @description How many items you can read that trashing the named items would move to the trash with this item, the item itself included. */
             count: number;

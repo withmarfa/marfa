@@ -322,7 +322,7 @@ pub trait CatalogExt {
 
     fn shown_unreadable(&self, item: &Item, unreadable: &Unreadable) -> Shown;
 
-    /// A part or an excerpt is named after its host where `types/item-name-part` names it; a host with no name is `Untitled` (`types/item-name-empty`).
+    /// A part is named after its host where `types/item-name-part` names it; a host with no name is `Untitled` (`types/item-name-empty`).
     fn display_held(
         &self,
         conn: &Connection,

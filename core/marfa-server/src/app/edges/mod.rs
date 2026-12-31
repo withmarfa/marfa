@@ -101,8 +101,6 @@ fn not_found(id: &str) -> Refusal {
     Refusal::new(Code::EdgeNotFound, format!("Edge {id} not found"))
 }
 
-const EXCERPT_OF: &str = "excerpt-of";
-
 pub struct NamingHost {
     pub label: String,
     pub id: String,
@@ -115,9 +113,7 @@ pub fn naming_host(
     id: &str,
     readable: &dyn Fn(&str) -> bool,
 ) -> Result<Option<NamingHost>> {
-    let mut naming = catalog.with_hosts_types();
-    naming.push(EXCERPT_OF);
-    Ok(rows::hosts_out_of_bin(tx, id, &naming)?
+    Ok(rows::hosts_out_of_bin(tx, id, &catalog.with_hosts_types())?
         .into_iter()
         .filter(|(_, _, type_id)| readable(type_id))
         .find_map(|(edge_type, id, type_id)| {

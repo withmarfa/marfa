@@ -637,6 +637,33 @@ describe("what the move to the bin takes with it", () => {
     expect(states[library]).toBe("active");
   });
 
+  it("holds back an item with an excerpt in the library until the excerpt is gone", async ({
+    signal,
+  }) => {
+    const type = await register({ feed_days: 2 });
+    const page = await add(type);
+    const beside = await add(type);
+    const highlight = await writer.createItem({
+      type: "core.highlight",
+      tier: "library",
+      properties: { text: "a passage a person kept" },
+      edges: { "excerpt-of": [page] },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    expect(highlight.status, JSON.stringify(highlight.error)).toBe(201);
+    const { id } = highlight.data.item;
+
+    await clock.advance(5 * DAY_MS);
+    expect((await expire(signal)).held).toBeGreaterThanOrEqual(1);
+    expect(await stateOf(type, beside)).toBe("trashed");
+    expect(await stateOf(type, page)).toBe("active");
+    expect((await writer.getItem(id)).data.item.state).toBe("active");
+
+    // The witness: with the excerpt in the bin, nothing holds the page.
+    expect((await writer.deleteItem(id)).status).toBe(200);
+    await expire(signal);
+    expect(await stateOf(type, page)).toBe("trashed");
+  });
+
   it("holds back an item whose delete an edge with cascade_on_delete block refuses", async ({
     signal,
   }) => {

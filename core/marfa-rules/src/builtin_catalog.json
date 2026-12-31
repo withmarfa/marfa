@@ -1142,7 +1142,7 @@
    "id": "core.highlight",
    "label": "Highlight",
    "description": "A passage you highlighted, with any note you added.",
-   "guidance": "**Use for**\n\n- A passage highlighted in something you keep.\n\n**Not for**\n\n- The source itself. Writing of your own is a `core.note`. A web address to come back to is a `core.bookmark`.\n\n**Body**\n\n- `text` is the passage and is required. `note` is what you add about it.\n- From any source whose text the app can read (a web page, an EPUB, a PDF's text layer), also set `exact`, `prefix` and `suffix` from that text, so an app can find the passage again after the source changes. Set `start_location` and `end_location`, with `locator_type` `offset`, as a hint to where it was.\n\n**Edges**\n\n- `excerpt-of` runs from this highlight to the item the passage came from. A highlight has one source.",
+   "guidance": "**Use for**\n\n- A passage highlighted in something you keep.\n\n**Not for**\n\n- The source itself. Writing of your own is a `core.note`. A web address to come back to is a `core.bookmark`.\n\n**Body**\n\n- `text` is the passage and is required. `note` is what you add about it.\n- From any source whose text the app can read (a web page, an EPUB, a PDF's text layer), also set `exact`, `prefix` and `suffix` from that text, so an app can find the passage again after the source changes. Set `start_location` and `end_location`, with `locator_type` `offset`, as a hint to where it was.\n\n**Edges**\n\n- `excerpt-of` runs from this highlight to the item the passage came from. A highlight has one source, and goes to the bin with it.",
    "version": 0,
    "fields": {
     "text": {
@@ -2717,7 +2717,7 @@
    "id": "excerpt-of",
    "label": "Excerpt From",
    "reverse_label": "Excerpts",
-   "description": "Runs from the excerpt to the item it was taken from. When saving a highlight or quote, excerpt-of names that item. An excerpt has one source.",
+   "description": "Runs from the excerpt to the item it was taken from. When saving a highlight or quote, excerpt-of names that item. An excerpt has one source, and goes to the bin with it.",
    "cardinality": "many-to-one",
    "from_type_constraints": [
     "*"
@@ -2725,7 +2725,7 @@
    "to_type_constraints": [
     "*"
    ],
-   "cascade_on_delete": "orphan",
+   "cascade_on_delete": "with-hosts",
    "written_from": "from",
    "property_schema": {},
    "shipped": true,

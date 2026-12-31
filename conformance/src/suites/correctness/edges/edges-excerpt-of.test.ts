@@ -57,14 +57,9 @@ async function link(from_id: string, to_id: string) {
   return r;
 }
 
-async function listedIds(): Promise<string[]> {
-  const r = await client.listItems({
-    source: ctx.source,
-    type: "core.highlight",
-    limit: 100,
-  });
-  expect(r.ok).toBe(true);
-  return r.data.data.map((i) => i.id);
+async function statesOf(ids: string[]): Promise<(string | number)[]> {
+  const read = await Promise.all(ids.map((id) => client.getItem(id, "any")));
+  return read.map((r) => (r.ok ? r.data.item.state : r.status));
 }
 
 describe("excerpt-of", () => {
@@ -84,33 +79,52 @@ describe("excerpt-of", () => {
     expect(again.error?.error.details?.constraint).toBe("cardinality");
   });
 
-  it("leaves the excerpt in lists and active when the item it is taken from is binned", async () => {
-    const book = await makeNote("binned-book");
-    const highlight = await makeHighlight("binned");
+  it("goes to the bin with its source at every depth, comes back with it and is purged with it", async () => {
+    const book = await makeNote("whole-book");
+    const highlight = await makeHighlight("whole");
+    const nested = await makeHighlight("nested");
     expect((await link(highlight, book)).ok).toBe(true);
-    expect(await listedIds()).toContain(highlight);
+    expect((await link(nested, highlight)).ok).toBe(true);
+    const all = [book, highlight, nested];
 
     expect((await client.deleteItem(book)).ok).toBe(true);
+    expect(await statesOf(all)).toEqual(["trashed", "trashed", "trashed"]);
 
-    const fetched = await client.getItem(highlight);
-    expect(fetched.ok).toBe(true);
-    expect(fetched.data.item.state).toBe("active");
-    expect(await listedIds()).toContain(highlight);
-  });
-
-  it("leaves the excerpt in lists and active when the item it is taken from is purged", async () => {
-    const book = await makeNote("purged-book");
-    const highlight = await makeHighlight("purged");
-    expect((await link(highlight, book)).ok).toBe(true);
+    expect((await client.restoreItem(book)).ok).toBe(true);
+    expect(await statesOf(all)).toEqual(["active", "active", "active"]);
 
     expect((await client.deleteItem(book)).ok).toBe(true);
     const purged = await client.purgeItem(book);
     expect(purged.status, JSON.stringify(purged.error)).toBe(200);
+    expect(await statesOf(all)).toEqual([404, 404, 404]);
+  });
 
-    expect((await client.getItem(book)).status).toBe(404);
-    const fetched = await client.getItem(highlight);
-    expect(fetched.ok).toBe(true);
-    expect(fetched.data.item.state).toBe("active");
-    expect(await listedIds()).toContain(highlight);
+  it("stays in the bin when it went there before its source, through the source's restore and purge", async () => {
+    const book = await makeNote("own-book");
+    const own = await makeHighlight("own");
+    const taken = await makeHighlight("taken");
+    expect((await link(own, book)).ok).toBe(true);
+    expect((await link(taken, book)).ok).toBe(true);
+    const all = [book, own, taken];
+
+    expect((await client.deleteItem(own)).ok).toBe(true);
+    expect((await client.deleteItem(book)).ok).toBe(true);
+    expect((await client.restoreItem(book)).ok).toBe(true);
+    expect(await statesOf(all)).toEqual(["active", "trashed", "active"]);
+
+    expect((await client.deleteItem(book)).ok).toBe(true);
+    expect((await client.purgeItem(book)).status).toBe(200);
+    expect(await statesOf(all)).toEqual([404, "trashed", 404]);
+  });
+
+  it("goes to the bin when it is linked to a source already there", async () => {
+    const book = await makeNote("late-book");
+    const highlight = await makeHighlight("late");
+    expect((await client.deleteItem(book)).ok).toBe(true);
+
+    expect((await link(highlight, book)).status).toBe(201);
+    expect(await statesOf([highlight])).toEqual(["trashed"]);
+    expect((await client.restoreItem(book)).ok).toBe(true);
+    expect(await statesOf([highlight])).toEqual(["active"]);
   });
 });

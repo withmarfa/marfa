@@ -825,17 +825,17 @@ When the `feed-expiry` job moves a feed item to the bin, the server MUST leave a
 
 ### `housekeeping/feed-expiry-cascade`
 
-When every item an expired feed item's cascading edges reach is an expired feed item or already in the bin, the server MUST move the item to the bin with them when the `feed-expiry` job runs.
+When every item that a delete of an expired feed item would take to the bin with it, as a child or a part, is an expired feed item, the server MUST move the item to the bin with them when the `feed-expiry` job runs.
 
 **Tests:** `compliance/housekeeping-feed-expiry.test.ts › takes a parent with its children when all of them are expired feed items`.
 
 ### `housekeeping/feed-expiry-cascade-held`
 
-If an expired feed item's cascading edges reach an item that is not an expired feed item and is not in the bin, then the server MUST leave the item active when the `feed-expiry` job runs.
+If a delete of an expired feed item would take to the bin with it, as a child or a part, an item that is not an expired feed item, then the server MUST leave the item active when the `feed-expiry` job runs.
 
-**Reason:** a delete by cascade would take a library item, an archived one or a feed item that has not yet expired, which no window gave up.
+**Reason:** the move would take a library item, such as a highlight a person kept of a feed's page, an archived one or a feed item that has not yet expired, which no window gave up.
 
-**Tests:** `compliance/housekeeping-feed-expiry.test.ts › holds back a parent whose children include an item that has not expired or is in the library`.
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › holds back a parent whose children include an item that has not expired or is in the library`, `› holds back an item with an excerpt in the library until the excerpt is gone`.
 
 ### `housekeeping/feed-expiry-blocked`
 

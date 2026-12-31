@@ -14,7 +14,7 @@ Every instance ships these edge types, each a row of the table below, which is w
 | `attached-to`   | Attached To   | Attachments     | `has-attachment` | many-to-many | with-hosts | Any type        | Any type                           |
 | `comments-on`   | Comment On    | Comments        | None             | many-to-one  | with-hosts | Any type        | Any type                           |
 | `derived-from`  | Derived From  | Basis For       | None             | many-to-many | orphan     | Any type        | Any type                           |
-| `excerpt-of`    | Excerpt From  | Excerpts        | None             | many-to-one  | orphan     | Any type        | Any type                           |
+| `excerpt-of`    | Excerpt From  | Excerpts        | None             | many-to-one  | with-hosts | Any type        | Any type                           |
 | `in-collection` | In Collection | Contents        | None             | many-to-many | orphan     | Any type        | Any type with the role `container` |
 | `in-folder`     | In Folder     | Folder Contents | None             | many-to-many | orphan     | Any type        | `system.folder`                    |
 | `in-thread`     | In Thread     | Messages        | None             | many-to-one  | orphan     | Any type        | Any type                           |
@@ -1478,22 +1478,6 @@ When `DELETE /items/{id}` names an item that holds an edge of a shipped type who
 
 **Tests:** `correctness/edges/edges-cascade.test.ts › supersedes defaults to orphan: deleting head leaves predecessor intact`, `› about defaults to orphan: deleting the from item leaves the to item intact`, `› references defaults to orphan: deleting the referenced to item leaves the from item intact`, `› attached-to takes nothing from the attachment's side: deleting the attachment leaves the host intact`.
 
-### `edges/excerpt-of-from-binned`
-
-When `DELETE /items/{id}` names an item that is the to item of an `excerpt-of` edge, the server MUST leave the item at the edge's from item active.
-
-**Reason:** an excerpt, such as a highlight, carries its own text, so it stays in `GET /items` and stays readable when the item it was taken from goes to the bin.
-
-**Tests:** `correctness/edges/edges-excerpt-of.test.ts › leaves the excerpt in lists and active when the item it is taken from is binned`.
-
-### `edges/excerpt-of-from-purged`
-
-When `POST /items/{id}/purge` names an item that is the to item of an `excerpt-of` edge, the server MUST leave the item at the edge's from item active.
-
-**Reason:** the purge deletes the edge with the item (`items/purge-edges`), and the excerpt, which carries its own text, stays in `GET /items`.
-
-**Tests:** `correctness/edges/edges-excerpt-of.test.ts › leaves the excerpt in lists and active when the item it is taken from is purged`.
-
 ### `edges/orphan-delete`
 
 While an edge's type is not registered, when `DELETE /items/{id}` names an item at one end of the edge, the server MUST leave the other end of the edge active.
@@ -1596,9 +1580,9 @@ An edge type whose `cascade_on_delete` is `with-hosts`, shipped or registered, m
 
 When `DELETE /items/{id}`, a transition into the bin or a bulk transition into the bin moves items into the bin, the server MUST also move into the bin each item out of the bin that is the from item of a `with-hosts` edge and whose `with-hosts` to items are then all in the bin, at every depth, together with what the `cascade` edges of each such item take.
 
-**Reason:** a comment, a reply to it and an attached file are kept with the item they belong to, and a person who bins the item does not want them left behind in lists.
+**Reason:** a comment, a reply to it, an attached file and an excerpt are kept with the item they belong to, and a person who bins the item does not want them left behind in lists.
 
-**Tests:** `correctness/edges/edges-parts.test.ts › stays out while one host is out, goes with the last, and comes back with any`, `› takes a reply with the comment it answers, at every depth, and the part's own children`, `› takes the parts a transition into the bin takes, and brings them back on a transition out`, `› takes a part on a bulk transition into the bin and brings it back on one out`, `› takes a part two hosts share on a bulk transition into the bin that matches both`, `› treats a registered edge type that declares with-hosts as a shipped one`.
+**Tests:** `correctness/edges/edges-parts.test.ts › stays out while one host is out, goes with the last, and comes back with any`, `› takes a reply with the comment it answers, at every depth, and the part's own children`, `› takes the parts a transition into the bin takes, and brings them back on a transition out`, `› takes a part on a bulk transition into the bin and brings it back on one out`, `› takes a part two hosts share on a bulk transition into the bin that matches both`, `› treats a registered edge type that declares with-hosts as a shipped one`, `correctness/edges/edges-excerpt-of.test.ts › goes to the bin with its source at every depth, comes back with it and is purged with it`.
 
 ### `edges/parts-trash-together`
 
@@ -1648,7 +1632,7 @@ When `POST /items/{id}/restore`, a transition out of the bin or a bulk transitio
 
 **Reason:** a comment restored on its own brings back the replies its host's trash took, because the replies went with their hosts, not with the item restored.
 
-**Tests:** `correctness/edges/edges-parts.test.ts › stays out while one host is out, goes with the last, and comes back with any`, `› brings back with a comment restored on its own the replies its host's trash took`, `› takes the parts a transition into the bin takes, and brings them back on a transition out`, `› takes a part on a bulk transition into the bin and brings it back on one out`.
+**Tests:** `correctness/edges/edges-parts.test.ts › stays out while one host is out, goes with the last, and comes back with any`, `› brings back with a comment restored on its own the replies its host's trash took`, `› takes the parts a transition into the bin takes, and brings them back on a transition out`, `› takes a part on a bulk transition into the bin and brings it back on one out`, `correctness/edges/edges-excerpt-of.test.ts › goes to the bin with its source at every depth, comes back with it and is purged with it`.
 
 ### `edges/parts-restore-marked`
 
@@ -1660,7 +1644,7 @@ When the server brings a part back with a host, the server MUST name that host i
 
 The server MUST NOT bring an item back from the bin because one of its hosts comes back, while the item went to the bin on its own or with a `cascade` edge.
 
-**Tests:** `correctness/edges/edges-parts.test.ts › does not bring back with its host a part trashed on its own`.
+**Tests:** `correctness/edges/edges-parts.test.ts › does not bring back with its host a part trashed on its own`, `correctness/edges/edges-excerpt-of.test.ts › stays in the bin when it went there before its source, through the source's restore and purge`.
 
 ### `edges/parts-unlink`
 
@@ -1690,19 +1674,19 @@ When `POST /edges`, an entry of `POST /edges/bulk`, `PATCH /edges/{id}` or the `
 
 **Reason:** a comment or a file written offline can sync after its host went to the bin, and refusing it would drop what the person made.
 
-**Tests:** `correctness/edges/edges-parts.test.ts › is accepted to a host in the bin and goes to the bin in the same write`, `› arriving later, as an offline write syncs, behaves the same at every door`.
+**Tests:** `correctness/edges/edges-parts.test.ts › is accepted to a host in the bin and goes to the bin in the same write`, `› arriving later, as an offline write syncs, behaves the same at every door`, `correctness/edges/edges-excerpt-of.test.ts › goes to the bin when it is linked to a source already there`.
 
 ### `edges/parts-late-binned`
 
 When the server writes an edge of a `with-hosts` type whose to item is in the bin and the from item then has no `with-hosts` to item out of the bin, the server MUST move the from item into the bin, with its hosts, in the same write, marked `trashed_with` that to item.
 
-**Tests:** `correctness/edges/edges-parts.test.ts › is accepted to a host in the bin and goes to the bin in the same write`, `› arriving later, as an offline write syncs, behaves the same at every door`, `› stays out of the bin while it has a host out of the bin`.
+**Tests:** `correctness/edges/edges-parts.test.ts › is accepted to a host in the bin and goes to the bin in the same write`, `› arriving later, as an offline write syncs, behaves the same at every door`, `› stays out of the bin while it has a host out of the bin`, `correctness/edges/edges-excerpt-of.test.ts › goes to the bin when it is linked to a source already there`.
 
 ### `edges/parts-purge`
 
 When `POST /items/{id}/purge`, a bulk purge or the `trash-purge` job purges an item, the server MUST also purge each item in the bin that went there with its hosts and has no `with-hosts` edge left, at every depth, whatever its own time in the bin.
 
-**Tests:** `correctness/edges/edges-parts.test.ts › purges a part it leaves with no host, at every depth`, `› counts a part a bulk purge took with its host, and is not refused for it`, `compliance/housekeeping-retention.test.ts › purges a part with the host that took it, however recently, and leaves one trashed on its own`.
+**Tests:** `correctness/edges/edges-parts.test.ts › purges a part it leaves with no host, at every depth`, `› counts a part a bulk purge took with its host, and is not refused for it`, `compliance/housekeeping-retention.test.ts › purges a part with the host that took it, however recently, and leaves one trashed on its own`, `correctness/edges/edges-excerpt-of.test.ts › goes to the bin with its source at every depth, comes back with it and is purged with it`.
 
 ### `edges/parts-purge-hidden`
 
@@ -1718,7 +1702,7 @@ When the server purges a host, the server MUST NOT purge a part that still holds
 
 **Reason:** a part trashed on its own waits for its own purge or the bin's expiry; a part with another host in the bin comes back with that host's restore.
 
-**Tests:** `correctness/edges/edges-parts.test.ts › keeps a part whose other host is in the bin, which a restore of that host brings back`, `› leaves in the bin a part trashed on its own`, `compliance/housekeeping-retention.test.ts › purges a part with the host that took it, however recently, and leaves one trashed on its own`.
+**Tests:** `correctness/edges/edges-parts.test.ts › keeps a part whose other host is in the bin, which a restore of that host brings back`, `› leaves in the bin a part trashed on its own`, `compliance/housekeeping-retention.test.ts › purges a part with the host that took it, however recently, and leaves one trashed on its own`, `correctness/edges/edges-excerpt-of.test.ts › stays in the bin when it went there before its source, through the source's restore and purge`.
 
 ### `edges/parts-purge-marked`
 
@@ -1802,7 +1786,7 @@ When a credential sends `GET /edge-types`, the server MUST list `parent-of` as `
 
 ### `edges/types-shipped-cascade`
 
-When a credential sends `GET /edge-types`, the server MUST list `parent-of` with `cascade_on_delete` `cascade`, `attached-to` and `comments-on` with `with-hosts`, and the other eight shipped types with `orphan`.
+When a credential sends `GET /edge-types`, the server MUST list `parent-of` with `cascade_on_delete` `cascade`, `attached-to`, `comments-on` and `excerpt-of` with `with-hosts`, and the other seven shipped types with `orphan`.
 
 **Tests:** `device/fidelity.test.ts › matches the edge types a working copy holds and a folder reads its frontmatter lines by`.
 
