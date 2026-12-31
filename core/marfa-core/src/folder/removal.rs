@@ -186,8 +186,9 @@ impl Folder {
             state::journaled(&*self.core.conn()?)?
                 .into_iter()
                 .map(|row| {
+                    let stays = row.away().is_some() || row.waits_for_person();
                     let held = match row.kept {
-                        Some(state::Kept::Unsure(reason)) => Some(reason),
+                        Some(state::Kept::Unsure(reason)) if stays => Some(reason),
                         _ => None,
                     };
                     ((row.path, row.item_id), (row.missing_since, held))
@@ -777,7 +778,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_confirmed_removal_held_while_another_folder_cannot_be_read_stays_a_held_file() {
+    fn a_confirmed_removal_is_held_while_another_folder_cannot_be_read_and_asks_again_after() {
         let (_, _registry) = registry::tests::own_registry();
         let (other, peer) = folder_with(
             "01a00000-0000-7000-8000-00000000c6b2",
@@ -810,12 +811,9 @@ mod tests {
             assert_eq!(held_files(folder), Some(1));
         }
         let read = folder.scan().unwrap();
-        assert_eq!((read.paused, read.deleted), (0, 0), "{read:?}");
-        assert_eq!(held_as(folder, "gone.md"), Some(("held", Some("unsure"))));
-        assert!(deletes_queued(folder).is_empty(), "a delete was queued");
-        // The witness: the person's trash sends the delete the hold kept.
-        trashed_by_person(folder, "gone.md");
-        assert_eq!(deletes_queued(folder).len(), 1);
+        assert_eq!((read.paused, read.deleted), (1, 0), "{read:?}");
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
+        assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
     }
 
     #[cfg(unix)]
@@ -1411,7 +1409,7 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmed_removal_under_a_raised_threshold_moves_the_files_found_in_another_folder_and_holds_the_rest()
+    fn a_confirmed_removal_under_a_raised_threshold_moves_the_files_found_in_another_folder_and_deletes_the_rest()
      {
         let (_, _registry) = registry::tests::own_registry();
         let names: Vec<String> = (0..15).map(|n| format!("note {n}.md")).collect();
@@ -1439,19 +1437,10 @@ mod tests {
         let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(
             (confirmed.moved, confirmed.deleted),
-            (5, 0),
+            (5, 10),
             "{confirmed:?}"
         );
-        assert_eq!(confirmed.unsure.len(), 10, "{confirmed:?}");
-        assert!(
-            confirmed
-                .unsure
-                .iter()
-                .all(|file| file.reason.contains("another folder is on this computer")),
-            "{confirmed:?}"
-        );
-        assert!(deletes_queued(folder).is_empty());
-        assert_eq!(folder.held_files().unwrap().len(), 10);
+        assert_eq!(deletes_queued(folder).len(), 10);
     }
 
     #[test]

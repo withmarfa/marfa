@@ -407,6 +407,8 @@ fn a_quiet_watch_over_a_kept_file_and_a_paused_removal_passes_at_most_once_a_min
         &["a.md", "b.md", "c.md"],
         serde_json::json!({ "query": {} }),
     );
+    let registry = super::registry::Registry::located().unwrap();
+    std::fs::write(registry.path(), r#"{"folders":[]}"#).unwrap();
     std::fs::remove_file(dir.path().join("b.md")).unwrap();
     passes.run(&folder, false).unwrap();
     past_the_grace(&folder, "b.md");

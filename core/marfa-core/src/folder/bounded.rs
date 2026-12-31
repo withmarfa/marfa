@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use crate::priority::inheriting;
 
 pub(super) const WAIT: Duration = Duration::from_secs(2);
+pub(super) const MOMENT: Duration = Duration::from_millis(250);
 
 static ASKING: Mutex<Vec<(PathBuf, Instant)>> = Mutex::new(Vec::new());
 static ANSWERED: Condvar = Condvar::new();
@@ -36,9 +37,17 @@ pub(super) fn look<T: Send + 'static>(
     dir: &Path,
     look: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
+    look_within(WAIT, dir, look)
+}
+
+pub(super) fn look_within<T: Send + 'static>(
+    wait: Duration,
+    dir: &Path,
+    look: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     let mut out = asking();
     while let Some(since) = out_since(&out, dir) {
-        let left = (since + WAIT).checked_duration_since(Instant::now())?;
+        let left = (since + wait).checked_duration_since(Instant::now())?;
         out = ANSWERED
             .wait_timeout(out, left)
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -59,7 +68,7 @@ pub(super) fn look<T: Send + 'static>(
     if started.is_err() {
         return None;
     }
-    answered.recv_timeout(WAIT).ok()
+    answered.recv_timeout(wait).ok()
 }
 
 #[cfg(all(test, debug_assertions))]

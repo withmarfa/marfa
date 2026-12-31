@@ -2,6 +2,7 @@ use crate::directory::Directory;
 use crate::directory::{FileType, Mode, OFlags};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -275,7 +276,7 @@ impl Registry {
                     judged.push((entry, judgment));
                 }
             }
-            let (directory, name, _lock) = self.locked()?;
+            let (directory, name, _lock) = self.locked(None)?;
             let (listing, replaced) = self.parsed(directory.read(&name), unreadable)?;
             unjudged = listing
                 .folders
@@ -335,7 +336,7 @@ impl Registry {
         Ok((parent.to_path_buf(), PathBuf::from(name)))
     }
 
-    fn locked(&self) -> Result<(Directory, PathBuf, std::fs::File)> {
+    fn locked(&self, wait: Option<Duration>) -> Result<(Directory, PathBuf, std::fs::File)> {
         let (parent, name) = self.place()?;
         let directory = Directory::create(&parent)
             .map_err(|error| self.failed("make the directory of", &error))?;
@@ -344,45 +345,20 @@ impl Registry {
             .map_err(|error| self.failed("lock", &error))?;
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-registry-lock:{}", self.path.display()));
-        lock.lock().map_err(|error| self.failed("lock", &error))?;
+        match wait {
+            Some(wait) => lock_within(&lock, wait),
+            None => lock.lock(),
+        }
+        .map_err(|error| self.failed("lock", &error))?;
         Ok((directory, name, lock))
     }
 
-    /// Runs `act` under the lock every registration takes, unless `withheld` finds a reason in the folders listed, so no folder is listed between that judgment and `act`.
-    pub(crate) fn while_listed<W, T>(
+    pub(crate) fn while_written<T>(
         &self,
-        withheld: impl Fn(&[Registered]) -> Option<W>,
-        act: impl FnOnce() -> T,
-    ) -> Result<std::result::Result<T, W>> {
-        let judged = self.judgments(Unreadable::Refuse, gone)?;
-        let seen: Vec<Registered> = judged
-            .iter()
-            .filter(|(_, gone)| !gone)
-            .map(|(entry, _)| entry.clone())
-            .collect();
-        if let Some(why) = withheld(&seen) {
-            return Ok(Err(why));
-        }
-        self.judged(
-            Unreadable::Refuse,
-            judged,
-            gone,
-            |_, _, listing, _, gone| {
-                let listed: Vec<Registered> = listing
-                    .folders
-                    .into_iter()
-                    .filter(|entry| !gone(entry))
-                    .collect();
-                match withheld(&listed) {
-                    Some(why) => Ok(Err(why)),
-                    None => Ok(Ok(act())),
-                }
-            },
-        )
-    }
-
-    pub(crate) fn while_written<T>(&self, act: impl FnOnce(&[Registered]) -> T) -> Result<T> {
-        let (directory, name, _lock) = self.locked()?;
+        wait: Option<Duration>,
+        act: impl FnOnce(&[Registered]) -> T,
+    ) -> Result<T> {
+        let (directory, name, _lock) = self.locked(wait)?;
         let listed = match directory.read(&name) {
             Ok(bytes) => {
                 serde_json::from_slice::<Listing>(&bytes)
@@ -485,6 +461,18 @@ fn within(inner: &Directory, outer: &Directory) -> Option<bool> {
         at = up;
     }
     None
+}
+
+fn lock_within(lock: &std::fs::File, wait: Duration) -> std::io::Result<()> {
+    let asked = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) if asked.elapsed() < wait => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            locked => return Ok(locked?),
+        }
+    }
 }
 
 /// macOS can answer `NotFound` to one of several processes creating the same file at once, so it asks again.

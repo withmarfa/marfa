@@ -540,7 +540,7 @@ fn forget_in(
             Ok(Ok(changed))
         };
         match Registry::located() {
-            Some(registry) => registry.while_written(commit)?,
+            Some(registry) => registry.while_written(None, commit)?,
             None => commit(&[]),
         }
     })()
@@ -587,7 +587,7 @@ fn narrowed_reason(rest: &[PathBuf], written: &[Registered]) -> String {
     let is_listed = |dir: &PathBuf| written.iter().any(|entry| &entry.dir == dir);
     match rest {
         [dir] if is_listed(dir) => format!(
-            "another folder is on this computer, at {}, so Marfa cannot tell its delete from a move into it; if it is gone, `folders remove` it, then `folders forget` it",
+            "the folder {} may hold it, so Marfa cannot tell its delete from a move into it until it can read that folder; if it is gone, `folders remove` it",
             dir.display()
         ),
         [dir] => format!(
@@ -595,7 +595,7 @@ fn narrowed_reason(rest: &[PathBuf], written: &[Registered]) -> String {
             dir.display()
         ),
         rest if rest.iter().any(is_listed) => format!(
-            "{} other folders may hold the file, so Marfa cannot tell its delete from a move into one of them. Use `folders forget` for each folder that is gone. Use `folders remove` first if the registry still lists it.",
+            "{} other folders may hold the file, so Marfa cannot tell its delete from a move into one of them until it can read them. For each that is gone, use `folders remove` where the registry lists it and `folders forget` where it does not.",
             rest.len()
         ),
         rest => format!(

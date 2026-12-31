@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::gone_peer_tests::remembering;
 use super::registry::{Registered, Registry};
-use super::test_support::{folder_with, landed};
+use super::test_support::{folder_with, landed, registry_was_lost};
 use super::*;
 
 fn held_paths(report: &ScanReport) -> Vec<&str> {
@@ -32,6 +32,7 @@ fn remembers(folder: &Folder, dirs: &[&Path]) {
         &serde_json::to_string(&entries).unwrap(),
     )
     .unwrap();
+    registry_was_lost(folder);
 }
 
 /// Where a forget waits for the watch that holds a folder to let it go.
@@ -121,7 +122,7 @@ fn forgetting_a_gone_folder_lets_its_held_delete_be_decided_again_and_sent_with_
 }
 
 #[test]
-fn a_delete_released_by_a_forget_is_held_again_while_another_listed_folder_stands() {
+fn a_delete_released_by_a_forget_is_held_again_while_another_listed_folder_cannot_be_read() {
     let (_, _registry) = registry::tests::own_registry();
     let (from, a, other) = remembering([
         "01a00000-0000-7000-8000-000000357803",
@@ -145,6 +146,7 @@ fn a_delete_released_by_a_forget_is_held_again_while_another_listed_folder_stand
         "{forgotten:?}"
     );
     let a = Folder::open(from.path(), None).unwrap();
+    let _sealed = crate::test_folders::locked(third.path(), 0o000);
     let decided = a.scan().unwrap();
     assert_eq!(decided.deleted, 0, "{decided:?}");
     let reason = &decided.unsure.first().expect("held again").reason;
@@ -532,8 +534,7 @@ fn a_hold_made_after_the_preview_is_not_released() {
     drop(a);
     let forgotten = Folder::forget_remembered(&shown).unwrap();
     assert_eq!(forgotten.forgotten[0].released, Vec::<String>::new());
-    let a = Folder::open(from.path(), None).unwrap();
-    assert_eq!(held_paths(&a.scan().unwrap()), ["held.txt"]);
+    assert_eq!(held_in(from.path()), ["held.txt"]);
 }
 
 /// A held file passed back that does not wait on the directory, such as one
@@ -995,11 +996,6 @@ fn forgetting_one_directory_a_hold_waits_on_keeps_it_held_on_the_other() {
         }],
     );
     assert_eq!(held_in(from.path()), ["held.txt"]);
-    let a = Folder::open(from.path(), None).unwrap();
-    let kept = a.scan().unwrap();
-    assert!(kept.trashed.is_empty(), "{kept:?}");
-    assert_eq!(held_paths(&kept), ["held.txt"], "{kept:?}");
-    drop(a);
 
     let shown = Folder::remembering(&second).unwrap();
     assert_eq!(shown.folders.len(), 1, "{shown:?}");

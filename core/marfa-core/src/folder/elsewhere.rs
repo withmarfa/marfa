@@ -2,6 +2,7 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::lists::Lists;
 use super::registry::{Registered, Registry};
@@ -10,7 +11,7 @@ use crate::directory::Directory;
 use crate::{Core, Result, store};
 
 pub(super) const META_STORE: &str = "folder_store";
-const META_LISTED_IN: &str = "folder_listed_in";
+pub(super) const META_LISTED_IN: &str = "folder_listed_in";
 pub(super) const META_OTHERS: &str = "folder_others";
 
 pub(super) fn store_id(core: &Core) -> Result<String> {
@@ -82,7 +83,7 @@ pub(super) struct Peer {
     upgradable: bool,
     unanswered: bool,
     root_dir: Option<Directory>,
-    folder: Option<Folder>,
+    folder: Option<Arc<Folder>>,
     members: OnceCell<Option<HashSet<String>>>,
     walked: OnceCell<Walked>,
     bound: OnceCell<Option<HashMap<String, Binding>>>,
@@ -182,7 +183,7 @@ impl Peer {
             {
                 return None;
             }
-            Some(Folder {
+            Some(Arc::new(Folder {
                 root: root.clone(),
                 root_dir: root_dir.clone(),
                 store_mark: state_dir.entry_identity(Path::new("core.sqlite")).ok()?,
@@ -207,7 +208,7 @@ impl Peer {
                 unwatched: std::sync::atomic::AtomicUsize::new(0),
                 heard: Default::default(),
                 replaced: None,
-            })
+            }))
         });
         if folder.is_none() {
             root_dir = None;
@@ -302,11 +303,19 @@ impl Peer {
         )
     }
 
-    // Read again, since that folder can take a file while this one decides. `None` where it cannot be told.
+    // Read again, since that folder can take a file while this one decides. `None` where it cannot be told at once: the
+    // caller holds the registry's lock, which every other folder on the computer waits for.
     fn has_taken(&self, item_id: &str) -> Option<bool> {
-        let conn = self.folder.as_ref()?.core.conn().ok()?;
-        let bound = state::every_bound_to_item(&conn, item_id).ok()?;
-        Some(bound.iter().any(|bound| self.present(&bound.path)))
+        let folder = self.folder.clone()?;
+        let item_id = item_id.to_string();
+        super::bounded::look_within(super::bounded::MOMENT, &self.root, move || {
+            let bound = state::every_bound_to_item(&*folder.core.conn().ok()?, &item_id).ok()?;
+            Some(
+                bound
+                    .iter()
+                    .any(|bound| present(&folder.root_dir, &bound.path)),
+            )
+        })?
     }
 
     // The binding of a file that left with a refused change comes as `left_refused` gives it.
@@ -358,9 +367,9 @@ impl Peer {
     }
 
     fn present(&self, key: &str) -> bool {
-        self.root_dir.as_ref().is_some_and(|root| {
-            plainly_inside(root, key) && root.entry_metadata(Path::new(key)).is_ok()
-        })
+        self.root_dir
+            .as_ref()
+            .is_some_and(|root| present(root, key))
     }
 
     fn walked(&self) -> &Walked {
@@ -378,9 +387,15 @@ impl Peer {
                     "the folder {} is no longer at the directory it was added at",
                     self.root.display()
                 ))
-            } else if let (Some(folder), Some(root_dir)) = (&self.folder, &self.root_dir) {
-                let read = folder
-                    .settings()
+            } else if let Some(root_dir) = &self.root_dir {
+                let settings = match self.folder.as_ref().map(|folder| folder.settings()) {
+                    // Before its first sync, a folder has only the settings each folder starts with.
+                    None | Some(Err(crate::CoreError::HydrationIncomplete)) => {
+                        Ok(super::Settings::default())
+                    }
+                    Some(read) => read,
+                };
+                let read = settings
                     .and_then(|settings| Ok((settings.lists()?, Lists::wider(&settings.include)?)));
                 match read {
                     Ok((own, wider)) => {
@@ -470,6 +485,10 @@ impl Peer {
     fn files(&self) -> &[OnDisk] {
         &self.walked().files
     }
+}
+
+fn present(root: &Directory, key: &str) -> bool {
+    plainly_inside(root, key) && root.entry_metadata(Path::new(key)).is_ok()
 }
 
 fn instance_of(folder: &Folder) -> Option<String> {
@@ -737,7 +756,7 @@ impl<'a> Peers<'a> {
     }
 
     // Runs `delete` only while the look that found the file nowhere still stands. The registry's lock keeps out a folder
-    // added since, and a folder that took the file since binds it.
+    // added since, and a folder that took the file since binds it. Nothing here waits for longer than a moment.
     pub(super) fn while_nowhere<T>(
         &self,
         item_id: &str,
@@ -747,42 +766,43 @@ impl<'a> Peers<'a> {
         let Some(registry) = Registry::located() else {
             return delete().map(Ok);
         };
-        let added = |listed: &[Registered]| {
-            let added = listed.iter().find(|entry| {
-                entry.dir != self.of.root && !self.all().iter().any(|peer| peer.root == entry.dir)
-            })?;
-            Some(Look::Unsure(state::Unsure::on(
-                format!(
+        let again = |reason: String, on: Vec<PathBuf>| {
+            Look::Unsure(state::Unsure {
+                unanswered: true,
+                ..state::Unsure::on(reason, on)
+            })
+        };
+        let found = |listed: &[Registered]| {
+            let known =
+                |dir: &Path| dir == self.of.root || self.all().iter().any(|peer| peer.root == dir);
+            if let Some(added) = listed.iter().find(|entry| !known(&entry.dir)) {
+                let reason = format!(
                     "another folder was added, at {}, while Marfa looked for the file",
                     added.dir.display()
-                ),
-                vec![added.dir.clone()],
-            )))
-        };
-        let taken = || {
-            let others = self.all().iter();
-            others
-                .filter(|peer| !(held_here && peer.holds(item_id) == Some(true)))
+                );
+                return Some(again(reason, vec![added.dir.clone()]));
+            }
+            self.all()
+                .iter()
                 .find_map(|peer| match peer.has_taken(item_id) {
                     Some(false) => None,
+                    // A folder that holds the item too has a file of its own.
+                    Some(true) if held_here && peer.holds(item_id) == Some(true) => None,
                     Some(true) => Some(Look::Moved),
-                    None => Some(Look::Unsure(state::Unsure::on(
-                        peer.unread_record(),
-                        vec![peer.root.clone()],
-                    ))),
+                    None => Some(again(peer.unread_record(), vec![peer.root.clone()])),
                 })
         };
-        let deleted = registry.while_listed(added, || match taken() {
-            Some(look) => Ok(Err(look)),
-            None => delete().map(Ok),
-        });
-        match deleted {
-            Ok(Ok(deleted)) => deleted,
-            Ok(Err(look)) => Ok(Err(look)),
-            Err(error) => Ok(Err(Look::Unsure(state::Unsure::why(format!(
+        let deleted =
+            registry.while_written(Some(super::bounded::MOMENT), |listed| match found(listed) {
+                Some(look) => Ok(Err(look)),
+                None => delete().map(Ok),
+            });
+        deleted.unwrap_or_else(|error| {
+            let reason = format!(
                 "the list of folders on this computer cannot be read ({error}), so Marfa cannot tell its delete from a move into another folder"
-            ))))),
-        }
+            );
+            Ok(Err(again(reason, Vec::new())))
+        })
     }
 
     fn other_folders(&self) -> impl Iterator<Item = &Peer> {
@@ -849,7 +869,8 @@ impl<'a> Peers<'a> {
     // folder-guards/restore-moved-elsewhere. A file with no ID is looked for only where `moved_to` found it `arriving`.
     pub(super) fn taker(&self, lost: &Lost<'_>, file_item: bool, arriving: bool) -> Option<&Path> {
         let own = instance_of(self.of);
-        let same_instance = |peer: &Peer| match (&own, peer.folder.as_ref().and_then(instance_of)) {
+        let same_instance = |peer: &Peer| match (&own, peer.folder.as_deref().and_then(instance_of))
+        {
             (Some(own), Some(theirs)) => *own == theirs,
             _ => true,
         };
@@ -1309,7 +1330,7 @@ mod tests {
     }
 
     #[test]
-    fn a_remembered_peer_whose_state_was_removed_stays_a_peer_it_cannot_read() {
+    fn a_remembered_peer_stays_a_peer_it_cannot_read_once_the_registry_was_lost() {
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let make = |dir: &Path, folder: &str| {
             std::fs::create_dir_all(dir.join(STATE_DIR)).unwrap();
@@ -1349,6 +1370,7 @@ mod tests {
             &serde_json::to_string(&known).unwrap(),
         )
         .unwrap();
+        super::super::test_support::registry_was_lost(&folder);
         let peers = Peers::of(&folder, None);
         let remaining: Vec<&Path> = peers.all().iter().map(|peer| peer.root.as_path()).collect();
         assert!(
@@ -1402,7 +1424,7 @@ mod tests {
         let walked = peer.walked();
         assert_eq!(walked.files.len(), 6);
         assert_eq!(
-            walked.partial, None,
+            walked.unread, None,
             "a file whose bytes are not text made the whole folder unreadable"
         );
         let id = |key: &str| {
@@ -1430,7 +1452,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_file_the_system_will_not_read_still_leaves_the_other_folder_partial() {
+    fn a_file_the_system_will_not_read_still_leaves_the_other_folder_unread() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -1450,10 +1472,10 @@ mod tests {
             bound: OnceCell::new(),
             catalog: OnceCell::new(),
         };
-        let partial = peer.walked().partial.clone();
+        let unread = peer.walked().unread.clone();
         std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(
-            partial.is_some(),
+            unread.is_some(),
             "the witness: a file that cannot be read at all is doubt"
         );
     }

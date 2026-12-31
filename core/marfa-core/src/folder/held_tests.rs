@@ -1,5 +1,5 @@
 use super::test_support::{
-    deletes_queued, folder_with, kept, landed, past_the_grace, peers_walked,
+    deletes_queued, folder_with, kept, landed, past_the_grace, peers_walked, registry_was_lost,
 };
 use super::*;
 
@@ -66,40 +66,27 @@ fn bound_item(folder: &Folder, path: &str) -> Option<String> {
 }
 
 #[test]
-fn a_missing_note_goes_to_the_bin_only_where_this_computer_has_no_other_folder() {
+fn a_missing_note_goes_to_the_bin_once_each_other_folder_is_read_and_has_no_file_of_it() {
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
-    note(&a_dir, &a, "alone.md");
-    note(&a_dir, &a, "note.md");
-
-    let report = deleted(&a_dir, &a, &["alone.md"]);
-    assert_eq!(report.trashed, ["alone.md"], "{report:?}");
-    assert_eq!(deletes_queued(&a).len(), 1);
-
-    let (_b_dir, _b) = folder(B);
-    let report = deleted(&a_dir, &a, &["note.md"]);
-    assert!(report.trashed.is_empty(), "{report:?}");
-    assert_eq!(deletes_queued(&a).len(), 1);
-    let reason = held_reason(&a, "note.md");
-    assert!(
-        reason.contains("another folder is on this computer"),
-        "{reason}"
-    );
-}
-
-#[test]
-fn a_missing_note_is_held_while_two_other_folders_hold_no_trace_of_it() {
-    let (_, _registry) = registry::tests::own_registry();
-    let (a_dir, a) = folder(A);
-    let (_b_dir, _b) = folder(B);
+    let (b_dir, _b) = folder(B);
     let (_c_dir, _c) = folder(C);
     note(&a_dir, &a, "note.md");
 
-    let report = deleted(&a_dir, &a, &["note.md"]);
-    assert!(report.trashed.is_empty(), "{report:?}");
-    assert!(deletes_queued(&a).is_empty());
-    let reason = held_reason(&a, "note.md");
-    assert!(reason.contains("2 other folders"), "{reason}");
+    {
+        let _sealed = crate::test_folders::locked(b_dir.path(), 0o000);
+        let report = deleted(&a_dir, &a, &["note.md"]);
+        assert!(report.trashed.is_empty(), "{report:?}");
+        let reason = held_reason(&a, "note.md");
+        assert!(
+            reason.contains(&b_dir.path().display().to_string()),
+            "{reason}"
+        );
+    }
+
+    let report = a.scan().unwrap();
+    assert_eq!(report.trashed, ["note.md"], "{report:?}");
+    assert_eq!(deletes_queued(&a).len(), 1);
 }
 
 #[test]
@@ -108,14 +95,13 @@ fn one_read_of_each_other_folder_decides_every_missing_note_of_a_sweep() {
     let (a_dir, a) = folder(A);
     let (_b_dir, _b) = folder(B);
     let (_c_dir, _c) = folder(C);
-    let names = ["one.md", "two.md", "three.md"];
+    let names = ["one.md", "three.md", "two.md"];
     for name in names {
         note(&a_dir, &a, name);
     }
 
     let report = deleted(&a_dir, &a, &names);
-    assert!(report.trashed.is_empty(), "{report:?}");
-    assert_eq!(a.held_files().unwrap().len(), 3);
+    assert_eq!(report.trashed, names, "{report:?}");
     assert_eq!(
         peers_walked(),
         2,
@@ -124,87 +110,49 @@ fn one_read_of_each_other_folder_decides_every_missing_note_of_a_sweep() {
 }
 
 #[test]
-fn a_missing_note_whose_id_line_was_never_written_is_held_while_another_folder_exists() {
+fn a_copy_that_another_folders_lists_leave_out_is_no_move() {
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
-    let (_b_dir, _b) = folder(B);
-    let shown = "---\ntitle: note\n---\nnote words\n";
-    std::fs::write(a_dir.path().join("note.md"), shown).unwrap();
-    assert_eq!(a.scan().unwrap().created, 1);
-    landed(&a, "note.md");
-    a.core
-        .conn()
-        .unwrap()
-        .execute("DELETE FROM queue", [])
-        .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(a_dir.path().join("note.md")).unwrap(),
-        shown
-    );
+    let settings = serde_json::json!({ "query": {}, "ignore": ["Backup/"] });
+    let (b_dir, b) = folder_with(B, settings, None);
+    b.scan().unwrap();
+    let names = ["dotted.md", "ignored.md", "taken.md"];
+    for (name, to) in names.into_iter().zip([".drafts", "Backup", "Notes"]) {
+        note(&a_dir, &a, name);
+        std::fs::create_dir(b_dir.path().join(to)).unwrap();
+        std::fs::copy(a_dir.path().join(name), b_dir.path().join(to).join(name)).unwrap();
+    }
 
-    let report = deleted(&a_dir, &a, &["note.md"]);
-    assert!(report.trashed.is_empty(), "{report:?}");
-    assert!(deletes_queued(&a).is_empty());
-    held_reason(&a, "note.md");
+    let report = deleted(&a_dir, &a, &names);
+    assert_eq!(report.trashed, ["dotted.md", "ignored.md"], "{report:?}");
+    assert_eq!(report.moved_away, 1, "{report:?}");
 }
 
 #[test]
-fn a_missing_note_moved_where_another_folder_does_not_read_is_held() {
-    let (_, _registry) = registry::tests::own_registry();
-    let (a_dir, a) = folder(A);
-    let (b_dir, _b) = folder(B);
-    let item = note(&a_dir, &a, "draft.md");
-    note(&a_dir, &a, "hidden.md");
-    let body = std::fs::read_to_string(a_dir.path().join("draft.md")).unwrap();
-    std::fs::write(b_dir.path().join("draft.txt"), format!("{body}more\n")).unwrap();
-    std::fs::create_dir(b_dir.path().join(".drafts")).unwrap();
-    std::fs::copy(
-        a_dir.path().join("hidden.md"),
-        b_dir.path().join(".drafts/hidden.md"),
-    )
-    .unwrap();
-    assert!(
-        std::fs::read_to_string(b_dir.path().join("draft.txt"))
-            .unwrap()
-            .contains(&item)
-    );
-
-    let report = deleted(&a_dir, &a, &["draft.md", "hidden.md"]);
-    assert!(report.trashed.is_empty(), "{report:?}");
-    assert!(deletes_queued(&a).is_empty());
-    held_reason(&a, "draft.md");
-    held_reason(&a, "hidden.md");
-}
-
-#[test]
-fn a_missing_note_is_held_while_another_folder_cannot_be_opened() {
+fn a_folder_whose_saved_state_was_deleted_by_hand_holds_no_delete() {
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
     let (b_dir, b) = folder(B);
     note(&a_dir, &a, "note.md");
+    a.peers().remember().unwrap();
     drop(b);
     std::fs::remove_dir_all(b_dir.path().join(STATE_DIR)).unwrap();
 
     let report = deleted(&a_dir, &a, &["note.md"]);
-    assert!(report.trashed.is_empty(), "{report:?}");
-    assert!(deletes_queued(&a).is_empty());
-    let reason = held_reason(&a, "note.md");
-    assert!(
-        reason.contains(&*b_dir.path().to_string_lossy()),
-        "{reason}"
-    );
+    assert_eq!(report.trashed, ["note.md"], "{report:?}");
 }
 
 #[test]
-fn a_missing_note_is_held_while_another_folder_is_only_remembered() {
+fn an_unlisted_folder_holds_a_delete_only_until_the_registry_has_listed_it_again() {
     let (registry, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
     let (b_dir, b) = folder(B);
-    note(&a_dir, &a, "alone.md");
     note(&a_dir, &a, "note.md");
     a.peers().remember().unwrap();
     let store = elsewhere::listed_store(&b.core);
     assert!(registry.unregister(&b.root, store.as_deref()).unwrap());
+    registry_was_lost(&a);
+    let _sealed = crate::test_folders::locked(b_dir.path(), 0o000);
 
     let report = deleted(&a_dir, &a, &["note.md"]);
     assert!(report.trashed.is_empty(), "{report:?}");
@@ -214,13 +162,13 @@ fn a_missing_note_is_held_while_another_folder_is_only_remembered() {
         "{reason}"
     );
 
-    // The witness: with nothing remembered, the computer has no other folder.
-    crate::store::meta_set(&a.core.conn().unwrap(), elsewhere::META_OTHERS, "[]").unwrap();
-    std::fs::remove_file(a_dir.path().join("alone.md")).unwrap();
-    a.scan().unwrap();
-    past_the_grace(&a, "alone.md");
+    registry
+        .register(&b.root, &b.root_dir, B, store.as_deref())
+        .unwrap();
+    assert!(a.scan().unwrap().trashed.is_empty());
+    assert!(registry.unregister(&b.root, store.as_deref()).unwrap());
     let report = a.scan().unwrap();
-    assert_eq!(report.trashed, ["alone.md"], "{report:?}");
+    assert_eq!(report.trashed, ["note.md"], "{report:?}");
 }
 
 #[test]
@@ -290,19 +238,20 @@ fn a_rebound_path_is_held_while_the_list_of_folders_cannot_be_read() {
 fn a_confirmed_removal_holds_the_notes_it_cannot_tell_from_a_move() {
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = pausing(A);
-    let (_b_dir, _b) = folder(B);
+    let (b_dir, _b) = folder(B);
     note(&a_dir, &a, "note.md");
     std::fs::remove_file(a_dir.path().join("note.md")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 1);
     past_the_grace(&a, "note.md");
     assert_eq!(a.scan().unwrap().paused, 1);
 
+    let _sealed = crate::test_folders::locked(b_dir.path(), 0o000);
     let confirmed = a.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
     assert!(deletes_queued(&a).is_empty());
     let reason = held_reason(&a, "note.md");
     assert!(
-        reason.contains("another folder is on this computer"),
+        reason.contains(&*b_dir.path().to_string_lossy()),
         "{reason}"
     );
 
@@ -371,7 +320,7 @@ fn confirming_a_removal_whose_path_cannot_be_checked_holds_the_file() {
 }
 
 #[test]
-fn a_missing_note_is_held_where_another_folders_copy_holds_its_item_with_a_file_of_its_own() {
+fn another_folders_own_file_of_the_item_is_no_move() {
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
     let (b_dir, b) = folder(B);
@@ -392,10 +341,8 @@ fn a_missing_note_is_held_where_another_folders_copy_holds_its_item_with_a_file_
     );
 
     let report = deleted(&a_dir, &a, &["note.md"]);
-    assert!(report.trashed.is_empty(), "{report:?}");
+    assert_eq!(report.trashed, ["note.md"], "{report:?}");
     assert_eq!(report.moved_away, 0, "{report:?}");
-    assert!(deletes_queued(&a).is_empty());
-    held_reason(&a, "note.md");
 }
 
 #[cfg(unix)]
@@ -478,32 +425,8 @@ fn two_missing_files_with_the_same_bytes_are_both_held_where_another_folder_has_
 }
 
 #[test]
-fn a_missing_file_item_is_held_while_another_folder_exists() {
-    let (_, _registry) = registry::tests::own_registry();
-    let (a_dir, a) = folder(A);
-    std::fs::write(a_dir.path().join("photo.bin"), [7, 7, 7]).unwrap();
-    assert_eq!(a.scan().unwrap().created, 1);
-    landed(&a, "photo.bin");
-
-    // The witness: with no other folder, its delete is sent.
-    std::fs::remove_file(a_dir.path().join("photo.bin")).unwrap();
-    a.scan().unwrap();
-    past_the_grace(&a, "photo.bin");
-    let alone = a.scan().unwrap();
-    assert_eq!(alone.trashed, ["photo.bin"], "{alone:?}");
-
-    let (_b_dir, _b) = folder(B);
-    std::fs::write(a_dir.path().join("photo.bin"), [8, 8, 8]).unwrap();
-    assert_eq!(a.scan().unwrap().created, 1);
-    landed(&a, "photo.bin");
-    let report = deleted(&a_dir, &a, &["photo.bin"]);
-    assert!(report.trashed.is_empty(), "{report:?}");
-    held_reason(&a, "photo.bin");
-}
-
-#[test]
 fn a_held_file_stays_held_and_shown_across_later_scans() {
-    let (_own, a_dir, a, _b_dir, _b, item) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, item) = held_note();
     for _ in 0..3 {
         let report = a.scan().unwrap();
         assert!(report.trashed.is_empty(), "{report:?}");
@@ -534,10 +457,11 @@ fn a_held_file_stays_held_and_shown_across_later_scans() {
 fn a_hold_outlasts_a_scan_that_cannot_read_its_directory() {
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
-    let (_b_dir, _b) = folder(B);
+    let (b_dir, _b) = folder(B);
     let sub = a_dir.path().join("sub");
     std::fs::create_dir(&sub).unwrap();
     note(&a_dir, &a, "sub/note.md");
+    let _sealed = crate::test_folders::locked(b_dir.path(), 0o000);
     deleted(&a_dir, &a, &["sub/note.md"]);
     let before = a.held_files().unwrap();
     assert_eq!(before.len(), 1);
@@ -553,21 +477,23 @@ fn a_hold_outlasts_a_scan_that_cannot_read_its_directory() {
     );
 }
 
+// Held for the folder at the second directory, which cannot be read until its guard goes.
 fn held_note() -> (
     registry::tests::OwnRegistry,
     tempfile::TempDir,
     Folder,
     tempfile::TempDir,
-    Folder,
+    crate::test_folders::Locked,
     String,
 ) {
     let (_, own) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
-    let (b_dir, b) = folder(B);
+    let (b_dir, _) = folder(B);
     let item = note(&a_dir, &a, "note.md");
+    let sealed = crate::test_folders::locked(b_dir.path(), 0o000);
     deleted(&a_dir, &a, &["note.md"]);
     held_reason(&a, "note.md");
-    (own, a_dir, a, b_dir, b, item)
+    (own, a_dir, a, b_dir, sealed, item)
 }
 
 fn rebind_onto_the_held_path(a_dir: &tempfile::TempDir, a: &Folder) -> String {
@@ -580,7 +506,7 @@ fn rebind_onto_the_held_path(a_dir: &tempfile::TempDir, a: &Folder) -> String {
 
 #[test]
 fn settling_a_held_file_to_the_bin_sends_its_items_delete() {
-    let (_own, _a_dir, a, _b_dir, _b, _) = held_note();
+    let (_own, _a_dir, a, _b_dir, _sealed, _) = held_note();
     let settled = a.settle_held(&["note.md".into()], Settle::Trash).unwrap();
     assert_eq!(settled.trashed, ["note.md"], "{settled:?}");
     assert_eq!(deletes_queued(&a), [Some(1)]);
@@ -593,13 +519,12 @@ fn settling_a_held_file_to_the_bin_answers_moved_where_one_readable_folder_now_h
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
     let (b_dir, _b) = folder(B);
-    let (c_dir, c) = folder(C);
+    let (c_dir, _c) = folder(C);
     note(&a_dir, &a, "note.md");
     let saved = std::fs::read(a_dir.path().join("note.md")).unwrap();
+    let _sealed = crate::test_folders::locked(c_dir.path(), 0o000);
     deleted(&a_dir, &a, &["note.md"]);
     held_reason(&a, "note.md");
-    drop(c);
-    std::fs::remove_dir_all(c_dir.path().join(STATE_DIR)).unwrap();
     std::fs::write(b_dir.path().join("restored.md"), saved).unwrap();
 
     let settled = a.settle_held(&["note.md".into()], Settle::Trash).unwrap();
@@ -611,8 +536,9 @@ fn settling_a_held_file_to_the_bin_answers_moved_where_one_readable_folder_now_h
 
 #[test]
 fn settling_a_held_file_to_the_bin_answers_moved_after_another_file_took_its_path() {
-    let (_own, a_dir, a, b_dir, _b, item) = held_note();
+    let (_own, a_dir, a, b_dir, sealed, item) = held_note();
     let other = rebind_onto_the_held_path(&a_dir, &a);
+    drop(sealed);
     std::fs::write(
         b_dir.path().join("recovered.md"),
         format!("---\nmarfa_id: {item}\n---\nnote.md words\n"),
@@ -628,7 +554,7 @@ fn settling_a_held_file_to_the_bin_answers_moved_after_another_file_took_its_pat
 
 #[test]
 fn a_held_file_sent_to_the_bin_while_its_item_keeps_changing_stays_held() {
-    let (_own, a_dir, a, _b_dir, _b, item) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, item) = held_note();
     a.core
         .conn()
         .unwrap()
@@ -659,7 +585,7 @@ fn a_held_file_sent_to_the_bin_while_its_item_keeps_changing_stays_held() {
 
 #[test]
 fn keeping_a_held_file_keeps_its_item_and_lets_the_file_go() {
-    let (_own, a_dir, a, _b_dir, _b, item) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, item) = held_note();
     let settled = a
         .settle_held(&["note.md".into()], Settle::Keep { write_back: false })
         .unwrap();
@@ -675,7 +601,7 @@ fn keeping_a_held_file_keeps_its_item_and_lets_the_file_go() {
 
 #[test]
 fn keeping_a_held_file_with_write_back_writes_it_again() {
-    let (_own, a_dir, a, _b_dir, _b, item) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, item) = held_note();
     let settled = a
         .settle_held(&["note.md".into()], Settle::Keep { write_back: true })
         .unwrap();
@@ -691,7 +617,7 @@ fn keeping_a_held_file_with_write_back_writes_it_again() {
 
 #[test]
 fn keeping_a_held_file_with_write_back_names_only_files_that_exist() {
-    let (_own, a_dir, a, _b_dir, _b, item) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, item) = held_note();
     a.core
         .conn()
         .unwrap()
@@ -712,7 +638,7 @@ fn keeping_a_held_file_with_write_back_names_only_files_that_exist() {
 
 #[test]
 fn a_keep_that_cannot_let_the_file_go_keeps_the_hold() {
-    let (_own, a_dir, a, _b_dir, _b, _) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, _) = held_note();
     a.core
         .conn()
         .unwrap()
@@ -747,7 +673,7 @@ fn a_keep_that_cannot_let_the_file_go_keeps_the_hold() {
 
 #[test]
 fn a_held_file_whose_path_holds_a_file_again_is_not_settled_and_keeps_its_bytes() {
-    let (_own, a_dir, a, _b_dir, _b, _) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, _) = held_note();
     let bytes = b"unsent editor bytes\0\xff\n";
     std::fs::write(a_dir.path().join("note.md"), bytes).unwrap();
     for settle in [
@@ -775,7 +701,7 @@ fn a_held_file_whose_path_holds_a_file_again_is_not_settled_and_keeps_its_bytes(
 
 #[test]
 fn a_held_file_whose_path_another_notes_file_takes_stays_shown_and_settles() {
-    let (_own, a_dir, a, _b_dir, _b, item) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, item) = held_note();
     let other = rebind_onto_the_held_path(&a_dir, &a);
     let held = a.held_files().unwrap();
     assert_eq!(
@@ -829,7 +755,7 @@ fn a_held_file_whose_path_another_notes_file_takes_stays_shown_and_settles() {
 
 #[test]
 fn a_held_file_whose_path_another_notes_file_takes_can_go_to_the_bin() {
-    let (_own, a_dir, a, _b_dir, _b, _) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, _) = held_note();
     let other = rebind_onto_the_held_path(&a_dir, &a);
     let settled = a.settle_held(&["note.md".into()], Settle::Trash).unwrap();
     assert_eq!(settled.trashed, ["note.md"], "{settled:?}");
@@ -923,24 +849,30 @@ fn a_missing_note_renamed_into_another_folder_beside_a_copy_of_it_is_held() {
 
 #[cfg(unix)]
 #[test]
-fn a_missing_note_renamed_into_a_folder_with_an_unreadable_directory_is_held() {
+fn a_missing_note_renamed_into_another_folder_is_moved_whatever_cannot_be_read() {
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
     let (b_dir, _b) = folder(B);
+    let (c_dir, _c) = folder(C);
     note(&a_dir, &a, "note.md");
     let sub = b_dir.path().join("sub");
     std::fs::create_dir(&sub).unwrap();
+    let other = b_dir.path().join("other.md");
+    std::fs::write(&other, "other words\n").unwrap();
     std::fs::rename(a_dir.path().join("note.md"), b_dir.path().join("moved.md")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 1);
     past_the_grace(&a, "note.md");
     peers_walked();
     let report = {
-        let _sealed = crate::test_folders::locked(&sub, 0o000);
+        let _sealed = [
+            crate::test_folders::locked(&sub, 0o000),
+            crate::test_folders::locked(&other, 0o000),
+            crate::test_folders::locked(c_dir.path(), 0o000),
+        ];
         a.scan().unwrap()
     };
-    assert_eq!(report.moved_away, 0, "{report:?}");
-    assert!(report.trashed.is_empty(), "{report:?}");
-    held_reason(&a, "note.md");
+    assert_eq!(report.moved_away, 1, "{report:?}");
+    assert!(a.held_files().unwrap().is_empty());
 }
 
 #[cfg(unix)]
@@ -961,29 +893,6 @@ fn a_missing_note_renamed_into_another_folder_and_made_unreadable_there_is_moved
     };
     assert_eq!(report.moved_away, 1, "{report:?}");
     assert!(a.held_files().unwrap().is_empty());
-}
-
-#[cfg(unix)]
-#[test]
-fn a_missing_note_renamed_into_another_folder_beside_an_unreadable_note_is_held() {
-    let (_, _registry) = registry::tests::own_registry();
-    let (a_dir, a) = folder(A);
-    let (b_dir, _b) = folder(B);
-    note(&a_dir, &a, "note.md");
-    let other = b_dir.path().join("other.md");
-    std::fs::copy(a_dir.path().join("note.md"), &other).unwrap();
-    std::fs::rename(a_dir.path().join("note.md"), b_dir.path().join("moved.md")).unwrap();
-    assert_eq!(a.scan().unwrap().missing, 1);
-    past_the_grace(&a, "note.md");
-    peers_walked();
-    let report = {
-        let _sealed = crate::test_folders::locked(&other, 0o000);
-        a.scan().unwrap()
-    };
-    assert_eq!(report.moved_away, 0, "{report:?}");
-    assert!(report.trashed.is_empty(), "{report:?}");
-    let reason = held_reason(&a, "note.md");
-    assert!(reason.contains("other.md could not be read"), "{reason}");
 }
 
 #[cfg(debug_assertions)]
@@ -1046,7 +955,7 @@ fn a_folder_listed_while_the_sweep_decides_holds_the_delete() {
 
 #[test]
 fn two_items_missing_at_one_path_are_both_held_and_shown() {
-    let (_own, a_dir, a, _b_dir, _b, first) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, first) = held_note();
     let second = rebind_onto_the_held_path(&a_dir, &a);
     std::fs::remove_file(a_dir.path().join("note.md")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 1);
@@ -1083,7 +992,7 @@ fn two_items_missing_at_one_path_are_both_held_and_shown() {
 
 #[test]
 fn a_hold_outlasts_another_items_file_leaving_its_path() {
-    let (_own, a_dir, a, _b_dir, _b, first) = held_note();
+    let (_own, a_dir, a, _b_dir, _sealed, first) = held_note();
     let second = rebind_onto_the_held_path(&a_dir, &a);
     std::fs::rename(a_dir.path().join("note.md"), a_dir.path().join("again.md")).unwrap();
     let report = a.scan().unwrap();
@@ -1110,6 +1019,7 @@ fn settling_a_held_file_whose_path_another_file_took_finds_its_move_by_identity(
         a.scan().unwrap();
         landed(&a, name);
     }
+    let sealed = crate::test_folders::locked(b_dir.path(), 0o000);
     std::fs::rename(a_dir.path().join("one.bin"), &saved).unwrap();
     a.scan().unwrap();
     past_the_grace(&a, "one.bin");
@@ -1118,6 +1028,7 @@ fn settling_a_held_file_whose_path_another_file_took_finds_its_move_by_identity(
     std::fs::rename(a_dir.path().join("other.bin"), a_dir.path().join("one.bin")).unwrap();
     a.scan().unwrap();
     assert_eq!(bound_item(&a, "one.bin"), Some(second));
+    drop(sealed);
     std::fs::rename(&saved, b_dir.path().join("arrived.bin")).unwrap();
 
     let settled = a.settle_held(&["one.bin".into()], Settle::Trash).unwrap();

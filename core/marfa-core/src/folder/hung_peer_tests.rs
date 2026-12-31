@@ -88,7 +88,7 @@ fn a_folder_opens_shows_and_scans_while_another_process_holds_the_registry_lock(
     // On a thread of its own, so a pass that waits for the lock fails the test rather than hanging it.
     let (answer, answered) = mpsc::channel();
     let (dir, shared) = (from.path().to_path_buf(), registry.clone());
-    std::thread::spawn(move || {
+    let passed = std::thread::spawn(move || {
         registry::tests::own_on_this_thread(&shared);
         let a = Folder::open(&dir, None).unwrap();
         let shown = a.status().unwrap();
@@ -103,12 +103,76 @@ fn a_folder_opens_shows_and_scans_while_another_process_holds_the_registry_lock(
         "{shown:?}"
     );
     assert_eq!(scanned.deleted, 0, "{scanned:?}");
-    let reason = held_reason(&scanned, "held.txt").expect("the delete is held");
+    held_reason(&scanned, "held.txt").expect("the delete is held");
+    drop(held);
+    passed.join().unwrap();
+    // The witness: the next look decides it once the lock is let go.
+    let a = Folder::open(from.path(), None).unwrap();
+    assert_eq!(a.scan().unwrap().trashed, ["held.txt"]);
+}
+
+// A pass of `a` stopped once it found `held.txt` nowhere, with `meanwhile` run before it goes on to queue the delete.
+fn decided_while(
+    a: &Folder,
+    from: &tempfile::TempDir,
+    meanwhile: impl FnOnce() + Send,
+) -> (ScanReport, Duration) {
+    let item = test_support::bound_item(a, "held.txt").unwrap();
+    std::fs::remove_file(from.path().join("held.txt")).unwrap();
+    assert_eq!(a.scan().unwrap().missing, 1);
+    past_the_grace(a, "held.txt");
+    let decided = format!("folder-sweep-decided:{item}");
+    crate::fault::arm(&decided);
+    std::thread::scope(|scope| {
+        let going_on = scope.spawn(|| {
+            let started = std::time::Instant::now();
+            while crate::fault::waiting(&decided) == 0 {
+                assert!(started.elapsed() < Duration::from_secs(60), "never decided");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            meanwhile();
+            crate::fault::release(&decided);
+            std::time::Instant::now()
+        });
+        let swept = a.scan().unwrap();
+        (swept, going_on.join().unwrap().elapsed())
+    })
+}
+
+#[test]
+fn a_folder_that_stops_answering_as_a_delete_is_queued_holds_the_registry_lock_for_a_moment() {
+    let (_registry, _own) = registry::tests::own_registry();
+    let (from, a, other, b) = missing_beside_a_listed_folder([
+        "01a00000-0000-7000-8000-000000421631",
+        "01a00000-0000-7000-8000-000000421632",
+    ]);
+    drop(b);
+    let mut point = String::new();
+    let (swept, took) = decided_while(&a, &from, || point = hang(other.path()));
+    assert_eq!(swept.deleted, 0, "{swept:?}");
+    let reason = held_reason(&swept, "held.txt").expect("the delete is held");
     assert!(
         reason.contains(&other.path().display().to_string()),
-        "the hold does not name the other folder: {reason}"
+        "{reason}"
     );
-    drop(held);
+    assert!(took < bounded::WAIT, "the pass waited {took:?}");
+    answer(&point, other.path());
+    assert_eq!(a.scan().unwrap().trashed, ["held.txt"]);
+}
+
+#[test]
+fn a_folder_in_the_middle_of_a_write_holds_up_no_delete() {
+    let (_registry, _own) = registry::tests::own_registry();
+    let (from, a, _other, b) = missing_beside_a_listed_folder([
+        "01a00000-0000-7000-8000-000000421633",
+        "01a00000-0000-7000-8000-000000421634",
+    ]);
+    let writing = b.core.conn().unwrap();
+    let write = writing.unchecked_transaction().unwrap();
+    crate::store::meta_set(&write, "a_long_pass", "writing").unwrap();
+    let (swept, took) = decided_while(&a, &from, || ());
+    assert_eq!(swept.trashed, ["held.txt"], "{swept:?}");
+    assert!(took < bounded::WAIT, "the pass waited {took:?}");
 }
 
 #[test]
@@ -257,7 +321,7 @@ fn a_confirmed_removal_that_waits_on_a_folder_that_does_not_answer_does_not_paus
     std::fs::write(from.path().join("held.txt"), "held words\n").unwrap();
     assert_eq!(a.scan().unwrap().created, 1);
     landed(&a, "held.txt");
-    std::fs::rename(from.path().join("held.txt"), other.path().join("held.txt")).unwrap();
+    std::fs::remove_file(from.path().join("held.txt")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 1);
     past_the_grace(&a, "held.txt");
     // The witness: the removal is over the threshold, so it pauses.

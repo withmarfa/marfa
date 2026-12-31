@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::health::{Code, Problem};
-use super::test_support::{folder_with, landed, past_the_grace};
+use super::test_support::{folder_with, landed, past_the_grace, registry_was_lost};
 use super::*;
 
 fn held(status: &StatusReport, path: &str) -> Option<(&'static str, Option<&'static str>)> {
@@ -27,24 +27,14 @@ pub(super) fn remembering(ids: [&str; 2]) -> (tempfile::TempDir, Folder, tempfil
     std::fs::remove_file(from.path().join("first.txt")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 1);
     past_the_grace(&a, "first.txt");
-    trashed_once_held(&a, "first.txt");
+    assert_eq!(a.scan().unwrap().trashed, ["first.txt"]);
     drop(b);
     assert!(Folder::forget(other.path()).unwrap());
+    registry_was_lost(&a);
     std::fs::remove_file(from.path().join("held.txt")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 1);
     past_the_grace(&a, "held.txt");
     (from, a, other)
-}
-
-fn trashed_once_held(a: &Folder, path: &str) {
-    let swept = a.scan().unwrap();
-    assert_eq!(swept.deleted, 0, "{swept:?}");
-    assert!(
-        swept.unsure.iter().any(|file| file.path == path),
-        "{swept:?}"
-    );
-    let settled = a.settle_held(&[path.to_string()], Settle::Trash).unwrap();
-    assert_eq!(settled.trashed, [path], "{settled:?}");
 }
 
 fn unsure_reasons(report: &ScanReport) -> Vec<&str> {
@@ -123,7 +113,7 @@ fn a_delete_held_for_a_listed_folder_that_cannot_be_read_names_the_steps_that_en
     let reasons = unsure_reasons(&held);
     assert_eq!(reasons.len(), 1, "{held:?}");
     let steps = format!(
-        "the folder {} cannot be reached; if it is gone, `folders remove` it, then `folders forget` it",
+        "the folder {} cannot be reached; if it is gone, `folders remove` it",
         other.path().display()
     );
     assert!(
@@ -208,56 +198,36 @@ fn beside_a_listed_folder(
     std::fs::remove_file(from.path().join("first.txt")).unwrap();
     a.scan().unwrap();
     past_the_grace(&a, "first.txt");
-    trashed_once_held(&a, "first.txt");
+    assert_eq!(a.scan().unwrap().trashed, ["first.txt"]);
     (from, a, other, b)
 }
 
 #[test]
-fn a_rootless_entry_for_another_store_at_a_remembered_path_releases_no_delete() {
-    let (registry, _guard) = registry::tests::own_registry();
+fn a_file_moved_to_a_volume_that_is_then_away_is_held_and_found_once_it_is_back() {
+    let (_, _guard) = registry::tests::own_registry();
     let (from, a, other, b) = beside_a_listed_folder([
         "01a00000-0000-7000-8000-0000000035b1",
         "01a00000-0000-7000-8000-0000000035b2",
     ]);
-    let (third, c) = folder_with(
-        "01a00000-0000-7000-8000-0000000035b3",
-        json!({ "query": {} }),
-        None,
-    );
-    c.scan().unwrap();
-    let mut entries = registry.folders().unwrap();
-    let mut rootless = entries
-        .iter()
-        .find(|entry| entry.dir == third.path())
-        .unwrap()
-        .clone();
-    rootless.root = None;
-    rootless.dir = other.path().to_owned();
-    entries.retain(|entry| entry.dir == from.path());
-    entries.push(rootless);
     drop(b);
-    drop(c);
-    std::fs::write(
-        registry.path(),
-        serde_json::to_vec(&json!({ "folders": entries })).unwrap(),
+    std::fs::rename(
+        from.path().join("sub/held.txt"),
+        other.path().join("held.txt"),
     )
     .unwrap();
     let away = tempfile::tempdir().unwrap();
     let unmounted = away.path().join("unmounted");
     std::fs::rename(other.path(), &unmounted).unwrap();
     std::fs::create_dir(other.path()).unwrap();
-    std::fs::rename(from.path().join("sub/held.txt"), unmounted.join("held.txt")).unwrap();
     a.scan().unwrap();
     past_the_grace(&a, "sub/held.txt");
     let empty_mount = a.scan().unwrap();
     assert_eq!(empty_mount.unsure.len(), 1, "{empty_mount:?}");
     std::fs::remove_dir(other.path()).unwrap();
-    std::fs::rename(third.path(), other.path()).unwrap();
+    std::fs::rename(&unmounted, other.path()).unwrap();
     let mounted = a.scan().unwrap();
-    assert_eq!(
-        mounted.deleted, 0,
-        "a delete was sent once another store stood at the remembered path: {mounted:?}"
-    );
+    assert_eq!(mounted.deleted, 0, "{mounted:?}");
+    assert_eq!(mounted.unsure.len(), 0, "{mounted:?}");
 }
 
 #[test]
@@ -270,13 +240,13 @@ fn a_held_delete_outlasts_a_pass_that_cannot_read_its_directory() {
     let away = tempfile::tempdir().unwrap();
     let file = from.path().join("sub/held.txt");
     let outside = away.path().join("held.txt");
+    let _sealed_other = crate::test_folders::locked(other.path(), 0o000);
     std::fs::rename(&file, &outside).unwrap();
+    a.scan().unwrap();
+    past_the_grace(&a, "sub/held.txt");
+    assert_eq!(a.scan().unwrap().unsure.len(), 1);
+    std::fs::rename(&outside, &file).unwrap();
     {
-        let _sealed_other = crate::test_folders::locked(other.path(), 0o000);
-        a.scan().unwrap();
-        past_the_grace(&a, "sub/held.txt");
-        assert_eq!(a.scan().unwrap().unsure.len(), 1);
-        std::fs::rename(&outside, &file).unwrap();
         let _sealed_parent = crate::test_folders::locked(from.path().join("sub"), 0o000);
         assert!(!a.scan().unwrap().swept);
     }

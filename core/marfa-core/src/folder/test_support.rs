@@ -369,6 +369,11 @@ pub(super) fn past_the_grace(folder: &Folder, path: &str) {
     assert!(aged > 0, "{path} is not journaled");
 }
 
+/// As a pass leaves `folder` once the registry was lost: listed again, and still waiting for each folder it met.
+pub(super) fn registry_was_lost(folder: &Folder) {
+    crate::store::meta_delete(&folder.core.conn().unwrap(), elsewhere::META_LISTED_IN).unwrap();
+}
+
 pub(super) fn kept(folder: &Folder, path: &str) -> Option<state::Kept> {
     state::journaled(&folder.core.conn().unwrap())
         .unwrap()
