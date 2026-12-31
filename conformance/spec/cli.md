@@ -3174,6 +3174,28 @@ When a caller runs `marfa --socket PATH items summaries`, the CLI MUST send the 
 
 **Tests:** `cli/item-summaries.test.ts › lists and searches names through local authority without item content`.
 
+## Names in item lists
+
+### `cli/list-item-names`
+
+When the CLI prints a table of items without `--json`, the CLI MUST show as each item's title the name that `types/item-name-part` to `types/item-name-text` give it, and no title where they give none.
+
+**Tests:** `cli/item-names.test.ts › names each item in every item list by Marfa's rule`, `› names each item in a copy's lists by the same rule`.
+
+### `cli/list-json-display`
+
+When the CLI prints a list of items under `--json` without `--include display`, the CLI MUST NOT ask the server for `display`.
+
+**Tests:** `cli/item-names.test.ts › asks for no display under --json`.
+
+### `cli/list-names-without-display`
+
+If the server refuses `display` in `include`, then the CLI MUST list the items, naming each by `types/item-name-fields` to `types/item-name-text` with the display hints of the types Marfa ships.
+
+**Reason:** a server from before `display` still holds the items, and only a part's host, which it does not send, is missing from the name.
+
+**Tests:** `cli/item-names.test.ts › lists the items of a server that refuses display, naming each by its own fields`.
+
 ## Connector problems
 
 ### `cli/problems-cli`

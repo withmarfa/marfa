@@ -107,5 +107,10 @@ pub fn request(args: &SearchArgs) -> Result<Request, CliError> {
 }
 
 pub fn run(args: SearchArgs, remote: &Remote, out: &Printer) -> Result<(), CliError> {
-    out.value(&remote.pages(&request(&args)?, args.page.all)?)
+    out.value(&super::displayed(
+        remote,
+        &request(&args)?,
+        args.page.all,
+        out,
+    )?)
 }

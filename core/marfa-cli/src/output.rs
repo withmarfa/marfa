@@ -1,10 +1,12 @@
 use std::borrow::Cow;
 use std::io::{self, Write};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use marfa_core::{Completeness, DrainReport, Item, QueuedWrite, Rows, SearchHit, Shown};
+use marfa_core::{Completeness, Core, DrainReport, Item, QueuedWrite, Rows, SearchHit, Shown};
+use marfa_rules::catalog::Catalog;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::error::CliError;
 
@@ -231,20 +233,42 @@ pub fn list_report<T: Serialize>(
     report(&answer, json, human)
 }
 
-pub fn listing(listed: Rows<(Item, Shown)>, json: bool) -> Result<(), CliError> {
-    let (items, shown): (Vec<_>, Vec<_>) = listed.rows.into_iter().unzip();
+/// Each item's name by Marfa's rule, a part's from the host the copy holds.
+fn names<'a>(
+    core: &Core,
+    items: impl IntoIterator<Item = &'a Item>,
+) -> Result<Vec<Option<String>>, CliError> {
+    let wanted: Vec<_> = items
+        .into_iter()
+        .map(|item| {
+            (
+                Some(item.id.as_str()),
+                item.r#type.as_str(),
+                &item.properties,
+            )
+        })
+        .collect();
+    Ok(core
+        .item_displays(&wanted)?
+        .into_iter()
+        .map(|display| display.name)
+        .collect())
+}
+
+pub fn listing(core: &Core, listed: Rows<(Item, Shown)>, json: bool) -> Result<(), CliError> {
+    let items: Vec<_> = listed.rows.into_iter().map(|(item, _)| item).collect();
     if json {
         return list_report(&items, Some(listed.completeness), true, String::new);
     }
-    item_lines(&items, &shown)?;
+    item_lines(core, &items)?;
     note_partial(listed.completeness);
     Ok(())
 }
 
-pub fn item_lines(items: &[Item], shown: &[Shown]) -> Result<(), CliError> {
+pub fn item_lines(core: &Core, items: &[Item]) -> Result<(), CliError> {
     let mut out = stdout(false);
-    for (item, shown) in items.iter().zip(shown) {
-        writeln!(out, "{}", line(item, shown))?;
+    for (item, name) in items.iter().zip(names(core, items)?) {
+        writeln!(out, "{}", line(item, name.as_deref()))?;
     }
     if items.is_empty() {
         crate::errln!("(no items)");
@@ -265,12 +289,13 @@ pub(crate) fn note_partial(completeness: Completeness) {
     }
 }
 
-pub fn item(item: &Item, shown: &Shown, json: bool) -> Result<(), CliError> {
+pub fn item(core: &Core, item: &Item, json: bool) -> Result<(), CliError> {
     let mut out = stdout(json);
     if json {
         writeln!(out, "{}", serde_json::to_string_pretty(item)?)?;
     } else {
-        writeln!(out, "{}", line(item, shown))?;
+        let name = names(core, [item])?.pop().flatten();
+        writeln!(out, "{}", line(item, name.as_deref()))?;
         writeln!(
             out,
             "{}",
@@ -434,20 +459,26 @@ pub fn queued(
     Ok(())
 }
 
-pub fn found(found: Rows<(SearchHit, Shown)>, json: bool) -> Result<(), CliError> {
-    let (hits, shown): (Vec<_>, Vec<_>) = found.rows.into_iter().unzip();
+pub fn found(core: &Core, found: Rows<(SearchHit, Shown)>, json: bool) -> Result<(), CliError> {
+    let hits: Vec<_> = found.rows.into_iter().map(|(hit, _)| hit).collect();
     if json {
         return list_report(&hits, Some(found.completeness), true, String::new);
     }
-    hit_lines(&hits, &shown)?;
+    hit_lines(core, &hits)?;
     note_partial(found.completeness);
     Ok(())
 }
 
-fn hit_lines(hits: &[SearchHit], shown: &[Shown]) -> Result<(), CliError> {
+fn hit_lines(core: &Core, hits: &[SearchHit]) -> Result<(), CliError> {
     let mut out = stdout(false);
-    for (hit, shown) in hits.iter().zip(shown) {
-        writeln!(out, "{:>7.3}  {}", hit.score, line(&hit.item, shown))?;
+    let names = names(core, hits.iter().map(|hit| &hit.item))?;
+    for (hit, name) in hits.iter().zip(names) {
+        writeln!(
+            out,
+            "{:>7.3}  {}",
+            hit.score,
+            line(&hit.item, name.as_deref())
+        )?;
         if !hit.snippet.is_empty() {
             writeln!(
                 out,
@@ -473,21 +504,13 @@ fn snippet_text(html: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn line(item: &Item, shown: &Shown) -> String {
-    let title = shown
-        .title
-        .as_deref()
-        .or(shown.body.as_deref())
-        .unwrap_or("")
-        .lines()
-        .next()
-        .unwrap_or("");
+fn line(item: &Item, name: Option<&str>) -> String {
     format!(
         "{}  {}  {}  {}{}",
         printable(&item.id),
         printable(&item.r#type),
         printable(&item.occurred_at),
-        printable(title),
+        printable(name.unwrap_or("")),
         if item.state.as_str() == "active" {
             String::new()
         } else {
@@ -767,7 +790,7 @@ impl Printer {
         if self.json {
             writeln!(out, "{}", serde_json::to_string_pretty(value)?)?;
         } else {
-            writeln!(out, "{}", describe(&printable_value(value))?)?;
+            writeln!(out, "{}", describe(&printable_value(&named(value)))?)?;
         }
         Ok(())
     }
@@ -1121,26 +1144,47 @@ fn audit_actor(actor: &Value) -> String {
         .join(" ")
 }
 
+/// An item's name from its `display`, and for a record that is no item its label or URL.
 fn record_title(record: &Value) -> &str {
-    let property = |name: &str| {
-        record
-            .get("properties")
-            .and_then(|properties| properties.get(name))
-            .and_then(Value::as_str)
-    };
+    if let Some(display) = record.get("display") {
+        return field(display, "name");
+    }
     record
-        .get("display")
-        .and_then(|display| display.get("name"))
+        .get("label")
+        .or_else(|| record.get("url"))
         .and_then(Value::as_str)
-        .or_else(|| property("title"))
-        .or_else(|| property("name"))
-        .or_else(|| property("body"))
-        .or_else(|| record.get("label").and_then(Value::as_str))
-        .or_else(|| record.get("url").and_then(Value::as_str))
         .unwrap_or("")
         .lines()
         .next()
         .unwrap_or("")
+}
+
+/// Gives each item among an answer's rows that has no `display` one named by Marfa's rule, from the hints of the types Marfa ships. It reads the answer before it is escaped, which would hide a body's line breaks from the rule.
+pub fn named(answer: &Value) -> Value {
+    static SHIPPED: LazyLock<Catalog> = LazyLock::new(|| {
+        Catalog::from_rows(marfa_rules::builtin::shipped_types().unwrap_or_default()).0
+    });
+    let mut answer = answer.clone();
+    let lists: Vec<&mut Vec<Value>> = match &mut answer {
+        Value::Array(rows) => vec![rows],
+        Value::Object(map) => map.values_mut().filter_map(Value::as_array_mut).collect(),
+        _ => Vec::new(),
+    };
+    for row in lists.into_iter().flatten() {
+        let record = if row.get("item").is_some() {
+            &mut row["item"]
+        } else {
+            row
+        };
+        if record.get("display").is_none()
+            && let Some(type_id) = record.get("type").and_then(Value::as_str)
+            && let Some(properties) = record.get("properties").and_then(Value::as_object)
+        {
+            let name = SHIPPED.display_name(type_id, properties);
+            record["display"] = json!({ "name": name });
+        }
+    }
+    answer
 }
 
 fn record_line(record: &Value) -> String {
@@ -1729,8 +1773,8 @@ pub fn other_end(edge: &Value, inbound: bool) -> &str {
     field(edge, if inbound { "from_id" } else { "to_id" })
 }
 
-pub fn titles(answer: &Value) -> impl Iterator<Item = (String, String)> + '_ {
-    answer
+pub fn titles(answer: &Value) -> Vec<(String, String)> {
+    named(answer)
         .get("data")
         .and_then(Value::as_array)
         .into_iter()
@@ -1741,6 +1785,7 @@ pub fn titles(answer: &Value) -> impl Iterator<Item = (String, String)> + '_ {
                 record_title(item).to_string(),
             )
         })
+        .collect()
 }
 
 pub fn body_links(links: &marfa_core::BodyLinks) -> String {
@@ -1877,7 +1922,31 @@ pub(crate) mod tests {
             .to_string()
         };
         assert_eq!(titled(json!({ "name": "Ada Lovelace" })), "Ada Lovelace");
-        assert_eq!(titled(json!({ "name": null })), "A title");
+        assert_eq!(titled(json!({ "name": null })), "");
+    }
+
+    #[test]
+    fn an_item_answered_with_no_display_is_named_by_the_rule() {
+        let named = |type_id: &str, properties: Value| {
+            let rows =
+                super::named(&json!({"data": [{"type": type_id, "properties": properties}]}));
+            rows["data"][0]["display"]["name"].clone()
+        };
+        assert_eq!(
+            named("core.note", json!({"body": "## Trip **plan**\nMonday"})),
+            "Trip plan"
+        );
+        assert_eq!(
+            named("core.file", json!({"filename": "scan.pdf"})),
+            "scan.pdf"
+        );
+        // A highlight's passage is never its name.
+        assert_eq!(
+            named("core.highlight", json!({"text": "a passage"})),
+            Value::Null
+        );
+        let edges = json!({"data": [{"edge_type": "attached-to", "properties": {}}]});
+        assert_eq!(super::named(&edges), edges);
     }
 
     #[test]
@@ -2052,7 +2121,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_item_in_the_bin_is_drawn_as_an_item_not_a_bin_summary() {
-        let text = describe(&json!({"data":[{"id":"item-one", "type":"core.note", "version":3, "state":"trashed", "properties":{"title":"Shopping list"}, "created_at":"2026-01-01T00:00:00Z", "updated_at":"2026-01-02T00:00:00Z", "trashed_at":"2026-01-02T00:00:00Z", "tags":[]}], "next_cursor":null})).unwrap();
+        let text = describe(&super::named(&json!({"data":[{"id":"item-one", "type":"core.note", "version":3, "state":"trashed", "properties":{"title":"Shopping list"}, "created_at":"2026-01-01T00:00:00Z", "updated_at":"2026-01-02T00:00:00Z", "trashed_at":"2026-01-02T00:00:00Z", "tags":[]}], "next_cursor":null}))).unwrap();
         assert!(text.contains("Shopping list"), "{text}");
         assert!(!text.contains("Not recorded"), "{text}");
         assert!(!text.contains("automatic deletion"), "{text}");
@@ -2060,10 +2129,10 @@ pub(crate) mod tests {
 
     #[test]
     fn item_versions_show_number_time_writer_and_title() {
-        let text = describe(&json!({"data":[
+        let text = describe(&super::named(&json!({"data":[
             {"id":"snap-2", "item_id":"item-one", "version":2, "type":"core.note", "tier":"library", "occurred_at":"2026-01-01T00:00:00Z", "source_id":null, "writer":{"kind":"key", "id":"k1", "name":"CRM sync"}, "created_at":"2026-01-03T10:00:00.000Z", "properties":{"title":"Second"}},
             {"id":"snap-1", "item_id":"item-one", "version":1, "type":"core.note", "tier":"library", "occurred_at":"2026-01-01T00:00:00Z", "source_id":null, "writer":null, "created_at":"2026-01-02T09:00:00.000Z", "properties":{"title":"First"}}
-        ], "next_cursor":null})).unwrap();
+        ], "next_cursor":null}))).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         let cells = |line: &str| {
             line.split_whitespace()
