@@ -475,7 +475,6 @@ describe("webhooks and hidden types", () => {
     return answer.data.item;
   }
 
-  // One item through every event a webhook can name about it.
   async function lived(type: string): Promise<string> {
     const { id, version } = await made(type, { name: "hooked" });
     const updated = await owner.updateItem(id, {
@@ -520,7 +519,8 @@ describe("webhooks and hidden types", () => {
       const viewId = view.data.item.id;
       const shown = await lived(SHOWN);
 
-      const every = [...EVENTS].sort();
+      // `lived` trashes the item twice, since a purge takes it from the bin.
+      const every = [...EVENTS, "item.trashed"].sort();
       await pollUntil(
         "every event a filter asks for",
         () =>

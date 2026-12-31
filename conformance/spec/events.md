@@ -1450,7 +1450,7 @@ If `POST /webhooks` names no `url` or no `events`, then the server MUST answer `
 
 If `POST /webhooks` carries a top-level body key the operation does not declare, then the server MUST answer `400 validation_error` naming each such key in `details.unknown_body_fields`.
 
-**Reason:** a misspelled `type_filter` would otherwise be dropped, and the subscription would send every event of every type.
+**Reason:** a misspelled `type_filter` would otherwise be dropped, and the subscription would send item events of types nobody asked for.
 
 **Tests:** `compliance/undeclared-body-keys.test.ts › refuses %j as undeclared, naming each key, and writes nothing`.
 
