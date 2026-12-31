@@ -2499,7 +2499,8 @@ describe("the scripted answers match the server's", () => {
       read.value.fields.map((field) => [field.name, field.declared_by]),
       "the copy did not say which type declares each field",
     ).toEqual([
-      ["name", leaf],
+      // The leaf gives `name` exactly as it inherits it, so the base still declares it.
+      ["name", base],
       ["contacts", leaf],
       ["rating", leaf],
     ]);
