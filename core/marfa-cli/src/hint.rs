@@ -51,6 +51,18 @@ pub fn for_error(error: &CliError, aim: &Aim) -> Option<String> {
             "This needs a sign-in from the last fifteen minutes. Run `marfa login --fresh-sign-in`, sign in again in the browser, then repeat the command within fifteen minutes; or run it on the server's private local command (`--socket`)."
                 .into(),
         ),
+        CliError::Refused { code, .. } if code == "enforcement_unreadable" => Some(
+            "Set them with `marfa config update --body '{\"enforcement\": {...}}'`; an empty object returns each to its default."
+                .into(),
+        ),
+        CliError::Refused {
+            status: 403,
+            details: Some(details),
+            ..
+        } if details["setting"] == "sign_in_address" => Some(
+            "On that computer, run `marfa --socket <path> config set sign_in_address https://<host>`, where the path is data/control/marfa.sock in Marfa's folder."
+                .into(),
+        ),
         CliError::Refused {
             status: 409, code, ..
         } if code == "sign_in_address_check_failed" => Some(check_failed(aim)),

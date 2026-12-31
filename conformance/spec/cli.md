@@ -628,6 +628,14 @@ Where standard input or standard error is not a terminal, while macOS may be ask
 
 **Tests:** `cli/macos-access.test.ts › says so at once, saves the setting and ends with 0 where there is no terminal`, `› is said by server install, start, restart and upgrade, which end with 0`.
 
+### `cli/attention-settings-commands`
+
+When `attention` runs without `--json` and an entry lists `settings`, the CLI MUST print under the entry the `marfa config set` command for each setting, in the order listed.
+
+**Reason:** the description names no command (`instance/attention-plain-words`), and an owner at a terminal acts with one.
+
+**Tests:** `cli/attention.test.ts › tells the owner in plain words that no backups are kept, and how to set one`.
+
 ### `cli/attention-this-machine`
 
 When `attention` runs, the CLI MUST report in `this_machine` each folder that a current entry in the machine's record of folder watches lists with the `reason` `macos_asking` or `macos_refused`, with its `dir`, `reason`, `title` and `description`.

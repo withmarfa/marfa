@@ -1964,7 +1964,8 @@ async fn any_stored_object_store_setting_that_does_not_read_attaches_no_store_an
         let told = store_concerns(&restarted).await;
         assert_eq!(told.len(), 1, "{key}: {told:?}");
         let description = told[0]["description"].as_str().unwrap();
-        assert!(description.contains(key), "{key}: {description}");
+        assert_eq!(told[0]["settings"], json!([key]), "{description}");
+        assert!(!description.contains(key), "{key}: {description}");
         assert!(!description.contains(&value), "{key}: {description}");
     }
 }
@@ -2293,13 +2294,7 @@ async fn a_start_over_an_empty_folder_with_a_store_setting_that_does_not_read_is
     assert!(!trouble.contains("not a region"), "{trouble}");
     let told = store_concerns(&troubled.app).await;
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(
-        told[0]["description"]
-            .as_str()
-            .unwrap()
-            .contains("object_store_region"),
-        "{told:?}"
-    );
+    assert_eq!(told[0]["settings"], json!(["object_store_region"]));
     let absent = troubled.fetch(&hash).await;
     assert_eq!(
         absent.status,

@@ -3,6 +3,7 @@
 
 pub mod faults;
 mod memory;
+mod wording;
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -24,11 +25,18 @@ use super::faults::{FAIL_ATTENTION, HOLD_ATTENTION};
 use super::housekeeping::{Report, Run};
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
-use super::{App, blobs, folders, health, housekeeping, keys, webhooks};
+use super::{App, blobs, folders, health, housekeeping, keys, restore_running, webhooks};
 use crate::app::clock::{Stamp, Standing};
+use crate::app::connector_settings::UnreadableSecret;
+use crate::app::inbound::HeldSecret;
+use crate::settings::registry::{
+    BACKUP_INTERVAL_SECONDS, BACKUP_PATH, OBJECT_STORE_ACCESS_KEY_ID, OBJECT_STORE_BUCKET,
+    OBJECT_STORE_ENDPOINT, OBJECT_STORE_SECRET_ACCESS_KEY, words_for,
+};
 use crate::telemetry::{Finished, Kind, RequestSpan};
 use faults::Entry;
 use memory::{Key, Mark, Memory};
+use wording::{capitalized, plain};
 
 const CHECK_WAIT: Duration = Duration::from_secs(3);
 const SOON_MS: i64 = 7 * housekeeping::DAY_MS;
@@ -69,17 +77,43 @@ struct Concern {
     reference: String,
     title: String,
     description: String,
+    settings: Vec<&'static str>,
     failed_run: bool,
 }
 
 impl Concern {
+    fn new(
+        kind: &'static str,
+        reference: impl Into<String>,
+        title: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Concern {
+        Concern {
+            kind,
+            reference: reference.into(),
+            title: title.into(),
+            description: description.into(),
+            settings: Vec::new(),
+            failed_run: false,
+        }
+    }
+
+    fn changing(mut self, settings: impl IntoIterator<Item = &'static str>) -> Concern {
+        self.settings.extend(settings);
+        self
+    }
+
     fn to_json(&self) -> Value {
-        json!({
+        let mut concern = json!({
             "kind": self.kind,
             "reference": self.reference,
             "title": self.title,
             "description": self.description,
-        })
+        });
+        if !self.settings.is_empty() {
+            concern["settings"] = json!(self.settings);
+        }
+        concern
     }
 
     /// The entry without its title or description, which can name a path or an error.
@@ -116,47 +150,54 @@ fn plural(count: i64, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
+const NO_DESTINATION_SETTINGS: [&str; 5] = [
+    BACKUP_PATH.entry.key,
+    OBJECT_STORE_BUCKET.entry.key,
+    OBJECT_STORE_ENDPOINT.entry.key,
+    OBJECT_STORE_ACCESS_KEY_ID.entry.key,
+    // Last, because changing the bucket or the endpoint removes a stored secret.
+    OBJECT_STORE_SECRET_ACCESS_KEY.entry.key,
+];
+
 fn backing(health: &BackupHealth) -> Vec<Concern> {
     let backups = &health.report;
     let text = |field: &str| backups[field].as_str().filter(|text| !text.is_empty());
-    let concern = |reference: &str, title: &str, description: String| Concern {
-        kind: "backup",
-        failed_run: false,
-        reference: reference.to_string(),
-        title: title.to_string(),
-        description,
+    let concern = |reference: &str, title: &str, description: String| {
+        Concern::new("backup", reference, title, description)
+    };
+    let place = match text("destination") {
+        Some("folder") => "backup folder",
+        _ => "object store",
     };
     let mut found = Vec::new();
     if text("reason") == Some("no_backup_destination") {
-        found.push(concern(
-            "no_backup_destination",
-            "No backups are kept",
-            "This instance has nowhere to put them. Through `PATCH /config`, set backup_path to \
-             a folder on another disk, or set object_store_bucket to use an object store. An \
-             object store also takes object_store_access_key_id, and object_store_endpoint if \
-             it isn't Amazon S3. Set object_store_secret_access_key last, because changing the \
-             bucket or endpoint removes a stored secret."
-                .to_string(),
-        ));
+        found.push(
+            concern(
+                "no_backup_destination",
+                "No backups are kept",
+                "Marfa has nowhere to keep backups, so a lost or damaged disk would take \
+                 everything with it. Choose a folder on another disk, or connect an object store."
+                    .to_string(),
+            )
+            .changing(NO_DESTINATION_SETTINGS),
+        );
     }
     // Told whatever else the destination is doing, so a refused store does not hide it.
     if health.turned_off {
-        found.push(concern(
-            "turned_off",
-            "Scheduled backups are turned off",
-            "backup_interval_seconds is 0, so the server takes no backup unless asked. `marfa \
-             backups run` takes one now. Set backup_interval_seconds above 0 to take them on a \
-             schedule."
-                .to_string(),
-        ));
+        found.push(
+            concern(
+                "turned_off",
+                "Scheduled backups are turned off",
+                "Marfa takes a backup only when you ask for one. Choose how often to take them, \
+                 or take one now."
+                    .to_string(),
+            )
+            .changing([BACKUP_INTERVAL_SECONDS.entry.key]),
+        );
     }
     // What a run said of the store before is not told of the one being opened.
     let mut folded = health.run_in_store && text("reason") == Some("destination_opening");
     if let (Some(error), Some(fault)) = (text("store_error"), health.fault) {
-        let place = match text("destination") {
-            Some("folder") => "backup folder",
-            _ => "object store",
-        };
         let title = match fault {
             StoreFault::FolderGone => "The backup folder is not there".to_string(),
             StoreFault::FolderHeld => {
@@ -179,6 +220,7 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
             StoreFault::Unusable => "The backup destination cannot be used".to_string(),
         };
         let waiting = backups["copies_waiting"].as_u64().unwrap_or(0);
+        let (error, settings) = plain(error);
         let error = error.trim_end_matches('.');
         let mut description = match waiting {
             0 => format!("{error}."),
@@ -189,24 +231,25 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
         if folded {
             description.push_str(" The last backup run failed too.");
         }
-        found.push(concern("store", &title, description));
+        found.push(concern("store", &title, description).changing(settings));
     }
     if !folded && backups["failures"].as_i64().unwrap_or(0) > 0 && !backups["destination"].is_null()
     {
-        found.push(concern(
-            "run",
-            "The last backup run failed or lost files",
-            text("last_error")
-                .unwrap_or("The run did not complete.")
-                .to_string(),
-        ));
+        let (error, settings) = plain(text("last_error").unwrap_or("The run did not complete."));
+        found.push(
+            concern(
+                "run",
+                "The last backup run failed or lost files",
+                format!(
+                    "{} Take another backup once this is put right.",
+                    sentence(error)
+                ),
+            )
+            .changing(settings),
+        );
     }
     let damaged = backups["damaged_parts"].as_u64().unwrap_or(0);
     if damaged > 0 {
-        let place = match text("destination") {
-            Some("folder") => "backup folder",
-            _ => "object store",
-        };
         let parts = match damaged {
             1 => format!(
                 "1 part in the {place} does not hold the bytes its name gives or cannot be read"
@@ -220,16 +263,12 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
             "parts_damaged",
             "Parts of backups are damaged",
             format!(
-                "{parts}. A restore of a backup that names one is refused. The next backup stores \
-                 again each damaged part it names; `marfa backups run` takes one now. A part that \
-                 only older backups name stays damaged until those backups are gone."
+                "{parts}. A backup that needs one can't be restored. Take a backup now to store again \
+                 each damaged part it needs. A part that only older backups need stays damaged \
+                 until those backups are gone."
             ),
         ));
     }
-    let place = match text("destination") {
-        Some("folder") => "backup folder",
-        _ => "object store",
-    };
     let archived_files = backups["archived_files"].as_u64().unwrap_or(0);
     if archived_files > 0 {
         let files = match archived_files {
@@ -267,10 +306,6 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
     }
     let waiting = backups["last_backup_files_waiting"].as_u64().unwrap_or(0);
     if waiting > 0 && backups["status"] != "failing" {
-        let place = match text("destination") {
-            Some("folder") => "backup folder",
-            _ => "object store",
-        };
         let files = match waiting {
             1 => "1 file it names waits".to_string(),
             count => format!("{count} files it names wait"),
@@ -280,11 +315,44 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
             "The newest backup is not complete yet",
             format!(
                 "{files} for a copy in the {place}. A restore needs those files unless the \
-                 restoring instance holds them or the backup lists them as lost."
+                 restoring instance holds them or the backup lists them as lost. Marfa keeps \
+                 copying them. If this stays, check that the {place} has room and answers."
             ),
         ));
     }
     found
+}
+
+fn unwell(name: &str, status: &str, reason: &str) -> Concern {
+    let (reason, settings) = match reason {
+        "" => (
+            format!("The {} check reports {status}", words(name)),
+            vec![],
+        ),
+        reason => plain(reason),
+    };
+    let advice = match (name, status) {
+        ("disk", _) if !settings.is_empty() => {
+            " Free some space on the server's disk, or lower the reserve."
+        }
+        ("disk", _) if reason.contains("bytes free") => " Free some space on the server's disk.",
+        ("blob_storage", "down") => {
+            " Check that the disk that holds the server's files is connected, and that no other \
+             Marfa server uses it."
+        }
+        ("blob_storage", _) if reason.contains("network file system") => "",
+        _ if reason.eq_ignore_ascii_case(restore_running::HEALTH) => {
+            " This ends when the restore does."
+        }
+        _ => " If this stays, restart the server. Its log has the detail.",
+    };
+    Concern::new(
+        "health",
+        name,
+        format!("{} is {status}", capitalized(&words(name))),
+        sentence(reason) + advice,
+    )
+    .changing(settings)
 }
 
 async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
@@ -292,17 +360,7 @@ async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
     let mut found: Vec<Concern> = report
         .failing()
         .into_iter()
-        .map(|(name, status, reason)| Concern {
-            kind: "health",
-            failed_run: false,
-            reference: name.to_string(),
-            title: format!("{} is {status}", capitalized(&words(name))),
-            description: if reason.is_empty() {
-                format!("The {} check reports {status}.", words(name))
-            } else {
-                reason
-            },
-        })
+        .map(|(name, status, reason)| unwell(name, status, &reason))
         .collect();
     found.extend(backing(report.backups()));
     if let Some(folder) = app.blobs.folder() {
@@ -378,16 +436,15 @@ fn damaged(kept: &blobs::Damaged) -> Option<Concern> {
         "file",
         "files",
     );
-    Some(Concern {
-        kind: "file",
-        failed_run: false,
-        reference: "damaged".to_string(),
-        title: if kept.files == 1 {
+    Some(Concern::new(
+        "file",
+        "damaged",
+        if kept.files == 1 {
             "A file is damaged".to_string()
         } else {
             format!("{files} are damaged")
         },
-        description: format!(
+        format!(
             "The server found the bytes of {files} altered and has no good copy of its own, so \
              it kept the altered bytes where they were instead of deleting them: {listed}. A \
              store named here may since have been detached or stopped answering. To give a file \
@@ -395,7 +452,7 @@ fn damaged(kept: &blobs::Damaged) -> Option<Concern> {
              it. Its kept bytes are removed after those items leave the trash, once nothing else \
              names the file."
         ),
-    })
+    ))
 }
 
 // A failed read lists none, so it never hides the other concerns.
@@ -412,24 +469,23 @@ async fn webhook_secrets_to_set(app: &Arc<App>) -> Vec<Concern> {
             return Vec::new();
         }
     };
-    unread
-        .into_iter()
-        .map(|id| Concern {
-            kind: "setting",
-            failed_run: false,
-            reference: format!("webhooks/{id}/secret"),
-            title: format!("Replace the signing secret of webhook {id}"),
-            description: format!(
-                "This server can't read the signing secret of webhook {id}: the database was \
-                 restored or moved without the settings key beside it, or that key was lost or \
-                 replaced. Until the secret is replaced, each delivery to the webhook fails \
-                 without being sent. Only the key or app that registered the webhook can replace \
-                 it, through `POST /webhooks/{id}/secret`, and replacing it sends those \
-                 deliveries again as far as the webhook's backlog allows. If that key or app \
-                 can't, delete the webhook and register it again."
-            ),
-        })
-        .collect()
+    unread.iter().map(|id| webhook_secret_to_set(id)).collect()
+}
+
+fn webhook_secret_to_set(id: &str) -> Concern {
+    Concern::new(
+        "setting",
+        format!("webhooks/{id}/secret"),
+        format!("Replace the signing secret of webhook {id}"),
+        format!(
+            "This server can't read the signing secret of webhook {id}: the database was restored \
+             or moved without the settings key beside it, or that key was lost or replaced. Until \
+             the secret is replaced, each delivery to the webhook fails without being sent. Only \
+             the key or app that registered the webhook can replace it, and replacing it sends \
+             those deliveries again as far as the webhook's backlog allows. If that key or app \
+             can't, delete the webhook and register it again."
+        ),
+    )
 }
 
 /// A failed read lists none, so it never hides the other concerns.
@@ -448,51 +504,65 @@ async fn connector_secrets_to_set(app: &Arc<App>) -> Vec<Concern> {
             Vec::new()
         }
     };
-    let mut found: Vec<Concern> = signing.iter().map(signing_secret_to_set).collect();
+    let same = |secret: &UnreadableSecret, held: &HeldSecret| {
+        held.plugin == secret.plugin && held.setting == secret.name
+    };
+    let mut found: Vec<Concern> = signing
+        .iter()
+        .map(|held| {
+            let label = unreadable
+                .iter()
+                .find(|secret| same(secret, held))
+                .map_or_else(|| words(&held.setting), |secret| secret.label.clone());
+            signing_secret_to_set(held, &label)
+        })
+        .collect();
     found.extend(
         unreadable
-            .into_iter()
-            .filter(|(plugin, name)| {
-                !signing
-                    .iter()
-                    .any(|held| held.plugin == *plugin && held.setting == *name)
-            })
-            .map(|(plugin, name)| Concern {
-                kind: "setting",
-                failed_run: false,
-                reference: format!("{plugin}/{name}"),
-                title: format!("Set {name} of {plugin} again"),
-                description: format!(
-                    "{name} is a secret setting of the connector of plugin {plugin}, and this server \
-                     cannot read the value stored for it: the instance was restored from a backup or \
-                     an archive, which never holds a secret, or the settings key beside the database \
-                     was lost or replaced. Until it is set again through `PATCH \
-                     /plugins/{plugin}/connector/settings`, the connector reads it as unset."
-                ),
-            }),
+            .iter()
+            .filter(|secret| !signing.iter().any(|held| same(secret, held)))
+            .map(connector_secret_to_set),
     );
     found
 }
 
-fn signing_secret_to_set(held: &crate::app::inbound::HeldSecret) -> Concern {
+fn connector_secret_to_set(secret: &UnreadableSecret) -> Concern {
+    let UnreadableSecret {
+        plugin,
+        name,
+        label,
+    } = secret;
+    Concern::new(
+        "setting",
+        format!("{plugin}/{name}"),
+        format!("Set “{label}” of {plugin} again"),
+        format!(
+            "“{label}” is a secret setting of the connector of plugin {plugin}, and this server \
+             can't read the value stored for it: this Marfa was restored from a backup or an \
+             archive, which never holds a secret, or the settings key beside the database was \
+             lost or replaced. Set it again in the connector's settings. Until then, the \
+             connector reads it as unset."
+        ),
+    )
+}
+
+fn signing_secret_to_set(held: &HeldSecret, label: &str) -> Concern {
     let (plugin, name, source) = (&held.plugin, &held.setting, &held.source);
     let count = plural(held.held, "delivery is", "deliveries are");
-    Concern {
-        kind: "setting",
-        failed_run: false,
-        reference: format!("{plugin}/{name}"),
-        title: format!("Set {name} of {plugin} again"),
-        description: format!(
-            "This server can't read {name}, the secret the connector of plugin {plugin} \
+    Concern::new(
+        "setting",
+        format!("{plugin}/{name}"),
+        format!("Set “{label}” of {plugin} again"),
+        format!(
+            "This server can't read “{label}”, the secret the connector of plugin {plugin} \
              (source {source}) checks inbound signatures with. A restore from a backup or an \
              archive, or a lost or replaced settings key, causes this. Until it reads again, the \
              server holds each delivery from the connector; {count} held now. If you have the \
-             same secret, set it again to check the held deliveries. If you don't, clear {name} \
+             same secret, set it again to check the held deliveries. If you don't, clear it \
              first so the held deliveries are offered unchecked, then set the new secret. A new \
-             secret rejects every held delivery signed with the old one. Use `PATCH \
-             /plugins/{plugin}/connector/settings`."
+             secret rejects every held delivery signed with the old one."
         ),
-    }
+    )
 }
 
 /// A failed read lists none, so it never hides the other concerns.
@@ -505,50 +575,53 @@ async fn connector_sign_ins_to_redo(app: &Arc<App>) -> Vec<Concern> {
         }
     };
     refused
-        .into_iter()
-        .map(|(plugin, reason)| Concern {
-            kind: "setting",
-            failed_run: false,
-            reference: format!("{plugin}/connector/sign-in"),
-            title: format!("Sign in again for {plugin}"),
-            description: format!(
-                "The provider refused the sign-in of the connector of plugin {plugin} \
-                 ({reason}), so the connector cannot get an access token. Until the owner signs \
-                 in again through `POST /plugins/{plugin}/connector/sign-in`, the server does not \
-                 ask the provider again."
-            ),
-        })
+        .iter()
+        .map(|(plugin, reason)| sign_in_to_redo(plugin, reason))
         .collect()
+}
+
+fn sign_in_to_redo(plugin: &str, reason: &str) -> Concern {
+    Concern::new(
+        "setting",
+        format!("{plugin}/connector/sign-in"),
+        format!("Sign in again for {plugin}"),
+        format!(
+            "The provider refused the sign-in of the connector of plugin {plugin} ({}), so the \
+             connector can't get new data. Sign in again from the connector's settings. Until \
+             then, the server doesn't ask the provider again.",
+            words(reason)
+        ),
+    )
 }
 
 fn secrets_to_set(settings: &crate::settings::Snapshot) -> Vec<Concern> {
     settings
         .secrets_to_set()
         .into_iter()
-        .map(|key| Concern {
-            kind: "setting",
-            failed_run: false,
-            reference: key.to_string(),
-            title: format!("Set {key} again"),
-            description: format!(
-                "{key} is a secret, and this server cannot read the value stored for it: the \
-                 instance was restored from a backup or an archive, which never holds a secret, \
-                 or the settings key beside the database was lost or replaced. Until it is set \
-                 again through `PATCH /config`, the server cannot use it."
-            ),
-        })
+        .map(secret_to_set)
         .collect()
+}
+
+fn secret_to_set(key: &'static str) -> Concern {
+    let name = words_for(key);
+    Concern::new(
+        "setting",
+        key,
+        format!("Set {name} again"),
+        format!(
+            "This server can't read the secret stored for {name}: this Marfa was restored from a \
+             backup or an archive, which never holds a secret, or the settings key beside the \
+             database was lost or replaced. Set it again. Until then, the server can't use it."
+        ),
+    )
+    .changing([key])
 }
 
 /// What keeps the backup folder's files area from being this server's alone. It blocks.
 fn locking(files: &Disk) -> Vec<Concern> {
     let folder = files.root().display().to_string();
-    let backup = |reference: &str, title: &str, description: String| Concern {
-        kind: "backup",
-        failed_run: false,
-        reference: reference.to_string(),
-        title: title.to_string(),
-        description,
+    let backup = |reference: &str, title: &str, description: String| {
+        Concern::new("backup", reference, title, description)
     };
     let mut found: Vec<Concern> = unlocked(files).into_iter().collect();
     // A folder that is not there is the backup store's own entry.
@@ -576,16 +649,7 @@ fn locking(files: &Disk) -> Vec<Concern> {
         ));
     }
     if let Some(fs) = files.shared() {
-        found.push(backup(
-            "folder_shared",
-            "The backup folder is on a network file system",
-            format!(
-                "{folder} is on a network file system ({fs}), whose locks may not keep out a \
-                 Marfa server on another machine. A copy of this instance started there could \
-                 remove the files this one is still copying. Keep the backup folder on a disk \
-                 of this machine, or make sure only one server uses it."
-            ),
-        ));
+        found.push(shared(&folder, &fs.to_string()));
     }
     if let Some(note) = files.lock_note() {
         found.push(backup(
@@ -600,45 +664,56 @@ fn locking(files: &Disk) -> Vec<Concern> {
     found
 }
 
+fn shared(folder: &str, fs: &str) -> Concern {
+    Concern::new(
+        "backup",
+        "folder_shared",
+        "The backup folder is on a network file system",
+        format!(
+            "{folder} is on a network file system ({fs}), whose locks may not keep out a Marfa \
+             server on another machine. A copy of this instance started there could remove the \
+             files this one is still copying. Keep the backup folder on a disk of this machine, \
+             or make sure only one server uses it."
+        ),
+    )
+    .changing([BACKUP_PATH.entry.key])
+}
+
 /// An adopt's claim the server kept in a files area that takes no locks. It blocks.
 fn claim_kept(folder: &Folder) -> Option<Concern> {
-    folder.kept_claim().map(|id| Concern {
-        kind: "backup",
-        failed_run: false,
-        reference: "folder_claim_kept".to_string(),
-        title: "The backup folder keeps an adopt's claim".to_string(),
-        description: format!(
-            "{} holds the claim of an adopt for the store {id}, which the record does not name. \
-             The server did not remove it: the folder is not locked, so the claim may be another \
-             Marfa server's. Stop any other server that uses the backup folder, then remove {}.",
-            folder.files().root().display(),
-            folder.files().root().join(PENDING).display()
-        ),
+    folder.kept_claim().map(|id| {
+        Concern::new(
+            "backup",
+            "folder_claim_kept",
+            "The backup folder keeps an adopt's claim",
+            format!(
+                "{} holds the claim of an adopt for the store {id}, which the record does not \
+                 name. The server did not remove it: the folder is not locked, so the claim may \
+                 be another Marfa server's. Stop any other server that uses the backup folder, \
+                 then remove {}.",
+                folder.files().root().display(),
+                folder.files().root().join(PENDING).display()
+            ),
+        )
     })
 }
 
 fn unlocked(files: &Disk) -> Option<Concern> {
-    files.unlocked().map(|why| Concern {
-        kind: "backup",
-        failed_run: false,
-        reference: "folder_unlocked".to_string(),
-        title: "The backup folder is not locked".to_string(),
-        description: format!(
-            "The server could not lock {} against another Marfa server: {why}. A copy of this \
-             instance started on the same backup folder could remove the files this one is \
-             still copying there. Keep the backup folder on a file system that supports file \
-             locks.",
-            files.root().display()
-        ),
+    files.unlocked().map(|why| {
+        Concern::new(
+            "backup",
+            "folder_unlocked",
+            "The backup folder is not locked",
+            format!(
+                "The server could not lock {} against another Marfa server: {why}. A copy of this \
+                 instance started on the same backup folder could remove the files this one is \
+                 still copying there. Keep the backup folder on a file system that supports file \
+                 locks.",
+                files.root().display()
+            ),
+        )
+        .changing([BACKUP_PATH.entry.key])
     })
-}
-
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 fn span(ms: i64) -> String {
@@ -650,8 +725,6 @@ fn span(ms: i64) -> String {
     }
 }
 
-const CONFIRM: &str = "`marfa housekeeping confirm-clock`";
-
 fn clocked(standing: Standing) -> Option<Concern> {
     match standing {
         Standing::Agrees => None,
@@ -659,32 +732,30 @@ fn clocked(standing: Standing) -> Option<Concern> {
             trusted,
             wall,
             ends,
-        } => Some(Concern {
-            kind: "clock",
-            failed_run: false,
-            reference: "clock_ahead".to_string(),
-            title: "Clean-up is held because the clock is ahead".to_string(),
-            description: format!(
+        } => Some(Concern::new(
+            "clock",
+            "clock_ahead",
+            "Clean-up is held because the clock is ahead",
+            format!(
                 "The server's clock reads {wall}, {} later than the last time the server trusted, \
                  {trusted}. Jobs that delete old records do nothing until {ends}, once the clock \
-                 has run a day without jumping. If the clock is right, run {CONFIRM} to let \
-                 them run now. If it is wrong, set it right.",
+                 has run a day without jumping. If the clock is right, confirm it to let them run \
+                 now. If it is wrong, set it right.",
                 span(wall.ms() - trusted.ms())
             ),
-        }),
-        Standing::Behind { trusted, wall } => Some(Concern {
-            kind: "clock",
-            failed_run: false,
-            reference: "clock_behind".to_string(),
-            title: "The server's clock is behind".to_string(),
-            description: format!(
+        )),
+        Standing::Behind { trusted, wall } => Some(Concern::new(
+            "clock",
+            "clock_behind",
+            "The server's clock is behind",
+            format!(
                 "The server's clock reads {wall}, {} earlier than the last time the server \
                  trusted, {trusted}. The server stamps records by its clock, so records written \
                  now can carry earlier times than records written before. If the clock is right, \
-                 run {CONFIRM}. If it is wrong, set it right.",
+                 confirm it. If it is wrong, set it right.",
                 span(trusted.ms() - wall.ms())
             ),
-        }),
+        )),
     }
 }
 
@@ -695,60 +766,63 @@ async fn jobs(app: &Arc<App>) -> Result<Vec<Concern>> {
         .await?
         .into_iter()
         .filter(|(name, _)| !(opening && name == "backup"))
-        .map(|(name, error)| Concern {
-            kind: "job",
-            failed_run: false,
-            title: format!("The {name} job failed its last run"),
-            description: error.unwrap_or_else(|| "The last run failed.".to_string()),
-            reference: name,
-        })
+        .map(|(name, error)| failed_job(&name, error.as_deref()))
         .collect())
+}
+
+fn failed_job(name: &str, error: Option<&str>) -> Concern {
+    let (error, settings) = plain(error.unwrap_or("The last run failed."));
+    Concern::new(
+        "job",
+        name,
+        format!("The {name} job failed its last run"),
+        format!(
+            "{} It runs again on its schedule. If it keeps failing, the server's log has the detail.",
+            sentence(error)
+        ),
+    )
+    .changing(settings)
 }
 
 async fn connected(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
     let at = at.to_string();
     let found = app.db.read(move |tx| connectors::concerns(tx, &at)).await?;
-    Ok(found
-        .into_iter()
-        .map(|concern| {
-            let mut said = Vec::new();
-            for reason in &concern.reasons {
-                said.push(match reason {
+    Ok(found.into_iter().map(|concern| ailing(&concern)).collect())
+}
+
+fn ailing(concern: &connectors::Concern) -> Concern {
+    let mut said = Vec::new();
+    for reason in &concern.reasons {
+        said.push(match reason {
                     Reason::Failed(error) => match error.as_deref().map(str::trim_end) {
                         None | Some("") => "The last run failed.".to_string(),
                         Some(error) => sentence(format!("The last run failed: {error}")),
                     },
                     Reason::Problems(problems) => reported(problems),
-                    Reason::Quiet => "Nothing heard from it for more than a day.".to_string(),
+                    Reason::Quiet => "Nothing heard from it for more than a day. Check that the machine it runs on is on and connected.".to_string(),
                     Reason::NotStarted { host } => format!(
                         "The connector host {host} was to start it, but it hasn't registered with \
-                         this server. Run `marfa-connector-host status` on that machine to see \
-                         why. If that machine no longer runs connectors, choose another host with \
-                         `marfa plugins assign {} --host <HOST>`.",
+                         this server. Check that machine to see why. If it no longer runs \
+                         connectors, choose another host for the connector of plugin {}.",
                         concern.name
                     ),
                 });
-            }
-            let title = match concern.reasons.first() {
-                Some(Reason::Failed(_)) => format!("{} failed its last run", concern.name),
-                Some(Reason::Problems(problems)) if problems.len() == 1 => {
-                    format!("{} reports a problem", concern.name)
-                }
-                Some(Reason::Problems(_)) => format!("{} reports problems", concern.name),
-                Some(Reason::NotStarted { .. }) => {
-                    format!("The connector of plugin {} hasn't started", concern.name)
-                }
-                _ => format!("{} has gone quiet", concern.name),
-            };
-            Concern {
-                kind: "connector",
-                failed_run: matches!(concern.reasons.first(), Some(Reason::Failed(_))),
-                reference: concern.reference,
-                title,
-                description: said.join(" "),
-            }
-        })
-        .collect())
+    }
+    let title = match concern.reasons.first() {
+        Some(Reason::Failed(_)) => format!("{} failed its last run", concern.name),
+        Some(Reason::Problems(problems)) if problems.len() == 1 => {
+            format!("{} reports a problem", concern.name)
+        }
+        Some(Reason::Problems(_)) => format!("{} reports problems", concern.name),
+        Some(Reason::NotStarted { .. }) => {
+            format!("The connector of plugin {} hasn't started", concern.name)
+        }
+        _ => format!("{} has gone quiet", concern.name),
+    };
+    Concern {
+        failed_run: matches!(concern.reasons.first(), Some(Reason::Failed(_))),
+        ..Concern::new("connector", &concern.reference, title, said.join(" "))
+    }
 }
 
 const PROBLEMS_NAMED: usize = 3;
@@ -793,32 +867,33 @@ fn reported(problems: &[String]) -> String {
 async fn synced(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
     let at = at.to_string();
     let found = app.db.read(move |tx| folders::concerns(tx, &at)).await?;
-    Ok(found
-        .into_iter()
-        .map(|folder| {
-            let mut said = Vec::new();
-            if folder.problems > 0 {
-                said.push(plural(folder.problems, "problem", "problems"));
-            }
-            if folder.paused_removals > 0 {
-                said.push(plural(
-                    folder.paused_removals,
-                    "paused removal",
-                    "paused removals",
-                ));
-            }
-            if folder.first_sync_waiting {
-                said.push("a first sync waiting for confirmation".to_string());
-            }
-            Concern {
-                kind: "folder",
-                failed_run: false,
-                reference: folder.id,
-                title: format!("{} needs a look", folder.title),
-                description: format!("A current sign-in reports {}.", said.join(", ")),
-            }
-        })
-        .collect())
+    Ok(found.into_iter().map(|folder| unsettled(&folder)).collect())
+}
+
+fn unsettled(folder: &folders::Concern) -> Concern {
+    let mut said = Vec::new();
+    if folder.problems > 0 {
+        said.push(plural(folder.problems, "problem", "problems"));
+    }
+    if folder.paused_removals > 0 {
+        said.push(plural(
+            folder.paused_removals,
+            "paused removal",
+            "paused removals",
+        ));
+    }
+    if folder.first_sync_waiting {
+        said.push("a first sync waiting for confirmation".to_string());
+    }
+    Concern::new(
+        "folder",
+        &folder.id,
+        format!("{} needs a look", folder.title),
+        format!(
+            "A current sign-in reports {}. Look at the folder on the computer that syncs it.",
+            said.join(", ")
+        ),
+    )
 }
 
 async fn ending(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
@@ -841,14 +916,20 @@ async fn ending(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
         .await?;
     Ok(live
         .into_iter()
-        .map(|(id, label, expires)| Concern {
-            kind: "key",
-            failed_run: false,
-            reference: id,
-            title: format!("{label} expires soon"),
-            description: format!("It expires at {expires}. Scripts using it will stop working."),
-        })
+        .map(|(id, label, expires)| expiring(&id, &label, &expires))
         .collect())
+}
+
+fn expiring(id: &str, label: &str, expires: &str) -> Concern {
+    Concern::new(
+        "key",
+        id,
+        format!("{label} expires soon"),
+        format!(
+            "It expires at {expires}. Scripts using it will stop working. If they still need it, \
+             give it a later expiry before then."
+        ),
+    )
 }
 
 async fn delivering(app: &Arc<App>) -> Result<Vec<Concern>> {
@@ -856,17 +937,20 @@ async fn delivering(app: &Arc<App>) -> Result<Vec<Concern>> {
     let failing = app.db.read(move |tx| webhooks::failing(tx, now_ms)).await?;
     Ok(failing
         .into_iter()
-        .map(|(id, since)| Concern {
-            kind: "webhook",
-            failed_run: false,
-            title: "A webhook's deliveries are failing".to_string(),
-            description: format!(
-                "Every recorded delivery attempt to webhook {id} has failed since {since}. Check the \
-                 receiver and the webhook's delivery log. You can turn the webhook off or delete it."
-            ),
-            reference: id,
-        })
+        .map(|(id, since)| undelivered(&id, since))
         .collect())
+}
+
+fn undelivered(id: &str, since: Stamp) -> Concern {
+    Concern::new(
+        "webhook",
+        id,
+        "A webhook's deliveries are failing",
+        format!(
+            "Every recorded delivery attempt to webhook {id} has failed since {since}. Check the \
+             receiver and the webhook's delivery log. You can turn the webhook off or delete it."
+        ),
+    )
 }
 
 async fn checked<F>(app: &App, name: &'static str, check: F) -> (Vec<Concern>, bool)
@@ -893,17 +977,19 @@ where
                 .iter()
                 .find(|(key, _)| *key == name)
                 .map_or(name, |(_, label)| *label);
-            let unavailable = Concern {
-                kind: "unavailable",
-                failed_run: false,
-                reference: label.to_string(),
-                title: format!("Couldn't check {}", label.to_lowercase()),
-                description: "The check failed or did not answer in time. Its state is unknown."
-                    .to_string(),
-            };
-            (vec![unavailable], false)
+            (vec![unanswered(label)], false)
         }
     }
+}
+
+fn unanswered(label: &str) -> Concern {
+    Concern::new(
+        "unavailable",
+        label,
+        format!("Couldn't check {}", label.to_lowercase()),
+        "The check failed or did not answer in time. Its state is unknown. Look again in a few \
+         minutes. If this stays, the server's log has the detail.",
+    )
 }
 
 /// A job whose failure a backup concern already tells is left out, so one fault is one entry.
@@ -932,13 +1018,7 @@ pub struct Order {
 }
 
 fn fault_concern(entry: &Entry) -> Concern {
-    Concern {
-        kind: FAULT,
-        failed_run: false,
-        reference: entry.reference.clone(),
-        title: entry.title(),
-        description: faults::DESCRIPTION.to_string(),
-    }
+    Concern::new(FAULT, &entry.reference, entry.title(), faults::DESCRIPTION)
 }
 
 #[derive(Clone)]
@@ -1365,25 +1445,231 @@ pub async fn check(app: Arc<App>, _run: Run) -> Result<Report> {
 mod tests {
     use super::super::blobs::disk::Place;
     use super::*;
+    use crate::settings::registry;
     use crate::settings::{Environment, Settings};
 
     #[test]
     fn a_held_signing_secret_says_to_clear_it_before_setting_a_new_one() {
-        let concern = signing_secret_to_set(&crate::app::inbound::HeldSecret {
-            plugin: "demo".into(),
-            source: "demo-source".into(),
-            setting: "signing_secret".into(),
-            held: 2,
-        });
+        let concern = signing_secret_to_set(
+            &HeldSecret {
+                plugin: "demo".into(),
+                source: "demo-source".into(),
+                setting: "signing_secret".into(),
+                held: 2,
+            },
+            "Signing secret",
+        );
         let text = concern.description;
         let at = |words: &str| {
             text.find(words)
                 .unwrap_or_else(|| panic!("{words}: {text}"))
         };
         assert!(text.contains("demo-source") && text.contains("2 deliveries are held now"));
-        assert!(at("same secret, set it again") < at("clear signing_secret first"));
-        assert!(at("clear signing_secret first") < at("then set the new secret"));
+        assert!(at("same secret, set it again") < at("clear it first"));
+        assert!(at("clear it first") < at("then set the new secret"));
         assert!(text.contains("rejects every held delivery signed with the old one"));
+    }
+
+    fn backup_health(report: Value, fault: Option<StoreFault>) -> BackupHealth {
+        BackupHealth {
+            report,
+            fault,
+            turned_off: false,
+            run_in_store: false,
+        }
+    }
+
+    fn every_concern() -> Vec<Concern> {
+        let dir = tempfile::tempdir().unwrap();
+        let (recorded, other) = (
+            uuid::Uuid::now_v7().to_string(),
+            uuid::Uuid::now_v7().to_string(),
+        );
+        let folder = crate::app::blobs::folder::claimed_for(dir.path(), &recorded, &other);
+        crate::server_lock::without_locks(|| folder.settle(Some(recorded.clone()))).unwrap();
+        let area = dir.path().join("files").join("instance");
+        let open =
+            crate::server_lock::without_locks(|| Disk::open(&area, Place::BackupFiles, None))
+                .unwrap();
+        let mut all = backing(&backup_health(
+            json!({ "reason": "no_backup_destination" }),
+            None,
+        ));
+        all.extend(backing(&BackupHealth {
+            turned_off: true,
+            ..backup_health(
+                json!({
+                    "destination": "bucket",
+                    "failures": 1,
+                    "last_error": crate::app::backups::folder_not_there(&folder),
+                    "damaged_parts": 2,
+                    "archived_files": 1,
+                    "archived_backups": ["one"],
+                    "last_backup_files_waiting": 2,
+                }),
+                None,
+            )
+        }));
+        for (fault, error) in [
+            (
+                StoreFault::FolderGone,
+                crate::app::backups::folder_not_there(&folder),
+            ),
+            (
+                StoreFault::Unusable,
+                "The stored object_store_region, object_store_prefix settings do not read".into(),
+            ),
+            (
+                StoreFault::Refused,
+                "It has 2 MiB free, less than the disk reserve of 128 MiB (disk_reserve_bytes)"
+                    .into(),
+            ),
+        ] {
+            all.extend(backing(&backup_health(
+                json!({ "destination": "folder", "store_error": error, "copies_waiting": 2 }),
+                Some(fault),
+            )));
+        }
+        all.extend([
+            unwell(
+                "disk",
+                "degraded",
+                "lower disk_reserve_bytes, or set it to 0",
+            ),
+            unwell("disk", "down", "100 bytes free"),
+            unwell("database", "down", ""),
+            unwell("database_write", "degraded", restore_running::HEALTH),
+            unwell("blob_storage", "down", "the blob folder is missing"),
+            webhook_secret_to_set(&other),
+            sign_in_to_redo("demo", "invalid_grant"),
+            shared("/backups", "nfs"),
+            failed_job("backup", None),
+            failed_job(
+                "trash-purge",
+                Some("properties pass `max_bulk_request_bytes`"),
+            ),
+            unsettled(&folders::Concern {
+                id: other.clone(),
+                title: "Notes".into(),
+                problems: 1,
+                paused_removals: 2,
+                first_sync_waiting: true,
+            }),
+            expiring(&other, "Laptop", "2026-01-01T00:00:00.000Z"),
+            undelivered(&other, Stamp::read("2026-01-01T00:00:00.000Z").unwrap()),
+            unanswered("Health"),
+            connector_secret_to_set(&UnreadableSecret {
+                plugin: "demo".into(),
+                name: "api_token".into(),
+                label: "API token".into(),
+            }),
+            signing_secret_to_set(
+                &HeldSecret {
+                    plugin: "demo".into(),
+                    source: "demo".into(),
+                    setting: "signing_secret".into(),
+                    held: 1,
+                },
+                "Signing secret",
+            ),
+            ailing(&connectors::Concern {
+                reference: other.clone(),
+                name: "demo".into(),
+                reasons: vec![
+                    Reason::Failed(None),
+                    Reason::Quiet,
+                    Reason::NotStarted {
+                        host: "study".into(),
+                    },
+                ],
+            }),
+        ]);
+        all.extend(
+            registry::ENTRIES
+                .iter()
+                .filter(|entry| entry.is_secret())
+                .map(|entry| secret_to_set(entry.key)),
+        );
+        all.extend(claim_kept(&folder));
+        all.extend(unlocked(&open));
+        let (early, late) = (
+            Stamp::read("2026-01-01T00:00:00.000Z").unwrap(),
+            Stamp::read("2026-02-01T00:00:00.000Z").unwrap(),
+        );
+        all.extend(clocked(Standing::Ahead {
+            trusted: early,
+            wall: late,
+            ends: late,
+        }));
+        all.extend(clocked(Standing::Behind {
+            trusted: late,
+            wall: early,
+        }));
+        all
+    }
+
+    #[test]
+    fn no_concern_describes_its_fix_as_a_request_a_command_or_a_settings_key() {
+        let for_a_program = |text: &str| {
+            ["GET /", "POST /", "PUT /", "PATCH /", "DELETE /"]
+                .iter()
+                .chain(&["/config", "/plugins/", "/webhooks/", "`", "marfa "])
+                .any(|part| text.contains(part))
+        };
+        // The witness: the check sees what it is there to refuse.
+        for wrong in [
+            "use PATCH /config",
+            "through /plugins/x",
+            "`x`",
+            "run marfa status",
+        ] {
+            assert!(for_a_program(wrong), "{wrong}");
+        }
+        for concern in every_concern() {
+            let text = &concern.description;
+            assert!(!for_a_program(text), "{}: {text}", concern.reference);
+            assert!(text.ends_with('.'), "{}: {text}", concern.reference);
+            assert!(!text.contains(".."), "{}: {text}", concern.reference);
+            for entry in registry::ENTRIES {
+                assert!(
+                    !entry.key.contains('_') || !text.contains(entry.key),
+                    "{}: {text}",
+                    concern.reference
+                );
+            }
+            for key in &concern.settings {
+                assert!(registry::entry(key).is_some(), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_concern_lists_the_settings_that_fix_it_and_leaves_the_field_out_where_none_does() {
+        let listed = |reference: &str| {
+            let every = every_concern();
+            let concern = every
+                .iter()
+                .find(|concern| concern.reference == reference)
+                .unwrap();
+            concern.to_json().get("settings").cloned()
+        };
+        assert_eq!(
+            listed("no_backup_destination"),
+            Some(json!([
+                "backup_path",
+                "object_store_bucket",
+                "object_store_endpoint",
+                "object_store_access_key_id",
+                "object_store_secret_access_key",
+            ]))
+        );
+        assert_eq!(
+            listed("turned_off"),
+            Some(json!(["backup_interval_seconds"]))
+        );
+        assert_eq!(listed("disk"), Some(json!(["disk_reserve_bytes"])));
+        assert_eq!(listed("heartbeat_url"), Some(json!(["heartbeat_url"])));
+        assert_eq!(listed("parts_damaged"), None);
     }
 
     #[test]
@@ -1446,13 +1732,7 @@ mod tests {
     }
 
     fn health(reference: &str) -> Concern {
-        Concern {
-            kind: "health",
-            failed_run: false,
-            reference: reference.to_string(),
-            title: String::new(),
-            description: String::new(),
-        }
+        Concern::new("health", reference, "", "")
     }
 
     fn keys(concerns: &[Concern]) -> Vec<Key> {

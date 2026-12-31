@@ -780,6 +780,63 @@ pub fn entry(key: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|entry| entry.key == key).copied()
 }
 
+pub fn words_for(key: &'static str) -> &'static str {
+    NAMES
+        .iter()
+        .find(|(entry, _)| entry.key == key)
+        .map_or(key, |(_, name)| name)
+}
+
+const NAMES: &[(&Entry, &str)] = &[
+    (MAX_BULK_REQUEST_BYTES.entry, "the bulk request limit"),
+    (DISK_RESERVE_BYTES.entry, "the disk reserve"),
+    (BACKUP_INTERVAL_SECONDS.entry, "the time between backups"),
+    (BACKUP_PATH.entry, "the backup folder"),
+    (OBJECT_STORE_BUCKET.entry, "the object store's bucket"),
+    (OBJECT_STORE_REGION.entry, "the object store's region"),
+    (OBJECT_STORE_ENDPOINT.entry, "the object store's address"),
+    (OBJECT_STORE_PATH_STYLE.entry, "path-style addressing"),
+    (OBJECT_STORE_PREFIX.entry, "the object store's folder"),
+    (
+        OBJECT_STORE_ACCESS_KEY_ID.entry,
+        "the object store's access key ID",
+    ),
+    (
+        OBJECT_STORE_SECRET_ACCESS_KEY.entry,
+        "the object store's secret key",
+    ),
+    (HEARTBEAT_URL.entry, "the heartbeat address"),
+    (POSTHOG_HOST.entry, "the PostHog address"),
+    (POSTHOG_PROJECT_TOKEN.entry, "the PostHog project token"),
+    (ALLOW_PRIVATE_ADDRESSES.entry, "access to private addresses"),
+    (OTEL_EXPORTER_OTLP_ENDPOINT.entry, "the telemetry address"),
+    (
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT.entry,
+        "the address for traces",
+    ),
+    (
+        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT.entry,
+        "the address for logs",
+    ),
+    (
+        OTEL_EXPORTER_OTLP_METRICS_ENDPOINT.entry,
+        "the address for metrics",
+    ),
+    (OTEL_EXPORTER_OTLP_HEADERS.entry, "the telemetry headers"),
+    (
+        OTEL_EXPORTER_OTLP_TRACES_HEADERS.entry,
+        "the headers for traces",
+    ),
+    (
+        OTEL_EXPORTER_OTLP_LOGS_HEADERS.entry,
+        "the headers for logs",
+    ),
+    (
+        OTEL_EXPORTER_OTLP_METRICS_HEADERS.entry,
+        "the headers for metrics",
+    ),
+];
+
 pub type Seeds = HashMap<&'static str, Value>;
 
 #[cfg(feature = "test-hooks")]
@@ -933,6 +990,16 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_setting_the_attention_list_can_name_has_a_name_in_words() {
+        for entry in ENTRIES {
+            let destination = entry.key.starts_with("object_store_") || entry.key == "backup_path";
+            if entry.is_secret() || destination {
+                assert_ne!(words_for(entry.key), entry.key);
+            }
+        }
+    }
 
     #[test]
     fn every_default_is_inside_its_own_rule_and_reads_as_its_kind() {

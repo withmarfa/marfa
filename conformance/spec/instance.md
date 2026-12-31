@@ -38,6 +38,36 @@ When `GET /attention` completes its checks, the server MUST include degraded or 
 
 **Tests:** `cli/attention.test.ts › shares attention with the private socket and a key holding instance.read, keeps known concerns, and refuses every other credential`.
 
+### `instance/attention-plain-words`
+
+The server MUST NOT name an operation of its API, a `marfa` command or the key of a stored setting in the `description` of an entry it answers `GET /attention` with, outside the words of a connector's own error or problem.
+
+**Reason:** an app shows the description to the owner as written, and the owner reads what is wrong and what to do, not how a program does it. A path of a file or a folder on the server's machine is not an operation, and the description can name one. Each client says how to act in its own words, from `settings` and `reference`.
+
+**Tests:** `compliance/backups.test.ts › says in attention that no backups are kept and how to set one, and says an interval of 0 differently`, `compliance/secret-settings.test.ts › is reported on a restore, and on the attention list, when the archive's instance had it set and this one holds no value it can read`, `compliance/clock-hold.test.ts › deletes nothing at 2, 31, 61, 91 and 400 days ahead, and cleans up by its rules once the owner confirms the clock`, `compliance/connector-attention.test.ts › lists a connector with no registration by its plugin, once a day has passed since it was last expected to start`, `compliance/destination-settings.test.ts › starts over an emptied blob folder while the stored object store settings cannot make the store's host, names them on the attention list, and takes the store once path style is set again`.
+
+### `instance/attention-settings`
+
+Where changing a stored setting can clear an entry, when the server answers `GET /attention`, the server MUST list in the entry's `settings` the key of each such setting, in the order to set them.
+
+**Reason:** a client offers the fix from the keys, without reading the description. The order matters where changing one setting removes another, as an object store's bucket removes its stored secret (`instance/store-secret-removed`).
+
+**Tests:** `compliance/backups.test.ts › says in attention that no backups are kept and how to set one, and says an interval of 0 differently`, `compliance/secret-settings.test.ts › is reported on a restore, and on the attention list, when the archive's instance had it set and this one holds no value it can read`.
+
+### `instance/attention-settings-every-reader`
+
+When a caller that holds `instance.read` and not `config.manage` sends `GET /attention`, the server MUST answer the same `settings` as it answers a caller that holds both.
+
+**Reason:** the keys are no secret, and a person who cannot change a setting can tell the one who can.
+
+**Tests:** `compliance/backups.test.ts › says in attention that no backups are kept and how to set one, and says an interval of 0 differently`.
+
+### `instance/attention-settings-absent`
+
+Where no stored setting can clear an entry, when the server answers `GET /attention`, the server MUST leave `settings` out of the entry.
+
+**Tests:** `compliance/connector-attention.test.ts › lists a connector with no registration by its plugin, once a day has passed since it was last expected to start`.
+
 ### `instance/attention-connector-silence`
 
 When `GET /attention` judges how long a connector has said nothing, the server MUST count from the latest of the times its registration was made, a later key last took the registration over, its last heartbeat arrived, one of its runs was reported, it was last assigned to a host that did not have it, and it was last resumed from a pause.
@@ -116,7 +146,7 @@ When `GET /attention` completes its checks, if the text of one of a connector's 
 
 ### `instance/attention-no-backup`
 
-Where neither `object_store_bucket` nor `backup_path` is set, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `no_backup_destination`, the title `No backups are kept`, and a description that names `backup_path`, `object_store_bucket` and `PATCH /config`.
+Where neither `object_store_bucket` nor `backup_path` is set, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `no_backup_destination`, the title `No backups are kept`, and `settings` that lists `backup_path`, `object_store_bucket`, `object_store_endpoint`, `object_store_access_key_id` and `object_store_secret_access_key`.
 
 **Reason:** an instance with no destination keeps no backup, and an owner who never reads the install output can run for months without knowing it.
 
@@ -138,7 +168,7 @@ Where `object_store_bucket` or `backup_path` is set, the server MUST NOT include
 
 ### `instance/attention-backup-store`
 
-While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `store`, whose description gives the reason and, when files wait, how many wait for their second copy.
+While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `store`, whose description gives the reason, worded as `instance/attention-plain-words` says, and, when files wait, how many wait for their second copy.
 
 **Tests:** `compliance/blob-store-silent.test.ts › answers health within its deadline, names the store and the files that wait, and clears once the store answers and replication has caught up`, `compliance/backup-folder.test.ts › says at once in health and attention that the folder's disk is not there, with the files that wait, and clears once it is back and replication has caught up`.
 
@@ -166,7 +196,7 @@ While another Marfa server holds the lock of the backup folder's files area and 
 
 ### `instance/attention-backup-run`
 
-While the last backup run, taken on the schedule or by hand, failed or put a backup that lacks files, and no entry with the reference `store` is listed for a destination that did not answer it, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `run`, whose description is `backups.last_error`.
+While the last backup run, taken on the schedule or by hand, failed or put a backup that lacks files, and no entry with the reference `store` is listed for a destination that did not answer it, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `run`, whose description gives the reason in `backups.last_error`, worded as `instance/attention-plain-words` says.
 
 **Reason:** a backup taken by hand with `POST /backups` is not a run of the `backup` job, so the housekeeping check does not see it.
 
@@ -252,7 +282,7 @@ Where a destination is set, while it takes copies, no file waits for one, the la
 
 ### `instance/attention-clock-ahead`
 
-While the server's clock is more than 7 days later than the trusted time (`housekeeping/clock-ahead-held`), the server MUST answer `GET /attention` with a concern of kind `clock` and reference `clock_ahead` whose description says how far ahead the clock is and names `marfa housekeeping confirm-clock`.
+While the server's clock is more than 7 days later than the trusted time (`housekeeping/clock-ahead-held`), the server MUST answer `GET /attention` with a concern of kind `clock` and reference `clock_ahead` whose description says how far ahead the clock is and that the owner can confirm it.
 
 **Reason:** the jobs that delete do nothing while the clock is that far ahead (`housekeeping/clock-ahead-held`), and the owner is the one who can say whether the clock is right.
 
@@ -4267,7 +4297,7 @@ When a write confirms a move of the sign-in address, the server MUST count each 
 
 ### `instance/sign-in-needs-address`
 
-While no sign-in address is set, if a caller sends `POST /auth/sign-in` over a connection whose own address is not on the loopback, or names through a trusted proxy an address that is not on the loopback, then the server MUST answer `403 forbidden` with a message that says how to set the sign-in address.
+While no sign-in address is set, if a caller sends `POST /auth/sign-in` over a connection whose own address is not on the loopback, or names through a trusted proxy an address that is not on the loopback, then the server MUST answer `403 forbidden` with `details.setting` `sign_in_address`.
 
 **Reason:** Until the owner says where people reach the instance, the server cannot tell a sign-in through the owner's own proxy from one through anyone else's. A caller is local only by its own connection.
 
