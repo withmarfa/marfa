@@ -366,9 +366,28 @@ async fn with_no_backup_destination_health_says_backups_are_off_and_the_doors_re
     assert_eq!(said[0]["reference"], "no_backup_destination");
     assert_eq!(said[0]["title"], "No backups are kept");
     let how = said[0]["description"].as_str().unwrap();
-    for part in ["backup_path", "object_store_bucket", "PATCH /config"] {
+    for part in ["folder on another disk", "object store"] {
         assert!(how.contains(part), "{part}: {how}");
     }
+    for part in [
+        "backup_path",
+        "object_store_bucket",
+        "PATCH",
+        "/config",
+        "`",
+    ] {
+        assert!(!how.contains(part), "{part}: {how}");
+    }
+    assert_eq!(
+        said[0]["settings"],
+        json!([
+            "backup_path",
+            "object_store_bucket",
+            "object_store_endpoint",
+            "object_store_access_key_id",
+            "object_store_secret_access_key",
+        ])
+    );
 
     let (status, body) = instance.local(Method::GET, "/housekeeping", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");

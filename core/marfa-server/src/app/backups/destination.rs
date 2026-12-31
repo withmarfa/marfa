@@ -27,7 +27,7 @@ pub(super) struct Stored {
     pub(super) class: Class,
 }
 
-pub(super) fn folder_not_there(folder: &Folder) -> String {
+pub(in crate::app) fn folder_not_there(folder: &Folder) -> String {
     format!(
         "The backup folder {} is not there, or does not hold this instance's files. Mount the \
          disk it is on, then try again. If that disk was replaced, run `marfa backups folder \
