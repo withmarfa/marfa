@@ -111,7 +111,7 @@ Each step keeps what is already there, once it has shown that it came from this 
 
 - **Re-run `Publish` alone** where you can, with `--failed`: it uses the same files and digests, so a draft and an image version it made itself pass.
 - **A re-run of the whole run** builds other bytes. First delete the draft with `gh release delete v<version>`, which keeps the tag. If `Tag the server image` has run, also delete that version of the `marfa-server` package in its settings on GitHub.
-- **The draft is refused** (made for another commit, or its files differ from this run's): delete it the same way and re-run `Publish` alone, which drafts it again.
+- **The draft is refused** because its files differ from this run's: delete it the same way and re-run `Publish` alone, which drafts it again.
 - **The image version is refused** because its index names other digests: delete that version of the `marfa-server` package, then re-run the job.
 - **The proof file fails its verification:** delete it with `gh release delete-asset v<version> marfa-<version>-checksums.txt.sigstore.json` and re-run the job. A re-run attests again and removes nothing, so a file with several attestations is expected.
 - **The image cannot be pulled signed out:** a new package on ghcr.io is private until a maintainer makes it public in its package settings.

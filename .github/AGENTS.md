@@ -71,7 +71,7 @@ The `release` skill says how to cut a release and what the version gate accepts.
 - `core.yml` has a path filter, so an earlier run vouches for a commit that changed none of its paths. Changing `paths` changes what a release waits for, and `scripts/release/require-core-run.sh` holds the same list.
 - **Release credentials live in the `release` environment, which only a `v*` tag can use.** Only `sign`, `publish` and `tap` name it, and `sign` for a push only. A dispatch is a dry run: it signs ad hoc, reads no secret and never reaches `publish` or `tap`.
 - The environment's tag rule, the rulesets on `v*` tags and npm's trusted publisher are settings, not code. A change that names a new environment or secret needs the setting changed with it.
-- **A release attests and publishes only what its own run built:** the run's artifacts and image digests, never a copy read from the draft, the release or an existing tag. A draft made for another commit is refused.
+- **A release attests and publishes only what its own run built:** the run's artifacts and image digests, never a copy read from the draft, the release or an existing tag. A draft that holds files of another build is refused.
 - Only `publish` holds `attestations: write` and, with it, `id-token: write`.
 - Attest the image before the registry sign-out, which drops the login the attestation is pushed with.
 - Keep the buildx `provenance` and `sbom` outputs off. Either makes each pushed digest an index of its own, which `imagetools create` would nest under the version's index.
