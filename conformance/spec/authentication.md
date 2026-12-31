@@ -246,6 +246,14 @@ When the server sets the session a confirmation made, the server MUST end the se
 
 **Tests:** `compliance/confirm-sign-in.test.ts › replaces a stale session with a new one, so the change that was refused runs`.
 
+### `authentication/sign-in-ends-held`
+
+When a sign-in with a password or a passkey opens a browser session and its request carries the cookie of an earlier live session, the server MUST end the earlier session in the same step.
+
+**Reason:** The new session's cookie takes the place of the earlier one, so no browser holds the earlier session, which would otherwise stay in the owner's list of sign-ins and accept a copy of its cookie for a week after its last use.
+
+**Tests:** `compliance/confirm-sign-in.test.ts › ends the session a browser held when it signs in again with the password, and no other browser's`, `› ends the session a browser held when it signs in again with a passkey, and no other browser's`.
+
 ### `authentication/confirm-wrong-password`
 
 If the password sent to `POST /auth/confirm` is wrong, then the server MUST answer `401 unauthorized`.

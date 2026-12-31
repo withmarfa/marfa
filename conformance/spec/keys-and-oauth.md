@@ -5116,7 +5116,7 @@ When the server restarts, the server MUST keep each live browser session's `last
 
 ## Browser sessions and apps
 
-A browser session ends by sign-out, by the owner ending it, by local password recovery, or by going unused for a week.
+A browser session ends by sign-out, by the owner ending it, by a confirmation or a new sign-in in the same browser, by a password change made from another sign-in, by a password recovery, by a move of the sign-in address, or by going unused for a week.
 
 ### `keys-and-oauth/app-outlives-browser`
 

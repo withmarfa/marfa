@@ -25,6 +25,13 @@ struct Instance {
     control: Router,
 }
 
+struct Audited {
+    at: String,
+    by: Option<String>,
+    of: Option<String>,
+    details: String,
+}
+
 struct Reply {
     status: StatusCode,
     body: Value,
@@ -183,6 +190,57 @@ impl Instance {
 
     async fn sign_in(&self, password: &str) -> Reply {
         send(self.public.clone(), sign_in_form(password)).await
+    }
+
+    async fn sign_in_holding(&self, cookie: &str, password: &str) -> Reply {
+        let mut request = sign_in_form(password);
+        request
+            .headers_mut()
+            .insert(header::COOKIE, cookie.parse().unwrap());
+        send(self.public.clone(), request).await
+    }
+
+    async fn is_live(&self, cookie: &str) -> bool {
+        let page = send(self.public.clone(), on_the_passkey_list(cookie)).await;
+        page.status == StatusCode::OK
+    }
+
+    async fn session_ids(&self) -> Vec<String> {
+        self.app
+            .db
+            .read(|tx| {
+                let ids = tx
+                    .prepare("SELECT id FROM sign_ins ORDER BY id")?
+                    .query_map([], |row| row.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?;
+                Ok(ids)
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn audited(&self, action: &'static str) -> Vec<Audited> {
+        self.app
+            .db
+            .read(move |tx| {
+                let rows = tx
+                    .prepare(
+                        "SELECT created_at, key_id, resource_id, details FROM audit_log \
+                         WHERE action = ?1 ORDER BY created_at, id",
+                    )?
+                    .query_map([action], |row| {
+                        Ok(Audited {
+                            at: row.get(0)?,
+                            by: row.get(1)?,
+                            of: row.get(2)?,
+                            details: row.get(3)?,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<Audited>>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap()
     }
 }
 
@@ -751,6 +809,124 @@ async fn a_session_token_under_an_old_cookie_name_signs_no_one_in() {
         let refused = send(instance.public.clone(), on_the_passkey_list(&old)).await;
         assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{name}");
     }
+}
+
+#[tokio::test]
+async fn a_sign_in_again_ends_the_session_its_browser_held_and_records_it_in_one_write() {
+    let instance = Instance::claimed().await;
+    let held = instance.sign_in(PASSWORD).await.cookie().unwrap();
+    let held_id = instance.session_ids().await.remove(0);
+    instance.app.clock.advance(1_000).unwrap();
+    let elsewhere = instance.sign_in(PASSWORD).await.cookie().unwrap();
+    assert!(
+        instance.is_live(&held).await,
+        "the witness: another browser's sign-in ends nothing"
+    );
+    instance.app.clock.advance(1_000).unwrap();
+
+    let again = instance.sign_in_holding(&held, PASSWORD).await;
+    assert_eq!(again.status, StatusCode::FOUND, "{}", again.text);
+    assert!(instance.is_live(&again.cookie().unwrap()).await);
+    assert!(instance.is_live(&elsewhere).await);
+    assert!(!instance.is_live(&held).await);
+    let left = instance.session_ids().await;
+    assert_eq!(left.len(), 2);
+    assert!(!left.contains(&held_id));
+
+    let ended = instance.audited("auth.sign_in.ended").await;
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].of.as_deref(), Some(held_id.as_str()));
+    assert_eq!(ended[0].by, Some(format!("owner:{held_id}")));
+    let details: Value = serde_json::from_str(&ended[0].details).unwrap();
+    assert_eq!(details["replaced_by_sign_in"], true);
+    let opened = instance.audited("auth.sign_in.success").await;
+    assert_eq!(opened.last().unwrap().at, ended[0].at);
+}
+
+#[tokio::test]
+async fn a_sign_in_that_does_not_succeed_leaves_the_session_its_browser_held() {
+    let instance = Instance::claimed().await;
+    let held = instance.sign_in(PASSWORD).await.cookie().unwrap();
+    let before = instance.session_ids().await;
+
+    let faults = &instance.app.faults;
+    for failure in ["fail:commit", "fail:commit-full"] {
+        faults.set(failure, Some("auth.sign_in.success")).unwrap();
+        let failed = instance.sign_in_holding(&held, PASSWORD).await;
+        faults.clear(None);
+        assert!(failed.status.is_server_error(), "{failure}");
+        assert_eq!(instance.session_ids().await, before, "{failure}");
+    }
+    let empty = instance.sign_in_holding(&held, "").await;
+    assert_eq!(empty.sign_in_error().as_deref(), Some("missing_field"));
+    for _ in 0..10 {
+        let wrong = instance.sign_in_holding(&held, "not the password").await;
+        assert_eq!(
+            wrong.sign_in_error().as_deref(),
+            Some("invalid_credentials")
+        );
+    }
+    let limited = instance.sign_in_holding(&held, PASSWORD).await;
+    assert_eq!(
+        limited.sign_in_error().as_deref(),
+        Some("too_many_attempts")
+    );
+
+    assert_eq!(instance.session_ids().await, before);
+    assert!(instance.is_live(&held).await);
+    assert!(instance.audited("auth.sign_in.ended").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_cookie_that_names_no_live_session_ends_nothing_and_is_answered_as_a_live_one_is() {
+    let instance = Instance::claimed().await;
+    let expired = instance.sign_in(PASSWORD).await.cookie().unwrap();
+    instance.app.clock.advance(8 * 24 * 3_600_000).unwrap();
+    let signed_out = instance.sign_in(PASSWORD).await.cookie().unwrap();
+    let left = send(
+        instance.public.clone(),
+        post_signed_in("/auth/sign-out", &json!({}), &signed_out),
+    )
+    .await;
+    assert_eq!(left.status, StatusCode::OK);
+    let bystander = instance.sign_in(PASSWORD).await.cookie().unwrap();
+    let ended = instance.audited("auth.sign_in.ended").await.len();
+
+    let answer = |reply: &Reply| {
+        let cookies: Vec<String> = reply
+            .headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|line| line.to_str().unwrap().split('=').next().unwrap().to_string())
+            .collect();
+        let location = reply.headers.get(header::LOCATION).cloned();
+        (reply.status, location, cookies)
+    };
+    let unknown = format!("marfa_session={}", "0".repeat(64));
+    let dead: [&str; 5] = [
+        "marfa_session=",
+        "marfa_session=nonsense",
+        &unknown,
+        &signed_out,
+        &expired,
+    ];
+    let mut answers = Vec::new();
+    for cookie in dead {
+        let signed = instance.sign_in_holding(cookie, PASSWORD).await;
+        let opened = signed.cookie().unwrap();
+        assert!(instance.is_live(&opened).await, "{cookie}");
+        answers.push(answer(&signed));
+    }
+    assert_eq!(instance.audited("auth.sign_in.ended").await.len(), ended);
+    assert!(instance.is_live(&bystander).await);
+
+    let live = instance.sign_in_holding(&bystander, PASSWORD).await;
+    assert_eq!(
+        instance.audited("auth.sign_in.ended").await.len(),
+        ended + 1,
+        "the witness: a live one ends"
+    );
+    assert!(answers.iter().all(|dead| *dead == answer(&live)));
 }
 
 #[tokio::test]
