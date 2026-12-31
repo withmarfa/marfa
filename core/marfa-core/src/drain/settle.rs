@@ -451,6 +451,12 @@ pub(crate) fn against_its_own(
         return Ok(false);
     };
     let read: serde_json::Value = serde_json::from_str(&read)?;
+    if read["type"]
+        .as_str()
+        .is_some_and(|r#type| r#type != answer.item.r#type)
+    {
+        return Ok(false);
+    }
     let body: serde_json::Value = serde_json::from_str(&store::payload_of(conn, &row.id)?)?;
     let null = serde_json::Value::Null;
     let mut kept = 0;

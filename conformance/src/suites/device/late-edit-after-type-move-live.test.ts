@@ -362,6 +362,7 @@ it("draws no link from the event for text that went to a conflicted note", async
 
 it("draws no link from the event for a file's text that went to a conflicted note", async () => {
   const changes = {
+    "the type moved alone": ELSEWHERE["the type moved"],
     "the text moved with the type": (id: string) =>
       movedElsewhere(id, MOVES["the text moved too"]),
     "the text changed": ELSEWHERE["the text changed"],
@@ -398,7 +399,7 @@ it("draws no link from the event for a file's text that went to a conflicted not
     };
     const [note, target] = [titled(label), titled(`${label} target`)];
 
-    await elsewhere(note);
+    const theirs = await elsewhere(note);
     save(label, `late words [[${label} target]]\n`);
     value(await folder.push());
     value(await folder.push());
@@ -407,6 +408,7 @@ it("draws no link from the event for a file's text that went to a conflicted not
       edge_type: "derived-from",
     });
     expect(copies.data.data, at).toHaveLength(1);
+    expect((await served(note)).properties, at).toEqual(theirs.properties);
     const copy = copies.data.data[0]!.from_id;
     trackItem(ctx, copy);
     expect(await referencesFrom(note), at).toEqual([]);
