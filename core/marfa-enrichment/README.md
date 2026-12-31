@@ -124,7 +124,7 @@ MARFA_NATIVE_ROOT=/path/to/cache native/release.sh x86_64-unknown-linux-musl --f
 | `aarch64-unknown-linux-musl` | Any machine with Docker. |
 | `x86_64-unknown-linux-musl` | Any machine with Docker. |
 
-On Linux the scripts run in an image that `native/linux/Dockerfile` defines: Ubuntu 24.04 by digest, packages from the archive as it stood on one day, and Rust from installers pinned by hash. The Linux programs are static, with no interpreter and no shared library.
+On Linux the scripts run in an image that `native/linux/Dockerfile` defines: Ubuntu 26.04 by digest, packages from the archive as it stood on one day, and Rust from installers pinned by hash. The Linux programs are static, with no interpreter and no shared library.
 
 To run a test against the libraries instead:
 

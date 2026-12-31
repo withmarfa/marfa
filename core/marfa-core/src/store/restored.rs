@@ -3049,6 +3049,573 @@ pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     super::meta_delete(conn, META_RESTORE_FOUND)
 }
 
+/// This device's last move of the item into the bin, where no event has shown it.
+pub(crate) fn binned_unshown(conn: &Connection, id: &str) -> Result<Option<Receipt>, CoreError> {
+    Ok(receipts_where(
+        conn,
+        "WHERE subject = 'item' AND id = ?1 AND removal = 1 AND seen = 0
+          ORDER BY answered_at DESC, write_id DESC LIMIT 1",
+        [id],
+    )?
+    .pop())
+}
+
+/// The state this device's last kept restore or transition out of the bin gave an item, and when the server answered it; `None` where it binned the item again since.
+pub(crate) fn own_state_change(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<(ItemState, String)>, CoreError> {
+    let found: Option<(String, Option<String>, Option<String>)> = conn
+        .prepare_cached(&format!(
+            "SELECT kind, body, updated_at FROM answer_receipts
+              WHERE subject = 'item' AND id = ?1 AND removal = 0 AND {}
+                AND kind IN ('restore_item', 'transition_item')
+                AND NOT EXISTS (SELECT 1 FROM answer_receipts
+                                 WHERE subject = 'item' AND id = ?1 AND removal = 1)
+              ORDER BY answered_at DESC, write_id DESC LIMIT 1",
+            kept("answer_receipts", 2)
+        ))?
+        .query_row(params![id, shown_floor(now_millis())], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .optional()?;
+    let Some((kind, body, Some(at))) = found else {
+        return Ok(None);
+    };
+    let state = if kind == "restore_item" {
+        ItemState::Active
+    } else {
+        let body: serde_json::Value = serde_json::from_str(body.as_deref().unwrap_or("{}"))?;
+        match body.get("state").and_then(serde_json::Value::as_str) {
+            Some(state) => state.parse()?,
+            None => return Ok(None),
+        }
+    };
+    Ok(Some((state, at)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Kept,
+    Exact,
+    Merge,
+    Copy,
+    Create,
+    Refused,
+    Gone,
+    Occupied,
+    /// Released with a base the server has not proven: decided from a fresh read.
+    Unproven,
+}
+
+impl Phase {
+    fn as_str(self) -> &'static str {
+        match self {
+            Phase::Kept => "kept",
+            Phase::Exact => "exact",
+            Phase::Merge => "merge",
+            Phase::Copy => "copy",
+            Phase::Create => "create",
+            Phase::Refused => "refused",
+            Phase::Gone => "gone",
+            Phase::Occupied => "occupied",
+            Phase::Unproven => "unproven",
+        }
+    }
+
+    fn named(name: &str) -> Result<Phase, CoreError> {
+        Ok(match name {
+            "kept" => Phase::Kept,
+            "exact" => Phase::Exact,
+            "merge" => Phase::Merge,
+            "copy" => Phase::Copy,
+            "create" => Phase::Create,
+            "refused" => Phase::Refused,
+            "gone" => Phase::Gone,
+            "occupied" => Phase::Occupied,
+            "unproven" => Phase::Unproven,
+            other => {
+                return Err(CoreError::Store(format!(
+                    "a recovery names {other:?}, which is no phase"
+                )));
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Recovery {
+    pub(crate) copy: Option<Item>,
+    pub(crate) copy_id: String,
+    /// `device/restored-original-found`: the item `details.existing_id` named.
+    pub(crate) found_id: Option<String>,
+    pub(crate) phase: Phase,
+}
+
+/// Records a write recovery queued, with the item as the copy held it for a content write.
+pub(crate) fn keep_recovery(
+    conn: &Connection,
+    write_id: &str,
+    item_id: &str,
+    held: Option<&Item>,
+) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase)
+         VALUES (?1, ?2, ?3, ?4, 'kept')
+         ON CONFLICT (write_id) DO UPDATE
+           SET copy = excluded.copy, found_id = NULL, phase = 'kept', rebased = 0",
+    )?
+    .execute(params![
+        write_id,
+        item_id,
+        held.map(serde_json::to_string).transpose()?,
+        uuid::Uuid::now_v7().to_string()
+    ])?;
+    Ok(())
+}
+
+/// An update that named a fingerprint and was refused its base as unproven is decided from a fresh read once released (`device/unproven-edit-released`).
+pub(crate) fn copy_unproven_edit(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    if in_folder(conn)? {
+        return Ok(());
+    }
+    let Some(row) = super::queue::queued_write(conn, write_id)? else {
+        return Ok(());
+    };
+    if row.body.get("fingerprint").is_none() {
+        return Ok(());
+    }
+    keep_unproven(conn, &row)?;
+    // The edit goes under the fresh key the release gives, as a copy with a body of its own or as queued.
+    super::verdicts::mark_unsent(conn, write_id)
+}
+
+/// Keeps `row` for a release decided from a fresh read of what it names: an update with the item as the copy holds it with the edit laid on, so a copy keeps the edit whole.
+pub(crate) fn keep_unproven(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
+    let Some(subject) = row.subject_id() else {
+        return Ok(());
+    };
+    let held = match (row.kind, row.item_id.as_deref()) {
+        (WriteKind::UpdateItem, Some(item_id)) => {
+            match super::reads::items_by_ids(conn, &[item_id.to_string()])?.pop() {
+                Some(mut held) => {
+                    // A later edit the server took may cover what the copy shows of it.
+                    let read: Option<serde_json::Value> = super::verdicts::read_of(conn, &row.id)?
+                        .map(|read| serde_json::from_str(&read))
+                        .transpose()?;
+                    let mut tags = held.tags.clone();
+                    super::laying::lay_write(conn, &mut held, &mut tags, row, read.as_ref())?;
+                    Some(held)
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    };
+    keep_recovery(conn, &row.id, subject, held.as_ref())?;
+    set_phase(conn, &row.id, Phase::Unproven)
+}
+
+type StoredRecovery = (Option<String>, String, Option<String>, String);
+
+fn parse_recovery((copy, copy_id, found_id, phase): StoredRecovery) -> Result<Recovery, CoreError> {
+    Ok(Recovery {
+        copy: copy.as_deref().map(serde_json::from_str).transpose()?,
+        copy_id,
+        found_id,
+        phase: Phase::named(&phase)?,
+    })
+}
+
+pub(crate) fn recovery(conn: &Connection, write_id: &str) -> Result<Option<Recovery>, CoreError> {
+    conn.prepare_cached(
+        "SELECT copy, copy_id, found_id, phase FROM recoveries WHERE write_id = ?1",
+    )?
+    .query_row([write_id], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })
+    .optional()?
+    .map(parse_recovery)
+    .transpose()
+}
+
+/// Lets go of a record that does not parse, which would fail every send of its write; answers whether it did. An error SQLite gives is no proof about the record.
+pub(crate) fn let_go_unread(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    let stored = conn
+        .prepare_cached(
+            "SELECT copy, copy_id, found_id, phase, next_base FROM recoveries WHERE write_id = ?1",
+        )?
+        .query_row([write_id], |row| {
+            let stored: StoredRecovery = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            Ok((stored, row.get::<_, Option<String>>(4)?))
+        })
+        .optional();
+    let reads = match stored {
+        Ok(None) => true,
+        Ok(Some((stored, next))) => {
+            parse_recovery(stored).is_ok() && next.is_none_or(|next| parse_next_base(&next).is_ok())
+        }
+        Err(error) if error.sqlite_error_code().is_some() => return Err(error.into()),
+        Err(_) => false,
+    };
+    if reads {
+        return Ok(false);
+    }
+    forget_recovery(conn, write_id)?;
+    Ok(true)
+}
+
+/// Whether a write blocked `server_restored` lacks the record it was kept with. A refused create of a conflicted copy never has one.
+pub(crate) fn record_lost(conn: &Connection, write: &QueuedWrite) -> Result<bool, CoreError> {
+    Ok(
+        write.blocked_reason() == Some(BlockedReason::ServerRestored)
+            && write.body.get("conflicted_copy_of").is_none()
+            && recovery(conn, &write.id)?.is_none(),
+    )
+}
+
+/// The edits of the item that wait to become conflicted copies, or for the server to prove what they name: the copy shows each over the server's item.
+pub(crate) fn waiting_copies(conn: &Connection, item: &str) -> Result<Vec<QueuedWrite>, CoreError> {
+    if in_folder(conn)? {
+        return Ok(Vec::new());
+    }
+    super::queue::read_writes(
+        conn,
+        &format!("WHERE item_id = ?1 AND {WAITS_AS_COPY}"),
+        [item],
+    )
+}
+
+/// Whether a restore or a release keeps the write in a way of its own.
+pub(crate) fn kept_otherwise(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM recoveries WHERE write_id = ?1 AND phase <> 'unproven')",
+        [write_id],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn names_unshown(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(super::write_state::exact_unshown(conn, write_id)?
+        || conn.query_row_cached(
+            "SELECT EXISTS (SELECT 1 FROM recoveries WHERE write_id = ?1 AND copy IS NOT NULL
+                                                       AND phase IN ('unproven', 'copy'))",
+            [write_id],
+            |row| row.get(0),
+        )?)
+}
+
+pub(crate) fn waits_as_copy(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        &format!("SELECT EXISTS (SELECT 1 FROM queue WHERE id = ?1 AND {WAITS_AS_COPY})"),
+        [write_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The version an item is shown at: minus the server's while an edit of it waits to become a conflicted copy, since that version does not hold the text the copy shows. A save made on that text names it, and is refused once the copy is made or the server's item moves.
+pub(crate) fn at_version_shown(conn: &Connection, items: &mut [Item]) -> Result<(), CoreError> {
+    let any: bool = conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM recoveries)
+                 OR EXISTS (SELECT 1 FROM meta
+                             WHERE key >= 'refused_when_moved/' AND key < 'refused_when_moved0')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !any || in_folder(conn)? {
+        return Ok(());
+    }
+    let waiting: HashSet<String> = conn
+        .prepare_cached(&format!("SELECT item_id FROM queue WHERE {WAITS_AS_COPY}"))?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for item in items {
+        if waiting.contains(&item.id) && !super::is_system(&item.r#type) {
+            item.version = -item.version;
+        }
+    }
+    Ok(())
+}
+
+// An exact edit made over such text waits to be refused.
+const WAITS_AS_COPY: &str = "kind = 'update_item'
+    AND (verdict IS NULL OR verdict IN ('blocked', 'dead'))
+    AND (EXISTS (SELECT 1 FROM recoveries
+                  WHERE recoveries.write_id = queue.id AND recoveries.copy IS NOT NULL
+                    AND recoveries.phase IN ('unproven', 'copy'))
+         OR EXISTS (SELECT 1 FROM meta
+                     WHERE meta.key = 'refused_when_moved/' || queue.id AND meta.value = 'unshown'))";
+
+/// Whether an edit made over text that waits to become a conflicted copy must wait with it: the server refused that copy.
+pub(crate) fn behind_refused_copy(conn: &Connection, row: &QueuedWrite) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (
+           SELECT 1 FROM queue AS behind
+             JOIN recoveries AS own ON own.write_id = behind.id AND own.phase = 'unproven'
+             JOIN queue AS ahead ON ahead.item_id = behind.item_id AND ahead.seq < behind.seq
+                                AND ahead.kind = 'update_item' AND ahead.verdict IN ('blocked', 'dead')
+             JOIN recoveries AS asked ON asked.write_id = ahead.id AND asked.phase = 'copy'
+            WHERE behind.id = ?1 AND behind.kind = 'update_item')",
+        [&row.id],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
+    if phase == Phase::Copy
+        && !waits_as_copy(conn, write_id)?
+        && let Some(write) = super::queue::queued_write(conn, write_id)?
+    {
+        super::own_text::note_own_text(conn, &write, None)?;
+    }
+    conn.prepare_cached("UPDATE recoveries SET phase = ?2 WHERE write_id = ?1")?
+        .execute(params![write_id, phase.as_str()])?;
+    Ok(())
+}
+
+/// `device/restored-original-occupied`: kept blocked, with the item the refusal named, if any.
+pub(crate) fn set_occupied(
+    conn: &Connection,
+    write_id: &str,
+    found_id: Option<&str>,
+) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "UPDATE recoveries SET phase = 'occupied', found_id = ?2 WHERE write_id = ?1",
+    )?
+    .execute(params![write_id, found_id])?;
+    Ok(())
+}
+
+/// `device/conflicted-copy-id-reused`: a fresh ID, recorded before the copy is asked for again.
+pub(crate) fn fresh_copy_id(conn: &Connection, write_id: &str) -> Result<String, CoreError> {
+    let id = uuid::Uuid::now_v7().to_string();
+    conn.prepare_cached("UPDATE recoveries SET copy_id = ?2 WHERE write_id = ?1")?
+        .execute(params![write_id, id])?;
+    Ok(id)
+}
+
+pub(crate) fn in_folder(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(super::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some())
+}
+
+const META_ROLLED_BACK: &str = "folder_server_restored";
+
+const META_STREAM_UNCHECKED: &str = "folder_stream_unchecked";
+
+/// `folder-setup/restored-checked-before-send`: in a folder's store, marks that the copy takes events from a stream whose restore checks have not passed.
+pub(crate) fn taking_unchecked(conn: &Connection) -> Result<(), CoreError> {
+    if in_folder(conn)? && super::meta_get(conn, META_STREAM_UNCHECKED)?.is_none() {
+        super::meta_set(conn, META_STREAM_UNCHECKED, "1")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn stream_checked(conn: &Connection) -> Result<(), CoreError> {
+    super::meta_delete(conn, META_STREAM_UNCHECKED)
+}
+
+/// `folder-setup/restored-checked-before-send`: the reason a pull gives for refusing a copy that took events from a stream whose restore checks have not passed.
+pub(crate) const CHECKS_PENDING: &str = "restore_checks_pending";
+
+/// Whether the copy holds events of a stream whose restore checks have not passed, which no pull writes into the directory.
+pub(crate) fn stream_unchecked(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(super::meta_get(conn, META_STREAM_UNCHECKED)?.is_some())
+}
+
+/// On the store's clock, when the last stream whose events were all taken to the head was asked for.
+const META_CAUGHT_UP: &str = "caught_up_at";
+
+pub(crate) fn caught_up(conn: &Connection, opened: i64) -> Result<(), CoreError> {
+    if in_folder(conn)? {
+        super::meta_set(conn, META_CAUGHT_UP, &opened.to_string())?;
+    }
+    Ok(())
+}
+
+/// `folder-setup/own-write-unread`: whether the copy holds an item behind the server's answer to this device's own write of it, with the read after that answer still owed and no catch-up completed since.
+pub(crate) fn behind_own_write(conn: &Connection) -> Result<bool, CoreError> {
+    let caught_up: i64 = super::meta_get(conn, META_CAUGHT_UP)?
+        .and_then(|opened| opened.parse().ok())
+        .unwrap_or(i64::MIN);
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (
+           SELECT 1 FROM read_backs AS owed
+             CROSS JOIN items ON items.id = owed.id
+             CROSS JOIN answer_receipts AS answer
+               ON answer.subject = 'item' AND answer.id = owed.id
+              AND answer.version > items.version AND answer.answered_at > ?1
+            WHERE owed.subject = 'item')",
+        [caught_up],
+        |row| row.get(0),
+    )?)
+}
+
+/// Whether the stream has yet to show an answer that named a conflicted copy, `copy` or any. The copy's edges come before the event that shows it (`versions/copy-edges-announced`), and no read of the copy brings them.
+pub(crate) fn conflicted_copy_unread(
+    conn: &Connection,
+    copy: Option<&str>,
+) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (
+           SELECT 1 FROM answer_receipts
+            WHERE seen = 0 AND conflicted_copy_id IS NOT NULL
+              AND conflicted_copy_id = ifnull(?1, conflicted_copy_id))",
+        [copy],
+        |row| row.get(0),
+    )?)
+}
+
+pub(super) fn is_answered_copy(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM answer_receipts WHERE conflicted_copy_id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The reason a folder gives for writing no file while [`behind_own_write`].
+pub(crate) const OWN_WRITE_UNREAD: &str = "own_write_unread";
+
+/// `folder-setup/restored-stops`: in a folder's store, keeps the mark that stops the folder until `folders remove`, and answers the expiry that ends the operation. Elsewhere `None`, and device recovery runs.
+pub(crate) fn rolled_back(conn: &Connection) -> Result<Option<CoreError>, CoreError> {
+    if !in_folder(conn)? {
+        return Ok(None);
+    }
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() {
+        super::meta_set(conn, META_ROLLED_BACK, &super::now_iso())?;
+    }
+    Ok(Some(server_restored()))
+}
+
+pub(crate) fn server_restored() -> CoreError {
+    CoreError::expired(crate::http::SERVER_RESTORED)
+}
+
+/// Whether the folder stopped for a rollback: the mark, or in a folder's store the copy a release before the mark set aside on proof that the log ended behind its cursor.
+pub(crate) fn found_rolled_back(conn: &Connection) -> Result<bool, CoreError> {
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_some() {
+        return Ok(true);
+    }
+    Ok(in_folder(conn)? && restore_held(conn)?)
+}
+
+/// `folder-setup/restored-upgrade-stops` and `folder-setup/restored-upgrade-discards`: in a folder's store, marks a proof a release before the mark left, and discards the writes its recovery blocked to put back, which a false alarm also queued. An edit blocked as unproven stays.
+pub(crate) fn mark_part_way(conn: &Connection) -> Result<(), CoreError> {
+    if !in_folder(conn)? {
+        return Ok(());
+    }
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() && restore_held(conn)? {
+        super::meta_set(conn, META_ROLLED_BACK, &super::now_iso())?;
+    }
+    let recovering: Vec<String> = conn
+        .prepare_cached(
+            "SELECT queue.id FROM queue
+               JOIN recoveries ON recoveries.write_id = queue.id
+              WHERE queue.verdict = 'blocked' AND queue.reason = 'server_restored'
+                AND recoveries.phase <> 'unproven'",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in &recovering {
+        let Some(write) = super::queued_write(conn, id)? else {
+            continue;
+        };
+        // The copy takes back the row beneath the write and reads it from the server again, and the file is read again and sent where it differs.
+        if let Some(owed) = super::owed_of(conn, &write)? {
+            super::owe_read_back(conn, &owed)?;
+        }
+        if write.kind.carries_content()
+            && let Some(item) = write.item_id.as_deref()
+        {
+            crate::folder::state::untake(conn, item)?;
+        }
+        super::verdicts::stop_waiting_on(conn, id)?;
+        super::withdraw(conn, &write, &[])?;
+        conn.prepare_cached("DELETE FROM recoveries WHERE write_id = ?1")?
+            .execute([id])?;
+    }
+    Ok(())
+}
+
+/// The base and body an answer gave a recovery write, taken by `take_next_base` in the step that blocks it. A `kind` turns the write into one of that kind, which no longer holds what waited on it.
+pub(crate) fn set_next_base(
+    conn: &Connection,
+    write_id: &str,
+    version: i64,
+    fingerprint: Option<&str>,
+    body: &serde_json::Value,
+    kind: Option<WriteKind>,
+) -> Result<(), CoreError> {
+    let next = serde_json::json!({
+        "version": version,
+        "fingerprint": fingerprint,
+        "body": body,
+        "kind": kind.map(WriteKind::as_str),
+    });
+    conn.prepare_cached("UPDATE recoveries SET next_base = ?2 WHERE write_id = ?1")?
+        .execute(params![write_id, next.to_string()])?;
+    Ok(())
+}
+
+fn parse_next_base(next: &str) -> Result<(i64, serde_json::Value), CoreError> {
+    let next: serde_json::Value = serde_json::from_str(next)?;
+    let version = next["version"]
+        .as_i64()
+        .ok_or_else(|| CoreError::Store("a recovery's next base names no version".into()))?;
+    Ok((version, next))
+}
+
+/// `device/restored-lifecycle-changed-base` and `device/restored-edge-changed-base`.
+pub(crate) fn take_next_base(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    let next: Option<Option<String>> = conn
+        .prepare_cached("SELECT next_base FROM recoveries WHERE write_id = ?1")?
+        .query_row([write_id], |row| row.get(0))
+        .optional()?;
+    let Some(Some(next)) = next else {
+        return Ok(());
+    };
+    let (version, next) = parse_next_base(&next)?;
+    super::queue::set_base(conn, write_id, version, next["fingerprint"].as_str())?;
+    super::queue::set_payload(conn, write_id, &next["body"].to_string())?;
+    if let Some(kind) = next["kind"].as_str() {
+        conn.execute_cached(
+            "UPDATE queue SET kind = ?2 WHERE id = ?1",
+            params![write_id, kind],
+        )?;
+        super::stop_waiting_on(conn, write_id)?;
+    }
+    conn.prepare_cached("UPDATE recoveries SET rebased = 1, next_base = NULL WHERE write_id = ?1")?
+        .execute([write_id])?;
+    Ok(())
+}
+
+/// `device/restored-rebased-release-one`.
+pub(crate) fn rebased(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM recoveries WHERE write_id = ?1 AND rebased = 1")?
+        .query_row([write_id], |_| Ok(()))
+        .optional()?
+        .is_some()
+        || crate::kept_rows::rebased(conn, write_id)?)
+}
+
+/// Whether an archive `device/restored-archive-from-bin` queued waits on this restore.
+pub(crate) fn archive_behind(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(super::queue::read_writes(
+        conn,
+        "WHERE EXISTS (SELECT 1 FROM json_each(queue.depends_on) AS named WHERE named.value = ?1)",
+        [write_id],
+    )?
+    .iter()
+    .any(|row| moved_to(row) == Some(ItemState::Archived.as_str())))
+}
+
+pub(crate) fn forget_recovery(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached("DELETE FROM recoveries WHERE write_id = ?1")?
+        .execute([write_id])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4207,571 +4774,4 @@ mod tests {
         forget_anchor(&conn).unwrap();
         assert_eq!(anchor(&conn).unwrap(), None);
     }
-}
-
-/// This device's last move of the item into the bin, where no event has shown it.
-pub(crate) fn binned_unshown(conn: &Connection, id: &str) -> Result<Option<Receipt>, CoreError> {
-    Ok(receipts_where(
-        conn,
-        "WHERE subject = 'item' AND id = ?1 AND removal = 1 AND seen = 0
-          ORDER BY answered_at DESC, write_id DESC LIMIT 1",
-        [id],
-    )?
-    .pop())
-}
-
-/// The state this device's last kept restore or transition out of the bin gave an item, and when the server answered it; `None` where it binned the item again since.
-pub(crate) fn own_state_change(
-    conn: &Connection,
-    id: &str,
-) -> Result<Option<(ItemState, String)>, CoreError> {
-    let found: Option<(String, Option<String>, Option<String>)> = conn
-        .prepare_cached(&format!(
-            "SELECT kind, body, updated_at FROM answer_receipts
-              WHERE subject = 'item' AND id = ?1 AND removal = 0 AND {}
-                AND kind IN ('restore_item', 'transition_item')
-                AND NOT EXISTS (SELECT 1 FROM answer_receipts
-                                 WHERE subject = 'item' AND id = ?1 AND removal = 1)
-              ORDER BY answered_at DESC, write_id DESC LIMIT 1",
-            kept("answer_receipts", 2)
-        ))?
-        .query_row(params![id, shown_floor(now_millis())], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .optional()?;
-    let Some((kind, body, Some(at))) = found else {
-        return Ok(None);
-    };
-    let state = if kind == "restore_item" {
-        ItemState::Active
-    } else {
-        let body: serde_json::Value = serde_json::from_str(body.as_deref().unwrap_or("{}"))?;
-        match body.get("state").and_then(serde_json::Value::as_str) {
-            Some(state) => state.parse()?,
-            None => return Ok(None),
-        }
-    };
-    Ok(Some((state, at)))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Phase {
-    Kept,
-    Exact,
-    Merge,
-    Copy,
-    Create,
-    Refused,
-    Gone,
-    Occupied,
-    /// Released with a base the server has not proven: decided from a fresh read.
-    Unproven,
-}
-
-impl Phase {
-    fn as_str(self) -> &'static str {
-        match self {
-            Phase::Kept => "kept",
-            Phase::Exact => "exact",
-            Phase::Merge => "merge",
-            Phase::Copy => "copy",
-            Phase::Create => "create",
-            Phase::Refused => "refused",
-            Phase::Gone => "gone",
-            Phase::Occupied => "occupied",
-            Phase::Unproven => "unproven",
-        }
-    }
-
-    fn named(name: &str) -> Result<Phase, CoreError> {
-        Ok(match name {
-            "kept" => Phase::Kept,
-            "exact" => Phase::Exact,
-            "merge" => Phase::Merge,
-            "copy" => Phase::Copy,
-            "create" => Phase::Create,
-            "refused" => Phase::Refused,
-            "gone" => Phase::Gone,
-            "occupied" => Phase::Occupied,
-            "unproven" => Phase::Unproven,
-            other => {
-                return Err(CoreError::Store(format!(
-                    "a recovery names {other:?}, which is no phase"
-                )));
-            }
-        })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Recovery {
-    pub(crate) copy: Option<Item>,
-    pub(crate) copy_id: String,
-    /// `device/restored-original-found`: the item `details.existing_id` named.
-    pub(crate) found_id: Option<String>,
-    pub(crate) phase: Phase,
-}
-
-/// Records a write recovery queued, with the item as the copy held it for a content write.
-pub(crate) fn keep_recovery(
-    conn: &Connection,
-    write_id: &str,
-    item_id: &str,
-    held: Option<&Item>,
-) -> Result<(), CoreError> {
-    conn.prepare_cached(
-        "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase)
-         VALUES (?1, ?2, ?3, ?4, 'kept')
-         ON CONFLICT (write_id) DO UPDATE
-           SET copy = excluded.copy, found_id = NULL, phase = 'kept', rebased = 0",
-    )?
-    .execute(params![
-        write_id,
-        item_id,
-        held.map(serde_json::to_string).transpose()?,
-        uuid::Uuid::now_v7().to_string()
-    ])?;
-    Ok(())
-}
-
-/// An update that named a fingerprint and was refused its base as unproven is decided from a fresh read once released (`device/unproven-edit-released`).
-pub(crate) fn copy_unproven_edit(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
-    if in_folder(conn)? {
-        return Ok(());
-    }
-    let Some(row) = super::queue::queued_write(conn, write_id)? else {
-        return Ok(());
-    };
-    if row.body.get("fingerprint").is_none() {
-        return Ok(());
-    }
-    keep_unproven(conn, &row)?;
-    // The edit goes under the fresh key the release gives, as a copy with a body of its own or as queued.
-    super::verdicts::mark_unsent(conn, write_id)
-}
-
-/// Keeps `row` for a release decided from a fresh read of what it names: an update with the item as the copy holds it with the edit laid on, so a copy keeps the edit whole.
-pub(crate) fn keep_unproven(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
-    let Some(subject) = row.subject_id() else {
-        return Ok(());
-    };
-    let held = match (row.kind, row.item_id.as_deref()) {
-        (WriteKind::UpdateItem, Some(item_id)) => {
-            match super::reads::items_by_ids(conn, &[item_id.to_string()])?.pop() {
-                Some(mut held) => {
-                    // A later edit the server took may cover what the copy shows of it.
-                    let read: Option<serde_json::Value> = super::verdicts::read_of(conn, &row.id)?
-                        .map(|read| serde_json::from_str(&read))
-                        .transpose()?;
-                    let mut tags = held.tags.clone();
-                    super::laying::lay_write(conn, &mut held, &mut tags, row, read.as_ref())?;
-                    Some(held)
-                }
-                None => None,
-            }
-        }
-        _ => None,
-    };
-    keep_recovery(conn, &row.id, subject, held.as_ref())?;
-    set_phase(conn, &row.id, Phase::Unproven)
-}
-
-type StoredRecovery = (Option<String>, String, Option<String>, String);
-
-fn parse_recovery((copy, copy_id, found_id, phase): StoredRecovery) -> Result<Recovery, CoreError> {
-    Ok(Recovery {
-        copy: copy.as_deref().map(serde_json::from_str).transpose()?,
-        copy_id,
-        found_id,
-        phase: Phase::named(&phase)?,
-    })
-}
-
-pub(crate) fn recovery(conn: &Connection, write_id: &str) -> Result<Option<Recovery>, CoreError> {
-    conn.prepare_cached(
-        "SELECT copy, copy_id, found_id, phase FROM recoveries WHERE write_id = ?1",
-    )?
-    .query_row([write_id], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-    })
-    .optional()?
-    .map(parse_recovery)
-    .transpose()
-}
-
-/// Lets go of a record that does not parse, which would fail every send of its write; answers whether it did. An error SQLite gives is no proof about the record.
-pub(crate) fn let_go_unread(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
-    let stored = conn
-        .prepare_cached(
-            "SELECT copy, copy_id, found_id, phase, next_base FROM recoveries WHERE write_id = ?1",
-        )?
-        .query_row([write_id], |row| {
-            let stored: StoredRecovery = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok((stored, row.get::<_, Option<String>>(4)?))
-        })
-        .optional();
-    let reads = match stored {
-        Ok(None) => true,
-        Ok(Some((stored, next))) => {
-            parse_recovery(stored).is_ok() && next.is_none_or(|next| parse_next_base(&next).is_ok())
-        }
-        Err(error) if error.sqlite_error_code().is_some() => return Err(error.into()),
-        Err(_) => false,
-    };
-    if reads {
-        return Ok(false);
-    }
-    forget_recovery(conn, write_id)?;
-    Ok(true)
-}
-
-/// Whether a write blocked `server_restored` lacks the record it was kept with. A refused create of a conflicted copy never has one.
-pub(crate) fn record_lost(conn: &Connection, write: &QueuedWrite) -> Result<bool, CoreError> {
-    Ok(
-        write.blocked_reason() == Some(BlockedReason::ServerRestored)
-            && write.body.get("conflicted_copy_of").is_none()
-            && recovery(conn, &write.id)?.is_none(),
-    )
-}
-
-/// The edits of the item that wait to become conflicted copies, or for the server to prove what they name: the copy shows each over the server's item.
-pub(crate) fn waiting_copies(conn: &Connection, item: &str) -> Result<Vec<QueuedWrite>, CoreError> {
-    if in_folder(conn)? {
-        return Ok(Vec::new());
-    }
-    super::queue::read_writes(
-        conn,
-        &format!("WHERE item_id = ?1 AND {WAITS_AS_COPY}"),
-        [item],
-    )
-}
-
-/// Whether a restore or a release keeps the write in a way of its own.
-pub(crate) fn kept_otherwise(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
-    Ok(conn.query_row_cached(
-        "SELECT EXISTS (SELECT 1 FROM recoveries WHERE write_id = ?1 AND phase <> 'unproven')",
-        [write_id],
-        |row| row.get(0),
-    )?)
-}
-
-pub(crate) fn names_unshown(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
-    Ok(super::write_state::exact_unshown(conn, write_id)?
-        || conn.query_row_cached(
-            "SELECT EXISTS (SELECT 1 FROM recoveries WHERE write_id = ?1 AND copy IS NOT NULL
-                                                       AND phase IN ('unproven', 'copy'))",
-            [write_id],
-            |row| row.get(0),
-        )?)
-}
-
-pub(crate) fn waits_as_copy(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
-    Ok(conn.query_row_cached(
-        &format!("SELECT EXISTS (SELECT 1 FROM queue WHERE id = ?1 AND {WAITS_AS_COPY})"),
-        [write_id],
-        |row| row.get(0),
-    )?)
-}
-
-/// The version an item is shown at: minus the server's while an edit of it waits to become a conflicted copy, since that version does not hold the text the copy shows. A save made on that text names it, and is refused once the copy is made or the server's item moves.
-pub(crate) fn at_version_shown(conn: &Connection, items: &mut [Item]) -> Result<(), CoreError> {
-    let any: bool = conn.query_row_cached(
-        "SELECT EXISTS (SELECT 1 FROM recoveries)
-                 OR EXISTS (SELECT 1 FROM meta
-                             WHERE key >= 'refused_when_moved/' AND key < 'refused_when_moved0')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !any || in_folder(conn)? {
-        return Ok(());
-    }
-    let waiting: HashSet<String> = conn
-        .prepare_cached(&format!("SELECT item_id FROM queue WHERE {WAITS_AS_COPY}"))?
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    for item in items {
-        if waiting.contains(&item.id) && !super::is_system(&item.r#type) {
-            item.version = -item.version;
-        }
-    }
-    Ok(())
-}
-
-// An exact edit made over such text waits to be refused.
-const WAITS_AS_COPY: &str = "kind = 'update_item'
-    AND (verdict IS NULL OR verdict IN ('blocked', 'dead'))
-    AND (EXISTS (SELECT 1 FROM recoveries
-                  WHERE recoveries.write_id = queue.id AND recoveries.copy IS NOT NULL
-                    AND recoveries.phase IN ('unproven', 'copy'))
-         OR EXISTS (SELECT 1 FROM meta
-                     WHERE meta.key = 'refused_when_moved/' || queue.id AND meta.value = 'unshown'))";
-
-/// Whether an edit made over text that waits to become a conflicted copy must wait with it: the server refused that copy.
-pub(crate) fn behind_refused_copy(conn: &Connection, row: &QueuedWrite) -> Result<bool, CoreError> {
-    Ok(conn.query_row_cached(
-        "SELECT EXISTS (
-           SELECT 1 FROM queue AS behind
-             JOIN recoveries AS own ON own.write_id = behind.id AND own.phase = 'unproven'
-             JOIN queue AS ahead ON ahead.item_id = behind.item_id AND ahead.seq < behind.seq
-                                AND ahead.kind = 'update_item' AND ahead.verdict IN ('blocked', 'dead')
-             JOIN recoveries AS asked ON asked.write_id = ahead.id AND asked.phase = 'copy'
-            WHERE behind.id = ?1 AND behind.kind = 'update_item')",
-        [&row.id],
-        |row| row.get(0),
-    )?)
-}
-
-pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
-    if phase == Phase::Copy
-        && !waits_as_copy(conn, write_id)?
-        && let Some(write) = super::queue::queued_write(conn, write_id)?
-    {
-        super::own_text::note_own_text(conn, &write, None)?;
-    }
-    conn.prepare_cached("UPDATE recoveries SET phase = ?2 WHERE write_id = ?1")?
-        .execute(params![write_id, phase.as_str()])?;
-    Ok(())
-}
-
-/// `device/restored-original-occupied`: kept blocked, with the item the refusal named, if any.
-pub(crate) fn set_occupied(
-    conn: &Connection,
-    write_id: &str,
-    found_id: Option<&str>,
-) -> Result<(), CoreError> {
-    conn.prepare_cached(
-        "UPDATE recoveries SET phase = 'occupied', found_id = ?2 WHERE write_id = ?1",
-    )?
-    .execute(params![write_id, found_id])?;
-    Ok(())
-}
-
-/// `device/conflicted-copy-id-reused`: a fresh ID, recorded before the copy is asked for again.
-pub(crate) fn fresh_copy_id(conn: &Connection, write_id: &str) -> Result<String, CoreError> {
-    let id = uuid::Uuid::now_v7().to_string();
-    conn.prepare_cached("UPDATE recoveries SET copy_id = ?2 WHERE write_id = ?1")?
-        .execute(params![write_id, id])?;
-    Ok(id)
-}
-
-pub(crate) fn in_folder(conn: &Connection) -> Result<bool, CoreError> {
-    Ok(super::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some())
-}
-
-const META_ROLLED_BACK: &str = "folder_server_restored";
-
-const META_STREAM_UNCHECKED: &str = "folder_stream_unchecked";
-
-/// `folder-setup/restored-checked-before-send`: in a folder's store, marks that the copy takes events from a stream whose restore checks have not passed.
-pub(crate) fn taking_unchecked(conn: &Connection) -> Result<(), CoreError> {
-    if in_folder(conn)? && super::meta_get(conn, META_STREAM_UNCHECKED)?.is_none() {
-        super::meta_set(conn, META_STREAM_UNCHECKED, "1")?;
-    }
-    Ok(())
-}
-
-pub(crate) fn stream_checked(conn: &Connection) -> Result<(), CoreError> {
-    super::meta_delete(conn, META_STREAM_UNCHECKED)
-}
-
-/// `folder-setup/restored-checked-before-send`: the reason a pull gives for refusing a copy that took events from a stream whose restore checks have not passed.
-pub(crate) const CHECKS_PENDING: &str = "restore_checks_pending";
-
-/// Whether the copy holds events of a stream whose restore checks have not passed, which no pull writes into the directory.
-pub(crate) fn stream_unchecked(conn: &Connection) -> Result<bool, CoreError> {
-    Ok(super::meta_get(conn, META_STREAM_UNCHECKED)?.is_some())
-}
-
-/// On the store's clock, when the last stream whose events were all taken to the head was asked for.
-const META_CAUGHT_UP: &str = "caught_up_at";
-
-pub(crate) fn caught_up(conn: &Connection, opened: i64) -> Result<(), CoreError> {
-    if in_folder(conn)? {
-        super::meta_set(conn, META_CAUGHT_UP, &opened.to_string())?;
-    }
-    Ok(())
-}
-
-/// `folder-setup/own-write-unread`: whether the copy holds an item behind the server's answer to this device's own write of it, with the read after that answer still owed and no catch-up completed since.
-pub(crate) fn behind_own_write(conn: &Connection) -> Result<bool, CoreError> {
-    let caught_up: i64 = super::meta_get(conn, META_CAUGHT_UP)?
-        .and_then(|opened| opened.parse().ok())
-        .unwrap_or(i64::MIN);
-    Ok(conn.query_row_cached(
-        "SELECT EXISTS (
-           SELECT 1 FROM read_backs AS owed
-             CROSS JOIN items ON items.id = owed.id
-             CROSS JOIN answer_receipts AS answer
-               ON answer.subject = 'item' AND answer.id = owed.id
-              AND answer.version > items.version AND answer.answered_at > ?1
-            WHERE owed.subject = 'item')",
-        [caught_up],
-        |row| row.get(0),
-    )?)
-}
-
-/// Whether the stream has yet to show an answer that named a conflicted copy, `copy` or any. The copy's edges come before the event that shows it (`versions/copy-edges-announced`), and no read of the copy brings them.
-pub(crate) fn conflicted_copy_unread(
-    conn: &Connection,
-    copy: Option<&str>,
-) -> Result<bool, CoreError> {
-    Ok(conn.query_row_cached(
-        "SELECT EXISTS (
-           SELECT 1 FROM answer_receipts
-            WHERE seen = 0 AND conflicted_copy_id IS NOT NULL
-              AND conflicted_copy_id = ifnull(?1, conflicted_copy_id))",
-        [copy],
-        |row| row.get(0),
-    )?)
-}
-
-pub(super) fn is_answered_copy(conn: &Connection, id: &str) -> Result<bool, CoreError> {
-    Ok(conn.query_row_cached(
-        "SELECT EXISTS (SELECT 1 FROM answer_receipts WHERE conflicted_copy_id = ?1)",
-        [id],
-        |row| row.get(0),
-    )?)
-}
-
-/// The reason a folder gives for writing no file while [`behind_own_write`].
-pub(crate) const OWN_WRITE_UNREAD: &str = "own_write_unread";
-
-/// `folder-setup/restored-stops`: in a folder's store, keeps the mark that stops the folder until `folders remove`, and answers the expiry that ends the operation. Elsewhere `None`, and device recovery runs.
-pub(crate) fn rolled_back(conn: &Connection) -> Result<Option<CoreError>, CoreError> {
-    if !in_folder(conn)? {
-        return Ok(None);
-    }
-    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() {
-        super::meta_set(conn, META_ROLLED_BACK, &super::now_iso())?;
-    }
-    Ok(Some(server_restored()))
-}
-
-pub(crate) fn server_restored() -> CoreError {
-    CoreError::expired(crate::http::SERVER_RESTORED)
-}
-
-/// Whether the folder stopped for a rollback: the mark, or in a folder's store the copy a release before the mark set aside on proof that the log ended behind its cursor.
-pub(crate) fn found_rolled_back(conn: &Connection) -> Result<bool, CoreError> {
-    if super::meta_get(conn, META_ROLLED_BACK)?.is_some() {
-        return Ok(true);
-    }
-    Ok(in_folder(conn)? && restore_held(conn)?)
-}
-
-/// `folder-setup/restored-upgrade-stops` and `folder-setup/restored-upgrade-discards`: in a folder's store, marks a proof a release before the mark left, and discards the writes its recovery blocked to put back, which a false alarm also queued. An edit blocked as unproven stays.
-pub(crate) fn mark_part_way(conn: &Connection) -> Result<(), CoreError> {
-    if !in_folder(conn)? {
-        return Ok(());
-    }
-    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() && restore_held(conn)? {
-        super::meta_set(conn, META_ROLLED_BACK, &super::now_iso())?;
-    }
-    let recovering: Vec<String> = conn
-        .prepare_cached(
-            "SELECT queue.id FROM queue
-               JOIN recoveries ON recoveries.write_id = queue.id
-              WHERE queue.verdict = 'blocked' AND queue.reason = 'server_restored'
-                AND recoveries.phase <> 'unproven'",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    for id in &recovering {
-        let Some(write) = super::queued_write(conn, id)? else {
-            continue;
-        };
-        // The copy takes back the row beneath the write and reads it from the server again, and the file is read again and sent where it differs.
-        if let Some(owed) = super::owed_of(conn, &write)? {
-            super::owe_read_back(conn, &owed)?;
-        }
-        if write.kind.carries_content()
-            && let Some(item) = write.item_id.as_deref()
-        {
-            crate::folder::state::untake(conn, item)?;
-        }
-        super::verdicts::stop_waiting_on(conn, id)?;
-        super::withdraw(conn, &write, &[])?;
-        conn.prepare_cached("DELETE FROM recoveries WHERE write_id = ?1")?
-            .execute([id])?;
-    }
-    Ok(())
-}
-
-/// The base and body an answer gave a recovery write, taken by `take_next_base` in the step that blocks it. A `kind` turns the write into one of that kind, which no longer holds what waited on it.
-pub(crate) fn set_next_base(
-    conn: &Connection,
-    write_id: &str,
-    version: i64,
-    fingerprint: Option<&str>,
-    body: &serde_json::Value,
-    kind: Option<WriteKind>,
-) -> Result<(), CoreError> {
-    let next = serde_json::json!({
-        "version": version,
-        "fingerprint": fingerprint,
-        "body": body,
-        "kind": kind.map(WriteKind::as_str),
-    });
-    conn.prepare_cached("UPDATE recoveries SET next_base = ?2 WHERE write_id = ?1")?
-        .execute(params![write_id, next.to_string()])?;
-    Ok(())
-}
-
-fn parse_next_base(next: &str) -> Result<(i64, serde_json::Value), CoreError> {
-    let next: serde_json::Value = serde_json::from_str(next)?;
-    let version = next["version"]
-        .as_i64()
-        .ok_or_else(|| CoreError::Store("a recovery's next base names no version".into()))?;
-    Ok((version, next))
-}
-
-/// `device/restored-lifecycle-changed-base` and `device/restored-edge-changed-base`.
-pub(crate) fn take_next_base(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
-    let next: Option<Option<String>> = conn
-        .prepare_cached("SELECT next_base FROM recoveries WHERE write_id = ?1")?
-        .query_row([write_id], |row| row.get(0))
-        .optional()?;
-    let Some(Some(next)) = next else {
-        return Ok(());
-    };
-    let (version, next) = parse_next_base(&next)?;
-    super::queue::set_base(conn, write_id, version, next["fingerprint"].as_str())?;
-    super::queue::set_payload(conn, write_id, &next["body"].to_string())?;
-    if let Some(kind) = next["kind"].as_str() {
-        conn.execute_cached(
-            "UPDATE queue SET kind = ?2 WHERE id = ?1",
-            params![write_id, kind],
-        )?;
-        super::stop_waiting_on(conn, write_id)?;
-    }
-    conn.prepare_cached("UPDATE recoveries SET rebased = 1, next_base = NULL WHERE write_id = ?1")?
-        .execute([write_id])?;
-    Ok(())
-}
-
-/// `device/restored-rebased-release-one`.
-pub(crate) fn rebased(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
-    Ok(conn
-        .prepare_cached("SELECT 1 FROM recoveries WHERE write_id = ?1 AND rebased = 1")?
-        .query_row([write_id], |_| Ok(()))
-        .optional()?
-        .is_some()
-        || crate::kept_rows::rebased(conn, write_id)?)
-}
-
-/// Whether an archive `device/restored-archive-from-bin` queued waits on this restore.
-pub(crate) fn archive_behind(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
-    Ok(super::queue::read_writes(
-        conn,
-        "WHERE EXISTS (SELECT 1 FROM json_each(queue.depends_on) AS named WHERE named.value = ?1)",
-        [write_id],
-    )?
-    .iter()
-    .any(|row| moved_to(row) == Some(ItemState::Archived.as_str())))
-}
-
-pub(crate) fn forget_recovery(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
-    conn.prepare_cached("DELETE FROM recoveries WHERE write_id = ?1")?
-        .execute([write_id])?;
-    Ok(())
 }

@@ -38,12 +38,12 @@ Every target:
 
 aarch64-apple-darwin, on a Mac with Apple silicon:
   - Xcode or the Command Line Tools (clang, xcrun, otool, vtool, codesign)
-  - Rust 1.98.1 (rustup toolchain install 1.98.1; the manifest pins the version)
+  - Rust 1.101.0 (rustup toolchain install 1.101.0; the manifest pins the version)
   - cmake and ninja on PATH
   - the target's PDFium is built on the Mac itself, with Chromium's own clang
 
 aarch64-unknown-linux-musl and x86_64-unknown-linux-musl, on any machine with Docker:
-  - Docker, which builds the pinned image (Ubuntu 24.04 by digest, packages from one
+  - Docker, which builds the pinned image (Ubuntu 26.04 by digest, packages from one
     day's archive snapshot, Rust from the pinned installers). The image is linux/amd64:
     Google's build tools and the musl.cc cross compilers are x86_64 programs. On an
     Apple silicon Mac it runs emulated, and the first PDFium build takes about 30 minutes

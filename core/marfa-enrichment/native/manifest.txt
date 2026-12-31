@@ -19,7 +19,7 @@
 # Leptonica and Tesseract, by commit: a GitHub archive of a commit does not move
 # with a tag.
 archive leptonica 1.87.0 https://github.com/DanBloomberg/leptonica/archive/13275a278eb55b5746e33f95fbf5a2c8f604b3ab.tar.gz e72242133adf678e8584081a506ca3a665c8f6f6de8c3fe7b47d1d5fcf9a4ce4
-archive tesseract 5.5.4 https://github.com/tesseract-ocr/tesseract/archive/7e548e6eff172f38f97664afe7f7ce40db36c8d6.tar.gz 445603ab1d0a63df552e193a600d9d5c4021aff36e144f3091af149e5efb381a
+archive tesseract 5.5.6 https://github.com/tesseract-ocr/tesseract/archive/fd17c671c51d6f752f5497345b8cd789297042a6.tar.gz 4db5e15f270712bb7a86926c478a2bcf2aea4cd90f7ff20f333237742f8b3547
 
 # bblanchon/pdfium-binaries at the commit that tagged release chromium/8206.
 # Its build.sh builds PDFium; pdfium-render's `pdfium_8125` feature is the newest
@@ -55,19 +55,19 @@ model spa https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418
 model jpn https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/jpn.traineddata 1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d
 model chi_sim https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/chi_sim.traineddata a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730
 
-# The Linux build image: Ubuntu 24.04 (the multi-architecture index; the image is
+# The Linux build image: Ubuntu 26.04 (the multi-architecture index; the image is
 # built for linux/amd64, since Google's build tools and the cross compilers are
 # x86_64 programs), its packages from the Ubuntu archive as it stood at the
 # snapshot, and Rust installed from the standalone installers below.
-image build ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
-apt-snapshot ubuntu 20261101T000000Z
-tool rust-1.98.1-x86_64-unknown-linux-gnu https://static.rust-lang.org/dist/rust-1.98.1-x86_64-unknown-linux-gnu.tar.xz 5326b36c53de11d148c8f8dab6553a3d1006c2cfd32123683073fad3c302605b
-tool rust-std-1.98.1-aarch64-unknown-linux-musl https://static.rust-lang.org/dist/rust-std-1.98.1-aarch64-unknown-linux-musl.tar.xz 7e0ad2e67817f224b7a6331e48d6397303fc050edaccf81784ed786ffddc884a
-tool rust-std-1.98.1-x86_64-unknown-linux-musl https://static.rust-lang.org/dist/rust-std-1.98.1-x86_64-unknown-linux-musl.tar.xz bd9f35880de21dab0e387e84009c00001ae7836a4ba565cb16823f13f75f325f
+image build ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+apt-snapshot ubuntu 20261229T000000Z
+tool rust-1.101.0-x86_64-unknown-linux-gnu https://static.rust-lang.org/dist/rust-1.101.0-x86_64-unknown-linux-gnu.tar.xz 1ca5a637c974ee38f38baf6d2bc697d87dc9c221579982d00b44a179f67a8858
+tool rust-std-1.101.0-aarch64-unknown-linux-musl https://static.rust-lang.org/dist/rust-std-1.101.0-aarch64-unknown-linux-musl.tar.xz 3202ef1435128e17bfea24abbd542467c1028b9769682b9868f0142b37c85b74
+tool rust-std-1.101.0-x86_64-unknown-linux-musl https://static.rust-lang.org/dist/rust-std-1.101.0-x86_64-unknown-linux-musl.tar.xz 51845309afbdfe1f5b4139f82c9843ad848ad3f909a54feb7ed5f5d28f60d368
 
 # The Rust compiler a release is built with. The Linux image installs exactly
-# this; a Mac needs it on PATH (rustup toolchain install 1.98.1).
-toolchain rust 1.98.1
+# this; a Mac needs it on PATH (rustup toolchain install 1.101.0).
+toolchain rust 1.101.0
 
 # Licence texts for what a Linux program holds that no source archive of ours
 # carries: the models, and the C library and C++ runtime of the musl.cc toolchain
@@ -87,4 +87,4 @@ licence gcc-runtime-exception https://raw.githubusercontent.com/gcc-mirror/gcc/r
 # else it needs, so the machine has no modules and no disk. QEMU comes from the Alpine
 # package of the image below, which also runs verify/peak-memory.sh.
 kernel debian-6.1.0-28-cloud-amd64 https://snapshot.debian.org/file/961bd3c01a6f9bf88db09af672b5510ca9510c4b 859a19374f886463145d2743b243007f60054d3ff2d1e55cd6d6a72a623e2ece
-image alpine alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+image alpine alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e

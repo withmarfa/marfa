@@ -102,7 +102,7 @@ if native:
     parts += [
         ("PDFium", "BSD-3-Clause and the licences of its bundled libraries",
          "the licence list of the PDFium build (staging/licenses of bblanchon/pdfium-binaries)"),
-        ("Tesseract 5.5.4", "Apache-2.0", "the Tesseract source archive pinned in manifest.txt"),
+        ("Tesseract 5.5.6", "Apache-2.0", "the Tesseract source archive pinned in manifest.txt"),
         ("Leptonica 1.87.0", "BSD-2-Clause style (Leptonica licence)", "the Leptonica source archive pinned in manifest.txt"),
         ("tessdata_fast models (eng, deu, fra, spa, jpn, chi_sim)", "Apache-2.0", "tesseract-ocr/tessdata_fast at the pinned commit"),
     ]
