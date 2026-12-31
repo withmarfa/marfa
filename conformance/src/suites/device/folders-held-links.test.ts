@@ -342,7 +342,7 @@ describe("links held until their target exists", () => {
     );
     await push();
     expect(text("Ticket.md")).toContain("\nSee [[Plan]].\n");
-    expect(text("Ticket.md")).toMatch(/references:\s+- "\[\[Decision\]\]"/);
+    expect(text("Ticket.md")).toContain('references: ["[[Decision]]"]\n');
 
     put("Plan.md", "The plan.\n");
     await push();
