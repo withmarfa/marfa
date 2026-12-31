@@ -292,7 +292,7 @@ If the answer to a write the CLI sent is the server's own `412 contract_mismatch
 
 If a refusal names no contract, then the CLI MUST report it `unnamed_answer` with exit 3, naming its status.
 
-**Reason:** the server names its contract on every answer, so a refusal naming none is from something in front of it, such as a proxy.
+**Reason:** the server names its contract on every answer to a request it reads, so a refusal naming none is from something in front of it, such as a proxy, or from a server with no room for the connection.
 
 **Tests:** `device/contract.test.ts › hands on a refusal that names no contract, as a proxy's would`.
 
