@@ -3,11 +3,12 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use calamine::{
-    DataRef, Reader, SheetType, Xlsx, XlsxError, XlsxFormulaMetadata, expand_shared_formula,
+    DataRef, Reader, SheetType, Style, Xlsx, XlsxError, XlsxFormulaMetadata, expand_shared_formula,
 };
 use quick_xml::events::Event;
 
 use crate::error::Refusal;
+use crate::number_format::{self, Shown};
 use crate::read::package::{Gated, Package, attribute};
 use crate::read::{Budget, MAX_HEADERS, ReadOptions, filled, hashed};
 use crate::sheet::{
@@ -60,6 +61,10 @@ fn header_text(cell: &Cell, row: u64, column: usize) -> Result<String, Refusal> 
     match cell {
         Cell::Text(text) => Ok(text.clone()),
         Cell::Float(number) => Ok(marfa_rules::number::text(*number)),
+        Cell::Formatted(number, code) => match number_format::shown(*number, code) {
+            Shown::Text(shown) => Ok(shown),
+            Shown::Plain | Shown::Unknown => Ok(marfa_rules::number::text(*number)),
+        },
         Cell::Bool(flag) => Ok(flag.to_string()),
         _ => Err(Refusal::Malformed(format!(
             "The header in column {column} of row {row} is not text. Write each header as text."
@@ -104,17 +109,37 @@ struct Arrays {
 }
 
 impl Arrays {
-    // calamine's formula metadata leaves out that a formula is an array and which cells it covers.
+    // calamine's formula metadata leaves out that a formula is an array, which cells it covers and the style of a cell. The second answer names each cell whose format can show leading zeros, by its place in the sheet's order and its style.
     fn of_sheet(
         package: &mut Package<'_>,
         part: usize,
+        formats: &Formats,
         budget: &mut Budget,
-    ) -> Result<Arrays, Refusal> {
-        let most = budget.bytes / filled::<Range>();
+    ) -> Result<(Arrays, Vec<(u32, u32)>), Refusal> {
+        let any_format = formats.iter().any(Option::is_some);
+        let mut styled: Vec<(u32, u32)> = Vec::new();
+        let mut cells = 0;
+        let mut inside = false;
+        let held = |ranges: &Vec<Range>, styled: &Vec<(u32, u32)>| {
+            ranges.len() as u64 * filled::<Range>() + styled.len() as u64 * filled::<(u32, u32)>()
+        };
+        let most = budget.bytes;
         let mut ranges = Vec::new();
         let mut outcome = Ok(());
         package.walk(part, "c", budget, |event, in_cell| {
+            let was_inside = std::mem::replace(&mut inside, in_cell);
             match event {
+                Event::Start(tag) if in_cell && !was_inside => {
+                    if any_format {
+                        let style = attribute(tag, "s")
+                            .and_then(|style| style.trim().parse().ok())
+                            .unwrap_or(0);
+                        if matches!(formats.get(style as usize), Some(Some(_))) {
+                            styled.push((cells, style));
+                        }
+                    }
+                    cells += 1;
+                }
                 Event::End(tag) if !in_cell && tag.local_name().as_ref() == "sheetData" => {
                     return ControlFlow::Break(());
                 }
@@ -134,23 +159,24 @@ impl Arrays {
                 }
                 _ => {}
             }
-            if outcome.is_ok() && ranges.len() as u64 <= most {
+            if outcome.is_ok() && held(&ranges, &styled) <= most {
                 ControlFlow::Continue(())
             } else {
                 ControlFlow::Break(())
             }
         })?;
         outcome?;
-        budget.memory(ranges.len() as u64 * filled::<Range>())?;
+        budget.memory(held(&ranges, &styled))?;
         ranges.sort_by_key(|range| range.start);
         let limit = budget.limits.max_cells;
-        Ok(Arrays {
+        let arrays = Arrays {
             ranges,
             begun: 0,
             covered: Vec::new(),
             work: limit,
             limit,
-        })
+        };
+        Ok((arrays, styled))
     }
 
     fn spend(&mut self, range: Range) -> Result<(), Refusal> {
@@ -227,6 +253,33 @@ impl Arrays {
         }
         Ok(filled)
     }
+}
+
+// The code of each style's number format that can show leading zeros, by the style's place.
+type Formats = Vec<Option<Arc<str>>>;
+
+fn formats_of(styles: &[Style], budget: &mut Budget) -> Result<Formats, Refusal> {
+    let mut known: HashMap<&str, Option<Arc<str>>> = HashMap::new();
+    budget.memory(styles.len() as u64 * size_of::<Option<Arc<str>>>() as u64)?;
+    styles
+        .iter()
+        .map(|style| {
+            let Some(format) = &style.number_format else {
+                return Ok(None);
+            };
+            let code = format.format_code.as_str();
+            if let Some(found) = known.get(code) {
+                return Ok(found.clone());
+            }
+            let kept = number_format::can_show_leading_zeros(code).then(|| Arc::from(code));
+            budget.memory(
+                hashed::<(&str, Option<Arc<str>>)>()
+                    + kept.as_ref().map_or(0, |_| code.len() as u64),
+            )?;
+            known.insert(code, kept.clone());
+            Ok(kept)
+        })
+        .collect()
 }
 
 type Rows = BTreeMap<u32, BTreeMap<u32, Cell>>;
@@ -319,16 +372,28 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
         let Some(part) = package.asked_for() else {
             return Err(kept_out.map_or(Refusal::ReaderFault, malformed));
         };
-        let mut arrays = Arrays::of_sheet(&mut package, part, &mut budget)?;
+        // calamine reads as far as the cells when it opens the sheet, so that much is measured first.
+        package.walk(part, "", &budget, |event, _| match event {
+            Event::Start(tag) if tag.local_name().as_ref() == "sheetData" => ControlFlow::Break(()),
+            _ => ControlFlow::Continue(()),
+        })?;
         let mut reader = book.worksheet_cells_reader(&name).map_err(malformed)?;
+        let formats = formats_of(reader.styles(), &mut budget)?;
+        let (mut arrays, styled) = Arrays::of_sheet(&mut package, part, &formats, &mut budget)?;
+        let mut styled = styled.into_iter().peekable();
         let mut shared = SharedFormulas::default();
         let mut saved_blank = HashSet::new();
         let unknown: Arc<str> = UNKNOWN_FORMULA.into();
+        let mut place = 0;
         while let Some(found) = reader
             .next_cell_with_formula_metadata()
             .map_err(malformed)?
         {
             budget.running()?;
+            let format = styled
+                .next_if(|(at, _)| *at == place)
+                .and_then(|(_, style)| formats[style as usize].as_ref());
+            place += 1;
             let (row, column) = found.pos;
             if column as usize >= MAX_HEADERS {
                 return Err(Refusal::TooManyColumns { limit: MAX_HEADERS });
@@ -342,6 +407,11 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
                 }
                 (value, _) => cell_of(value, system),
             };
+            if let (Cell::Float(number), Some(code)) = (&cell, format)
+                && number_format::shown(*number, code) != Shown::Plain
+            {
+                cell = Cell::Formatted(*number, code.clone());
+            }
             match &cell {
                 Cell::Text(text) | Cell::Error(text) => budget.text(text.len())?,
                 Cell::UnsavedFormula(formula) => budget.text(formula.len())?,
