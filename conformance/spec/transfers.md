@@ -308,6 +308,26 @@ When an Excel cell holds a time, the server MUST read it as the nearest whole mi
 
 **Tests:** `cli/items-transfer.test.ts › reads an Excel time to the millisecond, and a whole second as that second`.
 
+### `transfers/workbook-zeros`
+
+When a whole number in an Excel cell goes to text or to a key, no section of its number format has a condition, and the section for that number holds two or more zeros and otherwise only fixed characters, the server MUST read the number as the text the spreadsheet shows.
+
+**Reason:** a spreadsheet often keeps a postal code or a product code as a number, with its leading zeros only in a format such as `00000` or `000-00-0000`. Without them it is another code, and as a key it finds another record.
+
+**Tests:** `compliance/transfers-edges.test.ts › matches and saves a number by the leading zeros its format shows`, `› previews and saves a number as a format of zeros and fixed characters shows it, and refuses one whose leading zeros it cannot show`.
+
+### `transfers/workbook-digits`
+
+When a number in an Excel cell goes to text or to a key, and its number format is not one that `transfers/workbook-zeros` names and shows no leading zeros, the server MUST read the number as its digits.
+
+**Tests:** `compliance/transfers-edges.test.ts › previews and saves a number as a format of zeros and fixed characters shows it, and refuses one whose leading zeros it cannot show`.
+
+### `transfers/workbook-number`
+
+When a number in an Excel cell goes to a field or a column of numbers, the server MUST read the number itself, whatever its number format shows.
+
+**Tests:** `compliance/transfers-edges.test.ts › gives a number field the number whatever its format shows`.
+
 ## Where the file's columns go
 
 Each header of the file goes to the field or column of its name, unless the import's `map` sends it elsewhere or its `skip` leaves it out.
@@ -398,6 +418,14 @@ When an import makes a new table, the server MUST give each column the kind the 
 
 **Tests:** `cli/transfer-files.test.ts › makes each column of the kind its values fit, or the kind --kind names, and keeps a leading zero`.
 
+### `transfers/new-table-zeros`
+
+When an import that makes a new table reads an Excel number that would go to text as other than its digits, or that `transfers/workbook-zeros-refused` would refuse, the server MUST take the number to fit no kind but `string`.
+
+**Reason:** a column of integers would lose the zeros of a postal code with no notice.
+
+**Tests:** `compliance/transfers-edges.test.ts › makes a new table's column text where a number's format shows leading zeros`.
+
 ### `transfers/column-hints`
 
 When an import that makes a new table proposes a text column whose every value reads as a date, the server MUST list the column in the preview's `column_hints` with its header, its column name and the layouts every value fits.
@@ -433,6 +461,20 @@ If an Excel cell holds an error, or a formula the file saved no result for, then
 If an Excel cell holds an error, or a formula the file saved no result for, then the server MUST name the column and the reason in the record's reasons.
 
 **Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+### `transfers/workbook-zeros-refused`
+
+If a number in an Excel cell goes to text or to a key, and its number format shows leading zeros in any other way than `transfers/workbook-zeros` names, then the server MUST list that record alone as refused.
+
+**Reason:** the number without its zeros is another code, and a value is never guessed.
+
+**Tests:** `compliance/transfers-edges.test.ts › previews and saves a number as a format of zeros and fixed characters shows it, and refuses one whose leading zeros it cannot show`.
+
+### `transfers/workbook-zeros-named`
+
+If the server refuses a record because of the leading zeros a number format shows, then the server MUST name the column and the reason in the record's reasons.
+
+**Tests:** `compliance/transfers-edges.test.ts › previews and saves a number as a format of zeros and fixed characters shows it, and refuses one whose leading zeros it cannot show`.
 
 ### `transfers/workbook-array-refused`
 

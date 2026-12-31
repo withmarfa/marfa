@@ -7,6 +7,7 @@ mod export;
 mod import;
 pub mod json;
 mod link;
+mod number_format;
 pub mod read;
 mod resolve;
 mod room;

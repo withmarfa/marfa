@@ -212,6 +212,24 @@ When `whoami` runs with a profile that has a key command, the CLI MUST report `k
 
 **Tests:** `cli/profiles.test.ts › takes the server and key from --profile, reading none of the variables`.
 
+## The current server
+
+The CLI keeps a current server for a command that names no server with `--profile`, `--url`, `MARFA_API_URL` or a key.
+
+### `cli/command-current-server-set`
+
+When `login` keeps a sign-in or `keys keep` keeps a key, the CLI MUST make the server it was kept for the current server.
+
+**Tests:** `device/credential-locks.test.ts › makes a server current when login keeps its sign-in and when keys keep keeps its key`.
+
+### `cli/command-current-server-only-set`
+
+The CLI MUST NOT make a server the current server unless `login` keeps a sign-in for it or `keys keep` keeps a key for it.
+
+**Reason:** a sign-in is renewed without the person asking, as by a folder watch that runs for days, and a renewal that moved the current server would send their next command to a server they did not choose.
+
+**Tests:** `device/credential-locks.test.ts › leaves the current server as it was when it renews a sign-in for another, and sets none where none was`.
+
 ## The server the CLI talks to
 
 The CLI is built for one contract version, the version of the document it was generated from, and every answer names the contract it speaks in `X-Marfa-Contract` (`instance/contract-header`).

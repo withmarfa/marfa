@@ -584,7 +584,7 @@ fn tag_list(cell: &Cell) -> Result<Vec<String>, String> {
     const NOT_TAGS: &str = "is not a list of tags. Write the tags separated by commas.";
     let read = match cell {
         Cell::Text(text) if text.trim_start().starts_with('[') => Some(json_text(text.trim())?),
-        Cell::Integer(_) | Cell::Float(_) | Cell::Bool(_) => {
+        Cell::Integer(_) | Cell::Float(_) | Cell::Formatted(..) | Cell::Bool(_) => {
             Some(Value::Array(vec![crate::convert::text(cell)?]))
         }
         Cell::Json(_) | Cell::Text(_) => None,

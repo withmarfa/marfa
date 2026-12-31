@@ -21,23 +21,26 @@ fn credential_process_child() {
             .unwrap_or_else(|error| panic!("{operation} readiness at {ready:?}: {error}"));
     }
     match operation.as_str() {
-        "seed" | "seed-no-revoke" | "seed-fresh" | "seed-closed-door" => credentials::keep(
-            &origin,
-            &Kept::Token {
-                access_token: "marfa_at_old".into(),
-                refresh_token: Some("marfa_rt_old".into()),
-                expires_at: (operation != "seed-fresh").then_some(0),
-                client_id: "fixture-client".into(),
-                scope: None,
-                token_endpoint: if operation == "seed-closed-door" {
-                    "http://127.0.0.1:9/token".into()
-                } else {
-                    format!("{origin}/token")
+        "seed" | "seed-no-revoke" | "seed-fresh" | "seed-closed-door" => {
+            credentials::keep(
+                &origin,
+                &Kept::Token {
+                    access_token: "marfa_at_old".into(),
+                    refresh_token: Some("marfa_rt_old".into()),
+                    expires_at: (operation != "seed-fresh").then_some(0),
+                    client_id: "fixture-client".into(),
+                    scope: None,
+                    token_endpoint: if operation == "seed-closed-door" {
+                        "http://127.0.0.1:9/token".into()
+                    } else {
+                        format!("{origin}/token")
+                    },
+                    revocation_endpoint: (operation == "seed").then(|| format!("{origin}/revoke")),
                 },
-                revocation_endpoint: (operation == "seed").then(|| format!("{origin}/revoke")),
-            },
-        )
-        .unwrap(),
+            )
+            .unwrap();
+            credentials::make_current(&origin).unwrap();
+        }
         "resolve-refresh" => {
             let remote = Remote::resolve(&crate::remote::Named {
                 url: Some(origin.clone()),
