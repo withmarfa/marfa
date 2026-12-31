@@ -36,7 +36,7 @@ impl Folder {
         #[cfg(debug_assertions)]
         crate::fault::hold(|| "folder-render");
         let rendered = self.render_with(item, path, line, catalog, edge_types, lines)?;
-        let (names, typed, recorded) = lines;
+        let (names, typed, bound) = lines;
         if typed.is_none()
             && carries_frontmatter(Path::new(path))
             && let Ok(text) = &rendered.text
@@ -53,7 +53,7 @@ impl Folder {
                 line,
                 catalog,
                 edge_types,
-                (names, Some(&stand_in), recorded),
+                (names, Some(&stand_in), bound),
             )?;
             if shaped.text.is_ok() {
                 return Ok(shaped);
@@ -78,15 +78,13 @@ impl Folder {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let super::lines::BodyLinks {
-            items: links,
-            unconnected,
-        } = super::lines::body_links(&*self.core.conn()?, item, &body, catalog, lines.0)?;
+        let (names, typed, bound) = lines;
+        let links = super::lines::body_links(&*self.core.conn()?, item, &body, catalog, names)?;
         if !carries_frontmatter(Path::new(path)) {
             return Ok(Rendered {
                 text: Ok(body),
+                removed: super::lines::links_removed(&*self.core.conn()?, bound, &links)?,
                 links,
-                unconnected,
                 embeds: Vec::new(),
                 unanswered: Vec::new(),
                 lines: Vec::new(),
@@ -101,6 +99,8 @@ impl Folder {
         let embeds = items_of(item, found);
         let mut shown = links.clone();
         shown.extend(embeds.iter().filter(|id| !links.contains(id)).cloned());
+        let removed = super::lines::links_removed(&*self.core.conn()?, bound, &shown)?;
+        shown.extend(removed.iter().cloned());
         let mut outside = embeds.clone();
         if !outside.is_empty() {
             let settings = self.settings()?;
@@ -108,7 +108,6 @@ impl Folder {
             let held = crate::folder_settings::held_among(&*self.core.conn()?, &holds, &outside)?;
             outside.retain(|id| !held.contains(id));
         }
-        let (names, typed, recorded) = lines;
         let mut front = fields::lines_of(item, typed.map(|document| &document.front))?;
         match typed.and_then(|document| document.front.get(fields::OCCURRED_AT_FIELD)) {
             Some(Value::Null) if !front.contains_key(fields::OCCURRED_AT_FIELD) => {
@@ -134,7 +133,7 @@ impl Folder {
             names,
             typed.map(|document| &document.front),
             (&shown, &outside),
-            recorded,
+            bound.map_or(&[][..], |bound| &bound.lines),
         )?;
         front.extend(entries);
         front.insert(ID_FIELD.into(), Value::String(item.id.clone()));
@@ -154,7 +153,7 @@ impl Folder {
                 document::write(&front, &body, typed)
             },
             links,
-            unconnected,
+            removed,
             embeds,
             unanswered,
             lines: written,
@@ -162,12 +161,17 @@ impl Folder {
     }
 }
 
-type LinesBy<'a> = (&'a Names, Option<&'a document::Document>, &'a [state::Line]);
+type LinesBy<'a> = (
+    &'a Names,
+    Option<&'a document::Document>,
+    Option<&'a state::Bound>,
+);
 
 pub(super) struct Rendered {
     pub(super) text: Result<String>,
     pub(super) links: Vec<String>,
-    pub(super) unconnected: Vec<String>,
+    // The links taken out of the file whose edges stay (`folder-documents/edges-flag-link-removed`).
+    pub(super) removed: Vec<String>,
     pub(super) embeds: Vec<String>,
     // The embeds that name no item the copy joins to this one.
     pub(super) unanswered: Vec<state::Awaited>,

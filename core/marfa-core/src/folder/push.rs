@@ -1409,7 +1409,7 @@ impl Folder {
             file.line,
             catalog,
             edge_types,
-            (&names, Some(&document), &bound.lines),
+            (&names, Some(&document), Some(bound)),
         )?;
         Ok(rendered.text.as_ref().is_ok_and(|text| {
             document::read(text)

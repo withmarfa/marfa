@@ -286,10 +286,6 @@ impl Change {
         !matches!(self, Change::InitialPlacement | Change::DefaultEdge { .. })
     }
 
-    pub fn shows_edge(&self, edge: &Line) -> bool {
-        matches!(self, Change::Edge { line, shown: true } if line == edge)
-    }
-
     pub fn supersedes(&self, refused: &Change) -> bool {
         match (self, refused) {
             (Change::Edit, Change::Edit)

@@ -111,7 +111,7 @@ impl Folder {
         let Some(bound) = state::bound_to_item(&conn, host)? else {
             return Ok(None);
         };
-        if lines::withholds(&conn, &bound)?
+        if lines::text_held(&conn, &bound)?
             || !bound.writes.queued.is_empty()
             || !bound.writes.refused.is_empty()
             || bound.writes.landing.is_some()

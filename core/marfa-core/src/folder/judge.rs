@@ -492,7 +492,7 @@ impl Folder {
             file.line,
             catalog,
             edge_types,
-            (names, Some(&document), &[]),
+            (names, Some(&document), None),
         )?;
         Ok(rendered
             .text
@@ -526,7 +526,7 @@ impl Folder {
             file.line,
             catalog,
             edge_types,
-            (names, typed.as_ref(), &[]),
+            (names, typed.as_ref(), None),
         )?;
         Ok(rendered
             .text
@@ -972,7 +972,7 @@ impl Folder {
     pub(super) fn add_copy_edges(&self, flagged: &mut Vec<Flagged>) -> Result<bool> {
         let due: Vec<state::Bound> = state::bound_to_copies(&*self.core.conn()?)?
             .into_iter()
-            .filter(|bound| bound.bases.edges_due && bound.held.is_none())
+            .filter(|bound| bound.bases.edges_due)
             .collect();
         if due.is_empty() {
             return Ok(false);
@@ -981,6 +981,9 @@ impl Folder {
         let (catalog, edge_types) = (&catalog, &edge_types);
         let mut queued = false;
         for bound in due {
+            if super::lines::text_held(&*self.core.conn()?, &bound)? {
+                continue;
+            }
             // The answer to the copy's create carries the edges the server copied from the original, which an add must not repeat.
             if self
                 .core

@@ -1106,7 +1106,7 @@ When a device takes from the copy stream an `edge.created` or `edge.updated` eve
 
 ### `folder-sync/refused-link-edge-met`
 
-When a pull finds that the working copy holds the edge of a file's refused `references` or `attached-to` create, and the file's frontmatter does not name the other item on a line of that type, a device MUST stop flagging the file `refused` for that edge.
+When a pull finds that the working copy holds the edge of a file's refused `references` or `attached-to` create, that the item's body shows that edge, and that no edge line of the file names the other item for it, a device MUST stop flagging the file `refused` for that edge.
 
 **Reason:** only the body asked for the edge, as when two computers connect one link and the server refuses the second because the edge is there. The server has the body's text, so no line of the person's can be lost.
 

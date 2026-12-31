@@ -320,7 +320,7 @@ impl Folder {
         let was_owed = owed.remove(item);
         if bound.holds_refusal()
             || withheld.contains_key(item)
-            || super::lines::text_held(&*self.core.conn()?, bound, edge_types, catalog)?
+            || super::lines::text_held(&*self.core.conn()?, bound)?
         {
             return Ok(());
         }
@@ -412,7 +412,7 @@ impl Folder {
             None,
             catalog,
             edge_types,
-            (names, None, &bound.lines),
+            (names, None, Some(bound)),
         )?;
         let Ok(text) = rendered.text else {
             return Ok(false);

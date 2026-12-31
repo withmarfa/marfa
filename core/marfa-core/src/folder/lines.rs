@@ -19,6 +19,8 @@ use marfa_rules::catalog::Catalog;
 use marfa_rules::catalog::{EdgeType, End, WrittenFrom};
 use marfa_rules::resolve::{Resolved, resolve_reference};
 
+const LOOKED_UP: &str = "is looked up once the server can be asked";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part {
     Whole,
@@ -278,7 +280,7 @@ fn settled(
         }
         Resolved::Waiting => {
             unresolved.waiting = true;
-            super::hold::LOOKED_UP.to_string()
+            LOOKED_UP.to_string()
         }
         Resolved::Unanswered(why) => {
             format!("could not be looked up ({why}); name it by its id, [[<id>]]")
@@ -605,16 +607,7 @@ impl Folder {
             &work.links[..]
         };
         let standing: Vec<String> = references.iter().map(|edge| edge.to_id.clone()).collect();
-        let sent = match work.unchanged {
-            true => self.links_sent(item_id, catalog)?,
-            false => None,
-        };
         for raw in links {
-            // folder-documents/edges-flag-edge-gone
-            if sent.as_ref().is_some_and(|sent| !sent.contains(raw)) {
-                links_resolved = false;
-                continue;
-            }
             let typed = Typed::new(raw);
             let recorded = recorded_link(&*self.core.conn()?, item_id, raw, &standing)?;
             let resolved = match recorded {
@@ -790,11 +783,9 @@ impl Folder {
                 }
             }
             let held: Vec<String> = current.iter().map(|edge| other_of(edge)).collect();
-            // folder-documents/edges-flag-edge-gone
-            let shown_before = |id: &String| work.unchanged && recorded.contains(id);
             let adds: Vec<&String> = wanted
                 .iter()
-                .filter(|id| !held.contains(id) && !shown_before(id))
+                .filter(|id| !held.contains(id))
                 .filter(|id| {
                     let line = line_of(edge_type, end, id);
                     let taken_out =
@@ -1081,16 +1072,6 @@ impl Folder {
         Ok(edges)
     }
 
-    // The links of the item's text as the copy holds it.
-    fn links_sent(&self, item_id: &str, catalog: &Catalog) -> Result<Option<Vec<String>>> {
-        Ok(self.core.get(item_id)?.map(|item| {
-            let body = item
-                .properties
-                .get(fields::body_field(catalog, &item.r#type));
-            text::links(body.and_then(Value::as_str).unwrap_or_default())
-        }))
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn desired(
         &self,
@@ -1194,95 +1175,103 @@ impl Folder {
     }
 }
 
-type Named = (String, End, String);
-
-// The names on the edge lines of the file's frontmatter; `None` where a line holds something else.
-fn front_names(bound: &state::Bound, types: &EdgeTypes) -> Option<Vec<Named>> {
-    let mut names = Vec::new();
-    for (key, value) in bound.presentation.as_ref()?.front() {
-        if let Some((def, end)) = types.named(key) {
-            for typed in edge_types::typed(value).ok()? {
-                names.push((def.id.clone(), end, typed.name));
-            }
-        }
-    }
-    Some(names)
-}
-
-fn is_on(
-    conn: &Connection,
-    line: &Line,
-    (edge_type, end, name): &Named,
-    catalog: &Catalog,
-) -> Result<bool> {
-    Ok(line.edge_type == *edge_type
-        && line.end == *end
-        && resolve::answers_to(conn, catalog, &BoundFiles, name, &line.other)?)
-}
-
 // folder-documents/edges-flag-own-line: a pull writes only the lines of edges the item holds, so a line no edge was made of is in the file alone.
-pub(super) fn text_held(
-    conn: &Connection,
-    bound: &state::Bound,
-    types: &EdgeTypes,
-    catalog: &Catalog,
-) -> Result<bool> {
-    let Some(held) = &bound.held else {
-        return Ok(false);
+pub(super) fn text_held(conn: &Connection, bound: &state::Bound) -> Result<bool> {
+    let shown = match (&bound.held, &bound.presentation) {
+        (None, _) => return Ok(false),
+        (Some(held), Some(shown)) if held.links() => shown,
+        _ => return Ok(true),
     };
-    if !held.links() {
-        return Ok(true);
-    }
     // The folder wrote these bytes, whatever has become of a name in them since.
     if bound.written_hash.as_ref() == Some(&bound.content_hash) {
         return Ok(false);
     }
-    let Some(names) = front_names(bound, types) else {
-        return Ok(true);
+    let types = EdgeTypes::load(conn)?;
+    let catalog = crate::catalog::load(conn)?;
+    for (key, value) in shown.front() {
+        let Some((def, end)) = types.named(key) else {
+            continue;
+        };
+        let Ok(names) = edge_types::typed(value) else {
+            return Ok(true);
+        };
+        for typed in names {
+            let mut made = false;
+            for line in &bound.lines {
+                made |= line.edge_type == def.id
+                    && line.end == end
+                    && resolve::answers_to(conn, &catalog, &BoundFiles, &typed.name, &line.other)?;
+            }
+            if !made {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn flagged(bound: Option<&state::Bound>) -> Option<&state::Bound> {
+    bound.filter(|bound| bound.held.as_ref().is_some_and(super::Hold::links))
+}
+
+fn references_of(conn: &Connection, item_id: &str) -> Result<Vec<String>> {
+    Ok(crate::store::edges_from(conn, item_id)?
+        .into_iter()
+        .filter(|edge| edge.edge_type == LINK_EDGE)
+        .map(|edge| edge.to_id)
+        .collect())
+}
+
+// folder-documents/edges-flag-link-removed: the items whose links were taken out of the file while their edges stay.
+pub(super) fn links_removed(
+    conn: &Connection,
+    bound: Option<&state::Bound>,
+    shown: &[String],
+) -> Result<Vec<String>> {
+    let Some(bound) = flagged(bound) else {
+        return Ok(Vec::new());
     };
-    for name in &names {
-        let mut made = false;
-        for line in &bound.lines {
-            made |= is_on(conn, line, name, catalog)?;
+    let mut removed = references_of(conn, &bound.item_id)?;
+    removed.retain(|id| {
+        (bound.links.contains(id) || bound.embeds.contains(id))
+            && !shown.contains(id)
+            && !bound.lines.iter().any(|line| {
+                line.edge_type == LINK_EDGE && line.end == End::From && line.other == *id
+            })
+    });
+    Ok(removed)
+}
+
+// folder-documents/edges-flag-new-text: the hold of a flagged file once a pull has written `item` into it.
+pub(super) fn links_waiting(
+    conn: &Connection,
+    bound: Option<&state::Bound>,
+    (item, catalog): (&Item, &Catalog),
+    removed: &[String],
+) -> Result<Option<super::Hold>> {
+    if flagged(bound).is_none() {
+        return Ok(None);
+    }
+    let mut standing = references_of(conn, &item.id)?;
+    standing.push(item.id.clone());
+    let body = item
+        .properties
+        .get(fields::body_field(catalog, &item.r#type));
+    let mut reasons = Vec::new();
+    for raw in text::links(body.and_then(Value::as_str).unwrap_or_default()) {
+        let name = Typed::new(&raw).name;
+        let mut made = recorded_link(conn, &item.id, &raw, &standing)?.is_some();
+        for id in &standing {
+            made = made || resolve::answers_to(conn, catalog, &BoundFiles, &name, id)?;
         }
         if !made {
-            return Ok(true);
+            reasons.push(format!("[[{raw}]] in its body {LOOKED_UP}"));
         }
     }
-    Ok(false)
-}
-
-// Whether the file's frontmatter may name the item at the other end of `line`.
-pub(super) fn in_front(conn: &Connection, bound: &state::Bound, line: &Line) -> Result<bool> {
-    let Some(names) = front_names(bound, &EdgeTypes::load(conn)?) else {
-        return Ok(true);
-    };
-    let catalog = crate::catalog::load(conn)?;
-    for name in &names {
-        if is_on(conn, line, name, &catalog)? {
-            return Ok(true);
-        }
+    if reasons.is_empty() && !removed.is_empty() {
+        reasons.push("a link taken out of its body is removed at the next scan".into());
     }
-    Ok(false)
-}
-
-// Whether the file holds a change that the server does not.
-pub(super) fn withholds(conn: &Connection, bound: &state::Bound) -> Result<bool> {
-    if bound.held.is_none() || bound.holds_refusal() {
-        return Ok(bound.holds_refusal());
-    }
-    text_held(
-        conn,
-        bound,
-        &EdgeTypes::load(conn)?,
-        &crate::catalog::load(conn)?,
-    )
-}
-
-pub(super) struct BodyLinks {
-    pub(super) items: Vec<String>,
-    // The links, as typed, that no edge of the item stands for.
-    pub(super) unconnected: Vec<String>,
+    Ok((!reasons.is_empty()).then(|| super::Hold::EdgesWaiting(reasons.join("; "))))
 }
 
 /// Rendering is also used to detect unsaved edits, so it must resolve
@@ -1293,60 +1282,49 @@ pub(super) fn body_links(
     body: &str,
     catalog: &Catalog,
     names: &Names,
-) -> Result<BodyLinks> {
+) -> Result<Vec<String>> {
     crate::store::refuse_unless_usable(conn)?;
-    let references: Vec<String> = crate::store::edges_from(conn, &item.id)?
-        .into_iter()
-        .filter(|edge| edge.edge_type == LINK_EDGE)
-        .map(|edge| edge.to_id)
-        .collect();
-    let mut items = Vec::new();
-    let mut unconnected = Vec::new();
+    let references = references_of(conn, &item.id)?;
+    let mut found = Vec::new();
     for raw in text::links(body) {
-        let id = match recorded_link(conn, &item.id, &raw, &references)? {
-            Some(id) => Some(id),
-            None => {
-                let resolved = resolve_reference(&Typed::new(&raw), |text| -> Result<Resolved> {
-                    if let Some(resolved) =
-                        resolve::existing(conn, catalog, &BoundFiles, text, &references)?
-                    {
-                        return Ok(resolved);
-                    }
-                    if is_id(text) {
-                        return Ok(match held_item(conn, text)? {
-                            Some(item) => Resolved::Found {
-                                id: item.id,
-                                r#type: Some(item.r#type),
-                            },
-                            None => Resolved::Unmatched,
-                        });
-                    }
-                    Ok(match names.of(text) {
-                        Some(ids) if ids.len() == 1 => Resolved::Found {
-                            id: ids.iter().next().expect("one").clone(),
-                            r#type: None,
-                        },
-                        Some(_) => Resolved::Ambiguous,
-                        None => Resolved::Unmatched,
-                    })
-                })?;
-                match resolved {
-                    Resolved::Found { id, .. } => Some(id),
-                    _ => None,
-                }
+        if let Some(id) = recorded_link(conn, &item.id, &raw, &references)? {
+            if id != item.id && !found.contains(&id) {
+                found.push(id);
             }
-        };
-        if !id
-            .as_ref()
-            .is_some_and(|id| *id == item.id || references.contains(id))
-        {
-            unconnected.push(raw);
+            continue;
         }
-        if let Some(id) = id.filter(|id| *id != item.id && !items.contains(id)) {
-            items.push(id);
+        let resolved = resolve_reference(&Typed::new(&raw), |text| -> Result<Resolved> {
+            if let Some(resolved) =
+                resolve::existing(conn, catalog, &BoundFiles, text, &references)?
+            {
+                return Ok(resolved);
+            }
+            if is_id(text) {
+                return Ok(match held_item(conn, text)? {
+                    Some(item) => Resolved::Found {
+                        id: item.id,
+                        r#type: Some(item.r#type),
+                    },
+                    None => Resolved::Unmatched,
+                });
+            }
+            Ok(match names.of(text) {
+                Some(ids) if ids.len() == 1 => Resolved::Found {
+                    id: ids.iter().next().expect("one").clone(),
+                    r#type: None,
+                },
+                Some(_) => Resolved::Ambiguous,
+                None => Resolved::Unmatched,
+            })
+        })?;
+        if let Resolved::Found { id, .. } = resolved
+            && id != item.id
+            && !found.contains(&id)
+        {
+            found.push(id);
         }
     }
-    Ok(BodyLinks { items, unconnected })
+    Ok(found)
 }
 
 // The mark first: a row missing under a mark already read as complete is truly not held.

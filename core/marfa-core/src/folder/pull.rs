@@ -891,10 +891,9 @@ impl Folder {
                 let conn = self.core.conn()?;
                 state::bound_to_item(&conn, &item.id)?
             };
-            let text_held = match &bound {
-                Some(bound) => lines::text_held(&*self.core.conn()?, bound, &edge_types, &catalog)?,
-                None => false,
-            };
+            let text_held = bound.as_ref().map_or(Ok(false), |bound| {
+                lines::text_held(&*self.core.conn()?, bound)
+            })?;
             if let Some(bound) = bound.as_ref().filter(|bound| {
                 (text_held
                     || bound.holds_refusal()
@@ -1449,11 +1448,7 @@ impl Folder {
                     Some(item.version),
                     catalog,
                     rendering.edge_types,
-                    (
-                        rendering.names,
-                        typed.as_ref(),
-                        bound.as_ref().map_or(&[][..], |bound| &bound.lines),
-                    ),
+                    (rendering.names, typed.as_ref(), bound.as_ref()),
                 )?;
                 rendering.context.borrow().check(&*self.core.conn()?)?;
                 let text = match rendered.text {
@@ -1468,13 +1463,21 @@ impl Folder {
                         return Ok(PlacementWrite::Refused);
                     }
                 };
+                let held = lines::links_waiting(
+                    &*self.core.conn()?,
+                    bound.as_ref(),
+                    (item, catalog),
+                    &rendered.removed,
+                )?;
+                let mut links = rendered.links;
+                links.extend(rendered.removed);
                 (
                     text.into_bytes(),
                     (
-                        rendered.links,
+                        links,
                         rendered.embeds,
                         rendering.awaited(&*self.core.conn()?, &want, rendered.unanswered)?,
-                        rendered.unconnected,
+                        held,
                     ),
                     rendered.lines,
                 )
@@ -1683,13 +1686,14 @@ impl Folder {
             if leaving.is_some_and(|leaving| leaving.contains(&marfa_rules::names::folded(&want))) {
                 return Ok(PlacementWrite::Waiting);
             }
-            let withheld = {
+            let mut withheld = false;
+            {
                 let conn = self.core.conn()?;
-                state::bound_held_or_refused(&conn)?
-                    .iter()
-                    .find(|held| marfa_rules::names::same(&held.path, &want))
-                    .map_or(Ok(false), |held| lines::withholds(&conn, held))?
-            };
+                for held in state::bound_held_or_refused(&conn)? {
+                    withheld |= marfa_rules::names::same(&held.path, &want)
+                        && (held.holds_refusal() || lines::text_held(&conn, &held)?);
+                }
+            }
             let reason = if withheld {
                 "a held file is at the path, so the note waits until that file is no longer held, as its own status says"
             } else if bound_to_another()? {
@@ -1879,10 +1883,7 @@ impl Folder {
             embeds: wrote.1.clone(),
             lines: lines.clone(),
             edit_line,
-            held: bound
-                .as_ref()
-                .filter(|bound| bound.held.as_ref().is_some_and(super::Hold::links))
-                .and_then(|_| super::Hold::links_to_look_up(&wrote.3)),
+            held: wrote.3.clone(),
             writes: state::Writes {
                 landing: None,
                 ..writes.clone()
@@ -2509,7 +2510,7 @@ impl Folder {
     pub(super) fn untaken_edit(&self, row: &state::Bound) -> Result<Option<&'static str>> {
         const MENDING: &str = "an edit of it was held or refused, and mending that is the person's";
         let conn = self.core.conn()?;
-        if lines::withholds(&conn, row)? {
+        if row.holds_refusal() || lines::text_held(&conn, row)? {
             return Ok(Some(MENDING));
         }
         if row.untaken() {
@@ -2954,7 +2955,7 @@ impl Folder {
             line,
             catalog,
             edge_types,
-            (names, previous.as_ref(), &bound.lines),
+            (names, previous.as_ref(), Some(bound)),
         )?;
         let Ok(text) = rendered.text else {
             return Ok(false);
@@ -3151,12 +3152,7 @@ impl Folder {
         let document = carries_frontmatter(Path::new(&bound.path));
         if bound.written_hash.as_deref() == Some(bound.content_hash.as_str())
             || !bound.writes.queued.is_empty()
-            || lines::text_held(
-                &*self.core.conn()?,
-                bound,
-                rendering.edge_types,
-                rendering.catalog,
-            )?
+            || lines::text_held(&*self.core.conn()?, bound)?
         {
             return Ok(None);
         }
@@ -3209,7 +3205,7 @@ impl Folder {
                     Some(line),
                     rendering.catalog,
                     rendering.edge_types,
-                    (rendering.names, Some(typed), &bound.lines),
+                    (rendering.names, Some(typed), Some(bound)),
                 )?
                 .text
                 .is_ok_and(|text| state::hash(text.as_bytes()) == bound.content_hash)
@@ -3288,7 +3284,7 @@ impl Folder {
         };
         let conn = self.core.conn()?;
         let print = bases::print_at(&conn, &item.id, item.version)?;
-        if lines::text_held(&conn, bound, types.1, types.0)?
+        if lines::text_held(&conn, bound)?
             || bound.bases.last_known().is_some_and(|known| {
                 known.version == item.version && known.fingerprint == print && known.line == line
             })
@@ -3342,7 +3338,7 @@ impl Folder {
             line,
             rendering.catalog,
             rendering.edge_types,
-            (rendering.names, Some(&document), &bound.lines),
+            (rendering.names, Some(&document), Some(bound)),
         )?;
         Ok(rendered.text.as_ref().is_ok_and(|text| {
             bound.presentation.as_ref().is_some_and(|agreed| {

@@ -2050,7 +2050,7 @@ If an edge line is invalid, then a device MUST flag the file `edges` with the re
 
 ### `folder-documents/edges-flag-own-line`
 
-While a file is flagged `edges`, holds bytes that the folder did not write, and has a name on an edge line of its frontmatter that no edge was made for, a device MUST NOT write its item's changes into the file.
+While a file is flagged `edges`, holds bytes that the folder did not write, and has an edge line in its frontmatter with a value that no edge was made for, a device MUST NOT write its item's changes into the file.
 
 **Reason:** a pull writes only the lines of edges that the item holds, so it would take out a line that only this file has.
 
@@ -2066,19 +2066,19 @@ When a pull finds a change to the item of a file flagged `edges` that `folder-do
 
 ### `folder-documents/edges-flag-new-text`
 
-When a pull writes new text into a file flagged `edges`, and the item has no edge for a link of that text, a device MUST flag the file `edges` with a reason that says the link waits to be looked up.
+When a pull writes new text into a file flagged `edges`, and the item has no edge for a link of that text or keeps one that `folder-documents/edges-flag-link-removed` names, a device MUST flag the file `edges` with a reason that says what the link waits for.
 
-**Reason:** the old reason was about the old text. The next scan looks the names up as `folder-documents/edge-lookup-retries` says.
+**Reason:** the old reason was about the old text. The next scan looks the names up as `folder-documents/edge-lookup-retries` says, and removes the edge of a link taken out once no other link waits.
 
 **Tests:** `device/folders-held-links.test.ts › writes an edit made elsewhere into a note whose link names no item, and looks the links of the new text up at the next push`.
 
-### `folder-documents/edges-flag-edge-gone`
+### `folder-documents/edges-flag-link-removed`
 
-When a scan looks up the names of a file flagged `edges` whose bytes have not changed, a device MUST NOT create an edge that the file's edge lines showed before, or one for a body link that the item's text, as the working copy holds it, no longer has.
+When a pull writes into a file flagged `edges`, and the device's record of the file's links and embeds names the other item of a `references` edge that neither the new text nor an edge line of the file shows, a device MUST NOT write that edge as a line of the file.
 
-**Reason:** another client took the edge line or the link out, and the next pull writes that into the file. Made again, the edge would come back as a line that nobody wrote. An edge line that the device itself refused was never an edge, so it is judged again.
+**Reason:** the link was taken out, and its edge stays only until every link resolves (`folder-documents/body-unresolved-keeps-edges`). As a line in the file, it would ask for the edge again, and the removal would never be sent.
 
-**Tests:** `device/folders-held-links.test.ts › makes no edge again that another device took out, while a link of the note names no item`.
+**Tests:** `device/folders-held-links.test.ts › writes no line for a link taken out while another names no item, and removes its edge once every link resolves`.
 
 ### `folder-documents/edges-flag-status`
 
@@ -2222,7 +2222,7 @@ When a Markdown body already represents a `references` edge as a link or an embe
 
 ### `folder-documents/body-unlinked-edge-line`
 
-When a `references` edge has no matching body link, a device MUST render it as a frontmatter line without changing the body.
+When a `references` edge has no matching body link, a device MUST render it as a frontmatter line without changing the body, except where `folder-documents/edges-flag-link-removed` applies.
 
 **Tests:** `device/folders.test.ts › carries body links to edges, and an edge no link names to a line`.
 

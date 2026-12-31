@@ -12,7 +12,6 @@ pub(super) const COPY_WITHDRAWN: &str = "the conflicted copy asked for it was wi
 pub(super) const SAME_AS_COPY: &str =
     "it holds the text of a conflicted copy another file here is bound to";
 
-pub(super) const LOOKED_UP: &str = "is looked up once the server can be asked";
 pub(super) const LOCAL_REFUSAL: &str = "local item validation: ";
 pub(super) const OVER_LIMIT_SAID: &str = "This file is ";
 
@@ -100,15 +99,6 @@ impl Hold {
 
     pub(super) fn links(&self) -> bool {
         matches!(self, Hold::Edges(_) | Hold::EdgesWaiting(_))
-    }
-
-    /// The hold of links whose names the next scan looks up.
-    pub(super) fn links_to_look_up(links: &[String]) -> Option<Hold> {
-        let reasons: Vec<String> = links
-            .iter()
-            .map(|raw| format!("[[{raw}]] in its body {LOOKED_UP}"))
-            .collect();
-        (!reasons.is_empty()).then(|| Hold::EdgesWaiting(reasons.join("; ")))
     }
 
     pub(super) fn local_refusal(&self) -> bool {

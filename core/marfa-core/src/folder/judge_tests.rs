@@ -69,6 +69,31 @@ fn a_copys_lines_stay_due_while_its_file_holds_bytes_the_binding_does_not_record
 }
 
 #[test]
+fn a_link_to_no_item_alone_keeps_a_copy_from_neither_its_lines_nor_its_path() {
+    for (front, goes_on) in [("", true), ("child-of: \"[[Nobody]]\"\n", false)] {
+        let (dir, folder, _server) = online_folder(nothing_found());
+        let text = format!("---\ntitle: Copy\n{front}---\nSee [[Shelf]] and [[Nobody]].\n");
+        std::fs::write(dir.path().join("Shelf.md"), "shelf\n").unwrap();
+        std::fs::write(dir.path().join("Copy.md"), &text).unwrap();
+        folder.scan().unwrap();
+        landed(&folder, "Shelf.md");
+        let copy = landed(&folder, "Copy.md");
+        copy_due(&folder, "Copy.md", &text);
+        {
+            let conn = folder.core.conn().unwrap();
+            let mut bound = state::bound_at(&conn, "Copy.md").unwrap().unwrap();
+            assert!(bound.held.is_some(), "the witness: its link is flagged");
+            bound.bases.placement_due = true;
+            state::bind(&conn, &bound).unwrap();
+        }
+        let kept = folder.withheld().unwrap().contains_key(&copy);
+        assert_eq!(kept, goes_on, "{front}");
+        folder.add_copy_edges(&mut Vec::new()).unwrap();
+        assert_eq!(edges_due(&folder, "Copy.md"), !goes_on, "{front}");
+    }
+}
+
+#[test]
 fn a_pull_leaves_a_file_whose_edge_lines_wait_for_its_copy() {
     let (dir, folder) =
         super::test_support::answered_notes_in(serde_json::json!({ "query": {} }), &["Copy.md"]);

@@ -328,7 +328,7 @@ impl Folder {
                     &pull,
                     &unmatched,
                     &waiting,
-                    (&rows.items, &catalog, &edge_types),
+                    (&rows.items, &catalog),
                 )?,
                 None if added.contains(key) => FileStatus::new(key, None, "held").because(
                     "addition",
@@ -517,7 +517,7 @@ impl Folder {
         pull: &HashMap<String, bool>,
         unmatched: &HashSet<String>,
         waiting: &[QueuedWrite],
-        (items, catalog, edge_types): (&Items, &Catalog, &EdgeTypes),
+        (items, catalog): (&Items, &Catalog),
     ) -> Result<FileStatus> {
         let mut entry = FileStatus::new(&bound.path, Some(&bound.item_id), "held");
         let changed = hash.as_deref() != Some(bound.content_hash.as_str());
@@ -582,14 +582,10 @@ impl Folder {
             },
             _ => entry,
         };
-        let held = bound
-            .held
-            .as_ref()
-            .map(|held| Flagged::of(&bound.path, held));
-        if super::lines::text_held(&*self.core.conn()?, bound, edge_types, catalog)?
-            && let Some(held) = held
+        if let Some(held) = &bound.held
+            && super::lines::text_held(&*self.core.conn()?, bound)?
         {
-            return Ok(over(entry.flagged(held)));
+            return Ok(over(entry.flagged(Flagged::of(&bound.path, held))));
         }
         if let Some(refused) = bound
             .writes
@@ -638,8 +634,8 @@ impl Folder {
             }
         }
         if entry.flag.is_none() {
-            if let Some(links) = held {
-                entry = entry.flagged(links);
+            if let Some(held) = &bound.held {
+                entry = entry.flagged(Flagged::of(&bound.path, held));
             } else if let Some(refused) = bound.writes.refused.last() {
                 entry = entry.because(refused_flag(refused), refused.reason.clone());
             }

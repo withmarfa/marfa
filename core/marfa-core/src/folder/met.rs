@@ -55,37 +55,32 @@ pub(crate) fn refusals_met(
 impl Folder {
     /// folder-sync/refused-link-edge-met: read at a pull, as the edge can reach the copy before the refusal does.
     pub(super) fn settle_links_met(&self) -> Result<()> {
-        let rows = state::bound_held_or_refused(&*self.core.conn()?)?;
-        for mut bound in rows {
-            let mut standing = Vec::new();
-            for refused in &bound.writes.refused {
-                let met = match &refused.change {
-                    Change::Edge { line, shown: true } => {
-                        from_body(line)
-                            && self.holds_edge(&bound.item_id, line)?
-                            && !lines::in_front(&*self.core.conn()?, &bound, line)?
-                    }
-                    _ => false,
-                };
+        let records = state::records_refused(&*self.core.conn()?)?;
+        for mut record in records {
+            let catalog = crate::catalog::load(&*self.core.conn()?)?;
+            let path = record.written_at().to_string();
+            let bound = &mut record.bound;
+            let before = bound.writes.refused.len();
+            for refused in std::mem::take(&mut bound.writes.refused) {
+                let met = matches!(&refused.change, Change::Edge { line, shown: true }
+                    if !bound.lines.contains(line)
+                        && self.holds_edge(&bound.item_id, line)?
+                        && left_out_by_pull(
+                            &*self.core.conn()?,
+                            &catalog,
+                            (&bound.item_id, &path),
+                            line,
+                        )?);
                 if !met {
-                    standing.push(refused.clone());
+                    bound.writes.refused.push(refused);
                 }
             }
-            if standing.len() < bound.writes.refused.len() {
-                bound.writes.refused = standing;
-                state::bind(&*self.core.conn()?, &bound)?;
+            if bound.writes.refused.len() < before {
+                record.keep_writes(&*self.core.conn()?)?;
             }
         }
         Ok(())
     }
-}
-
-// Whether a link or an embed of a body makes an edge as `line` is.
-fn from_body(line: &Line) -> bool {
-    matches!(
-        (line.edge_type.as_str(), line.end),
-        (LINK_EDGE, End::From) | (ATTACHMENT_EDGE, End::To)
-    )
 }
 
 // Whether a pull now leaves the line out because the body shows it (`folder-documents/body-edge-not-repeated`),
@@ -96,7 +91,10 @@ fn left_out_by_pull(
     (item_id, path): (&str, &str),
     line: &Line,
 ) -> Result<bool> {
-    if !from_body(line) {
+    if !matches!(
+        (line.edge_type.as_str(), line.end),
+        (LINK_EDGE, End::From) | (ATTACHMENT_EDGE, End::To)
+    ) {
         return Ok(false);
     }
     let Some(item) = crate::store::item_by_id(tx, item_id)? else {
@@ -113,9 +111,7 @@ fn left_out_by_pull(
             return Ok(true);
         }
         let names = Names::load(tx, catalog, &BoundFiles)?;
-        return Ok(lines::body_links(tx, &item, body, catalog, &names)?
-            .items
-            .contains(&line.other));
+        return Ok(lines::body_links(tx, &item, body, catalog, &names)?.contains(&line.other));
     }
     if !embeds.contains(&line.other) {
         return Ok(false);

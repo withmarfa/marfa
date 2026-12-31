@@ -276,36 +276,36 @@ describe("links held until their target exists", () => {
     expect(text("Ticket.md")).toContain("theirs\n");
   });
 
-  it("makes no edge again that another device took out, while a link of the note names no item", async () => {
-    const { elsewhere, edgeElsewhere, door } = await seed();
+  it("writes no line for a link taken out while another names no item, and removes its edge once every link resolves", async () => {
+    const { elsewhere, door } = await seed();
+    const linked = () =>
+      [...door.edges.values()]
+        .filter((edge) => edge.edge_type === "references")
+        .map((edge) => edge.to_id);
     put("Decision.md", "The decision.\n");
-    put("Plan.md", "The plan.\n");
-    put(
-      "Ticket.md",
-      '---\nabout: "[[Plan]]"\n---\nSee [[Decision]] and [[Nowhere]].\n',
-    );
+    put("Ticket.md", "See [[Decision]] and [[Plan]].\n");
     await push();
-    const made = edges();
-    expect(made).toHaveLength(2);
-    // Taken in before the scan, as a watch takes changes in while no pass runs.
+    put("Ticket.md", text("Ticket.md").replace("[[Decision]] and ", ""));
+    await push();
     elsewhere(
       {
         id: created("Ticket"),
-        version: 2,
-        properties: { title: "Ticket", body: "See [[Nowhere]].\n" },
+        version: 3,
+        properties: { title: "Ticket", body: "See [[Plan]] soon.\n" },
       },
       "item.updated",
     );
-    for (const edge of [...door.edges.values()]) {
-      if (edge.edge_type !== "in-folder") edgeElsewhere("edge.deleted", edge);
-    }
-    const caught = await folder!.folder.device().catchUp();
-    expect(caught.ok, JSON.stringify(caught)).toBe(true);
     await push();
+    expect(text("Ticket.md")).toContain("See [[Plan]] soon.\n");
+    expect(text("Ticket.md")).not.toContain("references");
+    expect(linked(), "the edge stays while a link names no item").toEqual([
+      created("Decision"),
+    ]);
+
+    put("Plan.md", "The plan.\n");
     await push();
-    expect(edges()).toEqual(made);
-    expect(text("Ticket.md")).not.toContain("about:");
-    expect(text("Ticket.md")).not.toContain("Decision");
+    expect(linked()).toEqual([created("Plan")]);
+    expect(text("Ticket.md")).not.toContain("references");
   });
 
   it("resolves a link once its target, created on another device, is pulled in", async () => {
