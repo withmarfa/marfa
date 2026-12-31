@@ -943,7 +943,7 @@ impl Folder {
             let named = Field::Property(deferred.field.clone());
             match bound.is_some_and(|bound| bound.writes.refuses(&named)) {
                 true => properties.insert(deferred.field.clone(), title_of(&file.key).into()),
-                false => properties.remove(&deferred.field),
+                false => properties.shift_remove(&deferred.field),
             };
         }
         let changed = match bound {
