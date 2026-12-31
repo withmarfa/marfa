@@ -1535,7 +1535,7 @@ export interface paths {
         put?: never;
         /**
          * Move items to another type
-         * @description Moves every item of the type you can see, in any state, to another type as a bulk-action job. Once none remains, it rewrites the folders, views and webhooks that name the type. `dry_run: true` returns what it would do.
+         * @description Moves every item of the type you can see, in any state, to another type as a bulk-action job. Once none remains, it rewrites the folders, views and webhooks that name the type. `dry_run: true` returns what it would do. Takes an `Idempotency-Key`.
          */
         post: operations["moveType"];
         delete?: never;
