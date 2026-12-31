@@ -428,12 +428,13 @@ describe("a file whose base is unproven", () => {
     expect(questions(harness!)).toBe(1);
   });
 
-  it.each([
+  const unanswered: [string, Answer | undefined][] = [
     ["does not answer for", refusal(503, "unavailable", "Down")],
     ["refuses to show", refusal(403, "forbidden", "Not yours")],
     ["holds no item of", refusal(404, "item_not_found", "Item not found")],
     ["no longer shows in the item's history", undefined],
-  ] as const)(
+  ];
+  it.each(unanswered)(
     "leaves the one file whose recorded version the server %s, says why, and asks again at the next pull",
     async (_label, instead) => {
       const { rows, door, answering } = await behindOne("unproven-unanswered");
