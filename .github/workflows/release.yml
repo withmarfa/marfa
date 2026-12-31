@@ -547,6 +547,9 @@ jobs:
       - name: Read a text file, a PDF and a picture with the server unpacked from the archive
         run: bash scripts/release/prove-reading.sh "$RUNNER_TEMP/archive/marfa-$VERSION-linux-${{ matrix.arch }}.tar.gz" core/marfa-enrichment/fixtures
 
+      - name: Keep a directory in step with a folder, with the programs unpacked from the archive
+        run: bash scripts/release/prove-folder.sh "$RUNNER_TEMP/archive/marfa-$VERSION-linux-${{ matrix.arch }}.tar.gz"
+
   collect:
     name: Collect the release
     needs: [version, sign, programs-linux]

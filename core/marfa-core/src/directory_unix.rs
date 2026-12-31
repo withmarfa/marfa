@@ -1,9 +1,10 @@
+use super::Metadata;
 use rustix::fs::{self, AtFlags};
 pub(crate) use rustix::fs::{FileType, Mode, OFlags};
 use rustix::io::Errno;
 use std::{
     ffi::OsString,
-    fs::{File, Metadata},
+    fs::File,
     io::{self, Read},
     path::{Component, Path},
     sync::Arc,
@@ -96,7 +97,7 @@ impl Directory {
     }
 
     pub(crate) fn metadata(&self) -> io::Result<Metadata> {
-        self.file.metadata()
+        Metadata::of(&self.file)
     }
 
     /// What names the mounted volume the directory is on, the same each time it is mounted. A copy made block by block shares it.
@@ -304,8 +305,7 @@ impl Directory {
     }
 
     pub(crate) fn entry_metadata(&self, relative: &Path) -> io::Result<Metadata> {
-        self.open_file(relative, OFlags::RDONLY, Mode::empty())?
-            .metadata()
+        Metadata::of(&self.open_file(relative, OFlags::RDONLY, Mode::empty())?)
     }
 
     pub(crate) fn entry_stat(
@@ -508,7 +508,7 @@ impl Directory {
         use std::os::unix::fs::MetadataExt;
         let a = self.metadata()?;
         let b = other.metadata()?;
-        Ok(a.dev() == b.dev() && a.ino() == b.ino() && a.created().ok() == b.created().ok())
+        Ok(a.dev() == b.dev() && a.ino() == b.ino() && a.born == b.born)
     }
 }
 

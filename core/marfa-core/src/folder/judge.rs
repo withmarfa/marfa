@@ -430,7 +430,7 @@ impl Folder {
             born: metadata.as_ref().and_then(identity::born),
             executable: self
                 .keeps_permissions()
-                .then(|| metadata.as_ref().is_some_and(executable::of)),
+                .then(|| metadata.as_ref().is_some_and(|found| executable::of(found))),
             hash: state::hash(&bytes),
             id: super::id_named(&path, &bytes, read.as_ref()),
             line: read

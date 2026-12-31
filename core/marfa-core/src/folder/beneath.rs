@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::settings::Settings;
 use super::{Folder, STATE_DIR, identity, state};
-use crate::directory::{Directory, FileType, Mode, OFlags};
+use crate::directory::{Directory, FileType, Metadata, Mode, OFlags};
 use crate::error::CoreError;
 use crate::http::ByIdRead;
 use crate::{Result, catch_up, store};
@@ -330,7 +330,7 @@ fn holds(bound: &state::Bound, mut file: &std::fs::File) -> std::io::Result<bool
         return Ok(id == bound.item_id);
     }
     if bound.identity.is_some()
-        && identity::of(&file.metadata()?).map(|found| found.key()) == bound.identity
+        && identity::of(&Metadata::of(file)?).map(|found| found.key()) == bound.identity
     {
         return Ok(true);
     }

@@ -966,7 +966,9 @@ mod tests {
         let conn = folder.core.conn().unwrap();
         let (path, record) = state::taken(&conn).unwrap().pop().unwrap();
         let mut record = record.unwrap();
-        record.at = super::super::landing::identity(&std::fs::metadata(root.join(&path)).unwrap());
+        record.at = super::super::landing::identity(
+            &crate::directory::Metadata::at(&root.join(&path)).unwrap(),
+        );
         state::set_taken(&conn, &path, &record).unwrap();
         drop(conn);
 

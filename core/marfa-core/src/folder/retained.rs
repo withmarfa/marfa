@@ -10,7 +10,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::Result;
-use crate::directory::{Mode, OFlags};
+use crate::directory::{Metadata, Mode, OFlags};
 
 /// A file a directory keeps under a reserved name because a program might still write to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -315,7 +315,7 @@ fn bind_put_back(
     row: &state::Retained,
     path: &str,
     file: &std::fs::File,
-    metadata: &std::fs::Metadata,
+    metadata: &Metadata,
 ) -> Result<()> {
     let put = put_back_read(path, file);
     let tx = conn.unchecked_transaction()?;
@@ -385,9 +385,9 @@ fn settle_vanished(
 }
 
 enum At {
-    PutBack(std::fs::File, std::fs::Metadata),
+    PutBack(std::fs::File, Metadata),
     Ours,
-    Other(std::fs::Metadata),
+    Other(Metadata),
     Nothing,
 }
 
@@ -395,7 +395,7 @@ fn at_target(dir: &Directory, retained: &landing::Retained, ours: &landing::Obje
     let Ok(file) = dir.open_file(Path::new(&retained.target), OFlags::RDONLY, Mode::empty()) else {
         return At::Nothing;
     };
-    let Ok(metadata) = file.metadata() else {
+    let Ok(metadata) = Metadata::of(&file) else {
         return At::Nothing;
     };
     // A new file can land on a freed inode, so the birth time must match too.
@@ -1959,13 +1959,13 @@ mod tests {
         let (dir, folder) = scanned_folder();
         let root = dir.path().canonicalize().unwrap();
         std::fs::create_dir(root.join("Notes")).unwrap();
-        let at = landing::identity(&std::fs::metadata(root.join("Notes")).unwrap());
+        let at = landing::identity(&crate::directory::Metadata::at(&root.join("Notes")).unwrap());
         let conn = folder.core.conn().unwrap();
         for n in 0..200 {
             let id = format!("{n:032}");
             let kept = landing::reserved(&id);
             std::fs::write(root.join("Notes").join(&kept), "as set aside\n").unwrap();
-            let metadata = std::fs::metadata(root.join("Notes").join(&kept)).unwrap();
+            let metadata = crate::directory::Metadata::at(&root.join("Notes").join(&kept)).unwrap();
             let (device, inode) = landing::identity(&metadata);
             super::super::state::set_retained(
                 &conn,

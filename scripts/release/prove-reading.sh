@@ -14,29 +14,9 @@ fixtures=$(cd "$2" && pwd -P)
 
 READING_SECONDS=240
 
-for tool in curl jq openssl tar; do
-  command -v "$tool" > /dev/null || {
-    echo "::error::$tool is needed to prove the reading."
-    exit 1
-  }
-done
-
-# The server refuses a socket folder reached through a symbolic link, as /tmp is on a Mac.
-state=$(cd "$(mktemp -d /tmp/marfa-reading.XXXXXX)" && pwd -P)
-control=$(cd "$(mktemp -d /tmp/marfa-reading-control.XXXXXX)" && pwd -P)
-pid=
-cleanup() {
-  if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then kill -KILL "$pid" 2> /dev/null || true; fi
-  rm -rf "$state" "$control"
-}
-trap cleanup EXIT
-
-fail() {
-  echo "::error::$1"
-  echo "--- the server's log"
-  grep -iv -e 'setup code' -e 'recovery code' "$state/log" 2> /dev/null | tail -40 || true
-  exit 1
-}
+# shellcheck source=archive-server.sh
+source "$(dirname "$0")/archive-server.sh"
+need curl jq openssl tar
 
 tar -xzf "$archive" -C "$state" marfa-server
 server="$state/marfa-server"
@@ -77,25 +57,7 @@ prove_sandbox
 sentence="$state/sentence.txt"
 printf 'the quokka ledger, page one' > "$sentence"
 
-(
-  cd "$state"
-  exec env -i HOME="$state" PATH="$PATH" MARFA_PORT=0 MARFA_LISTEN_HOST=127.0.0.1 \
-    MARFA_DATABASE_PATH="$state/marfa.db" MARFA_BLOB_PATH="$state/blobs" \
-    MARFA_CONTROL_SOCKET="$control/marfa.sock" \
-    MARFA_KEY_SALT="$(openssl rand -hex 32)" MARFA_AUTH_SECRET="$(openssl rand -hex 32)" \
-    "$server"
-) > "$state/log" 2>&1 &
-pid=$!
-
-port=
-for _ in $(seq 1 120); do
-  port=$(awk 'match($0, /Marfa server listening on port [0-9]+/) { split(substr($0, RSTART, RLENGTH), w, " "); print w[6]; exit }' "$state/log")
-  [ -n "$port" ] && break
-  kill -0 "$pid" 2> /dev/null || fail "marfa-server ended before it listened."
-  sleep 0.5
-done
-[ -n "$port" ] || fail "marfa-server did not listen within a minute."
-url="http://127.0.0.1:$port"
+boot
 
 reply="$state/reply"
 request="$state/request.json"
@@ -188,14 +150,5 @@ for index in 0 1 2; do
   echo "the ${names[index]} read: ${text:0:60}"
 done
 
-kill -TERM "$pid"
-for _ in $(seq 1 20); do
-  kill -0 "$pid" 2> /dev/null || break
-  sleep 0.5
-done
-if kill -0 "$pid" 2> /dev/null; then fail "marfa-server did not stop within ten seconds of SIGTERM."; fi
-code=0
-wait "$pid" || code=$?
-pid=
-[ "$code" = 0 ] || fail "marfa-server stopped with status $code, not 0."
+stop marfa-server "$server_pid"
 echo "marfa-server read all three files and stopped with status 0"

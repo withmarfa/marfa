@@ -237,7 +237,7 @@ impl<W: Directories> Listening<W> {
     pub(super) fn reload(&mut self, lists: Option<Lists>) -> (bool, Vec<notify::Error>) {
         let changed = self.reach.replace(lists);
         let failures = match &mut self.tree {
-            Some(tree) if changed => tree.sync(&mut self.watcher, &self.reach),
+            Some(tree) if changed => tree.sync(&mut self.watcher, &self.reach, false),
             _ => Vec::new(),
         };
         (changed, failures)
@@ -288,10 +288,19 @@ impl<W: Directories> Listening<W> {
         found
     }
 
-    pub(super) fn ready(&mut self, touched: &mut Touched) -> Option<Vec<notify::Error>> {
+    pub(super) fn ready(
+        &mut self,
+        full: bool,
+        touched: &mut Touched,
+    ) -> Option<Vec<notify::Error>> {
         let mut failures = Vec::new();
         if let Some(tree) = &mut self.tree {
-            failures = tree.retry(&mut self.watcher, &self.reach);
+            let lost = touched.scope().is_none();
+            failures = if full || lost {
+                tree.sync(&mut self.watcher, &self.reach, lost)
+            } else {
+                tree.retry(&mut self.watcher, &self.reach)
+            };
         }
         let restored = self.restore();
         if self.remote || restored.is_some() {
@@ -329,7 +338,7 @@ impl Tree {
     ) -> Result<Vec<notify::Error>, notify::Error> {
         watcher.watch(&self.root)?;
         self.held.insert(self.root.clone());
-        Ok(self.sync(watcher, reach))
+        Ok(self.sync(watcher, reach, false))
     }
 
     fn reopen(
@@ -346,52 +355,42 @@ impl Tree {
         )
     }
 
-    fn sync(&mut self, watcher: &mut impl Directories, reach: &Reach) -> Vec<notify::Error> {
-        let mut wanted: BTreeSet<PathBuf> = entered_under(&self.root, &self.root, reach)
-            .into_iter()
-            .collect();
-        let state = self.state();
-        if is_directory(&state) {
-            wanted.insert(state);
+    // `again` asks for the held ones too: once events are lost, a name can hold another directory.
+    fn sync(
+        &mut self,
+        watcher: &mut impl Directories,
+        reach: &Reach,
+        again: bool,
+    ) -> Vec<notify::Error> {
+        // Before the walk: a moved directory keeps its one inotify watch, and this would end it under the new name.
+        for gone in self.held.extract_if(.., |held| !is_directory(held)) {
+            let _ = watcher.unwatch(&gone);
         }
-        let stale: Vec<PathBuf> = self
-            .held
-            .iter()
-            .filter(|held| !wanted.contains(*held))
-            .cloned()
-            .collect();
-        for directory in stale {
-            self.held.remove(&directory);
-            let _ = watcher.unwatch(&directory);
+        let standing = self.held.clone();
+        if again {
+            self.held.clear();
         }
-        self.unwatched
-            .retain(|directory| wanted.contains(directory));
-        self.add(watcher, wanted, false)
+        let mut from = vec![self.root.clone()];
+        from.extend(Some(self.state()).filter(|state| is_directory(state)));
+        let (met, failures) = self.enter(watcher, reach, from, false);
+        for stale in standing.difference(&met) {
+            self.held.remove(stale);
+            let _ = watcher.unwatch(stale);
+        }
+        self.unwatched.retain(|directory| met.contains(directory));
+        failures
     }
 
     fn retry(&mut self, watcher: &mut impl Directories, reach: &Reach) -> Vec<notify::Error> {
         let mut failures = Vec::new();
-        let mut pending = std::mem::take(&mut self.unwatched).into_iter();
-        while let Some(directory) = pending.next() {
-            if self.held.contains(&directory) || self.unwatched.contains(&directory) {
+        for directory in self.unwatched.clone() {
+            if self.held.contains(&directory) {
                 continue;
             }
-            let mut out = self
-                .add(watcher, BTreeSet::from([directory.clone()]), true)
-                .iter()
-                .any(out_of_watches);
-            if !out && self.held.contains(&directory) {
-                let below = entered_under(&self.root, &directory, reach)
-                    .into_iter()
-                    .collect();
-                let found = self.add(watcher, below, true);
-                out = found.iter().any(out_of_watches);
-                failures.extend(found);
-            }
-            if out {
-                self.unwatched
-                    .extend(pending.filter(|left| !self.held.contains(left)));
-                break;
+            match self.ask(watcher, &directory) {
+                Ok(()) => failures.extend(self.enter(watcher, reach, vec![directory], true).1),
+                Err(error) if out_of_watches(&error) => break,
+                Err(_) => {}
             }
         }
         failures
@@ -403,39 +402,46 @@ impl Tree {
         self.root.join(STATE_DIR)
     }
 
-    fn add(
+    // Each directory is watched before it is listed, so one made in it meanwhile is listed or raises an event.
+    fn enter(
         &mut self,
         watcher: &mut impl Directories,
-        wanted: BTreeSet<PathBuf>,
+        reach: &Reach,
+        mut pending: Vec<PathBuf>,
         stopping: bool,
-    ) -> Vec<notify::Error> {
+    ) -> (BTreeSet<PathBuf>, Vec<notify::Error>) {
+        let mut met = BTreeSet::new();
         let mut failures = Vec::new();
-        let mut wanted = wanted.into_iter();
-        while let Some(directory) = wanted.next() {
-            if self.held.contains(&directory) {
-                continue;
-            }
-            match watcher.watch(&directory) {
-                Ok(()) => {
-                    self.unwatched.remove(&directory);
-                    self.held.insert(directory);
-                }
-                Err(error) if matches!(error.kind, notify::ErrorKind::PathNotFound) => {
-                    self.unwatched.remove(&directory);
-                }
-                Err(error) => {
-                    self.unwatched.insert(directory);
-                    let out = out_of_watches(&error);
-                    failures.push(error);
-                    if stopping && out {
-                        self.unwatched
-                            .extend(wanted.filter(|left| !self.held.contains(left)));
-                        break;
+        let mut out = false;
+        while let Some(directory) = pending.pop() {
+            if !self.held.contains(&directory) {
+                if out {
+                    self.unwatched.insert(directory.clone());
+                } else if let Err(error) = self.ask(watcher, &directory) {
+                    out = stopping && out_of_watches(&error);
+                    if self.unwatched.insert(directory.clone()) {
+                        failures.push(error);
                     }
                 }
             }
+            if directory != self.state() {
+                pending.extend(entered_in(&self.root, &directory, reach));
+            }
+            met.insert(directory);
         }
-        failures
+        (met, failures)
+    }
+
+    fn ask(&mut self, watcher: &mut impl Directories, directory: &Path) -> notify::Result<()> {
+        match watcher.watch(directory) {
+            Ok(()) => {
+                self.held.insert(directory.to_path_buf());
+            }
+            Err(error) if matches!(error.kind, notify::ErrorKind::PathNotFound) => {}
+            Err(error) => return Err(error),
+        }
+        self.unwatched.remove(directory);
+        Ok(())
     }
 
     fn follow(
@@ -454,6 +460,8 @@ impl Tree {
             EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
                 for path in &event.paths {
                     self.left(watcher, path);
+                    // A moved directory's own event names its old path, which another can hold by then.
+                    failures.extend(self.arrived(watcher, reach, path));
                 }
             }
             EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
@@ -481,17 +489,15 @@ impl Tree {
             .ok()
             .and_then(Path::to_str)
             .is_some_and(|relative| reach.enters(relative));
-        if self.held.contains(path) || !inside_watched || !is_directory(path) {
+        if self.held.contains(path)
+            || !inside_watched
+            || !is_directory(path)
+            || !(enters || path == self.state())
+        {
             return Vec::new();
         }
-        let wanted = if path == self.state() {
-            BTreeSet::from([path.to_path_buf()])
-        } else if enters {
-            entered_under(&self.root, path, reach).into_iter().collect()
-        } else {
-            return Vec::new();
-        };
-        self.add(watcher, wanted, false)
+        self.enter(watcher, reach, vec![path.to_path_buf()], false)
+            .1
     }
 
     fn left(&mut self, watcher: &mut impl Directories, path: &Path) {
@@ -518,30 +524,21 @@ fn is_directory(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
 }
 
-fn entered_under(root: &Path, from: &Path, reach: &Reach) -> Vec<PathBuf> {
-    let mut found = vec![from.to_path_buf()];
-    let mut pending = vec![from.to_path_buf()];
-    while let Some(directory) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                continue;
-            }
-            let path = entry.path();
-            let enters = path
-                .strip_prefix(root)
+fn entered_in(root: &Path, directory: &Path, reach: &Reach) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.strip_prefix(root)
                 .ok()
                 .and_then(Path::to_str)
-                .is_some_and(|relative| reach.enters(relative));
-            if enters {
-                found.push(path.clone());
-                pending.push(path);
-            }
-        }
-    }
-    found
+                .is_some_and(|relative| reach.enters(relative))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -948,7 +945,7 @@ mod tests {
         assert!(reach.replace(Some(Lists::new(&[], &lines(&["notes/"])).unwrap())));
         recorder.asked.clear();
         recorder.dropped.clear();
-        tree.sync(&mut recorder, &reach);
+        tree.sync(&mut recorder, &reach, false);
         assert!(!recorder.dropped.contains(&root.join(".marfa")));
     }
 
@@ -991,7 +988,7 @@ mod tests {
         );
         assert!(reach.replace(Some(Lists::new(&[], &lines(&["cache/"])).unwrap())));
         recorder.asked.clear();
-        assert!(tree.sync(&mut recorder, &reach).is_empty());
+        assert!(tree.sync(&mut recorder, &reach, false).is_empty());
         assert_eq!(
             relative(root, &recorder.asked),
             names(&["node_modules", "node_modules/pkg"])
@@ -1026,6 +1023,113 @@ mod tests {
             relative(dir.path(), &limited.0.asked),
             names(&["", "light"])
         );
+    }
+
+    #[test]
+    fn a_directory_made_while_the_one_above_it_is_being_watched_is_watched() {
+        struct Making(Recorder);
+        impl Directories for Making {
+            fn watch(&mut self, directory: &Path) -> notify::Result<()> {
+                if directory.ends_with("notes") {
+                    std::fs::create_dir_all(directory.join("late")).unwrap();
+                }
+                self.0.watch(directory)
+            }
+
+            fn unwatch(&mut self, directory: &Path) -> notify::Result<()> {
+                self.0.unwatch(directory)
+            }
+        }
+        let dir = folder_of(&["notes"]);
+        let mut making = Making(Recorder::default());
+        let mut tree = Tree::new(dir.path().to_path_buf());
+        tree.open(&mut making, &reaching(&[])).unwrap();
+        assert_eq!(
+            relative(dir.path(), &making.0.asked),
+            names(&["", "notes", "notes/late"])
+        );
+    }
+
+    fn asked_when_ready(
+        dir: &tempfile::TempDir,
+        change: impl FnOnce(&Path),
+        events: &[notify::Event],
+    ) -> BTreeSet<String> {
+        let root = dir.path();
+        let (mut listening, _) =
+            Listening::by_directory(Recorder::default(), root, reaching(&[])).unwrap();
+        listening.watcher.asked.clear();
+        change(root);
+        let mut touched = Touched::default();
+        for event in events {
+            touched.hear(root, event);
+        }
+        listening.ready(false, &mut touched);
+        relative(root, &listening.watcher.asked)
+    }
+
+    #[test]
+    fn a_directory_made_while_events_were_lost_is_watched_before_the_next_pass() {
+        let lost = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        let make = |root: &Path| std::fs::create_dir_all(root.join("notes/unheard")).unwrap();
+        let dir = folder_of(&["notes"]);
+        assert!(asked_when_ready(&dir, make, &[lost]).contains("notes/unheard"));
+        // The witness: with no events lost, a pass asks for nothing.
+        assert!(asked_when_ready(&dir, |_| (), &[]).is_empty());
+    }
+
+    #[test]
+    fn a_directory_replaced_while_events_were_lost_is_watched_again() {
+        let lost = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        let replace = |root: &Path| {
+            std::fs::remove_dir(root.join("notes")).unwrap();
+            std::fs::create_dir(root.join("notes")).unwrap();
+        };
+        let dir = folder_of(&["notes"]);
+        assert!(asked_when_ready(&dir, replace, &[lost]).contains("notes"));
+    }
+
+    #[test]
+    fn a_directory_no_event_named_is_watched_before_a_full_pass() {
+        let dir = folder_of(&["notes"]);
+        let root = dir.path();
+        let (mut listening, _) =
+            Listening::by_directory(Recorder::default(), root, reaching(&[])).unwrap();
+        listening.watcher.asked.clear();
+        std::fs::create_dir(root.join("notes/unheard")).unwrap();
+        // The witness: a pass that reads only what events name asks for nothing.
+        listening.ready(false, &mut Touched::default());
+        assert!(listening.watcher.asked.is_empty());
+        listening.ready(true, &mut Touched::default());
+        assert_eq!(
+            relative(root, &listening.watcher.asked),
+            names(&["notes/unheard"])
+        );
+    }
+
+    #[test]
+    fn a_directory_that_took_a_moved_ones_name_stays_watched() {
+        let dir = folder_of(&["site", "site.new"]);
+        let root = dir.path();
+        let (mut listening, _) =
+            Listening::by_directory(Recorder::default(), root, reaching(&[])).unwrap();
+        std::fs::rename(root.join("site"), root.join("site.old")).unwrap();
+        std::fs::rename(root.join("site.new"), root.join("site")).unwrap();
+        let moved = |mode, name: &str| {
+            notify::Event::new(EventKind::Modify(ModifyKind::Name(mode))).add_path(root.join(name))
+        };
+        for event in [
+            moved(RenameMode::From, "site"),
+            moved(RenameMode::To, "site.old"),
+            moved(RenameMode::From, "site.new"),
+            moved(RenameMode::To, "site"),
+            // The moved directory's own event, under the name it had.
+            moved(RenameMode::From, "site"),
+        ] {
+            listening.follow(&event);
+        }
+        let held = &listening.tree.as_ref().unwrap().held;
+        assert!(held.contains(&root.join("site")));
     }
 
     #[cfg(target_os = "linux")]
@@ -1107,6 +1211,58 @@ mod tests {
         assert!(!hears(&root.join("node_modules/pkg/x.js")));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_inotify_watch_hears_the_directories_that_changed_while_its_queue_was_full() {
+        use std::sync::{Arc, Mutex, mpsc};
+        use std::time::Duration;
+        let dir = folder_of(&["a/moved", "a/replaced", "b"]);
+        let root = dir.path().canonicalize().unwrap();
+        for note in ["one.md", "two.md"] {
+            std::fs::write(root.join(note), "x").unwrap();
+        }
+        let (sender, events) = mpsc::channel();
+        let reader = Arc::new(Mutex::new(()));
+        let held = Arc::clone(&reader);
+        let watcher = notify::recommended_watcher(move |event| {
+            drop(held.lock());
+            let _ = sender.send(event);
+        })
+        .unwrap();
+        let (mut listening, _) = Listening::start(watcher, &root, reaching(&[])).unwrap();
+        let stopped = reader.lock().unwrap();
+        let most = std::fs::read_to_string("/proc/sys/fs/inotify/max_queued_events").unwrap();
+        // Two files by turns: the system joins an event to an equal one before it.
+        for _ in 0..most.trim().parse::<usize>().unwrap() {
+            std::fs::File::open(root.join("one.md")).unwrap();
+            std::fs::File::open(root.join("two.md")).unwrap();
+        }
+        std::fs::rename(root.join("a/moved"), root.join("b/moved")).unwrap();
+        std::fs::remove_dir(root.join("a/replaced")).unwrap();
+        std::fs::create_dir(root.join("a/replaced")).unwrap();
+        std::fs::create_dir(root.join("b/made")).unwrap();
+        drop(stopped);
+        let mut touched = Touched::default();
+        while touched.scope().is_some() {
+            let event = events
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            listening.follow(&event);
+            if event.need_rescan() {
+                touched.hear(&root, &event);
+            }
+        }
+        listening.ready(false, &mut touched);
+        for name in ["b/moved", "a/replaced", "b/made"] {
+            let note = root.join(name).join("note.md");
+            std::fs::write(&note, "x").unwrap();
+            let heard = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(5)).ok())
+                .any(|event| event.unwrap().paths.contains(&note));
+            assert!(heard, "{name}");
+        }
+    }
+
     struct Refusing {
         refused: BTreeSet<PathBuf>,
     }
@@ -1156,7 +1312,7 @@ mod tests {
         assert!(tree.held.contains(&root.join("a")));
         let mut reach = reach;
         assert!(reach.replace(Some(Lists::new(&[], &lines(&["c/"])).unwrap())));
-        tree.sync(&mut watcher, &reach);
+        tree.sync(&mut watcher, &reach, false);
         assert!(tree.unwatched.is_empty());
     }
 
@@ -1226,7 +1382,7 @@ mod tests {
             assert!(failures.is_empty());
             listening.stored(cause.as_ref());
             let mut touched = Touched::default();
-            listening.ready(&mut touched);
+            listening.ready(false, &mut touched);
             touched.scope().is_none()
         };
         // The witness: every directory watched and no remote storage.
@@ -1247,7 +1403,7 @@ mod tests {
                 Listening::by_directory(watcher, dir.path(), reaching(&[])).unwrap();
             assert_eq!(failures.len(), refused.len());
             let mut touched = Touched::default();
-            listening.ready(&mut touched);
+            listening.ready(false, &mut touched);
             (listening.unwatched().len(), touched.scope().is_none())
         };
         // The witness: a watch the system will not trust does make a pass walk.
@@ -1262,7 +1418,7 @@ mod tests {
             .unwrap();
             listening.stored(Some(&StorageCause::NetworkFileSystem("nfs".into())));
             let mut touched = Touched::default();
-            listening.ready(&mut touched);
+            listening.ready(false, &mut touched);
             (0, touched.scope().is_none())
         };
         assert!(walks);

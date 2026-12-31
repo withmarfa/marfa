@@ -1,9 +1,5 @@
-use std::{
-    ffi::OsString,
-    fs::{File, Metadata},
-    io,
-    path::Path,
-};
+use super::Metadata;
+use std::{ffi::OsString, fs::File, io, path::Path};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Directory {

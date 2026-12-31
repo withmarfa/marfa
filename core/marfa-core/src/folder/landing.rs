@@ -1,8 +1,7 @@
 use super::writers::{Census, Writers};
-use crate::directory::Directory;
-use crate::directory::{Mode, OFlags};
+use crate::directory::{Directory, Metadata, Mode, OFlags};
 use serde::{Deserialize, Serialize};
-use std::fs::{File, Metadata};
+use std::fs::File;
 #[cfg(test)]
 use std::io::Write;
 use std::io::{self, Read, Seek};
@@ -268,7 +267,7 @@ fn land_flushed(
             Flush::Ordered(_) => order(&file)?,
         }
         // Before the rename: a later path lookup might describe a person's save.
-        let written = file.metadata()?;
+        let written = Metadata::of(&file)?;
         save_meanwhile(dir, target);
         if !still(read.as_ref().map(|read| read.bytes.as_slice())) {
             return Err(Unlanded::Changed);
@@ -380,7 +379,7 @@ impl Held {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let metadata = file.metadata()?;
+        let metadata = Metadata::of(&file)?;
         let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
         file.read_to_end(&mut bytes)?;
         Ok(Some(Held {
@@ -632,7 +631,7 @@ pub(crate) fn keep_text(aside: &Directory, target: &str, bytes: &[u8]) -> io::Re
         discard(aside, &name)?;
         return Err(error);
     }
-    let metadata = file.metadata()?;
+    let metadata = Metadata::of(&file)?;
     let (device, inode) = identity(&metadata);
     Ok(Retained {
         id,
@@ -670,7 +669,7 @@ fn let_go(
 ) -> io::Result<LetGo> {
     // Taken before the bytes are checked so a later write shows, and writers asked
     // before so none can close after the answer with its last bytes unchecked.
-    let metadata = proved.file.metadata()?;
+    let metadata = Metadata::of(proved.file)?;
     let writers = guard
         .writers
         .current()
@@ -755,7 +754,7 @@ pub(crate) fn settle_retained(
     now: u64,
 ) -> io::Result<Settled> {
     let name = Path::new(&retained.kept);
-    let metadata = file.metadata()?;
+    let metadata = Metadata::of(file)?;
     let at = identity(&metadata);
     if !is_reserved(name)
         || at != (retained.read.device, retained.read.inode)
@@ -1209,7 +1208,7 @@ pub(crate) fn settle(
             Found::Ours => guard.aside.unlink(name)?,
             Found::Read => {
                 let file = guard.aside.open_file(name, OFlags::RDONLY, Mode::empty())?;
-                if identity(&file.metadata()?)
+                if identity(&Metadata::of(&file)?)
                     != (displacement.read.device, displacement.read.inode)
                 {
                     drop(put_back(dir, guard, target, name, known)?);
@@ -1926,7 +1925,7 @@ mod tests {
             let before = std::fs::metadata(&target).unwrap();
             assert_eq!(before.created().unwrap(), created);
             write(&target, b"new", |_| true).unwrap();
-            let after = std::fs::metadata(&target).unwrap();
+            let after = Metadata::at(&target).unwrap();
             assert!(super::super::identity::born(&after).is_some());
         }
     }

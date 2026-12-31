@@ -1101,7 +1101,7 @@ impl Folder {
                     }),
                 executable: self
                     .keeps_permissions()
-                    .then(|| metadata.as_ref().is_some_and(executable::of)),
+                    .then(|| metadata.as_ref().is_some_and(|found| executable::of(found))),
                 hash: state::hash(&bytes),
                 text,
                 id,

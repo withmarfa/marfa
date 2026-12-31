@@ -3,8 +3,8 @@ use std::io::Read;
 
 use super::detached::{On, Volumes, beneath};
 use super::{
-    Directory, Duration, Flagged, HashMap, Lists, Path, PathBuf, RefCell, STATE_DIR, SystemTime,
-    identity, landing, lists, require_birth,
+    Directory, Duration, Flagged, HashMap, Lists, Metadata, Path, PathBuf, RefCell, STATE_DIR,
+    SystemTime, identity, landing, lists, require_birth,
 };
 
 pub(super) fn captured_identities(
@@ -151,7 +151,7 @@ pub(super) fn is_loop(_: &std::io::Error) -> bool {
 #[derive(Clone)]
 pub(super) struct WalkRoute {
     pub(super) root: Directory,
-    pub(super) steps: Vec<(std::ffi::OsString, std::fs::Metadata)>,
+    pub(super) steps: Vec<(std::ffi::OsString, Metadata)>,
 }
 
 impl WalkRoute {
@@ -182,7 +182,7 @@ impl WalkRoute {
 }
 
 #[cfg(unix)]
-pub(super) fn same_file(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+pub(super) fn same_file(left: &Metadata, right: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     left.dev() == right.dev()
         && left.ino() == right.ino()
@@ -194,23 +194,21 @@ pub(super) fn same_birth(left: Option<u128>, right: Option<u128>) -> bool {
 }
 
 #[cfg(not(unix))]
-pub(super) fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+pub(super) fn same_file(_: &Metadata, _: &Metadata) -> bool {
     false
 }
 
 pub(super) struct Captured {
     route: WalkRoute,
     name: std::ffi::OsString,
-    pub(super) metadata: RefCell<std::fs::Metadata>,
+    pub(super) metadata: RefCell<Metadata>,
     pub(super) looked: Cell<(SystemTime, SystemTime)>,
     pub(super) volume: super::state::Volume,
 }
 
-fn stat_timed(
-    file: &std::fs::File,
-) -> std::io::Result<(std::fs::Metadata, (SystemTime, SystemTime))> {
+fn stat_timed(file: &std::fs::File) -> std::io::Result<(Metadata, (SystemTime, SystemTime))> {
     let before = SystemTime::now();
-    let metadata = file.metadata()?;
+    let metadata = Metadata::of(file)?;
     Ok((metadata, (before, SystemTime::now())))
 }
 
