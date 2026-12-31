@@ -60,7 +60,10 @@ fn a_folder_at_schema_11_is_read_without_advice_to_remove_it_and_upgraded_by_its
     std::fs::remove_file(from.path().join("held.txt")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 1);
     past_the_grace(&a, "held.txt");
-    let swept = a.scan().unwrap();
+    let swept = {
+        let _sealed = crate::test_folders::locked(other.path(), 0o000);
+        a.scan().unwrap()
+    };
     assert_eq!(swept.deleted, 0, "{swept:?}");
     assert!(
         swept.unsure.iter().any(|file| file.path == "held.txt"),

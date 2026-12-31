@@ -27,7 +27,7 @@ pub(super) fn remembering(ids: [&str; 2]) -> (tempfile::TempDir, Folder, tempfil
     std::fs::remove_file(from.path().join("first.txt")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 1);
     past_the_grace(&a, "first.txt");
-    trashed_once_held(&a, "first.txt");
+    trashed_once_held(&a, "first.txt", other.path());
     drop(b);
     assert!(Folder::forget(other.path()).unwrap());
     std::fs::remove_file(from.path().join("held.txt")).unwrap();
@@ -36,8 +36,11 @@ pub(super) fn remembering(ids: [&str; 2]) -> (tempfile::TempDir, Folder, tempfil
     (from, a, other)
 }
 
-fn trashed_once_held(a: &Folder, path: &str) {
-    let swept = a.scan().unwrap();
+fn trashed_once_held(a: &Folder, path: &str, other: &Path) {
+    let swept = {
+        let _sealed = crate::test_folders::locked(other, 0o000);
+        a.scan().unwrap()
+    };
     assert_eq!(swept.deleted, 0, "{swept:?}");
     assert!(
         swept.unsure.iter().any(|file| file.path == path),
@@ -208,7 +211,7 @@ fn beside_a_listed_folder(
     std::fs::remove_file(from.path().join("first.txt")).unwrap();
     a.scan().unwrap();
     past_the_grace(&a, "first.txt");
-    trashed_once_held(&a, "first.txt");
+    trashed_once_held(&a, "first.txt", other.path());
     (from, a, other, b)
 }
 

@@ -77,6 +77,7 @@ fn a_folder_opens_shows_and_scans_while_another_process_holds_the_registry_lock(
     assert_eq!(a.scan().unwrap().missing, 1);
     past_the_grace(&a, "held.txt");
     drop(a);
+    let _sealed = crate::test_folders::locked(other.path(), 0o000);
 
     let held = std::fs::OpenOptions::new()
         .write(true)

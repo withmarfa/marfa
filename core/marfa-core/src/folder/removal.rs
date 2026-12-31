@@ -596,7 +596,7 @@ pub(super) fn flagged_for(flagged: &[Flagged], item_id: &str, path: &str) -> Opt
 mod tests {
     use super::super::registry;
     use super::super::test_support::{
-        carried_by, deletes_queued, folder_with, landed, past_the_grace, settled_under,
+        answering, carried_by, deletes_queued, folder_with, landed, past_the_grace, settled_under,
     };
     #[cfg(debug_assertions)]
     use super::super::test_support::{state_held, transitions_queued, trashed_elsewhere};
@@ -1411,23 +1411,29 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmed_removal_under_a_raised_threshold_moves_the_files_found_in_another_folder_and_holds_the_rest()
+    fn a_confirmed_removal_under_a_raised_threshold_moves_the_files_found_in_another_folder_holds_those_alike_and_deletes_the_rest()
      {
         let (_, _registry) = registry::tests::own_registry();
         let names: Vec<String> = (0..15).map(|n| format!("note {n}.md")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let paused = paused_over("01a00000-0000-7000-8000-00000000c604", &names);
+        let Paused {
+            dir: _dir,
+            away,
+            folder,
+            ..
+        } = paused_over("01a00000-0000-7000-8000-00000000c604", &names);
+        let (folder, _server) = answering(folder);
+        let folder = &folder;
         let (other, _peer) = folder_with(
             "01a00000-0000-7000-8000-00000000c605",
             serde_json::json!({ "query": {} }),
             None,
         );
         for name in &names[..5] {
-            std::fs::rename(paused.away.path().join(name), other.path().join(name)).unwrap();
+            std::fs::rename(away.path().join(name), other.path().join(name)).unwrap();
         }
-        let folder = &paused.folder;
-        for name in &names {
-            past_the_grace(folder, name);
+        for name in &names[5..10] {
+            std::fs::write(other.path().join(name), "words of its own\n").unwrap();
         }
         settled_under(
             folder,
@@ -1439,19 +1445,18 @@ mod tests {
         let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(
             (confirmed.moved, confirmed.deleted),
-            (5, 0),
+            (5, 5),
             "{confirmed:?}"
         );
-        assert_eq!(confirmed.unsure.len(), 10, "{confirmed:?}");
+        assert_eq!(confirmed.unsure.len(), 5, "{confirmed:?}");
         assert!(
-            confirmed
-                .unsure
-                .iter()
-                .all(|file| file.reason.contains("another folder is on this computer")),
+            confirmed.unsure.iter().all(|file| file
+                .reason
+                .contains(&*other.path().join(&file.path).to_string_lossy())),
             "{confirmed:?}"
         );
-        assert!(deletes_queued(folder).is_empty());
-        assert_eq!(folder.held_files().unwrap().len(), 10);
+        assert_eq!(deletes_queued(folder).len(), 5);
+        assert_eq!(folder.held_files().unwrap().len(), 5);
     }
 
     #[test]

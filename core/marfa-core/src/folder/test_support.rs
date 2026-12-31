@@ -302,24 +302,28 @@ pub(super) fn watched_notes_in(
     names: &[&str],
 ) -> (ScannedDir, Folder, crate::scripted::Scripted, watch::Passes) {
     let (dir, folder) = answered_notes_in(settings, names);
-    drop(folder);
-    let server = crate::scripted::Scripted::start();
-    let folder = opened_for_fixture(
-        Folder::open(
-            dir.path(),
-            Some(crate::Server {
-                url: server.url(),
-                key: "fixture".into(),
-            }),
-        )
-        .unwrap(),
-    );
+    let (folder, server) = answering(folder);
     let mut passes = watch::Passes::default();
     rendered();
     passes.run(&folder, true).unwrap();
     assert!(rendered() > 0, "the first pass rendered no file");
     settle(&folder, &mut passes);
     (dir, folder, server, passes)
+}
+
+/// The folder opened again on a server that answers as the instance its copy names.
+pub(super) fn answering(folder: Folder) -> (Folder, crate::scripted::Scripted) {
+    let root = folder.root.clone();
+    drop(folder);
+    let server = crate::scripted::Scripted::start();
+    let on = crate::Server {
+        url: server.url(),
+        key: "fixture".into(),
+    };
+    (
+        opened_for_fixture(Folder::open(root, Some(on)).unwrap()),
+        server,
+    )
 }
 
 /// Answers the writes of an item, and of its place in the folder, as a server at its limit does.

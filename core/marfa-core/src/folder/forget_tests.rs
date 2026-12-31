@@ -121,7 +121,7 @@ fn forgetting_a_gone_folder_lets_its_held_delete_be_decided_again_and_sent_with_
 }
 
 #[test]
-fn a_delete_released_by_a_forget_is_held_again_while_another_listed_folder_stands() {
+fn a_delete_released_by_a_forget_is_held_again_while_another_listed_folder_cannot_be_read() {
     let (_, _registry) = registry::tests::own_registry();
     let (from, a, other) = remembering([
         "01a00000-0000-7000-8000-000000357803",
@@ -145,6 +145,7 @@ fn a_delete_released_by_a_forget_is_held_again_while_another_listed_folder_stand
         "{forgotten:?}"
     );
     let a = Folder::open(from.path(), None).unwrap();
+    let _sealed = crate::test_folders::locked(third.path(), 0o000);
     let decided = a.scan().unwrap();
     assert_eq!(decided.deleted, 0, "{decided:?}");
     let reason = &decided.unsure.first().expect("held again").reason;
