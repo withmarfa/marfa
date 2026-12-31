@@ -3272,7 +3272,7 @@ marfa webhooks create [OPTIONS] --delivery-url <URL> --event <EVENT>
 | --- | --- |
 | `--delivery-url <URL>` | Where to deliver. Named `--delivery-url` because `--url` is the server. |
 | `--event <EVENT>` | An event name from the vocabulary, repeatable; `*` is refused. |
-| `--type-filter <TYPE>` | Only events for items of this type. |
+| `--type-filter <TYPE>` | Only events for items of this type or pattern. Without it, items of hidden types (`system.*` and `app.*`) are left out: to hear them, name the type, or a pattern under `app.`. |
 | `--secret <SECRET>` | The secret deliveries are signed with. Omitted, the server mints one. |
 
 ### marfa webhooks list
