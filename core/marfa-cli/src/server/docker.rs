@@ -17,9 +17,6 @@ use crate::server::run::REFUSED;
 
 const CONTAINER_SERVER: &str = "/usr/local/bin/marfa-server";
 const CONTAINER_DATABASE: &str = "/data/marfa.db";
-/// The first release whose server answers `--can-open`.
-pub const FIRST_ASKED: &str = "0.0.76";
-
 const PROBE_LIMIT: Duration = Duration::from_secs(120);
 
 pub struct Docker {
@@ -180,7 +177,7 @@ impl Docker {
         self.succeed(&["pull", "--quiet", image]).map(|_| ())
     }
 
-    /// `None` when it could not be asked: a server asked to start judges both again. An image before [`FIRST_ASKED`] knows no such question. The values reach the container through this command's environment, never its arguments.
+    /// `None` when it could not be asked: a server asked to start judges both again. The values reach the container through this command's environment, never its arguments.
     pub fn will_not_open(
         &self,
         image: &str,

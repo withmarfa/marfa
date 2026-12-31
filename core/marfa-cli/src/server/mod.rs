@@ -24,7 +24,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Args, Subcommand, ValueEnum};
-use marfa_rules::update_record::names_a_release;
 
 use crate::error::CliError;
 use crate::output::Printer;
@@ -76,13 +75,10 @@ pub enum ServerCommand {
     /// database and settings, and changes nothing when it does not. When the programs the
     /// service runs were already replaced, it puts back the programs that last ran on the
     /// install, which its service keeps, and otherwise the error says how to put that release
-    /// back. When a release up to 0.0.85 last served the database, which names none, the error
-    /// says the release cannot be told and gives the general way back. A release that could
-    /// not be asked is started. When a native release then refuses the database, its service
-    /// puts back the programs that last ran on the install and starts them, and a Docker
-    /// install starts its earlier release again. A Docker image before 0.0.76 cannot be asked,
-    /// so it is refused. The way to move is then to export, make a new install of the
-    /// other release and restore the archive there.
+    /// back. A release that could not be asked is started. When a native release then refuses
+    /// the database, its service puts back the programs that last ran on the install and
+    /// starts them, and a Docker install starts its earlier release again. The way to move is
+    /// then to export, make a new install of the other release and restore the archive there.
     ///
     /// To go back to an earlier release, install it the way you installed marfa and run this
     /// command with its `marfa`, or with `--release` for Docker.
@@ -111,9 +107,7 @@ pub enum ServerCommand {
     /// `marfa server upgrade` moves the install. A `marfa` of the same
     /// release at another path is named there while the program the service
     /// runs is still in place; once that program is gone, `marfa server
-    /// upgrade` names the new one. When a release up to 0.0.85 last served the database, which
-    /// names none, the release the install is on cannot be told, and `marfa server upgrade`
-    /// moves it.
+    /// upgrade` names the new one.
     ///
     /// On a Mac with a Docker install, this starts Docker's engine first if it
     /// is down: it is what the login agent runs.
@@ -345,7 +339,7 @@ pub fn run(command: ServerCommand, out: &Printer) -> Result<(), CliError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct State {
     name: String,
-    /// Releases up to 0.0.85 do not update this line when they update themselves, so for a native install no decision reads it.
+    /// The image a Docker install is on; a native install records none.
     release: Option<String>,
     port: u16,
     access: Access,
@@ -611,9 +605,7 @@ impl Folder {
             .transpose()?;
         let release = match runtime {
             Runtime::Docker => Some(field("MARFA_RELEASE")?),
-            Runtime::Native => dotenv
-                .get("MARFA_RELEASE")
-                .filter(|release| names_a_release(release)),
+            Runtime::Native => None,
         };
         let state = State {
             name: field("MARFA_NAME")?,

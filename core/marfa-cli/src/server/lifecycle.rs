@@ -18,7 +18,7 @@ use super::service::{Control, Manager, Service};
 use super::{
     Access, DirArgs, Folder, IMAGE, Runtime, StartArgs, State, Steps, UninstallArgs, UpgradeArgs,
     checked_release, files, health_url, http_agent, launchd, moved_only_by_upgrade, native,
-    own_release, parse_release, shell_word, tailscale,
+    own_release, shell_word, tailscale,
 };
 use crate::error::CliError;
 use crate::macos_access;
@@ -206,10 +206,6 @@ fn upgrade_native(
         if let (Some(started), false) = (&started, out.json) {
             started.say_unconfirmed(state.port);
         }
-        // Earlier releases' `marfa` reads the release here, and cannot run the service without
-        // it, so it is written only once the target runs: an owner who puts the earlier release
-        // back after a refusal finds the line as that release left it.
-        dotenv.set("MARFA_RELEASE", &target)?;
         let kept = files::kept_for(state.manager).dotenv;
         // What a server that another command started was started with is not known here.
         if started.is_some_and(|started| started.confirmed()) {
@@ -267,7 +263,6 @@ fn running_release(port: u16) -> Option<String> {
         .and_then(|body| body["version"].as_str().map(str::to_string))
 }
 
-/// The `MARFA_RELEASE` line in `.env` is no source: `marfa` and `marfa-server` up to 0.0.85 do not keep it up to date when they update themselves, so it may name an earlier release than the one that last served.
 pub(super) fn install_release(folder: &Folder, running: Option<String>) -> Result<String, String> {
     if let Some(running) = running {
         return Ok(running);
@@ -276,7 +271,7 @@ pub(super) fn install_release(folder: &Folder, running: Option<String>) -> Resul
     match served_release(&database) {
         Ok(Some(served)) => Ok(served),
         Ok(None) => Err(format!(
-            "{} does not exist: a release up to 0.0.85 last served the database, and those write none",
+            "{} does not exist",
             release_record(&database).display()
         )),
         Err(error) => Err(format!(
@@ -368,7 +363,7 @@ fn put_back_by(from: Option<&str>, program: &Path, homebrew: bool, dir: &Path) -
     let dir = shell_word(dir);
     let Some(from) = from else {
         return format!(
-            "The release that last ran on this install cannot be told, so none is named here. To put it back, install it the way you installed marfa, then run `marfa server restart --dir {dir}` with that release's marfa. Releases up to 0.0.85 have no `marfa server upgrade` that goes back, and their server refuses a database it cannot read, changing nothing in it. A later release goes back with `marfa server upgrade --dir {dir}` instead."
+            "The release that last ran on this install cannot be told, so none is named here. To put it back, install it the way you installed marfa, then run `marfa server upgrade --dir {dir}` with that release's marfa."
         );
     };
     let (which, version) = (from, from);
@@ -434,12 +429,6 @@ fn upgrade_docker(
     }
     let from = state.image();
     let unchanged = joined.is_some() || target == from;
-    if !unchanged && parse_release(&target) < parse_release(docker::FIRST_ASKED) {
-        return Err(CliError::Install(format!(
-            "{target} cannot say whether it opens this install's database, because only releases from {} answer that, so nothing was changed: the container and the database stay on {from}.\n\nTo move to {target}, export the data with `marfa export` while {from} runs, make a new install with `--release {target}` in another --dir, and restore the archive there with `marfa restore`.",
-            docker::FIRST_ASKED
-        )));
-    }
     if !unchanged {
         // A release that does not exist is found before it is written down, or no later upgrade
         // could name a real one.
@@ -1123,11 +1112,6 @@ pub fn status(args: DirArgs, out: &Printer) -> Result<(), CliError> {
         );
         if let Err(why) = &installed {
             text.push_str(&format!("\n  Release   cannot be told: {why}"));
-            if let (Some(recorded), true) = (&state.release, service.is_some()) {
-                text.push_str(&format!(
-                    "\n  Recorded  {recorded} in .env, which releases up to 0.0.85 write at install only, so it may not be the release that last ran"
-                ));
-            }
         }
         if let Some(progress) = &upgrade {
             text.push_str(&format!(
