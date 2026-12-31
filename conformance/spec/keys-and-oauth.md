@@ -5218,7 +5218,7 @@ An app's access token that adds, changes or removes a type's guidance takes the 
 
 An app's access token that makes a connector host or a fresh link for one takes the same recent sign-in, with the same challenge, and a key is refused it (`plugins/host-step-up-challenge`, `plugins/host-step-up-key`).
 
-An app's access token that installs a newer version of a plugin whose connector's `code` or `sign_in` differs from the version installed takes the same recent sign-in, with the same challenge, and a key is refused it (`plugins/code-step-up-challenge`, `plugins/code-step-up-key`).
+An app's access token that installs a newer version of a plugin whose connector's `sign_in`, or any member of its `code` other than `url`, differs from the version installed takes the same recent sign-in, with the same challenge, and a key is refused it (`plugins/code-step-up-challenge`, `plugins/code-step-up-key`).
 
 ### `keys-and-oauth/step-up-recent`
 

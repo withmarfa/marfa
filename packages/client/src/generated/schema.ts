@@ -1023,7 +1023,7 @@ export interface paths {
         put?: never;
         /**
          * Install a plugin
-         * @description Installs a plugin's bundle in one write and records the plugin on each type. Needs `schema.write`, write on each type and edge type name, and `connectors.manage` for a `connector`; a recent sign-in to change its `code` or `sign_in`.
+         * @description Installs a plugin's bundle in one write and records the plugin on each type. Needs `schema.write`, write on each type and edge type name, and `connectors.manage` for a `connector`; a recent sign-in to change its `sign_in`, or `code` beyond `url`.
          */
         post: operations["installPlugin"];
         delete?: never;
@@ -25826,7 +25826,7 @@ export interface operations {
             };
             /**
              * @description - `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.
-             *     - `insufficient_user_authentication`: you are an app changing a type's guidance or a connector's `code` or `sign_in`, and your owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
+             *     - `insufficient_user_authentication`: you are an app changing a type's guidance or a connector's code or `sign_in`, and your owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
              */
             401: {
                 headers: {
@@ -25844,7 +25844,7 @@ export interface operations {
              * @description - `forbidden`: a missing `details.required_scope`, a reserved `details.namespace`, or guidance from an app-made key.
              *     - `type_not_permitted`: no write on a bundle type, an outside parent not shipped or under `common`, or an item `details.edge_type` could trash.
              *     - `edge_type_not_permitted`: no write on a bundle edge type.
-             *     - `app_sign_in_required`: a key changing a connector's `code` or `sign_in`.
+             *     - `app_sign_in_required`: a key changing a connector's code or `sign_in`.
              */
             403: {
                 headers: {
