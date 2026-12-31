@@ -2328,7 +2328,7 @@ When a Markdown body comes to embed a local file the folder's query does not hol
 
 When a scan finds a file that an unchanged document embeds, and no file the folder had sent answered that embed when the device last made the document's edges, a device MUST treat the document as one that comes to embed the file, except where `folder-documents/embed-attachment-left` applies.
 
-**Reason:** an app saves a note and its pictures at one moment, and a watch can read the note while a picture is still being written. A picture outside the query that nothing attaches reaches no other copy of the folder.
+**Reason:** an app saves a note and its pictures at one moment, and a watch can read the note while a picture is still being written. A picture outside the query that no edge joins to the document reaches no other copy of the folder.
 
 **Tests:** `device/folders-late-embeds-live.test.ts › joins a picture saved with its note to it under a watch, and a second copy of the folder receives it`, `› joins a picture written after its note was sent to it under a watch`, `› joins the pictures that come between separate scans and pushes, and leaves an attachment taken away elsewhere`.
 
@@ -2336,7 +2336,7 @@ When a scan finds a file that an unchanged document embeds, and no file the fold
 
 When a device makes the edges of an unchanged document again and a `references` edge from the document to a file it embeds already stands, a device MUST NOT create the file's `attached-to` edge to the document, unless a link in the body also names the file or `folder-documents/embed-edge-held-line` asks for the edge.
 
-**Reason:** the reference shows that a device made the edges of the embed before, so an attachment that is missing was taken away. A copy of the folder that received the document before the file has no record of the embed, and would bring the attachment back. A link makes the same reference, so beside one the reference says nothing of the embed.
+**Reason:** the reference shows that a device read the embed before, so an attachment that is missing can be one that was taken away. A copy of the folder that received the document before the file has no record of the embed, and would bring the attachment back. An app that edits the body also makes the reference alone (`device/body-embed-not-attached`), and the reference by itself brings the file to each copy of the folder. A link makes the same reference, so beside one the reference says nothing of the embed.
 
 **Tests:** `device/folders-late-embeds-live.test.ts › leaves an attachment taken away before a second copy read the embed, and joins the picture that comes later`.
 
