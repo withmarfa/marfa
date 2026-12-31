@@ -13,7 +13,7 @@ use crate::app::access::{Caller, Permission, unauthorized};
 use crate::app::auth::passkeys::{self, Assertion};
 use crate::app::auth::password;
 use crate::app::auth::return_to::kept;
-use crate::app::auth::session;
+use crate::app::auth::session::{self, Held};
 use crate::app::auth::sign_in::SignedIn;
 use crate::app::auth::{Visit, own_origins, sign_in};
 use crate::app::refusal::{Code, Refusal};
@@ -60,6 +60,13 @@ pub(super) fn done(cookie: HeaderValue) -> Answer {
 
 fn device_mark<'h>(app: &App, headers: &'h HeaderMap) -> Option<&'h str> {
     cookies::device_mark(headers, &app.addresses().sign_in())
+}
+
+pub(super) fn held_session(app: &App, headers: &HeaderMap) -> Result<Option<Held>, Refusal> {
+    match cookies::session_token(headers, &app.addresses().sign_in()) {
+        Some(token) => Held::read(app, token),
+        None => Ok(None),
+    }
 }
 
 pub(super) fn signed_in_cookies(app: &App, signed: &SignedIn) -> Result<[HeaderValue; 2], Refusal> {
@@ -134,8 +141,16 @@ async fn form(app: &Arc<App>, headers: &HeaderMap, visit: Visit, body: JsonBody)
         );
     }
     let mark = device_mark(app, headers);
-    let outcome =
-        sign_in::with_password(app, username.to_string(), password.to_string(), mark, visit).await;
+    let held = held_session(app, headers)?;
+    let outcome = sign_in::with_password(
+        app,
+        username.to_string(),
+        password.to_string(),
+        mark,
+        held,
+        visit,
+    )
+    .await;
     let signed = match outcome {
         Ok(opened) => opened,
         Err(refusal) if refusal.code == Code::Unauthorized => {

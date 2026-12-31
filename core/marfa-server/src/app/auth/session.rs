@@ -19,6 +19,8 @@ const IDLE_MS: i64 = (7 * 24 * 3600 + 60) * 1000;
 const USE_EVERY_MS: i64 = 60 * 1000;
 pub const RECENT_SECONDS: i64 = 15 * 60;
 pub(crate) const ENDED: &str = "auth.sign_in.ended";
+const BY_CONFIRMATION: &str = "replaced_by_confirmation";
+const BY_SIGN_IN: &str = "replaced_by_sign_in";
 /// Bookkeeping, named so a fault can reach it. It leaves no audit entry.
 const USE: Write = Write {
     action: Some("auth.sign_in.used"),
@@ -154,6 +156,20 @@ fn looks_like_a_token(text: &str) -> bool {
     text.len() == TOKEN_BYTES * 2 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+pub struct Held {
+    digest: String,
+}
+
+impl Held {
+    pub fn read(app: &App, token: &str) -> Result<Option<Held>> {
+        if !looks_like_a_token(token) {
+            return Ok(None);
+        }
+        let digest = digest_of(&app.settings.start.key_salt, token)?;
+        Ok(Some(Held { digest }))
+    }
+}
+
 pub(super) struct New<'a> {
     pub salt: &'a str,
     pub owner_id: &'a str,
@@ -185,6 +201,33 @@ pub(super) fn open(tx: &Transaction<'_>, now: Stamp, new: New<'_>) -> Result<Ope
         ],
     )?;
     Ok(Opened { session, token })
+}
+
+pub(super) fn open_replacing(
+    tx: &Transaction<'_>,
+    at: &str,
+    held: Option<&Held>,
+    new: New<'_>,
+) -> Result<Opened> {
+    let now = Stamp::read(at)?;
+    let visit = new.visit;
+    let earlier = match held {
+        Some(held) => live_by_digest(tx, &held.digest, now)?,
+        None => None,
+    };
+    let opened = open(tx, now, new)?;
+    if let Some(earlier) = earlier {
+        ended(
+            tx,
+            at,
+            &Caller::Owner(Box::new(earlier.clone())),
+            visit,
+            &earlier.id,
+            &earlier.owner_id,
+            Some(BY_SIGN_IN),
+        )?;
+    }
+    Ok(opened)
 }
 
 #[derive(Debug)]
@@ -231,13 +274,12 @@ fn leaves_use_unwritten(refusal: &Refusal) -> bool {
 }
 
 pub async fn find(app: &App, token: &str) -> Result<Option<Session>> {
-    if !looks_like_a_token(token) {
+    let Some(held) = Held::read(app, token)? else {
         return Ok(None);
-    }
-    let digest = digest_of(&app.settings.start.key_salt, token)?;
+    };
     let now = app.clock.instant();
     app.db
-        .read(move |tx| live_by_digest(tx, &digest, now))
+        .read(move |tx| live_by_digest(tx, &held.digest, now))
         .await
 }
 
@@ -279,12 +321,12 @@ pub(super) fn ended(
     visit: &Visit,
     session_id: &str,
     owner_id: &str,
-    replaced: bool,
+    replaced: Option<&str>,
 ) -> Result<()> {
     tx.execute("DELETE FROM sign_ins WHERE id = ?1", [session_id])?;
     let mut details = json!({ "operation": "delete", "owner_id": owner_id });
-    if replaced {
-        details["replaced_by_confirmation"] = true.into();
+    if let Some(by) = replaced {
+        details[by] = true.into();
     }
     note(
         tx,
@@ -309,7 +351,15 @@ pub(super) fn end_replaced(
     replacement: &Session,
 ) -> Result<()> {
     oauth::store::carry_device_checks(tx, &session.id, &replacement.id)?;
-    ended(tx, at, actor, visit, &session.id, &session.owner_id, true)
+    ended(
+        tx,
+        at,
+        actor,
+        visit,
+        &session.id,
+        &session.owner_id,
+        Some(BY_CONFIRMATION),
+    )
 }
 
 /// Ends every session of `owner_id` but `keeping`, and every device cookie. One session
@@ -335,7 +385,7 @@ pub(super) fn end_all(
         .query_map([owner_id], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
     for id in ids.iter().filter(|id| Some(id.as_str()) != keeping) {
-        ended(tx, at, actor, visit, id, owner_id, false)?;
+        ended(tx, at, actor, visit, id, owner_id, None)?;
     }
     super::owner::renew_credentials(tx, owner_id)
 }
@@ -392,7 +442,7 @@ pub async fn sign_out(app: &App, caller: &Caller, visit: Visit) -> Result<()> {
                 &visit,
                 &session.id,
                 &session.owner_id,
-                false,
+                None,
             )
         })
         .await;
