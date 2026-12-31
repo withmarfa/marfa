@@ -1644,6 +1644,10 @@ describe("folders on one Mac", () => {
         asked.ok && [asked.value.scan.paused, asked.value.scan.trashed],
         "a large removal went without asking",
       ).toEqual([4, []]);
+      expect(
+        [asked.ok && asked.value.scan.unsure, await heldIn(a)],
+        "a file that waits for the person's answer was still held for a folder",
+      ).toEqual([[], []]);
     }
     expect(ids.map((id) => deletesOf(a.server, id))).toEqual([
       0, 0, 0, 0, 0, 0,

@@ -4168,14 +4168,19 @@ impl Folder {
             if past(&missing) && (look || !missing.iter().any(asked)) {
                 let mut gone = Vec::new();
                 for row in missing {
+                    let looked = (settings, &scan.catalog);
                     let counts = waits(row)
-                        || match self.look_elsewhere(
-                            row,
-                            (settings, &scan.catalog),
-                            peers,
-                            &sweep,
-                        )? {
-                            Look::Nowhere => true,
+                        || match self.look_elsewhere(row, looked, peers, &sweep)? {
+                            Look::Nowhere => {
+                                // It waits for the person's answer now, and for no folder.
+                                state::journal_keep(
+                                    &*self.core.conn()?,
+                                    &row.path,
+                                    &row.item_id,
+                                    None,
+                                )?;
+                                true
+                            }
                             Look::Unsure(_) => asked(&row),
                             Look::Moved | Look::Arriving => false,
                         };
@@ -4220,13 +4225,14 @@ impl Folder {
         let now = crate::store::millis_at(crate::clock::system_time());
         let mut due = Vec::new();
         for row in held.into_iter().chain(journaled) {
-            let decided = left(&row)
-                || !row.waits_for_person()
-                    && !paused.contains(&row.path)
-                    && (row.kept.is_none() || look);
+            let asked = paused.contains(&row.path);
+            let decided =
+                left(&row) || !row.waits_for_person() && !asked && (row.kept.is_none() || look);
             if !waits(&row) && decided && elapsed_past(&row.missing_since, now, RENAME_GRACE) {
                 due.push((row.path, row.item_id));
-            } else if let Some(state::Kept::Unsure(unsure)) = row.kept {
+            } else if let Some(state::Kept::Unsure(unsure)) = row.kept
+                && !asked
+            {
                 report.unsure.push(Unsure::why(row.path, unsure.reason));
             }
         }

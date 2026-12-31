@@ -186,9 +186,8 @@ impl Folder {
             state::journaled(&*self.core.conn()?)?
                 .into_iter()
                 .map(|row| {
-                    let stays = row.away().is_some() || row.waits_for_person();
                     let held = match row.kept {
-                        Some(state::Kept::Unsure(reason)) if stays => Some(reason),
+                        Some(state::Kept::Unsure(reason)) => Some(reason),
                         _ => None,
                     };
                     ((row.path, row.item_id), (row.missing_since, held))
