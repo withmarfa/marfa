@@ -17260,7 +17260,7 @@
         ],
         "description": "An error response."
       },
-      "ConnectorSignInNotDeclaredOrInstanceChangedRefusal": {
+      "ConnectorSignInNotDeclaredRefusal": {
         "type": "object",
         "properties": {
           "error": {
@@ -17269,8 +17269,7 @@
               "code": {
                 "type": "string",
                 "enum": [
-                  "connector_sign_in_not_declared",
-                  "instance_changed"
+                  "connector_sign_in_not_declared"
                 ],
                 "description": "A machine-readable code for the error. Use it in your logic."
               },
@@ -44588,27 +44587,6 @@
               }
             }
           },
-          "409": {
-            "description": "`instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstanceChangedRefusal"
-                }
-              }
-            },
-            "headers": {
-              "X-Marfa-Contract": {
-                "$ref": "#/components/headers/X-Marfa-Contract"
-              },
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Error-Code": {
-                "$ref": "#/components/headers/X-Error-Code"
-              }
-            }
-          },
           "412": {
             "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
             "content": {
@@ -45212,27 +45190,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PluginConnectorNotFoundRefusal"
-                }
-              }
-            },
-            "headers": {
-              "X-Marfa-Contract": {
-                "$ref": "#/components/headers/X-Marfa-Contract"
-              },
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Error-Code": {
-                "$ref": "#/components/headers/X-Error-Code"
-              }
-            }
-          },
-          "409": {
-            "description": "`instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstanceChangedRefusal"
                 }
               }
             },
@@ -47472,11 +47429,11 @@
             }
           },
           "409": {
-            "description": "- `connector_sign_in_not_declared`: the plugin's connector declares no `sign_in`.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.",
+            "description": "`connector_sign_in_not_declared`: the plugin's connector declares no `sign_in`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConnectorSignInNotDeclaredOrInstanceChangedRefusal"
+                  "$ref": "#/components/schemas/ConnectorSignInNotDeclaredRefusal"
                 }
               }
             },
@@ -49602,27 +49559,6 @@
               }
             }
           },
-          "409": {
-            "description": "`instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstanceChangedRefusal"
-                }
-              }
-            },
-            "headers": {
-              "X-Marfa-Contract": {
-                "$ref": "#/components/headers/X-Marfa-Contract"
-              },
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Error-Code": {
-                "$ref": "#/components/headers/X-Error-Code"
-              }
-            }
-          },
           "412": {
             "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
             "content": {
@@ -49882,27 +49818,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConnectorPreviewNotFoundOrPluginConnectorNotFoundOrPluginNotFoundRefusal"
-                }
-              }
-            },
-            "headers": {
-              "X-Marfa-Contract": {
-                "$ref": "#/components/headers/X-Marfa-Contract"
-              },
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Error-Code": {
-                "$ref": "#/components/headers/X-Error-Code"
-              }
-            }
-          },
-          "409": {
-            "description": "`instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstanceChangedRefusal"
                 }
               }
             },
