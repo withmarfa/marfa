@@ -1567,7 +1567,17 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
         } => page.all,
         _ => false,
     };
-    let answer = remote.pages(&request, all)?;
+    let answer = if matches!(
+        command,
+        ItemsCommand::List(_)
+            | ItemsCommand::Occurrences { .. }
+            | ItemsCommand::BulkGet { .. }
+            | ItemsCommand::Lookup { .. }
+    ) {
+        super::displayed(remote, &request, all, out)?
+    } else {
+        remote.pages(&request, all)?
+    };
     match (done, wrote, tagged) {
         (Some(sentence), _, _) => out.report(&answer, |_| sentence),
         (None, Some(verb), _) => out.report(&answer, |answer| super::said::item(verb, answer)),
@@ -1763,7 +1773,8 @@ fn edges(
     ids.dedup();
     let mut titles = HashMap::new();
     for chunk in ids.chunks(BULK_GET_LIMIT) {
-        titles.extend(output::titles(&remote.json(&bulk_get_request(chunk, &[]))?));
+        let answer = super::displayed(remote, &bulk_get_request(chunk, &[]), false, out)?;
+        titles.extend(output::titles(&answer));
     }
     out.line(&output::edges_from(&page, inbound, &titles))
 }

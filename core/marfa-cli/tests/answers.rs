@@ -253,7 +253,7 @@ fn install_in(folder: &Path, port: &str, running: bool) -> std::path::PathBuf {
     std::fs::write(
         folder.join(".env"),
         format!(
-            "MARFA_NAME=marfa\nMARFA_RELEASE=0.0.1\nMARFA_PORT={port}\nMARFA_ACCESS=local\nMARFA_RUNTIME=native\nMARFA_SERVICE=launchd\n"
+            "MARFA_NAME=marfa\nMARFA_PORT={port}\nMARFA_ACCESS=local\nMARFA_RUNTIME=native\nMARFA_SERVICE=launchd\n"
         ),
     )
     .unwrap();

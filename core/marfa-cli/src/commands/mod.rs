@@ -54,6 +54,9 @@ use marfa_rules::filter;
 use serde_json::{Map, Value};
 
 use crate::error::CliError;
+use crate::output::Printer;
+use crate::remote::Remote;
+use crate::remote::request::Request;
 
 /// What a server may hand to the system's opener: one address in a scheme the command expects, with nothing in it to hide or split it.
 pub(crate) fn is_link(link: &str, schemes: &[&str]) -> bool {
@@ -64,6 +67,24 @@ pub(crate) fn is_link(link: &str, schemes: &[&str]) -> bool {
 }
 
 pub(crate) const WEB: &[&str] = &["http", "https"];
+
+/// Reads items for a table with each one's `display`, which holds the name Marfa gives it. A server that does not know the value refuses it and is asked again without, and [`crate::output::named`] names the items.
+fn displayed(
+    remote: &Remote,
+    request: &Request,
+    all: bool,
+    out: &Printer,
+) -> Result<Value, CliError> {
+    if !out.json {
+        match remote.pages(&request.clone().displaying(), all) {
+            Err(CliError::Refused {
+                status: 400, code, ..
+            }) if code == "validation_error" => {}
+            answered => return answered,
+        }
+    }
+    remote.pages(request, all)
+}
 
 pub(crate) fn open_link(link: &str) -> bool {
     let opener = if cfg!(target_os = "macos") {

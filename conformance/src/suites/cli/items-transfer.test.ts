@@ -225,6 +225,49 @@ describe("items import under a key and a name", () => {
     expect(await held(sourceOf(name))).toEqual([]);
   });
 
+  const unreadImport = (name: string) => [
+    "items",
+    "import",
+    "--type",
+    bookType,
+    "--as",
+    name,
+    "--match-key",
+    "ID",
+    write("books.csv", BOOKS),
+  ];
+
+  it("saves under --yes when nothing reads the preview, with standard error closed too", async () => {
+    for (const stderr of [false, true]) {
+      const name = unique("unread");
+      const out = await c.cli.run([...unreadImport(name), "--yes"], {
+        unread: { after: 0, stderr },
+      });
+      expect(out.code, out.stderr).toBe(0);
+      const saved = await held(sourceOf(name));
+      for (const item of saved) trackItem(c.ctx, item.id);
+      expect(saved).toHaveLength(2);
+    }
+  });
+
+  it("saves nothing and cancels the transfer where it would ask about a preview nothing reads", async () => {
+    const name = unique("unshown");
+    const out = await c.cli.runAtTerminal(unreadImport(name), "y", {
+      unread: true,
+    });
+    expect(out.code).toBe(2);
+    expect(out.stdout).toContain("nothing was saved");
+    expect(out.stdout).not.toContain("[y/N]");
+    expect(await held(sourceOf(name))).toEqual([]);
+    const id = /Transfer (\S+) started/.exec(out.stdout)![1]!;
+    const transfer = await c.cli.json<{ phase: string }>([
+      "transfers",
+      "show",
+      id,
+    ]);
+    expect(transfer.phase).toBe("canceled");
+  });
+
   it("replaces an item's tags with the file's when nobody tagged the item since the preview", async () => {
     const name = unique("tagged");
     const options = [

@@ -1764,6 +1764,52 @@ If a standard stream of the CLI is not a terminal, or `NO_COLOR` is set and not 
 
 **Tests:** `device/contract.test.ts › writes no escape character to a stream that is not a terminal, with NO_COLOR set, or under --json`.
 
+## A reader that goes away
+
+A command's standard output is closed when whatever reads it stops, such as `head` once it has its lines or a pager that a person quits.
+
+### `cli/output-closed-finishes`
+
+When standard output is closed while a command that changes something runs, other than a command `cli/output-closed-follow` names or one writing a file's bytes to standard output, the CLI MUST finish the command's work and exit with the code that work earns.
+
+**Reason:** a reader that stops says nothing about the work, so a command that stopped there would leave a bin half emptied and report success.
+
+**Tests:** `cli/item-summaries.test.ts › empties the whole bin when its reader goes away after the first line`, `› exits with the code an emptying earned when nothing reads what it prints`, `cli/app-data.test.ts › deletes all of an app's data when nothing reads what it prints`, `cli/cloud.test.ts › starts the link and follows it to the end though nothing reads the notice before it`.
+
+### `cli/output-closed-stderr`
+
+When standard output and standard error are both closed while a command that changes something runs, the CLI MUST exit with the code it would exit with were they open.
+
+**Tests:** `cli/item-summaries.test.ts › empties the whole bin and exits 0 with standard output and standard error both closed`, `› exits with the code an emptying earned when nothing reads what it prints`.
+
+### `cli/output-closed-read`
+
+When a command that only reads cannot print its answer because standard output is closed, the CLI MUST exit 0 and print no error.
+
+**Tests:** `cli/exits.test.ts › ends a command that only reads with exit 0 and nothing on standard error`.
+
+### `cli/output-closed-follow`
+
+When standard output is closed while `marfa events`, `device follow`, `device watch`, `device changes` or `folders watch` runs, the CLI MUST stop at the first line it cannot print and exit 0.
+
+**Reason:** a follow has no end of its own to reach, so one that nothing reads would run until a person finds it.
+
+**Tests:** `cli/exits.test.ts › stops a follow at the first change it cannot print, and exits 0`, `› stops a folder watch at the first pass it cannot print, and exits 0`, `› ends a command that only reads with exit 0 and nothing on standard error`.
+
+### `cli/output-closed-import-saves`
+
+When standard output is closed before `marfa items import --yes` or `rows import --yes` prints its preview, the CLI MUST save what the preview holds.
+
+**Tests:** `cli/items-transfer.test.ts › saves under --yes when nothing reads the preview, with standard error closed too`.
+
+### `cli/output-closed-import-asks`
+
+If standard output is closed where `marfa items import` or `rows import` would ask whether to save, then the CLI MUST save nothing, cancel the transfer, say so on standard error and exit 2.
+
+**Reason:** the person cannot have seen what they would agree to.
+
+**Tests:** `cli/items-transfer.test.ts › saves nothing and cancels the transfer where it would ask about a preview nothing reads`.
+
 ## Telemetry
 
 The command line reports a run only as a trace over OTLP, to the collector the standard `OTEL_EXPORTER_OTLP_*` settings name.
@@ -3189,6 +3235,28 @@ If a caller runs `marfa apps revoke ID` or `marfa sign-ins end ID` with both `--
 When a caller runs `marfa --socket PATH items summaries`, the CLI MUST send the optional `--type`, `--q`, `--limit` and `--cursor` filters to `GET /items/summaries` through private local authority and return its summary page.
 
 **Tests:** `cli/item-summaries.test.ts › lists and searches names through local authority without item content`.
+
+## Names in item lists
+
+### `cli/list-item-names`
+
+When the CLI prints a table of items without `--json`, the CLI MUST show as each item's title the name that `types/item-name-part` to `types/item-name-text` give it, and no title where they give none.
+
+**Tests:** `cli/item-names.test.ts › names each item in every item list by Marfa's rule`, `› names each item in a copy's lists by the same rule`.
+
+### `cli/list-json-display`
+
+When the CLI prints a list of items under `--json` without `--include display`, the CLI MUST NOT ask the server for `display`.
+
+**Tests:** `cli/item-names.test.ts › asks for no display under --json`.
+
+### `cli/list-names-without-display`
+
+If the server refuses `display` in `include`, then the CLI MUST list the items, naming each by `types/item-name-fields` to `types/item-name-text` with the display hints of the types Marfa ships.
+
+**Reason:** a server from before `display` still holds the items, and only a part's host, which it does not send, is missing from the name.
+
+**Tests:** `cli/item-names.test.ts › lists the items of a server that refuses display, naming each by its own fields`.
 
 ## Connector problems
 

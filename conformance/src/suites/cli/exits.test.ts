@@ -1,8 +1,8 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { cleanup, trackFolder } from "../../utils/setup.js";
-import { cliContext } from "./harness.js";
+import { cleanup, trackFolder, trackItem } from "../../utils/setup.js";
+import { cliContext, unique } from "./harness.js";
 import type { CliContext, Refusal } from "./harness.js";
 import { keepInKeychain, keychainEnv } from "../../utils/keychain.js";
 import { ScriptedServer } from "../../device/scripted-server.js";
@@ -21,6 +21,89 @@ beforeAll(async () => {
 afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
   await cleanup(c.ctx);
+});
+
+describe("a reader that goes away", () => {
+  it("ends a command that only reads with exit 0 and nothing on standard error", async () => {
+    for (const args of [
+      ["items", "list", "--limit", "1"],
+      ["events", "--for-seconds", "3600"],
+    ]) {
+      const out = await c.cli.run(args, { unread: { after: 0 } });
+      expect(out.code, args.join(" ")).toBe(0);
+      expect(out.stderr, args.join(" ")).toBe("");
+    }
+  });
+
+  it("stops a follow at the first change it cannot print, and exits 0", async () => {
+    const device = ["device", "--db", join(dir, "unread-follow")];
+    await c.cli.json([
+      ...device,
+      "hydrate",
+      "--type",
+      "core.note",
+      "--tier",
+      "library",
+    ]);
+    const made = await c.cli.json<{ item: { id: string } }>([
+      "items",
+      "create",
+      "--type",
+      "core.note",
+      "--properties",
+      JSON.stringify({ title: "followed", body: "fixture" }),
+    ]);
+    trackItem(c.ctx, made.item.id);
+    const followed = await c.cli.run(
+      [...device, "follow", "--for-seconds", "3600"],
+      {
+        unread: { after: 0 },
+      },
+    );
+    expect(followed.code, followed.stderr).toBe(0);
+  });
+
+  it("stops a folder watch at the first pass it cannot print, and exits 0", async () => {
+    const folder = await c.cli.json<{ item: { id: string } }>([
+      "folders",
+      "create",
+      "--title",
+      unique("unread-watch"),
+      "--query",
+      JSON.stringify({ types: ["core.note"] }),
+    ]);
+    trackFolder(c.ctx, folder.item.id);
+    const directory = join(dir, "unread-watch");
+    await c.cli.json([
+      "folders",
+      "add",
+      directory,
+      "--folder",
+      folder.item.id,
+      "--yes",
+    ]);
+    // A pass with nothing to say prints nothing, so it is given a note to send.
+    const title = unique("unread");
+    writeFileSync(
+      join(directory, "unread.md"),
+      `---\ntitle: ${title}\n---\nfixture\n`,
+    );
+    const watched = await c.cli.run(
+      ["folders", "watch", directory, "--for-seconds", "3600"],
+      { unread: { after: 0 } },
+    );
+    const sent = await c.cli.json<{ data: { id: string }[] }>([
+      "items",
+      "list",
+      "--type",
+      "core.note",
+      "--filter",
+      `properties.title eq "${title}"`,
+    ]);
+    for (const item of sent.data) trackItem(c.ctx, item.id);
+    expect(watched.code, watched.stderr).toBe(0);
+    expect(sent.data).toHaveLength(1);
+  });
 });
 
 describe("the exit codes", () => {

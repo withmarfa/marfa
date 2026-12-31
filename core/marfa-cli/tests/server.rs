@@ -30,6 +30,7 @@ case "$1" in
     case "$action" in
       pull)
         if [ -e "$S/pull-fails" ]; then echo "failed to extract layer: no space left on device" >&2; exit 1; fi
+        if [ -e "$S/talks" ]; then echo "layer pulled"; echo "layer pulled" >&2; fi
         touch "$S/image" ;;
       up)
         port=$(sed -n 's/^MARFA_PORT=//p' "$dir/.env")
@@ -231,7 +232,7 @@ begin() {
   [ -e "$S/stops" ] && return 0
   port=$(sed -n 's/^MARFA_PORT=//p' "$dir/.env")
   "$(dirname "$prog")/marfa-server" --version | awk '{print $NF}' > "$S/version-$port"
-  # A server that serves names its release beside the database, as releases up to 0.0.85 do not.
+  # A server that serves names its release beside the database.
   # The server makes its data folder 0700 whatever the umask.
   [ -e "$S/no-release-record" ] || { mkdir -p -m 700 "$dir/data"; cp "$S/version-$port" "$dir/data/marfa.db.release"; }
   touch "$S/go-$port"
@@ -309,7 +310,7 @@ begin() {
   [ -e "$S/stops" ] && return 0
   port=$(sed -n 's/^MARFA_PORT=//p' "$dir/.env")
   "$(dirname "$prog")/marfa-server" --version | awk '{print $NF}' > "$S/version-$port"
-  # A server that serves names its release beside the database, as releases up to 0.0.85 do not.
+  # A server that serves names its release beside the database.
   # The server makes its data folder 0700 whatever the umask.
   [ -e "$S/no-release-record" ] || { mkdir -p -m 700 "$dir/data"; cp "$S/version-$port" "$dir/data/marfa.db.release"; }
   touch "$S/go-$port"
@@ -517,7 +518,7 @@ impl Rig {
         command
     }
 
-    fn marfa_with(&self, args: &[&str], env: &[(&str, &Path)]) -> (i32, String, String) {
+    fn server_command(&self, args: &[&str]) -> Command {
         let mut command = self.command();
         command
             .arg("server")
@@ -534,6 +535,32 @@ impl Rig {
             .env("MARFA_AUTOSTART_ROOT", self.root.join("home"))
             .env("MARFA_SERVER_CONTROL", self.root.join("control"))
             .env("PATH", self.path());
+        command
+    }
+
+    /// Runs a server command whose standard output, and with `stderr_too` standard error, nobody reads.
+    fn marfa_unread(&self, args: &[&str], stderr_too: bool) -> (i32, String) {
+        let mut command = self.server_command(args);
+        let child = {
+            let _held = SOCKETS.lock().unwrap();
+            let (gone, to) = std::io::pipe().unwrap();
+            drop(gone);
+            if stderr_too {
+                command.stderr(to.try_clone().unwrap());
+            } else {
+                command.stderr(std::process::Stdio::piped());
+            }
+            command.stdout(to).spawn().unwrap()
+        };
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    fn marfa_with(&self, args: &[&str], env: &[(&str, &Path)]) -> (i32, String, String) {
+        let mut command = self.server_command(args);
         for (name, value) in env {
             command.env(name, value);
         }
@@ -1398,6 +1425,50 @@ fn a_docker_upgrade_moves_newer_or_older_once_the_release_says_it_opens_the_data
 }
 
 #[test]
+fn a_restart_nothing_reads_starts_the_server_again() {
+    let rig = Rig::new("unread-restart");
+    rig.installed(&["--access", "local"]);
+    let (code, stderr) = rig.marfa_unread(&["restart", "--wait-seconds", "5"], false);
+    assert_eq!(code, 0, "{stderr}");
+    let log = rig.log();
+    let lines: Vec<&str> = log.lines().collect();
+    let stopped = lines.iter().rposition(|line| line.ends_with(" stop"));
+    let started = lines.iter().rposition(|line| line.contains(" up "));
+    assert!(stopped.is_some() && stopped < started, "{log}");
+}
+
+#[test]
+fn a_docker_install_is_not_ended_by_progress_nothing_reads() {
+    let rig = Rig::new("unread-install");
+    fs::write(rig.state.join("talks"), "").unwrap();
+    let port = rig.port.to_string();
+    let (code, _) = rig.marfa_unread(
+        &[
+            "install",
+            "--docker",
+            "--release",
+            "0.0.92",
+            "--access",
+            "local",
+            "--port",
+            &port,
+            "--yes",
+            "--wait-seconds",
+            "5",
+        ],
+        true,
+    );
+    assert_eq!(code, 0, "{}", rig.log());
+    assert!(answers(rig.port));
+    // The witness: a reader of standard error is given what Docker says.
+    let witness = Rig::new("unread-install-read");
+    fs::write(witness.state.join("talks"), "").unwrap();
+    let (code, _, stderr) = witness.install(&["--access", "local"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("layer pulled"), "{stderr}");
+}
+
+#[test]
 fn a_docker_upgrade_to_a_release_that_will_not_open_the_database_changes_nothing() {
     let rig = Rig::new("upgrade-cannot-open");
     rig.installed(&["--access", "local"]);
@@ -1471,43 +1542,6 @@ fn a_docker_upgrade_to_a_release_that_refuses_the_database_puts_the_earlier_rele
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("0.0.92 to 0.0.93"), "{stdout}");
     assert!(rig.file(".env").contains("MARFA_RELEASE=0.0.93\n"));
-}
-
-#[test]
-fn a_docker_upgrade_to_an_image_too_old_to_be_asked_changes_nothing() {
-    let rig = Rig::new("upgrade-too-old");
-    rig.installed(&["--access", "local"]);
-    let dotenv = rig.file(".env");
-    let before = rig.log();
-
-    let (code, _, stderr) = rig.marfa(&["upgrade", "--release", "0.0.75", "--wait-seconds", "5"]);
-    assert_eq!(code, 3, "{stderr}");
-    assert!(
-        stderr.contains(
-            "0.0.75 cannot say whether it opens this install's database, because only releases from 0.0.76 answer that, so nothing was changed: the container and the database stay on 0.0.92"
-        ) && stderr.contains("export the data with `marfa export` while 0.0.92 runs")
-            && stderr.contains("make a new install with `--release 0.0.75`")
-            && stderr.contains("marfa restore"),
-        "{stderr}"
-    );
-    assert_eq!(rig.file(".env"), dotenv);
-    let since = &rig.log()[before.len()..];
-    assert!(
-        !since.contains("pull") && !since.contains("run ") && !since.contains(" up "),
-        "{since}"
-    );
-    assert!(!rig.state.join("asked-can-open").exists());
-    assert!(answers(rig.port));
-
-    // Witness: the first release that answers is asked, and moved to.
-    let (code, stdout, stderr) =
-        rig.marfa(&["upgrade", "--release", "0.0.76", "--wait-seconds", "5"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains("0.0.92 to 0.0.76"), "{stdout}");
-    assert_eq!(
-        fs::read_to_string(rig.state.join("asked-can-open")).unwrap(),
-        "0.0.76\n"
-    );
 }
 
 fn log_line(level: &str, message: &str, fields: serde_json::Value) -> String {
@@ -3250,8 +3284,7 @@ fn a_native_server_stops_starts_and_upgrades_with_its_service() {
     let (_, status, _) = rig.marfa(&["--json", "status"]);
     assert!(status.contains("\"running\": false"), "{status}");
     assert!(rig.file(".env").contains("MARFA_RUNTIME=native"));
-    // Earlier releases' `marfa` cannot run the service without the release named here.
-    assert!(rig.file(".env").contains("MARFA_RELEASE=0.0.0\n"));
+    assert!(!rig.file(".env").contains("MARFA_RELEASE"));
     let (code, stdout, _) = rig.marfa(&["stop"]);
     assert_eq!(code, 0);
     assert!(stdout.contains("was not running"), "{stdout}");
@@ -3378,7 +3411,6 @@ fn an_update_that_failed_after_one_that_succeeded_leaves_the_release_its_service
     use marfa_rules::update_record::{Folder, Outcome};
     let rig = Rig::new("u-recorded");
     rig.native_installed(&["--access", "local"]);
-    rig.recorded_release("0.0.0-before");
     let record = Folder::beside(&rig.dir.join("data/marfa.db"));
     record
         .end(
@@ -3663,7 +3695,6 @@ fn a_native_upgrade_to_a_release_that_will_not_open_the_database_changes_nothing
         stdout.contains("Upgraded from 0.0.0-before to 0.0.0"),
         "{stdout}"
     );
-    assert!(rig.file(".env").contains("MARFA_RELEASE=0.0.0\n"));
 }
 
 impl Rig {
@@ -4022,7 +4053,7 @@ fn a_passing_upgrade_of_a_stopped_install_moves_it_from_the_release_it_is_on() {
     assert_eq!(rig.file("data/marfa.db.release"), "0.0.0\n");
 }
 
-fn served_before_the_record(name: &str, recorded: &str) -> Rig {
+fn served_naming_no_release(name: &str) -> Rig {
     let rig = Rig::new(name);
     rig.isolate();
     fs::write(rig.state.join("no-release-record"), "").unwrap();
@@ -4030,30 +4061,24 @@ fn served_before_the_record(name: &str, recorded: &str) -> Rig {
     assert!(!rig.dir.join("data/marfa.db.release").exists());
     let (code, _, stderr) = rig.marfa(&["stop"]);
     assert_eq!(code, 0, "{stderr}");
-    rig.recorded_release(recorded);
     rig
 }
 
 #[test]
 fn an_install_whose_database_names_no_release_is_on_a_release_that_cannot_be_told() {
-    let rig = served_before_the_record("n-no-record", "0.0.0-before");
+    let rig = served_naming_no_release("n-no-record");
     let calls = rig.manager_log().lines().count();
 
-    // `.env` may be stale, so the release it names is not put in the refusal, and it does not
-    // let a start through either, whether or not it names the programs' release.
-    for recorded in ["0.0.0-before", "0.0.0"] {
-        rig.recorded_release(recorded);
-        for command in ["start", "restart"] {
-            let (code, _, stderr) = rig.marfa(&[command, "--wait-seconds", "5"]);
-            assert_eq!(code, 2, "{command}: {stderr}");
-            assert!(
-                stderr.contains("the release this install is on cannot be told, because ")
-                    && stderr.contains("`marfa server upgrade --dir ")
-                    && !stderr.contains("this install is on 0.0.")
-                    && !stderr.contains("0.0.0-before"),
-                "{command} with .env on {recorded}: {stderr}"
-            );
-        }
+    for command in ["start", "restart"] {
+        let (code, _, stderr) = rig.marfa(&[command, "--wait-seconds", "5"]);
+        assert_eq!(code, 2, "{command}: {stderr}");
+        assert!(
+            stderr.contains("the release this install is on cannot be told, because ")
+                && stderr.contains("marfa.db.release does not exist")
+                && stderr.contains("`marfa server upgrade --dir ")
+                && !stderr.contains("this install is on 0.0."),
+            "{command}: {stderr}"
+        );
     }
     assert_eq!(rig.service_moves_since(calls), Vec::<String>::new());
     assert!(!answers(rig.port));
@@ -4062,35 +4087,16 @@ fn an_install_whose_database_names_no_release_is_on_a_release_that_cannot_be_tol
     let status: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
     assert_eq!(status["release"], serde_json::Value::Null, "{stdout}");
     let (_, stdout, _) = rig.marfa(&["status"]);
-    assert!(
-        stdout.contains("Release   cannot be told")
-            && stdout.contains("Recorded  0.0.0 in .env")
-            && stdout.contains("may not be the release that last ran"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("Release   cannot be told"), "{stdout}");
 
-    let dotenv: String = rig
-        .file(".env")
-        .lines()
-        .filter(|line| !line.starts_with("MARFA_RELEASE="))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    fs::write(rig.dir.join(".env"), dotenv).unwrap();
-    let (code, _, stderr) = rig.marfa(&["start", "--wait-seconds", "5"]);
-    assert_eq!(code, 2, "{stderr}");
-    assert!(
-        stderr.contains("the release this install is on cannot be told, because ")
-            && stderr.contains("`marfa server upgrade --dir "),
-        "{stderr}"
-    );
     let (code, stdout, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("Upgraded to 0.0.0"), "{stdout}");
 }
 
 #[test]
-fn a_refused_upgrade_of_an_install_that_only_env_names_puts_back_no_named_release() {
-    let rig = served_before_the_record("n-no-record-refused", "0.0.0-before");
+fn a_refused_upgrade_of_an_install_that_names_no_release_puts_back_no_named_release() {
+    let rig = served_naming_no_release("n-no-record-refused");
     let calls = rig.manager_log().lines().count();
     fs::write(
         rig.state.join("cannot-open"),
@@ -4102,9 +4108,8 @@ fn a_refused_upgrade_of_an_install_that_only_env_names_puts_back_no_named_releas
     assert!(
         stderr.contains("The release that last ran on this install cannot be told")
             && stderr.contains("install it the way you installed marfa")
-            && stderr.contains("`marfa server restart --dir ")
+            && stderr.contains("`marfa server upgrade --dir ")
             && stderr.contains("with that release's marfa")
-            && !stderr.contains("0.0.0-before")
             && !stderr.contains("MARFA_VERSION")
             && !stderr.contains("<release>"),
         "{stderr}"
@@ -4127,18 +4132,6 @@ impl Rig {
     fn on_an_earlier_release(&self) {
         self.running("0.0.0-before");
         self.name_served("0.0.0-before");
-        self.recorded_release("0.0.0-before");
-    }
-
-    fn recorded_release(&self, release: &str) {
-        let mut dotenv: String = self
-            .file(".env")
-            .lines()
-            .filter(|line| !line.starts_with("MARFA_RELEASE="))
-            .map(|line| format!("{line}\n"))
-            .collect();
-        dotenv.push_str(&format!("MARFA_RELEASE={release}\n"));
-        fs::write(self.dir.join(".env"), dotenv).unwrap();
     }
 
     fn running(&self, release: &str) {
@@ -4445,13 +4438,6 @@ fn a_native_upgrade_the_server_declines_says_why_and_that_the_service_keeps_tryi
     );
     assert!(stderr.contains("marfa server stop --dir"), "{stderr}");
     assert!(stderr.contains("still reads it"), "{stderr}");
-    // The earlier release's `marfa`, put back, reads its own release where it left it.
-    assert!(
-        rig.file(".env").contains("MARFA_RELEASE=0.0.0-before\n"),
-        "{}",
-        rig.file(".env")
-    );
-
     let why = "was not upgraded, because its stored setting disk_reserve_bytes does not read as a number. Nothing was changed.";
     rig.the_server_logs(&refused_line(UpgradeRefusal::SettingsUnreadable, why), true);
     let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "30"]);

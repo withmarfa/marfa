@@ -1554,10 +1554,9 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                     limit,
                 },
         } => {
-            let page = store
-                .open_with_server(named)?
-                .bin(type_.as_deref(), cursor.as_deref(), limit)?;
-            let (items, shown): (Vec<_>, Vec<_>) = page.items.into_iter().unzip();
+            let core = store.open_with_server(named)?;
+            let page = core.bin(type_.as_deref(), cursor.as_deref(), limit)?;
+            let items: Vec<_> = page.items.into_iter().map(|(item, _)| item).collect();
             if json {
                 output::report(
                     &serde_json::json!({ "data": items, "next_cursor": page.next_cursor }),
@@ -1565,7 +1564,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                     String::new,
                 )
             } else {
-                output::item_lines(&items, &shown)
+                output::item_lines(&core, &items)
             }
         }
         DeviceCommand::Items {
@@ -1656,6 +1655,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                 ItemsCommand::List(args) => {
                     if let Some(view) = &args.view {
                         return output::listing(
+                            &core,
                             core.list_in_view(
                                 view,
                                 args.limit,
@@ -1685,14 +1685,14 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                         offset: args.offset,
                     };
                     let sort = Sort::named(args.sort, args.direction.map(Into::into), &filters);
-                    output::listing(core.list_shown(&filters, sort)?, json)
+                    output::listing(&core, core.list_shown(&filters, sort)?, json)
                 }
                 ItemsCommand::Get { id } => match core.get_shown(&id)? {
-                    Some((item, shown)) => output::item(&item, &shown, json),
+                    Some((item, _)) => output::item(&core, &item, json),
                     None => Err(CliError::not_held(&id)),
                 },
                 ItemsCommand::BulkGet { ids, include_bin } => {
-                    output::listing(core.get_items_shown(&ids, include_bin)?, json)
+                    output::listing(&core, core.get_items_shown(&ids, include_bin)?, json)
                 }
                 ItemsCommand::Create(args) => {
                     let draft = Draft {
@@ -1927,13 +1927,10 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
             view,
         } => {
             if let Some(view) = view {
+                let core = store.open(None)?;
                 return output::found(
-                    store.open(None)?.search_in_view(
-                        &query,
-                        &view,
-                        limit,
-                        time_zone.as_deref(),
-                    )?,
+                    &core,
+                    core.search_in_view(&query, &view, limit, time_zone.as_deref())?,
                     json,
                 )
                 .map(|()| Exit::Done);
@@ -1955,7 +1952,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                 beneath,
             };
             let core = store.open(None)?;
-            output::found(core.search_shown(&query, &filters, limit)?, json)
+            output::found(&core, core.search_shown(&query, &filters, limit)?, json)
         }
         DeviceCommand::Tables { command } => match command {
             DeviceTablesCommand::Hold { type_id, table } => {
