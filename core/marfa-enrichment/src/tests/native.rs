@@ -555,6 +555,9 @@ fn a_character_left_out_of_a_turned_page_leaves_a_break() {
         text(&text_page(entries, &content), PDF),
         "alpha bravo charlie delta"
     );
+    // The `x` is set below the line, off the page, with no space beside it.
+    let content = "BT /F1 12 Tf 0 1 -1 0 603 120 Tm (some) Tj -5 Ts (x) Tj 0 Ts (young) Tj ET";
+    assert_eq!(text(&text_page(entries, content), PDF), "some\nyoung");
 }
 
 #[test]
