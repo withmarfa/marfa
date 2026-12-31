@@ -24,7 +24,7 @@ mod order;
 mod reads;
 
 use order::LostRow;
-pub(crate) use order::rows_behind_restore;
+pub(crate) use order::{rows_behind_restore, trash_follows};
 use reads::Reads;
 
 pub(crate) struct Opening {

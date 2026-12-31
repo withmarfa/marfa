@@ -308,13 +308,16 @@ pub enum FoldersCommand {
     /// tell whether each was deleted, and settle them.
     ///
     /// A file may have moved into another folder on this computer. Or its
-    /// place cannot be read: it or a directory on its path became a symbolic
-    /// link, or the volume it was on is not mounted there. Those files are
-    /// listed by directory, sync again once they are back, and are let go if
-    /// another folder on this computer has them. Once the volume is back, a
-    /// file that is not on it counts as deleted, as anywhere in the folder.
-    /// After a link, a file stays held until it is back or you settle it. No
-    /// scan or pull deletes a held file's item or writes the file again.
+    /// delete could take a file from another folder. Or its place cannot be
+    /// read: it or a directory on its path became a symbolic link, or the
+    /// volume it was on is not mounted there. Those files are listed by
+    /// directory, sync again once they are back, and are let go if another
+    /// folder on this computer has them. Once the volume is back, a file that
+    /// is not on it counts as deleted, as anywhere in the folder. After a
+    /// link, a file stays held until it is back or you settle it. A file that
+    /// waits for the server to answer is decided again at the next sync that
+    /// reaches the server. No scan or pull deletes any other held file's item
+    /// or writes the file again.
     ///
     /// With `--trash`, the delete of each named file's item is queued, checked
     /// against the version Marfa last read, and sent at the next push, after a

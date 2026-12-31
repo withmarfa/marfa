@@ -140,6 +140,87 @@ fn a_missing_note_goes_to_the_bin_alone_and_beside_a_folder_with_no_trace_of_it_
 }
 
 #[test]
+fn a_large_removal_the_server_has_not_answered_for_is_paused_first_and_never_counted_again() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (a_dir, a) = folder(A);
+    let (_b_dir, _b) = folder(B);
+    let names: Vec<String> = (0..20).map(|n| format!("note {n}.md")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    for name in &names {
+        note(&a_dir, &a, name);
+    }
+
+    let report = deleted(&a_dir, &a, &names);
+    assert_eq!(report.paused, 20, "{report:?}");
+    assert!(a.held_files().unwrap().is_empty());
+
+    let confirmed = a.confirm(ConfirmKind::Every, None).unwrap();
+    assert_eq!(
+        (confirmed.deleted, confirmed.unsure.len()),
+        (0, 20),
+        "{confirmed:?}"
+    );
+    assert!(deletes_queued(&a).is_empty());
+
+    let (a, _server) = answering(a);
+    let report = a.scan().unwrap();
+    assert_eq!((report.paused, report.deleted), (0, 20), "{report:?}");
+}
+
+#[test]
+fn a_missing_note_waits_only_where_another_folder_holds_an_item_its_delete_takes_along() {
+    let (_, _registry) = registry::tests::own_registry();
+    let typed = |id| {
+        let types = Some(serde_json::json!([]));
+        let (dir, folder) = folder_with(id, serde_json::json!({ "query": {} }), types);
+        folder.scan().unwrap();
+        (dir, folder)
+    };
+    let (a_dir, a) = typed(A);
+    let (b_dir, b) = typed(B);
+    for (name, there) in [
+        ("apart.md", &["parent", "sibling", "host"][..]),
+        ("shared.md", &["picture"][..]),
+    ] {
+        std::fs::write(a_dir.path().join(name), format!("{name} words\n")).unwrap();
+        assert_eq!(a.scan().unwrap().created, 1);
+        let mut ids = std::collections::HashMap::from([("note", landed(&a, name))]);
+        for what in ["parent", "sibling", "child", "picture", "host"] {
+            let id = uuid::Uuid::now_v7().to_string();
+            let title = format!("{what} of {name}");
+            let item = crate::store::testing::note(&id, &title, what, "2026-01-01T00:00:00Z");
+            let held_by = [Some(&a), there.contains(&what).then_some(&b)];
+            for folder in held_by.into_iter().flatten() {
+                let conn = folder.core.conn().unwrap();
+                crate::store::upsert_item(&conn, &item, None, &Default::default()).unwrap();
+            }
+            ids.insert(what, id);
+        }
+        for (from, to, edge_type) in [
+            ("parent", "note", "parent-of"),
+            ("parent", "sibling", "parent-of"),
+            ("note", "child", "parent-of"),
+            ("picture", "child", "attached-to"),
+            ("picture", "host", "attached-to"),
+        ] {
+            let id = uuid::Uuid::now_v7().to_string();
+            let edge = crate::store::testing::wire_edge(&id, &ids[from], &ids[to], edge_type);
+            crate::store::put_server_edge(&a.core.conn().unwrap(), &edge).unwrap();
+        }
+        a.pull().unwrap();
+    }
+
+    let (a, _server) = answering(a);
+    let report = deleted(&a_dir, &a, &["apart.md", "shared.md"]);
+    assert_eq!(report.trashed, ["apart.md"], "{report:?}");
+    let reason = held_reason(&a, "shared.md");
+    assert!(
+        reason.contains(&*b_dir.path().to_string_lossy()),
+        "{reason}"
+    );
+}
+
+#[test]
 fn one_read_of_each_other_folder_decides_every_missing_note_of_a_sweep() {
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
@@ -230,30 +311,37 @@ fn a_missing_note_is_held_while_another_folder_cannot_be_opened() {
 }
 
 #[test]
-fn a_missing_note_is_held_while_a_folder_only_remembered_cannot_be_read() {
+fn a_missing_note_is_held_while_a_folder_is_only_remembered_whether_or_not_it_can_be_read() {
     let (registry, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);
     let (b_dir, b) = folder(B);
-    note(&a_dir, &a, "alone.md");
-    note(&a_dir, &a, "note.md");
+    for name in ["alone.md", "note.md", "read.md"] {
+        note(&a_dir, &a, name);
+    }
     a.peers().remember().unwrap();
     let store = elsewhere::listed_store(&b.core);
     assert!(registry.unregister(&b.root, store.as_deref()).unwrap());
 
-    let report = deleted_beside_unread(&a_dir, &a, &["note.md"], &b_dir);
-    assert!(report.trashed.is_empty(), "{report:?}");
-    let reason = held_reason(&a, "note.md");
-    assert!(
-        reason.contains(&*b_dir.path().to_string_lossy()),
-        "{reason}"
-    );
+    deleted_beside_unread(&a_dir, &a, &["note.md"], &b_dir);
+    let swept = |name: &str| {
+        std::fs::remove_file(a_dir.path().join(name)).unwrap();
+        a.scan().unwrap();
+        past_the_grace(&a, name);
+        a.scan().unwrap()
+    };
+    swept("read.md");
+    assert!(deletes_queued(&a).is_empty());
+    for name in ["note.md", "read.md"] {
+        let reason = held_reason(&a, name);
+        assert!(
+            reason.contains(&*b_dir.path().to_string_lossy()),
+            "{reason}"
+        );
+    }
 
     // The witness: with nothing remembered, the computer has no other folder.
     crate::store::meta_set(&a.core.conn().unwrap(), elsewhere::META_OTHERS, "[]").unwrap();
-    std::fs::remove_file(a_dir.path().join("alone.md")).unwrap();
-    a.scan().unwrap();
-    past_the_grace(&a, "alone.md");
-    let report = a.scan().unwrap();
+    let report = swept("alone.md");
     assert_eq!(report.trashed, ["alone.md"], "{report:?}");
 }
 

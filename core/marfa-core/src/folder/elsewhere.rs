@@ -234,15 +234,18 @@ impl Peer {
             .map(|members| members.contains(item_id))
     }
 
-    // Whether it has the item bound or a write waiting there names it, read again at each call. `None` where it did not
-    // answer in time: a caller can hold the registry's lock, which every other folder waits for.
-    fn has(&self, item_id: &str) -> Option<bool> {
+    // Whether it has one of the items bound or a write waiting there names one, read again at each call. `None` where it
+    // did not answer in time: a caller can hold the registry's lock, which every other folder waits for.
+    fn has(&self, items: &[String]) -> Option<bool> {
         let folder = self.folder.clone()?;
-        let item_id = item_id.to_string();
+        let items = items.to_vec();
         super::bounded::look(&self.root, move || {
             let conn = folder.core.conn().ok()?;
-            let bound = state::every_bound_to_item(&conn, &item_id).ok()?;
-            Some(!bound.is_empty() || store::waiting_write_names(&conn, &item_id).ok()?)
+            let named = store::named_by_waiting_writes(&conn).ok()?;
+            items.iter().try_fold(false, |has, item| {
+                let bound = || state::every_bound_to_item(&conn, item).ok();
+                Some(has || named.contains(item) || !bound()?.is_empty())
+            })
         })?
     }
 
@@ -736,16 +739,11 @@ impl<'a> Peers<'a> {
     // folder-files/missing-file-unanswered-kept: asked once, before the other folders are walked, so that no delete is queued long before the server can take it.
     pub(super) fn server_answers(&self) -> bool {
         *self.answered.get_or_init(|| {
-            let answers =
-                self.all().is_empty() || self.of.answers_as_its_instance().unwrap_or(false);
-            if !answers {
-                self.of.met_unanswered();
-            }
-            answers
+            self.all().is_empty() || self.of.answers_as_its_instance().unwrap_or(false)
         })
     }
 
-    // folder-files/missing-file-trace-held: why the file waits for the person, though `moved_to` found it nowhere.
+    // folder-files/missing-file-trace-held, folder-files/missing-file-children-held: why the file waits for the person, though `moved_to` found it nowhere.
     pub(super) fn withheld(
         &self,
         lost: &Lost<'_>,
@@ -755,43 +753,46 @@ impl<'a> Peers<'a> {
         if self.all().is_empty() {
             return Ok(None);
         }
-        let (edges, types) = {
+        let (edges, going) = {
             let conn = self.of.core.conn()?;
             let types = crate::edge_rules::held_edge_types(&conn)?;
-            (store::edges_from(&conn, lost.item_id)?, types)
+            let [children, parts] = crate::restored::trash_follows(&types);
+            (
+                store::edges_from(&conn, lost.item_id)?,
+                store::restored::led_to(&conn, lost.item_id, &children, &parts)?,
+            )
         };
-        let placed = |peer: &&Peer| edges.iter().any(|edge| edge.to_id == peer.listed_for);
+        let placed = |peer: &&Peer| {
+            edges.iter().any(|edge| {
+                edge.edge_type == super::placement::PLACEMENT_EDGE && edge.to_id == peer.listed_for
+            })
+        };
         let roots: Vec<&Path> = self
             .all()
             .iter()
-            .filter(|peer| archived_away || placed(peer))
+            .filter(|peer| archived_away || peer.remembered || placed(peer))
             .map(|peer| peer.root.as_path())
             .collect();
-        let beneath = edges.iter().filter(|edge| {
-            let held = types.get(&edge.edge_type);
-            held.is_some_and(|held| held.cascade_on_delete == "cascade")
-        });
-        let mut going =
-            std::iter::once(lost.item_id).chain(beneath.map(|edge| edge.to_id.as_str()));
-        let kept = others_withhold(&roots).or_else(|| going.find_map(|id| self.kept_by(id, true)));
-        match kept {
+        match others_withhold(&roots).or_else(|| self.kept_by(&going, true)) {
             None if note && carries_frontmatter(Path::new(lost.path)) => self.alike(lost),
             kept => Ok(kept),
         }
     }
 
-    fn kept_by(&self, item_id: &str, query: bool) -> Option<state::Unsure> {
+    fn kept_by(&self, items: &[String], query: bool) -> Option<state::Unsure> {
         self.all().iter().find_map(|peer| {
-            let has = peer.has(item_id);
+            let has = peer.has(items);
             let holds = match has {
-                Some(false) if query => peer.holds(item_id),
+                Some(false) if query => items
+                    .iter()
+                    .try_fold(false, |holds, item| Some(holds || peer.holds(item)?)),
                 has => has,
             };
             let at = peer.root.display();
             let reason = match holds {
                 Some(false) => return None,
                 Some(true) => format!(
-                    "the folder {at} has its item or one beneath it, so its delete could take a file from there"
+                    "the folder {at} has its item or one that goes to the bin with it, so its delete could take a file from there"
                 ),
                 None => format!("whether the folder {at} has its item cannot be read"),
             };
@@ -816,8 +817,20 @@ impl<'a> Peers<'a> {
                 if !file.taken || file.name != name {
                     continue;
                 }
-                let there = state::bound_at(&*folder.core.conn()?, &file.key)?
-                    .and_then(|there| there.presentation);
+                let read = folder.core.conn();
+                let there = match read.and_then(|conn| state::bound_at(&conn, &file.key)) {
+                    Ok(there) => there.and_then(|there| there.presentation),
+                    Err(_) => {
+                        let at = peer.root.display();
+                        return Ok(Some(state::Unsure {
+                            unanswered: true,
+                            ..state::Unsure::on(
+                                format!("the record of the folder at {at} cannot be read"),
+                                vec![peer.root.clone()],
+                            )
+                        }));
+                    }
+                };
                 let texts = own.as_ref().zip(there.as_ref());
                 if texts.is_none_or(|(own, there)| own.body() == there.body()) {
                     return Ok(Some(state::Unsure::on(
@@ -851,7 +864,7 @@ impl<'a> Peers<'a> {
                     unanswered: true,
                     ..others_withhold(&[added.dir.as_path()])?
                 }),
-                None => self.kept_by(item_id, false),
+                None => self.kept_by(&[item_id.to_string()], false),
             }
         };
         match registry.while_alone(withheld, delete) {

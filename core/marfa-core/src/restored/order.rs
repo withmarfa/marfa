@@ -267,7 +267,7 @@ fn make_again(
 }
 
 /// The types a trash follows from an item to its children, and those it follows to its parts.
-fn trash_follows(types: &HashMap<String, EdgeType>) -> [Vec<&str>; 2] {
+pub(crate) fn trash_follows(types: &HashMap<String, EdgeType>) -> [Vec<&str>; 2] {
     [End::To, End::From].map(|end| {
         let takes = |held: &&EdgeType| OnDelete::of(Some(&held.cascade_on_delete)).takes();
         let types = types.values().filter(|held| takes(held) == Some(end));

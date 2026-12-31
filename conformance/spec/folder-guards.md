@@ -442,7 +442,7 @@ When a paused disk removal is confirmed but an unavailable peer directory preven
 
 ### `folder-guards/confirm-deletes-queued`
 
-When a paused disk removal is confirmed after reading the whole directory and a missing file's path, the file went missing at least the rename grace ago, it is found under no name in the directory or in any other directory on the machine, `folder-files/missing-file-changed-revives` does not restore the file, and `folder-files/missing-file-held` does not hold it, a device MUST queue deletion of the item for the next push.
+When a paused disk removal is confirmed after reading the whole directory and a missing file's path, the file went missing at least the rename grace ago, it is found under no name in the directory or in any other directory on the machine, `folder-files/missing-file-changed-revives` does not restore the file, and neither `folder-files/missing-file-held` nor `folder-files/missing-file-unanswered-kept` holds it, a device MUST queue deletion of the item for the next push.
 
 **Tests:** `device/folders.test.ts › lets a paused removal go once confirmed, or puts it back`, `device/folders-one-mac-gone-folders.test.ts › keeps a removal confirmed inside the rename grace paused, and lets it go once the grace is over`.
 

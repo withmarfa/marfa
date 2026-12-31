@@ -254,7 +254,7 @@ pub(super) enum Missing {
     Unwalked,
 }
 
-const UNANSWERED: &str = "the server does not answer, so Marfa decides once it does whether the file was deleted or moved to another folder";
+const UNANSWERED: &str = "the server has not answered, and Marfa waits until it does to tell whether the file was deleted or moved to another folder";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Letting {
@@ -4442,8 +4442,9 @@ impl Folder {
                 },
             };
             let among = if trash { Among::Readable } else { Among::Every };
-            // Asked before the look. A quick pass deletes nothing.
-            let sends = trash || letting == Letting::Quick || peers.server_answers();
+            // Asked before the look, and only where this pass can let the item go.
+            let sends =
+                trash || letting == Letting::Quick || away.is_some() || peers.server_answers();
             // Found where that folder had no file of the item, so the file it binds to the item since is this one.
             let arrived =
                 matches!(&journaled, Some(row) if row.kept == Some(state::Kept::Arriving));
@@ -4530,8 +4531,11 @@ impl Folder {
                                 return self.hold_missing(path, item_id, unsure);
                             }
                             if !sends {
-                                state::journal_keep(&*self.core.conn()?, path, item_id, None)?;
-                                return Ok(Missing::Unsure(UNANSWERED.into()));
+                                let unsure = state::Unsure {
+                                    unanswered: true,
+                                    ..state::Unsure::why(UNANSWERED)
+                                };
+                                return self.hold_missing(path, item_id, unsure);
                             }
                         }
                         let (seen, changed) = match decided.take() {

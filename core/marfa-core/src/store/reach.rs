@@ -232,7 +232,7 @@ fn named_by_waiting() -> String {
     )
 }
 
-fn named_by_waiting_writes(conn: &Connection) -> Result<HashSet<String>, CoreError> {
+pub(crate) fn named_by_waiting_writes(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     let mut statement = conn.prepare(&named_by_waiting())?;
     let rows = statement.query_map([], |row| row.get(0))?;
     Ok(rows.collect::<Result<HashSet<String>, _>>()?)
