@@ -1,13 +1,20 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import type { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
-import { createTestContext, trackItem, cleanup } from "../../utils/setup.js";
+import {
+  createTestContext,
+  trackItem,
+  trackView,
+  cleanup,
+} from "../../utils/setup.js";
 
+let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
 let apiKey: string;
 
 beforeAll(async () => {
-  ({ ctx, apiUrl, apiKey } = await createTestContext(
+  ({ ctx, client, apiUrl, apiKey } = await createTestContext(
     "compliance",
     "property-order",
   ));
@@ -70,6 +77,23 @@ describe("the order of an item's properties", () => {
       "2",
       "01",
       "7",
+    ]);
+  });
+
+  it("adds a view's new settings in the order the change sent them", async () => {
+    const made = await client.createView({ title: "Order" });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    trackView(ctx, made.data.item.id);
+    const changed = await client.updateView(made.data.item.id, {
+      version: made.data.item.version,
+      sort: [{ by: "title", direction: "asc" }],
+      query: { types: ["core.note"] },
+    });
+    expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+    expect(Object.keys(changed.data.item.properties)).toEqual([
+      "title",
+      "sort",
+      "query",
     ]);
   });
 });

@@ -52,7 +52,7 @@ impl Map {
     }
 
     pub fn remove(&mut self, name: &str) -> bool {
-        self.0.remove(name).is_some()
+        self.0.shift_remove(name).is_some()
     }
 
     pub fn grants_any(&self) -> bool {
@@ -445,6 +445,14 @@ mod tests {
         ] {
             assert_eq!(Axis::Type.level(&held, name), level, "{name}");
         }
+    }
+
+    #[test]
+    fn removing_an_entry_keeps_the_others_in_their_order() {
+        let mut held = map(json!({ "a.one": "read", "a.two": "read", "a.three": "write" }));
+        assert!(held.remove("a.one"));
+        let left = held.to_json();
+        assert!(left.as_object().unwrap().keys().eq(["a.two", "a.three"]));
     }
 
     #[test]

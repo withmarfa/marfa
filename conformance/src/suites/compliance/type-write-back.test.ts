@@ -188,6 +188,28 @@ describe("a type written back as it was read", () => {
     }
   });
 
+  it("keeps the order of a type's own fields when it leaves an inherited one out", async () => {
+    const top = `user.${fresh()}`;
+    const child = `${top}.child`;
+    await register({ id: top, fields: { title: { type: "string" } } });
+    await register({
+      id: child,
+      parent: top,
+      fields: {
+        title: { type: "string" },
+        first: { type: "string" },
+        second: { type: "string" },
+        third: { type: "string" },
+      },
+    });
+
+    expect(Object.keys((await own(child)).fields)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+  });
+
   it("stores an inherited field that differs, and follows the parent again once it is sent as inherited", async () => {
     const top = `user.${fresh()}`;
     const child = `${top}.child`;

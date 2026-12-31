@@ -212,6 +212,25 @@ describe("writing rows", () => {
     });
   });
 
+  it("keeps the order of a row's other values when a patch clears one", async () => {
+    const item = await itemOf(await ledgerType());
+    const id = rowId();
+    await client.writeRows(item, "lines", {
+      operations: [
+        {
+          op: "put",
+          id,
+          values: { memo: "a", kind: "food", on: "2026-01-01", amount: 1 },
+        },
+      ],
+    });
+    await client.writeRows(item, "lines", {
+      operations: [{ op: "patch", id, values: { memo: null } }],
+    });
+    const { values } = (await client.getRow(item, "lines", id)).data;
+    expect(Object.keys(values)).toEqual(["kind", "on", "amount"]);
+  });
+
   it("keeps the later of two batches' values for a column, answering the later batch as it answers any other", async () => {
     const item = await itemOf(await ledgerType());
     const id = rowId();

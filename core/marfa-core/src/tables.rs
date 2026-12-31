@@ -563,7 +563,7 @@ pub(crate) fn hold_row(
     } = *row;
     let mut values = values.clone();
     for column in withheld {
-        values.remove(column);
+        values.shift_remove(column);
     }
     let withheld = (!withheld.is_empty())
         .then(|| serde_json::to_string(withheld))

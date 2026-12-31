@@ -856,7 +856,7 @@ When a create makes an item, the server MUST answer its properties with the fiel
 
 When a merge writes an item's properties, through `PATCH /items/{id}`, a natural-key upsert or a `replace` at a stale version, the server MUST keep the properties the item holds in their places and put each one it adds after them, in the order sent.
 
-**Tests:** `compliance/validation.test.ts › keeps the order a merge finds and adds after it, and takes the order a whole edit sends`, `› keeps the order a whole edit behind the item finds, as a merge does`.
+**Tests:** `compliance/validation.test.ts › keeps the order a merge finds and adds after it, and takes the order a whole edit sends`, `› keeps the order a whole edit behind the item finds, as a merge does`, `compliance/property-order.test.ts › adds a view's new settings in the order the change sent them`.
 
 ### `items/property-order-replace`
 

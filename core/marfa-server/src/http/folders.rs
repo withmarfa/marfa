@@ -63,8 +63,8 @@ async fn updating(id: String, body: &ReadBody) -> Result<FolderChange> {
     }
     let version = version_of(&settings)?.unwrap_or_default();
     let fingerprint = fingerprint_of(&settings, "fingerprint", "version")?;
-    settings.remove("version");
-    settings.remove("fingerprint");
+    settings.shift_remove("version");
+    settings.shift_remove("fingerprint");
     refuse_null(&settings)?;
     if settings.is_empty() {
         return Err(Refusal::validation("Name at least one setting to change."));
