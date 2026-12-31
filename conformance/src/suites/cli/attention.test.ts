@@ -378,15 +378,16 @@ it(
       const said = await cli.run(["attention"]);
       expect(said.code, said.stderr).toBe(0);
       expect(said.stdout).toContain("backup  No backups are kept");
-      for (const part of [
-        "backup_path",
-        "object_store_bucket",
-        "object_store_endpoint",
-        "Set object_store_secret_access_key last",
-        "PATCH /config",
-      ]) {
-        expect(said.stdout, part).toContain(part);
-      }
+      const commands = [
+        "backup_path <value>",
+        "object_store_bucket <value>",
+        "object_store_endpoint <value>",
+        "object_store_access_key_id <value>",
+        "object_store_secret_access_key",
+      ].map((setting) => said.stdout.indexOf(`config set ${setting}`));
+      expect(commands).not.toContain(-1);
+      expect(commands).toEqual([...commands].sort((a, b) => a - b));
+      expect(said.stdout).not.toContain("PATCH");
       const listed = await cli.json<Inventory>(["attention"]);
       expect(listed.data).toEqual([
         expect.objectContaining({

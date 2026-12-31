@@ -1,9 +1,10 @@
 use marfa_rules::schema::{
     Obj, canonical, parent_chain_fault, resolve, roles_of, stored_shape_conflicts,
-    stored_thumbnail_conflicts, validate_type,
+    stored_thumbnail_conflicts, validate_written_type,
 };
 use serde_json::{Value, json};
 
+use super::write::as_stored;
 use super::{
     CREATABLE, chain_refusal, check_id, completed, presented, schema_refusal, unreadable_refusal,
 };
@@ -111,13 +112,15 @@ pub async fn normalize(app: &App, mut body: Obj) -> Result<Value> {
     app.db
         .read(move |tx| {
             let catalog = catalog::current(&cache, tx, Snapshot::Committed)?;
-            let schema =
-                validate_type(&Value::Object(body), &catalog.types).map_err(schema_refusal)?;
-            let id = schema
+            let written = validate_written_type(&Value::Object(body), &catalog.types, None)
+                .map_err(schema_refusal)?;
+            let id = written
+                .schema
                 .get("id")
                 .and_then(Value::as_str)
                 .ok_or_else(|| Refusal::internal("a judged type has no id"))?
                 .to_string();
+            let schema = as_stored(tx, &catalog, &id, &written)?;
             if let Some(parent) = schema.get("parent").and_then(Value::as_str)
                 && let Some(fault) = parent_chain_fault(&catalog.types, &id, parent, 0)
             {

@@ -17,6 +17,7 @@ import {
   backupInBucket,
   backupName,
   bucketAt,
+  expectPlainWords,
   instanceIdOf,
   ownerOf,
   partName,
@@ -36,6 +37,7 @@ import {
   replicateUntilCaughtUp,
   runJob,
 } from "../../utils/own-blob-server.js";
+import type { Concern } from "../../utils/backups.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { registerApp } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
@@ -873,13 +875,34 @@ describe("the backup schedule", () => {
           title: "No backups are kept",
         }),
       ]);
-      for (const part of [
-        "backup_path",
-        "object_store_bucket",
-        "PATCH /config",
-      ]) {
+      for (const part of ["folder on another disk", "object store"]) {
         expect(concerns[0]!.description).toContain(part);
       }
+      expectPlainWords(concerns[0]!);
+      const settings = [
+        "backup_path",
+        "object_store_bucket",
+        "object_store_endpoint",
+        "object_store_access_key_id",
+        "object_store_secret_access_key",
+      ];
+      expect(concerns[0]!.settings).toEqual(settings);
+      const minted = await clientsFor(none).local.createKey({
+        label: "reads attention",
+        source: "attention-reader",
+        permissions: ["instance.read"],
+      });
+      expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+      const reader = new MarfaClient({
+        baseUrl: none.apiUrl,
+        apiKey: minted.data.key,
+      });
+      expect((await reader.patchConfig({})).status).toBe(403);
+      const read = await reader.rawRequest<{ data: Concern[] }>("/attention");
+      await expectMatchesSchema("GET", "/attention", 200, read.data);
+      expect(
+        read.data.data.find((concern) => concern.kind === "backup")?.settings,
+      ).toEqual(settings);
     } finally {
       await none.stop();
     }
@@ -894,7 +917,8 @@ describe("the backup schedule", () => {
         "turned_off",
       ]);
       expect(concerns[0]!.title).toBe("Scheduled backups are turned off");
-      expect(concerns[0]!.description).not.toContain("backup_path");
+      expectPlainWords(concerns[0]!);
+      expect(concerns[0]!.settings).toEqual(["backup_interval_seconds"]);
     } finally {
       await off.stop();
     }

@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { expectPlainWords, type Concern } from "../../utils/backups.js";
 import { MarfaClient } from "../../client/api.js";
 import { createNote } from "../../generators/items.js";
 import { controlRequest } from "../../utils/control-request.js";
@@ -70,13 +71,6 @@ async function health(server: FreshServer): Promise<Health> {
     headers: { authorization: `Bearer ${server.managementKey}` },
   });
   return (await answer.json()) as Health;
-}
-
-interface Concern {
-  kind: string;
-  reference: string;
-  title: string;
-  description: string;
 }
 
 async function clockConcerns(server: FreshServer): Promise<Concern[]> {
@@ -250,9 +244,8 @@ describe("the clean-up jobs while the clock is far ahead", () => {
           );
           const concerns = await clockConcerns(server);
           expect(concerns.map((c) => c.reference)).toEqual(["clock_ahead"]);
-          expect(concerns[0]!.description).toContain(
-            "marfa housekeeping confirm-clock",
-          );
+          expect(concerns[0]!.description).toContain("confirm it");
+          expectPlainWords(concerns[0]!);
         }
         await jumpClock(server, -set);
         set = 0;

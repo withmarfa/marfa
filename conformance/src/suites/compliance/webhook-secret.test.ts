@@ -3,7 +3,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import { attentionOf } from "../../utils/backups.js";
+import { attentionOf, expectPlainWords } from "../../utils/backups.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   approvedApp,
@@ -705,9 +705,8 @@ describe("a signing secret that does not read", () => {
           (found) => found.reference === `webhooks/${hook.id}/secret`,
         );
         expect(concern?.kind).toBe("setting");
-        expect(concern?.description).toContain(
-          `POST /webhooks/${hook.id}/secret`,
-        );
+        expect(concern?.description).toContain(hook.id);
+        expectPlainWords(concern!);
       }
 
       await replace(hooks[0]!.id);
