@@ -8,7 +8,7 @@ This chapter holds what a quick pass and a full pass of a folder watch read and 
 
 ### `folder-speed/watch-unchanged-unread`
 
-When a watch scans a bound file whose identity, size, modification time and executable permission remain unchanged, with no held or lost-item condition requiring a read, a device MUST omit reading that file on a quick pass.
+When a watch scans a bound file whose identity, size, modification time and executable permission remain unchanged, with no held or lost-item condition requiring a read and no file to send or join to it under `folder-documents/embed-file-arrives`, a device MUST omit reading that file on a quick pass.
 
 **Tests:** `device/folders.test.ts › does not reread an unchanged file`.
 

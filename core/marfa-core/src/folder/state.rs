@@ -75,6 +75,16 @@ pub struct Writes {
     /// A pull read text in the recorded bytes that the record does not say, so they are sent as an edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub misread: bool,
+    /// The embeds of the document that no bound file answered when its edges were last worked out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub awaited: Vec<Awaited>,
+}
+
+/// What an embed names, as `marfa_rules::resolve::read_as` reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Awaited {
+    pub name: String,
+    pub by_name: bool,
 }
 
 impl Writes {

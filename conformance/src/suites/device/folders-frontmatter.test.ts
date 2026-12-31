@@ -2853,6 +2853,23 @@ describe("embedded files", () => {
     return { harness: made, door, placements, unread };
   }
 
+  async function waitingEdgeWrites(made: FolderHarness): Promise<string[]> {
+    const queued = await made.folder.device().queue();
+    if (!queued.ok) throw new Error(JSON.stringify(queued));
+    return withoutPlacements(made, queued.value)
+      .filter((row) => row.verdict === null)
+      .flatMap((row) =>
+        row.kind === "create_edge"
+          ? [
+              `create ${String(row.item_id)} ${String((row.body as { edge_type?: unknown }).edge_type)} ${String(row.to_id)}`,
+            ]
+          : row.kind === "delete_edge"
+            ? [`delete ${String(row.edge_id)}`]
+            : [],
+      )
+      .sort();
+  }
+
   it("sends an embedded file with its file", async () => {
     harness = await folderHarness("folder-embed-push");
     const edges = new EdgeDoor();
@@ -3076,26 +3093,9 @@ describe("embedded files", () => {
       } finally {
         db.close();
       }
-      const edgeWrites = async (): Promise<string[]> => {
-        const queued = await made.folder.device().queue();
-        if (!queued.ok) throw new Error(JSON.stringify(queued));
-        return withoutPlacements(made, queued.value)
-          .filter((row) => row.verdict === null)
-          .flatMap((row) =>
-            row.kind === "create_edge"
-              ? [
-                  `create ${String(row.item_id)} ${String((row.body as { edge_type?: unknown }).edge_type)} ${String(row.to_id)}`,
-                ]
-              : row.kind === "delete_edge"
-                ? [`delete ${String(row.edge_id)}`]
-                : [],
-          )
-          .sort();
-      };
-
       expect((await made.folder.scan()).ok).toBe(true);
       expect(
-        await edgeWrites(),
+        await waitingEdgeWrites(made),
         inside
           ? "the file the query holds kept the attachment its embed alone made, or gained no reference"
           : "the file outside the query lost its attachment, or gained no reference",
@@ -3105,10 +3105,66 @@ describe("embedded files", () => {
           ...(inside ? [`delete ${earlier}`] : []),
         ].sort(),
       );
-      const before = (await edgeWrites()).length;
+      const before = (await waitingEdgeWrites(made)).length;
       expect((await made.folder.scan()).ok).toBe(true);
-      expect(await edgeWrites()).toHaveLength(before);
+      expect(await waitingEdgeWrites(made)).toHaveLength(before);
     }
+  });
+
+  it("joins a picture that was sent with no edge to the document that embeds it, once", async () => {
+    const made = await folderHarness("folder-embed-unjoined");
+    harness = made;
+    scriptFolderWrites(made, { edges: new EdgeDoor() });
+    acceptUploads(made.server);
+    writeFileSync(join(made.dir, "pic.png"), png(1));
+    put(made, "Note.md", "---\ntitle: Note\n---\nshown ![](pic.png)\n");
+    expect((await made.folder.push()).ok).toBe(true);
+    const note = createdFor(made, "Note");
+    const pic = createdFor(made, "pic.png");
+    const unjoined = (rule: string): void => {
+      const db = new DatabaseSync(made.folder.store);
+      try {
+        db.prepare(
+          "DELETE FROM edges WHERE edge_type IN ('references', 'attached-to')",
+        ).run();
+        db.prepare(
+          "UPDATE folder_files SET embeds = '[]' WHERE path = 'Note.md'",
+        ).run();
+        db.prepare(
+          "UPDATE meta SET value = ? WHERE key = 'folder_embeds_references'",
+        ).run(rule);
+      } finally {
+        db.close();
+      }
+    };
+    const ruled = (): unknown => {
+      const db = new DatabaseSync(made.folder.store);
+      try {
+        return db
+          .prepare(
+            "SELECT value FROM meta WHERE key = 'folder_embeds_references'",
+          )
+          .get()?.value;
+      } finally {
+        db.close();
+      }
+    };
+    const current = String(ruled());
+
+    unjoined("1");
+    expect((await made.folder.scan()).ok).toBe(true);
+    const joined = [
+      `create ${note} references ${pic}`,
+      `create ${pic} attached-to ${note}`,
+    ].sort();
+    expect(await waitingEdgeWrites(made)).toEqual(joined);
+
+    unjoined(current);
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect(
+      await waitingEdgeWrites(made),
+      "the folder read a document again after it had read each once",
+    ).toEqual(joined);
   });
 
   it("references the files a document already embeds when the folder is added afresh", async () => {

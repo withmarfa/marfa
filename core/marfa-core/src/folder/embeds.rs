@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::lists::Lists;
 use super::placement::{cleaned, path_of};
+use super::state::Awaited;
 use super::{Flagged, Folder, LINK_EDGE, bytes_of, fields, pull, state};
 use crate::Result;
 use crate::body::embed::{answers, named};
@@ -24,6 +25,8 @@ pub(super) enum Target {
     Named(String),
     Outside,
     Nothing,
+    // A name whose extension is no known file type's: a file's once one answers to it, and maybe a note's until then.
+    Unknown,
     Spaced,
 }
 
@@ -82,31 +85,61 @@ impl Files {
         let found = self.by_name.get(&folded(name_of(name)))?;
         named(host, name, found.iter().map(String::as_str))
     }
+
+    pub fn answering(&self, host: &str, embed: &Awaited) -> Option<String> {
+        if embed.by_name {
+            self.named(host, &embed.name)
+        } else {
+            self.at(&joined(host, &embed.name)?)
+        }
+    }
 }
 
-pub(super) fn on_disk(host: &str, embed: &Embed, files: &Files) -> Option<Target> {
+pub(super) struct OnDisk {
+    pub raw: String,
+    pub target: Target,
+    // None where the embed can come to name no file of the folder.
+    pub named: Option<Awaited>,
+}
+
+pub(super) fn on_disk(host: &str, embed: &Embed, files: &Files) -> Option<OnDisk> {
+    let raw = embed.raw().to_string();
     let Some((name, by_name)) = read_as(embed) else {
         let Embed::Spaced { path, .. } = embed else {
             return None;
         };
-        return file_like(path).then_some(Target::Spaced);
+        return file_like(path).then_some(OnDisk {
+            raw,
+            target: Target::Spaced,
+            named: None,
+        });
     };
     if is_note(name) {
         return None;
     }
-    let found = if by_name {
-        files.named(host, name)
-    } else {
-        match joined(host, name) {
-            None => return Some(Target::Outside),
-            Some(at) => files.at(&at),
-        }
-    };
-    match found {
-        Some(at) if is_note(&at) => None,
-        Some(at) => Some(Target::At(at)),
-        None => file_like(name).then_some(Target::Nothing),
+    if !by_name && joined(host, name).is_none() {
+        return Some(OnDisk {
+            raw,
+            target: Target::Outside,
+            named: None,
+        });
     }
+    let named = Awaited {
+        name: name.to_string(),
+        by_name,
+    };
+    let target = match files.answering(host, &named) {
+        Some(at) if is_note(&at) => return None,
+        Some(at) => Target::At(at),
+        None if file_like(name) => Target::Nothing,
+        None if Path::new(name).extension().is_some() => Target::Unknown,
+        None => return None,
+    };
+    Some(OnDisk {
+        raw,
+        target,
+        named: Some(named),
+    })
 }
 
 pub(super) fn reason(raw: &str, target: &Target) -> String {
@@ -117,7 +150,7 @@ pub(super) fn reason(raw: &str, target: &Target) -> String {
         Target::Spaced => format!(
             "{raw} has a raw space in its path, which ends a Markdown path, so it names no file and no attachment of this file is removed until it does; write the space as %20, or the path inside < >"
         ),
-        Target::At(_) | Target::Named(_) | Target::Nothing => format!(
+        Target::At(_) | Target::Named(_) | Target::Nothing | Target::Unknown => format!(
             "{raw} names no file the folder sends, so no attachment of this file is removed until it does"
         ),
     }
@@ -133,6 +166,7 @@ pub(super) struct Shown {
     pub raw: String,
     pub item: Option<String>,
     pub target: Target,
+    pub named: Option<Awaited>,
 }
 
 #[derive(Default)]
@@ -231,7 +265,7 @@ pub(super) fn shown_in(
     let mut shown = Vec::new();
     for embed in &embeds {
         let raw = embed.raw().to_string();
-        let Some((name, named)) = read_as(embed) else {
+        let Some((name, by_name)) = read_as(embed) else {
             if let Embed::Spaced { path, .. } = embed
                 && file_like(path)
             {
@@ -239,6 +273,7 @@ pub(super) fn shown_in(
                     raw,
                     item: None,
                     target: Target::Spaced,
+                    named: None,
                 });
             }
             continue;
@@ -246,7 +281,7 @@ pub(super) fn shown_in(
         if is_note(name) {
             continue;
         }
-        let (item, target) = if named {
+        let (item, target) = if by_name {
             (read(name, true), Target::Named(name.to_string()))
         } else {
             match joined(host_path, name) {
@@ -254,8 +289,24 @@ pub(super) fn shown_in(
                 Some(at) => (read(name, false), Target::At(at)),
             }
         };
-        if item.is_some() || target == Target::Outside || file_like(name) {
-            shown.push(Shown { raw, item, target });
+        let target = if item.is_some() || target == Target::Outside || file_like(name) {
+            Some(target)
+        } else {
+            Path::new(name)
+                .extension()
+                .is_some()
+                .then_some(Target::Unknown)
+        };
+        if let Some(target) = target {
+            shown.push(Shown {
+                raw,
+                item,
+                named: (target != Target::Outside).then(|| Awaited {
+                    name: name.to_string(),
+                    by_name,
+                }),
+                target,
+            });
         }
     }
     Ok(shown)
@@ -318,6 +369,7 @@ impl Folder {
                             .reports
                             .push(reported(host_path, unattached(&shown.raw)));
                     }
+                    (None, Target::Unknown) => {}
                     (_, target) => {
                         embedded
                             .reports

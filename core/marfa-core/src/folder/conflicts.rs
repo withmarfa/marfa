@@ -374,6 +374,7 @@ impl Folder {
                 part: Part::Known,
                 path: bound.path.clone(),
                 item_id: copy,
+                unchanged: false,
                 links: Vec::new(),
                 front: Map::new(),
                 had_links: bound.links,
@@ -395,10 +396,7 @@ impl Folder {
                 });
                 pending.embeds = marfa_rules::body::embeds(body)
                     .iter()
-                    .filter_map(|embed| {
-                        let target = embeds::on_disk(&bound.path, embed, &files)?;
-                        Some((embed.raw().to_string(), target))
-                    })
+                    .filter_map(|embed| embeds::on_disk(&bound.path, embed, &files))
                     .collect();
                 self.queue_edges(
                     pending,
