@@ -532,7 +532,7 @@ impl Folder {
         Ok((lines, written))
     }
 
-    pub(super) fn title_or_id(&self, id: &str, catalog: &Catalog) -> Result<String> {
+    fn title_or_id(&self, id: &str, catalog: &Catalog) -> Result<String> {
         Ok(self
             .core
             .get(id)?
@@ -1195,8 +1195,7 @@ pub(super) fn held_text(conn: &Connection, bound: &state::Bound) -> Result<Optio
     let Some(held) = &bound.held else {
         return Ok(None);
     };
-    let host = crate::store::item_by_id(conn, &bound.item_id)?;
-    let (true, Some(shown), Some(host)) = (held.links(), &bound.presentation, host) else {
+    let (true, Some(shown)) = (held.links(), &bound.presentation) else {
         return Ok(Some(Held::Text));
     };
     // The folder wrote these bytes, whatever has become of a name in them since.
@@ -1224,6 +1223,11 @@ pub(super) fn held_text(conn: &Connection, bound: &state::Bound) -> Result<Optio
             }
         }
     }
+    // An item in the bin too, whose file goes with it.
+    let host = crate::store::items_by_ids(conn, std::slice::from_ref(&bound.item_id))?.pop();
+    let Some(host) = host else {
+        return Ok(None);
+    };
     let embeds = embeds::shown_in(conn, &host, &bound.path, shown.body(), &catalog)?;
     for id in references_of(conn, &host.id)? {
         let mut stands = !(bound.links.contains(&id) || bound.embeds.contains(&id))

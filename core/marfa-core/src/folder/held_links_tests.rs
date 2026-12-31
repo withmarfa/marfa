@@ -1,5 +1,6 @@
 use super::test_support::{
     ScannedDir, changed_elsewhere, commits_during, landed, queued_edge_writes, scanned_folder_with,
+    trashed_elsewhere,
 };
 use super::*;
 use crate::scripted::{Scripted, refusal};
@@ -541,5 +542,49 @@ fn a_link_or_line_taken_out_holds_its_note_until_every_link_names_an_item() {
                 .any(|write| write.0 == "delete" && write.1 == edge),
             "{text}: {writes:?}"
         );
+    }
+}
+
+// A.md, flagged for its link to no item, and Real.md, both as a pull wrote them.
+fn pulled_beside_a_flagged_link() -> (ScannedDir, Folder, Scripted, [String; 2]) {
+    let (dir, folder, server) = online_folder(nothing_found());
+    std::fs::write(dir.path().join("Real.md"), "real\n").unwrap();
+    std::fs::write(dir.path().join("A.md"), "See [[Real]] and [[Nobody]].\n").unwrap();
+    folder.scan().unwrap();
+    let items = ["A.md", "Real.md"].map(|path| landed(&folder, path));
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM queue", [])
+        .unwrap();
+    changed_elsewhere(&folder, &items[0], "Now [[Real]] and [[Nobody]].\n");
+    changed_elsewhere(&folder, &items[1], "Now real.\n");
+    folder.pull().unwrap();
+    for path in ["A.md", "Real.md"] {
+        let written = std::fs::read_to_string(dir.path().join(path)).unwrap();
+        assert!(written.contains("Now "), "the witness: {written}");
+    }
+    assert!(held(&folder, "A.md").is_some(), "the witness: no flag");
+    (dir, folder, server, items)
+}
+
+#[test]
+fn a_flagged_file_goes_with_its_item_to_the_bin_unless_an_edit_of_it_is_unsent() {
+    for (edited, scanned) in [(false, false), (true, false), (true, true)] {
+        let (dir, folder, _server, [item, _]) = pulled_beside_a_flagged_link();
+        let file = dir.path().join("A.md");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        if edited {
+            text.push_str("mine\n");
+            std::fs::write(&file, &text).unwrap();
+        }
+        if scanned {
+            folder.scan().unwrap();
+        }
+        trashed_elsewhere(&folder, &item);
+        folder.pull().unwrap();
+        let left = std::fs::read_to_string(&file).ok();
+        assert_eq!(left, edited.then_some(text), "{edited} {scanned}");
     }
 }
