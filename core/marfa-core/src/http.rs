@@ -2182,7 +2182,7 @@ impl Http {
         self.write(outgoing, Some(outgoing.idempotency_key))
     }
 
-    /// A bulk door takes no `Idempotency-Key` (`items/idempotency-operations`).
+    /// Sends no `Idempotency-Key`: each entry's id keeps a page sent again from writing twice (`queue-and-verdicts/create-pages`).
     pub(crate) fn send_page(&self, segments: &[&str], body: &str) -> Result<Answer, CoreError> {
         self.write(
             &Outgoing {
