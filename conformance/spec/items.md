@@ -1346,7 +1346,7 @@ If the key sending `POST /items/addresses` reaches no type, then the server MUST
 
 ### `items/addresses-not-url`
 
-If an address sent to `POST /items/addresses` is not an absolute URL, then the server MUST answer `400` with `validation_error` whose `details.field` names the address's position, such as `addresses[2]`.
+If an address sent to `POST /items/addresses` is not an absolute URL, then the server MUST answer `400` with `validation_error` whose `details.field` names the address's position, such as `addresses.2`.
 
 **Tests:** `compliance/item-addresses.test.ts › refuses an address that is not an absolute URL, naming its position`.
 

@@ -16609,7 +16609,7 @@ export interface operations {
             };
             /**
              * @description - `missing_required_field`: `addresses` is missing.
-             *     - `validation_error`: an address is not an absolute URL (`details.field` names its position, such as `addresses[2]`), a list is empty or too long, `type` is malformed, `state` or `include` names a value it doesn't take, or the body has a field this endpoint doesn't take.
+             *     - `validation_error`: an address is not an absolute URL (`details.field` names its position, such as `addresses.2`), a list is empty or too long, `type` is malformed, `state` or `include` names a value it doesn't take, or the body has a field this endpoint doesn't take.
              *     - `unknown_type`: `type` names a concrete type that nothing registers.
              */
             400: {
