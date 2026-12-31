@@ -2,6 +2,14 @@ import { createServer, type Server } from "node:http";
 import { gunzipSync } from "node:zlib";
 import { expect } from "vitest";
 
+/** A post that arrived and is not answered. */
+export interface HeldPost {
+  path: string;
+  text: string;
+  /** The sender closed the connection, so it waits for no answer and may post again. */
+  left: boolean;
+}
+
 export interface FaultSinks {
   env(): Record<string, string>;
   serverEnv(): Record<string, string>;
@@ -11,13 +19,10 @@ export interface FaultSinks {
   readonly trackedErrors: Record<string, unknown>[];
   readonly elsewhere: Record<string, unknown>[];
   readonly trackedHeaders: Record<string, string | string[] | undefined>[];
-  readonly trackedArrivals: number[];
   readonly exports: {
     signal: "traces" | "logs" | "metrics";
     headers: Record<string, string | string[] | undefined>;
     body: Record<string, unknown>;
-    /** `performance.now()` when the request reached the receiver, before its body was read. */
-    arrivedAt: number;
   }[];
   sentLogRecords(): {
     body: unknown;
@@ -42,6 +47,8 @@ export interface FaultSinks {
       $exception_list?: { type: string; value: string }[];
     };
   }[];
+  /** Records what arrives and answers none of it until `release` is called. */
+  withhold(): { posts(): HeldPost[]; release(): void };
   close(): Promise<void>;
 }
 
@@ -81,21 +88,19 @@ export async function startFaultSinks(): Promise<FaultSinks> {
   const trackedErrors: Record<string, unknown>[] = [];
   const elsewhere: Record<string, unknown>[] = [];
   const trackedHeaders: FaultSinks["trackedHeaders"][number][] = [];
-  const trackedArrivals: number[] = [];
+  let withheld: { post: HeldPost; answer: () => void }[] | undefined;
   const exports: FaultSinks["exports"][number][] = [];
   const receiver: Server = createServer((request, response) => {
-    const arrivedAt = performance.now();
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
+      let text = "";
       try {
         let raw = Buffer.concat(chunks);
         if (request.headers["content-encoding"] === "gzip")
           raw = gunzipSync(raw);
-        const parsed = JSON.parse(raw.toString("utf8")) as Record<
-          string,
-          unknown
-        >;
+        text = raw.toString("utf8");
+        const parsed = JSON.parse(text) as Record<string, unknown>;
         const path = request.url ?? "";
         if (path.startsWith("/v1/traces")) {
           traces.push(parsed);
@@ -103,7 +108,6 @@ export async function startFaultSinks(): Promise<FaultSinks> {
             signal: "traces",
             headers: { ...request.headers },
             body: parsed,
-            arrivedAt,
           });
         } else if (path.startsWith("/v1/metrics")) {
           metrics.push(parsed);
@@ -111,7 +115,6 @@ export async function startFaultSinks(): Promise<FaultSinks> {
             signal: "metrics",
             headers: { ...request.headers },
             body: parsed,
-            arrivedAt,
           });
         } else if (path.startsWith("/v1/logs")) {
           logRecords.push(parsed);
@@ -119,17 +122,21 @@ export async function startFaultSinks(): Promise<FaultSinks> {
             signal: "logs",
             headers: { ...request.headers },
             body: parsed,
-            arrivedAt,
           });
         } else if (path.startsWith(CAPTURE_V1)) {
           trackedErrors.push(parsed);
           trackedHeaders.push({ ...request.headers });
-          trackedArrivals.push(arrivedAt);
         } else elsewhere.push(parsed);
       } finally {
-        response
-          .writeHead(200, { "Content-Type": "application/json" })
-          .end("{}");
+        const answer = () =>
+          response
+            .writeHead(200, { "Content-Type": "application/json" })
+            .end("{}");
+        if (withheld) {
+          const post = { path: request.url ?? "", text, left: false };
+          response.once("close", () => (post.left = true));
+          withheld.push({ post, answer });
+        } else answer();
       }
     });
   });
@@ -159,7 +166,6 @@ export async function startFaultSinks(): Promise<FaultSinks> {
     trackedErrors,
     elsewhere,
     trackedHeaders,
-    trackedArrivals,
     exports,
     sentLogRecords() {
       type Batch = {
@@ -210,6 +216,17 @@ export async function startFaultSinks(): Promise<FaultSinks> {
       return (trackedErrors as unknown as { batch: Event[] }[])
         .flatMap((batch) => batch.batch)
         .filter((entry) => entry.event === "$exception");
+    },
+    withhold() {
+      const held: NonNullable<typeof withheld> = [];
+      withheld = held;
+      return {
+        posts: () => held.map(({ post }) => post),
+        release: () => {
+          withheld = undefined;
+          for (const { answer } of held) answer();
+        },
+      };
     },
     async close() {
       await new Promise<void>((resolve) => {

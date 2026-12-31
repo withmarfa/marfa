@@ -7,11 +7,16 @@ import {
   type FreshServer,
   stopFreshServers,
 } from "../../utils/fresh-server.js";
-import { startFaultSinks, type FaultSinks } from "../../utils/fault-sinks.js";
+import {
+  CAPTURE_V1,
+  startFaultSinks,
+  type FaultSinks,
+} from "../../utils/fault-sinks.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
+import { pause } from "../../utils/slow-body.js";
 import { pollUntil } from "../../utils/wait.js";
 
-// A server of its own for each case, with a receiver the fixture runs. A stop sends what the server holds, so each case reads what arrived once the server has stopped; a change drops what was queued before it, so each counts only what arrived after its change was answered.
+// A server of its own for each case, with a receiver the fixture runs. A stop sends what the server holds, so each case reads what arrived once the server has stopped.
 const receivers: { close(): Promise<void> }[] = [];
 
 afterEach(async () => {
@@ -94,12 +99,10 @@ function carried(
   signal: "traces" | "logs",
   requestId: string,
   name: string,
-  after = -Infinity,
 ): (string | undefined)[] {
   return sinks.exports
     .filter(
       (post) =>
-        post.arrivedAt > after &&
         post.signal === signal &&
         JSON.stringify(post.body).includes(`"${requestId}"`),
     )
@@ -109,22 +112,65 @@ function carried(
     });
 }
 
-function exceptionOf(
-  sinks: FaultSinks,
-  requestId: string,
-  after = -Infinity,
-): boolean {
+function exceptionOf(sinks: FaultSinks, requestId: string): boolean {
   type Batch = { batch: { properties?: { request_id?: unknown } }[] };
   return (sinks.trackedErrors as Batch[])
-    .filter((_, at) => sinks.trackedArrivals[at]! > after)
     .flatMap((post) => post.batch)
     .some((event) => event.properties?.request_id === requestId);
+}
+
+const PATHS = {
+  traces: "/v1/traces",
+  logs: "/v1/logs",
+  exceptions: CAPTURE_V1,
+} as const;
+const TRIES = 5;
+
+/**
+ * The request ids of a fault whose record of `kind` was sent before `to` was written, and of one whose record was held as it was.
+ *
+ * A sender posts one batch at a time, so what is queued while its post goes unanswered is held. It gives a post up after a time of its own, so a try counts only where the post still waited once the change was answered.
+ */
+async function heldAtChange(
+  sinks: FaultSinks,
+  server: FreshServer,
+  kind: keyof typeof PATHS,
+  from: Record<string, unknown>,
+  to: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<{ sent: string; held: string }> {
+  for (let tried = 0; tried < TRIES; tried += 1) {
+    await configured(server, from);
+    const { posts, release } = sinks.withhold();
+    const [sent, held] = [`sent-${randomUUID()}`, `held-${randomUUID()}`];
+    await fault(server, sent);
+    const post = await pollUntil(
+      `a post of ${kind}`,
+      () =>
+        posts().find(
+          ({ path, text }) =>
+            path.startsWith(PATHS[kind]) && text.includes(sent),
+        ),
+      signal,
+      20,
+    );
+    await fault(server, held);
+    await configured(server, to);
+    // A connection closed before the answer is seen as closed only once the event loop has polled again.
+    await pause(20);
+    const waited = !post.left;
+    release();
+    if (waited) return { sent, held };
+  }
+  throw new Error(
+    `no post of ${kind} was held through a change in ${String(TRIES)} tries: this machine is too slow for the time the server gives a post`,
+  );
 }
 
 describe("the telemetry settings", () => {
   it(
     "send the next trace and log record with the endpoint and headers a write to /config just set, with no restart, and drop those queued before it",
-    async () => {
+    async ({ signal: aborted }) => {
       const sinks = await receiver();
       const origin = sinks.serverEnv().MARFA_OTEL_EXPORTER_OTLP_ENDPOINT!;
       const server = await boot("telemetry-settings-follow");
@@ -135,14 +181,27 @@ describe("the telemetry settings", () => {
         otel_exporter_otlp_headers: "authorization=Bearer%20one,x-team=core",
         otel_exporter_otlp_logs_headers: "x-team=logs",
       });
-      const first = `first-${randomUUID()}`;
-      await write(server, first);
-      await configured(server, {
-        otel_exporter_otlp_headers: "authorization=Bearer%20two,x-team=core",
+      const token = (name: string) => ({
+        otel_exporter_otlp_headers: `authorization=Bearer%20${name},x-team=core`,
       });
-      // Taken once the change is answered: a batch may leave on its own
-      // before it.
-      const changed = performance.now();
+      const first = {
+        traces: await heldAtChange(
+          sinks,
+          server,
+          "traces",
+          token("one"),
+          token("two"),
+          aborted,
+        ),
+        logs: await heldAtChange(
+          sinks,
+          server,
+          "logs",
+          token("one"),
+          token("two"),
+          aborted,
+        ),
+      };
       const second = `second-${randomUUID()}`;
       await write(server, second);
       await server.stop();
@@ -157,12 +216,11 @@ describe("the telemetry settings", () => {
       expect(carried(sinks, "logs", second, "x-team")).toEqual(["logs"]);
       for (const signal of ["traces", "logs"] as const) {
         expect(carried(sinks, signal, unset, "authorization")).toEqual([]);
-        expect(carried(sinks, signal, first, "authorization", changed)).toEqual(
-          [],
+        const { sent, held } = first[signal];
+        expect(carried(sinks, signal, held, "authorization")).toEqual([]);
+        expect(new Set(carried(sinks, signal, sent, "authorization"))).toEqual(
+          new Set(["Bearer one"]),
         );
-        for (const value of carried(sinks, signal, first, "authorization")) {
-          expect(value).toBe("Bearer one");
-        }
       }
     },
     BUDGET,
@@ -170,13 +228,21 @@ describe("the telemetry settings", () => {
 
   it(
     "send nothing while telemetry_enabled is false, drop what was queued before it went off, and send again once it is true, with no setting written again",
-    async () => {
+    async ({ signal: aborted }) => {
       const sinks = await receiver();
       const server = await boot("telemetry-settings-switch", sinks.serverEnv());
-      const queued = `queued-${randomUUID()}`;
-      await fault(server, queued);
-      await configured(server, { telemetry_enabled: false });
-      const switched = performance.now();
+      const queued: Record<string, string> = {};
+      for (const kind of ["traces", "logs", "exceptions"] as const) {
+        const { held } = await heldAtChange(
+          sinks,
+          server,
+          kind,
+          { telemetry_enabled: true },
+          { telemetry_enabled: false },
+          aborted,
+        );
+        queued[kind] = held;
+      }
       const off = `switched-off-${randomUUID()}`;
       await fault(server, off);
       await configured(server, { telemetry_enabled: true });
@@ -192,11 +258,11 @@ describe("the telemetry settings", () => {
       expect(carried(sinks, "logs", off, "content-type")).toEqual([]);
       expect(exceptionOf(sinks, off)).toBe(false);
       for (const signal of ["traces", "logs"] as const) {
-        expect(
-          carried(sinks, signal, queued, "content-type", switched),
-        ).toEqual([]);
+        expect(carried(sinks, signal, queued[signal]!, "content-type")).toEqual(
+          [],
+        );
       }
-      expect(exceptionOf(sinks, queued, switched)).toBe(false);
+      expect(exceptionOf(sinks, queued.exceptions!)).toBe(false);
     },
     BUDGET,
   );
