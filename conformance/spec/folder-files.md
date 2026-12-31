@@ -10,7 +10,7 @@ Marfa always:
 
 - **Keeps a change it hasn't sent** until the server takes it or the person drops it (`queue-and-verdicts/queue-survives-restart`, `queue-and-verdicts/rehydration-keeps-queue`, `queue-and-verdicts/clear-keeps-content`, `folder-sync/pull-keeps-unsent-edit`, `folder-files/departed-unsent-edit-kept`).
 - **Keeps a copy of text it replaces:** in the file (`folder-files/write-editor-race`, `folder-files/write-displaced-put-back`), in a conflicted copy (`folder-files/unproven-different-copy`, `versions/copy-written`) or in the item's history (`versions/snapshot-written`), which the server thins as it ages (`housekeeping/thinning-policy`).
-- **Moves a deleted file's item to the bin** on a computer with one synced directory (`folder-files/missing-file-trashed`), or holds the file and says why (`folder-files/missing-file-held-reported`). Where the computer has another synced directory, or had one that the person hasn't told Marfa to forget (`folder-files/unlisted-missing-deferred`), every deleted file is held until the person settles it with `marfa folders held` (`folder-files/missing-file-held`). A large removal waits for the owner (`folder-guards/removal-threshold`, `folder-guards/disk-removal-paused-deletions-unsent`).
+- **Moves a deleted file's item to the bin** on a computer with one synced directory (`folder-files/missing-file-trashed`), or holds the file and says why (`folder-files/missing-file-held-reported`). Where the computer has another synced directory, or had one that the person hasn't told Marfa to forget (`folder-files/unlisted-missing-deferred`, `folder-files/removed-folder-dropped`), every deleted file is held until the person settles it with `marfa folders held` (`folder-files/missing-file-held`). A large removal waits for the owner (`folder-guards/removal-threshold`, `folder-guards/disk-removal-paused-deletions-unsent`).
 - **Says "in step" only when that's true** (`folder-guards/status-files`, `folder-sync/report-full-success`, `folder-documents/refused-edit-status`), and tells the owner when a directory reports that it can't sync, in `folders status` (`folder-sync/status-unavailable`) and in `marfa attention` (`folder-sync/report-unavailable`, `instance/attention-concerns`). A computer that sends no report, such as one that's off or whose sign-in ended, shows only by the age of its last one (`folder-status/read`).
 - **Stops a folder once it finds that its server was put back to an earlier copy,** and says how to go on (`folder-setup/restored-stops`, `folder-setup/restored-nothing-sent`, `folder-setup/restored-said`).
 
@@ -3282,17 +3282,33 @@ When a missing file could be in unreadable registered directories or several fil
 
 While a device remembers a directory that the machine's folder registry no longer lists, which it found in an earlier pass, a device MUST NOT queue deletion of a missing file's item under `folder-files/missing-file-trashed`.
 
-**Reason:** a missing registry entry can hide a move into another folder: an unmounted volume, a directory removed from a volume that is mounted, and another volume mounted at the same path all look like that. A remembered folder that can be read is searched like a listed one, so a file found there is a move (`folder-files/moved-file-unique`), and one found in neither is held for the person (`folder-files/missing-file-held`). The registry listing the same store at another directory does not end the memory, since that directory may hold a copy of the folder's saved state: only the person ends it (`folder-files/forget-remembered`).
+**Reason:** a missing registry entry can hide a move into another folder: an unmounted volume, a directory removed from a volume that is mounted, and another volume mounted at the same path all look like that. A remembered folder that can be read is searched like a listed one, so a file found there is a move (`folder-files/moved-file-unique`), and one found in neither is held for the person (`folder-files/missing-file-held`). The registry listing the same store at another directory does not end the memory, since that directory may hold a copy of the folder's saved state. Only the person ends it: with `folders remove`, or a binding's `remove`, where the directory still stands (`folder-files/removed-folder-dropped`), and with `folders forget` where it's gone (`folder-files/forget-remembered`).
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › holds a delete as a held file while a folder no longer listed cannot be read or is gone`, `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed while another folder's state stands at its directory, and once its directory holds no state, until the person trashes it`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder remembered while a copy of its saved state is listed at another directory, and sends no delete for a file moved into it once the copy is removed and forgotten`.
 
+### `folder-files/removed-folder-dropped`
+
+When a folder's first whole pass after the person removes another directory with `folders remove` or a binding's `remove` ends, a device MUST, in one step, hold each file missing from the folder that isn't held for good, and stop remembering the removed directory.
+
+**Reason:** a file that is missing by then can have moved into the removed directory, which has no saved state to look in, so the person decides it. A file that goes missing later is decided as if that directory had never followed a folder. Until the pass ends the directory counts as before (`folder-files/unlisted-missing-deferred`), and a file already held stays held. A file that waits for another directory to take it or to answer is held for good. The person's removal alone starts this, and only where the directory stands, holds something and has no saved state: a missing registry entry or a volume that isn't mounted never does. The end waits for a later pass while a large removal waits for the person or a missing file's own place can't be read. A directory that the registry lists again by then stays remembered. Two limits follow. A file deleted between the removal and the end of that pass is held once too. A directory that was renamed before it was removed is also remembered at its old path, where `folders forget` ends it.
+
+**Tests:** `device/folders-one-mac-removed.test.ts › holds the files missing by the first whole pass after a removal, and sends a later delete`, `device/folders-one-mac-removed.test.ts › waits only for the folders left once a removed one stops counting`.
+
+### `folder-files/removed-folder-left-named`
+
+When `folders remove` ends and a folder the registry lists could not be told of the removal, the CLI MUST name that folder with the reason.
+
+**Reason:** a folder that another process holds, or whose directory can't be read, goes on waiting for the removed directory. Running the command again settles it, and settles a directory removed long ago too. Where nothing stands at the removed directory, `folders forget` is the command that ends the wait.
+
+**Tests:** `device/folders-one-mac-removed.test.ts › names a folder it could not tell of a removal, and settles it when the command runs again`.
+
 ### `folder-files/remembered-unreached-advice`
 
-When a device holds a missing file because a folder the registry no longer lists cannot be read, a device MUST name `folders forget` in the hold's reason.
+When a device holds a missing file because a folder the registry no longer lists cannot be read, a device MUST name in the hold's reason `marfa folders remove` with the folder's directory where that directory holds something but no saved state, and `folders forget` otherwise.
 
-**Reason:** mounting the volume lets the device look for moved files when the person settles the hold with `folders held`. If the folder is gone for good, the person can forget its directory.
+**Reason:** mounting the volume lets the device look for moved files when the person settles the hold with `folders held`. If the folder is gone for good, the person can forget its directory. A directory that a removal left still has its files, so a forget refuses it (`folder-files/forget-refuses-occupied`), and running the removal again is what ends the wait.
 
-**Tests:** `device/folders-one-mac-gone-folders.test.ts › holds a delete as a held file while a folder no longer listed cannot be read or is gone`, `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed whose directory is gone until the person forgets that exact directory, then sends it with no other folder on the Mac`.
+**Tests:** `device/folders-one-mac-removed.test.ts › holds the files missing by the first whole pass after a removal, and sends a later delete`, `device/folders-one-mac-gone-folders.test.ts › holds a delete as a held file while a folder no longer listed cannot be read or is gone`, `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed whose directory is gone until the person forgets that exact directory, then sends it with no other folder on the Mac`.
 
 ### `folder-files/listed-unreached-advice`
 
