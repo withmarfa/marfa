@@ -156,7 +156,11 @@ pub fn run(
     if args.print_token {
         return print_set(&token, &client_id, out);
     }
-    match auth::with_credential_lock(&origin, || credentials::keep(&origin, &kept)) {
+    let signed_in = || {
+        credentials::keep(&origin, &kept)?;
+        credentials::make_current(&origin)
+    };
+    match auth::with_credential_lock(&origin, signed_in) {
         Ok(()) => {
             let recorded = out.record(
                 &json!({ "server": origin, "scope": token.scope, "kept": "keychain" }),

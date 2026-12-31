@@ -266,7 +266,12 @@ pub fn read(origin: &str) -> Result<Option<Kept>, CliError> {
 pub fn keep(origin: &str, kept: &Kept) -> Result<(), CliError> {
     refuse_if_off()?;
     let text = serde_json::to_string(kept)?;
-    keychain().set(origin, &text)?;
+    keychain().set(origin, &text)
+}
+
+// Only a sign-in or a kept key calls this (`cli/command-current-server-only-set`): a renewal runs without the person.
+pub fn make_current(origin: &str) -> Result<(), CliError> {
+    refuse_if_off()?;
     keychain().set(CURRENT, origin)
 }
 
@@ -279,8 +284,8 @@ pub fn forget(origin: &str) -> Result<bool, CliError> {
     Ok(had)
 }
 
-/// Leaves the origin current, so after a sign-in ends on its own the next
-/// bare command still names the server it lost.
+/// Leaves the current server as it is, so after the current one's sign-in ends
+/// on its own the next bare command still names the server it lost.
 pub fn drop(origin: &str) -> Result<bool, CliError> {
     refuse_if_off()?;
     keychain().delete(origin)
@@ -635,6 +640,8 @@ mod tests {
         keep(&origin, &kept).unwrap();
         keep_client_id(&origin, "client-1").unwrap();
         assert_eq!(read(&origin).unwrap(), Some(kept.clone()));
+        assert_eq!(current().unwrap(), None);
+        make_current(&origin).unwrap();
         assert_eq!(current().unwrap().as_deref(), Some(origin.as_str()));
         assert_eq!(client_id(&origin).unwrap().as_deref(), Some("client-1"));
         assert!(drop(&origin).unwrap());
@@ -683,6 +690,7 @@ mod tests {
         };
         keep(&a, &kept).unwrap();
         keep(&b, &kept).unwrap();
+        make_current(&b).unwrap();
         assert!(forget(&a).unwrap());
         assert_eq!(current().unwrap().as_deref(), Some(b.as_str()));
         // The witness: forgetting the current one clears it.
@@ -734,6 +742,7 @@ mod tests {
             key: "marfa_k1_off".into(),
         };
         keep(&origin, &kept).unwrap();
+        make_current(&origin).unwrap();
         keep_client_id(&origin, "client-1").unwrap();
 
         turn_off();
@@ -745,6 +754,7 @@ mod tests {
         assert_eq!(location(), None);
         let refusals = [
             keep(&origin, &kept).unwrap_err(),
+            make_current(&origin).unwrap_err(),
             keep_client_id(&origin, "client-2").unwrap_err(),
             forget(&origin).unwrap_err(),
             drop(&origin).unwrap_err(),

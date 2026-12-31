@@ -2491,6 +2491,7 @@ mod tests {
             },
         )
         .unwrap();
+        credentials::make_current(&origin).unwrap();
         let named = |url: Option<&str>, key: Option<&str>| Named {
             url: url.map(str::to_string),
             key: key.map(str::to_string),
@@ -2562,6 +2563,7 @@ mod tests {
             },
         )
         .unwrap();
+        credentials::make_current(&origin).unwrap();
         let named = |key: Option<&str>| Named {
             url: None,
             key: key.map(str::to_string),
