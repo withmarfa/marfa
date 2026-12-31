@@ -3160,15 +3160,15 @@ When the person settles a held file and the device does none of what `folder-fil
 
 ### `folder-files/missing-file-carried`
 
-While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, a device MUST NOT queue deletion of the missing file's item.
+While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity, or is held for such a clash and carries the ID of its item, a device MUST NOT queue deletion of the missing file's item.
 
-**Reason:** a file the scan does not read is still in the folder, and its item's history and links would otherwise point at the bin. The device follows the file once it can read it, and lets the item go once no file carries it.
+**Reason:** a file the scan does not read is still in the folder, and its item's history and links would otherwise point at the bin. The device follows the file once it can read it, and lets the item go once no file carries it. The device does not read the ID line of a file it does not send, so a note saved by replacing its file and then renamed to such a name before a scan goes to the bin, where it can be restored.
 
-**Tests:** `device/folders-contract-b.test.ts › trashes no item whose file moved to a name the folder does not send`, `› keeps the item of a paused removal's file that returned under a name another file holds`.
+**Tests:** `device/folders-contract-b.test.ts › trashes no item whose file moved to a name the folder does not send`, `› keeps the item of a paused removal's file that returned under a name another file holds`, `› trashes a note saved by replacing its file and then renamed to a name the folder does not send`.
 
 ### `folder-files/missing-file-carried-count`
 
-While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, a device MUST count the missing file as `carried` in the scan report.
+While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity, or is held for such a clash and carries the ID of its item, a device MUST count the missing file as `carried` in the scan report.
 
 **Reason:** the item is kept because another file carries it, not because the walk did not reach it, so `unreached` and its reason would mislead.
 
@@ -3176,7 +3176,7 @@ While a file in the directory that the scan holds for a clash with another file'
 
 ### `folder-files/missing-file-carried-quick-pass`
 
-While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, when a folder watch runs a pass that looks only at the paths its events named, a device MUST NOT queue deletion of the missing file's item.
+While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity, or is held for such a clash and carries the ID of its item, when a folder watch runs a pass that looks only at the paths its events named, a device MUST NOT queue deletion of the missing file's item.
 
 **Reason:** a quick pass reads only the files its events named, so it cannot see that a file it did not look at carries the item. It keeps what the last full look found, and walks the directory before it journals a missing file that no journal entry covers, before it queues the deletion of a missing file's item, before it binds a file at the path of another item that no file it looked at carries, and before it sends a new file at a carried item's path as a new item.
 
