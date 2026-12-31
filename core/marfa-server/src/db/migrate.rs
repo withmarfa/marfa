@@ -513,6 +513,13 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: None,
         vacuum: false,
     },
+    Migration {
+        version: 57,
+        sql: include_str!("migrations/0057_backup_connector_changes.sql"),
+        done: None,
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

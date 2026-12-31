@@ -4047,6 +4047,56 @@ async fn a_schema_52_database_upgrades_through_53_keeping_the_fetch_settings_it_
 }
 
 #[tokio::test]
+async fn a_schema_56_database_upgrades_through_57_with_what_no_backup_counted_left_to_back_up() {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..56]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let held = |conn: &Connection| -> (i64, i64) {
+        conn.query_row("SELECT changes, backed_up FROM backup_state", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap()
+    };
+    let conn = Connection::open(&place.file).unwrap();
+    conn.execute_batch(&format!(
+        "INSERT INTO plugins (name, version, title, description, mark, maker, marfa, manifest, \
+         edge_types, installed_at, updated_at, fingerprint) VALUES ('rss', '1.0.0', 'RSS', \
+         'Feeds.', 'lucide:rss', 'Marfa', '0.0.1', '{{\"connector\":{{\"source\":\"rss\"}}}}', \
+         '[]', 'a', 'a', '{}'); \
+         INSERT INTO plugin_connectors (plugin, source, id, created_at, updated_at) \
+         VALUES ('rss', 'rss', 'install', 'a', 'a'); \
+         UPDATE backup_state SET backed_up = changes; \
+         INSERT INTO plugin_connector_settings (plugin, name, value, updated_at) \
+         VALUES ('rss', 'every', '30', 'a');",
+        "0".repeat(64)
+    ))
+    .unwrap();
+    let (changes, backed_up) = held(&conn);
+    assert_eq!(
+        changes, backed_up,
+        "the witness: the setting was not counted"
+    );
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..57]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 57);
+    let conn = Connection::open(&place.file).unwrap();
+    let (upgraded, backed_up) = held(&conn);
+    assert!(upgraded > backed_up);
+    conn.execute_batch("UPDATE plugin_connector_settings SET value = '60'")
+        .unwrap();
+    assert!(held(&conn).0 > upgraded);
+}
+
+#[tokio::test]
 async fn a_schema_53_database_upgrades_through_54_saying_no_restore_brought_a_state_it_held() {
     let place = folder();
     db_open(&options(&place.file, &MIGRATIONS[..53]), Arc::default())

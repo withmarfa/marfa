@@ -438,6 +438,7 @@ async fn copy_to(
                 continue;
             }
         };
+        let bytes = app.backups.followed(&blob.hash, bytes);
         let (mut bytes, owed) = store::given(store::idle_limited(bytes, blobs.check()));
         let (hash, size, mime_type) = (blob.hash.clone(), blob.size_bytes, blob.mime_type.clone());
         let deadline = store::write_deadline(blobs.check(), size);

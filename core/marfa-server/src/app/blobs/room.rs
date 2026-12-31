@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::app::faults::{Faults, Volume};
+use crate::app::housekeeping::Progress;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::db::volume;
 use crate::settings::registry::DISK_RESERVE_BYTES;
@@ -186,6 +187,7 @@ pub struct Room {
     faults: Arc<Faults>,
     files: Files,
     reserve: u64,
+    progress: Option<Progress>,
 }
 
 impl Room {
@@ -194,11 +196,20 @@ impl Room {
             faults,
             files,
             reserve,
+            progress: None,
         }
+    }
+
+    pub fn ticking(mut self, progress: &Progress) -> Room {
+        self.progress = Some(progress.clone());
+        self
     }
 
     // It blocks.
     pub fn check(&self) -> Result<()> {
+        if let Some(progress) = &self.progress {
+            progress.tick();
+        }
         let (faults, reserve) = (self.faults.clone(), self.reserve);
         self.files
             .wait(0, move |disk| Ok(room(&faults, disk, reserve, 0)))

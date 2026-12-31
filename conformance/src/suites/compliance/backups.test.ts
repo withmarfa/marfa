@@ -41,6 +41,14 @@ import type { Concern } from "../../utils/backups.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { registerApp } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
+import {
+  connectorBundle,
+  connectorKey,
+  connectorSection,
+  fresh as unusedName,
+  linkedHost,
+  ownerKey,
+} from "../../utils/plugin-connector.js";
 import { pollUntil } from "../../utils/wait.js";
 
 // Each server has a prefix of its own, so its bucket holds only what it wrote.
@@ -741,6 +749,81 @@ describe("the backup schedule", () => {
       );
       expect(after.result.outcome).toBe("put");
       expect((await mine.backupKeys()).length).toBe(2);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("counts a connector's setting set and cleared, and a mapping rewrite asked for and cleared, as changes a scheduled backup takes", async ({
+    signal,
+  }) => {
+    const own = ownObjectStore();
+    const server = await bootFreshServer("backups-connector", {
+      ...own,
+      MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
+    });
+    try {
+      const { operator } = clientsFor(server);
+      const { client: owner } = await ownerKey(server, [
+        "schema.write",
+        "connectors.manage",
+      ]);
+      const root = `backedup${unusedName()}`;
+      const type = `${root}.entry`;
+      const bundle = connectorBundle(root, root, root, {
+        connector: connectorSection(type, root, {
+          settings: [
+            { name: "every", label: "Every", kind: "number", required: false },
+          ],
+        }),
+      });
+      const installed = await owner.installPlugin(bundle);
+      expect(installed.status, JSON.stringify(installed.error)).toBe(201);
+      const host = await linkedHost(server, "backups host");
+      const assigned = await owner.assignConnector(root, host.id);
+      expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
+      const connector = await connectorKey(server, host, root);
+      const mapped = await owner.saveConnectorMapping(root, {
+        version: 0,
+        kinds: { entry: { target_type: type, tier: "library" } },
+      });
+      expect(mapped.status, JSON.stringify(mapped.error)).toBe(200);
+      await afterFirstScheduledBackup(server, signal);
+      const scheduled = async () =>
+        (await runJob<{ outcome: string }>(operator, "backup", signal)).result
+          .outcome;
+      await scheduled();
+
+      let rewrite: number | undefined;
+      const changes: [string, () => Promise<{ status: number }>][] = [
+        [
+          "a setting set",
+          () => owner.setConnectorSettings(root, { every: 30 }),
+        ],
+        [
+          "a setting cleared",
+          () => owner.setConnectorSettings(root, { every: null }),
+        ],
+        [
+          "a rewrite asked for",
+          async () => {
+            const asked = await owner.rewriteConnectorItems(root);
+            rewrite = asked.data?.number;
+            return asked;
+          },
+        ],
+        [
+          "a rewrite cleared",
+          () =>
+            connector.client.finishConnectorRewrite(root, { number: rewrite }),
+        ],
+      ];
+      for (const [change, make] of changes) {
+        expect(await scheduled(), `before ${change}`).toBe("unchanged");
+        const answer = await make();
+        expect(answer.status, JSON.stringify(answer)).toBe(200);
+        expect(await scheduled(), `after ${change}`).toBe("put");
+      }
     } finally {
       await server.stop();
     }

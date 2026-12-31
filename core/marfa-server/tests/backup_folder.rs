@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -1858,4 +1859,130 @@ async fn a_backup_asked_for_during_an_adopt_says_an_adopt_is_running() {
     assert_eq!(adopted, StatusCode::OK, "{answer}");
     let (status, body) = instance.back_up().await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+impl Instance {
+    async fn backup_job(&self) -> Value {
+        let (_, listed) = self.local(Method::GET, "/housekeeping", None).await;
+        let jobs = listed["data"].as_array().unwrap();
+        jobs.iter()
+            .find(|job| job["name"] == "backup")
+            .unwrap()
+            .clone()
+    }
+
+    fn scheduled(self: &Arc<Instance>) -> tokio::task::JoinHandle<Value> {
+        let instance = self.clone();
+        tokio::spawn(async move { instance.run("backup").await })
+    }
+}
+
+const STILL: Duration = Duration::from_secs(2);
+
+async fn hold_the_next_read(instance: &Instance) {
+    until_held(instance).await;
+    instance.app.faults.clear(Some("hold:blob-read"));
+    instance.app.faults.set("hold:blob-read", None).unwrap();
+}
+
+#[tokio::test]
+async fn a_backup_that_goes_on_copying_past_its_deadline_is_recorded_as_it_ends() {
+    let folder = TempDir::new().unwrap();
+    let instance = Arc::new(Instance::start(folder.path()).await);
+    for file in 0..5 {
+        instance.file(format!("file {file}").as_bytes()).await;
+    }
+    let deadline = STILL.as_millis().to_string();
+    let faults = &instance.app.faults;
+    faults.set("deadline:backup", Some(&deadline)).unwrap();
+    faults.set("hold:blob-read", None).unwrap();
+    let began = Instant::now();
+    let running = instance.scheduled();
+    for _ in 0..4 {
+        tokio::time::sleep(STILL * 2 / 5).await;
+        hold_the_next_read(&instance).await;
+    }
+    until_held(&instance).await;
+    assert!(began.elapsed() > STILL * 3 / 2);
+
+    let job = instance.backup_job().await;
+    assert!(job["running_since"].is_string(), "{job}");
+    assert_eq!(job["last_outcome"], Value::Null, "{job}");
+    assert_eq!(instance.health().await["status"], "ok");
+    assert!(instance.attention_kinds().await.is_empty());
+    let (status, refused) = instance
+        .local(Method::POST, "/housekeeping/backup/run", None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+
+    faults.clear(Some("hold:blob-read"));
+    let ran = running.await.unwrap();
+    assert_eq!(ran["outcome"], "succeeded", "{ran}");
+    assert_eq!(ran["result"]["outcome"], "put", "{ran}");
+    let job = instance.backup_job().await;
+    assert_eq!(job["last_outcome"], "succeeded", "{job}");
+    assert_eq!(job["last_started_at"], ran["started_at"]);
+    assert_eq!(job["last_finished_at"], ran["finished_at"]);
+    assert!(instance.attention_kinds().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_backup_that_fails_past_its_deadline_is_recorded_with_its_own_cause() {
+    let folder = TempDir::new().unwrap();
+    let instance = Arc::new(Instance::start(folder.path()).await);
+    for file in 0..5 {
+        instance.file(format!("file {file}").as_bytes()).await;
+    }
+    let deadline = STILL.as_millis().to_string();
+    let faults = &instance.app.faults;
+    faults.set("deadline:backup", Some(&deadline)).unwrap();
+    faults.set("hold:blob-read", None).unwrap();
+    let began = Instant::now();
+    let running = instance.scheduled();
+    for _ in 0..4 {
+        tokio::time::sleep(STILL * 2 / 5).await;
+        hold_the_next_read(&instance).await;
+    }
+    until_held(&instance).await;
+    assert!(began.elapsed() > STILL * 3 / 2);
+    faults.set("fail:backup-folder-write", None).unwrap();
+    faults.clear(Some("hold:blob-read"));
+    let ran = running.await.unwrap();
+    assert_eq!(ran["outcome"], "failed", "{ran}");
+    let error = ran["error"].as_str().unwrap();
+    assert!(error.contains("No space left on device"), "{error}");
+    assert_eq!(instance.backup_references().await, ["run"]);
+}
+
+#[tokio::test]
+async fn a_backup_that_stands_still_is_failed_and_the_next_run_says_so_until_it_ends() {
+    let folder = TempDir::new().unwrap();
+    let instance = Arc::new(Instance::start(folder.path()).await);
+    instance.note("kept").await;
+    let faults = &instance.app.faults;
+    faults.set("deadline:backup", Some("300")).unwrap();
+    faults.set("hold:backup:read", None).unwrap();
+    let ran = instance.run("backup").await;
+    assert_eq!(ran["outcome"], "failed", "{ran}");
+    let error = ran["error"].as_str().unwrap();
+    assert!(error.contains("made no progress for 300 ms"), "{error}");
+    let reported = instance.attention_kinds().await;
+    assert_eq!(reported.len(), 2, "the job and its fault: {reported:?}");
+
+    let next = instance.run("backup").await;
+    assert_eq!(next["outcome"], "failed", "{next}");
+    let error = next["error"].as_str().unwrap();
+    assert!(error.contains("has not ended"), "{error}");
+    assert_eq!(instance.attention_kinds().await, reported);
+
+    faults.clear(None);
+    let began = Instant::now();
+    while instance.health().await["last_backup"].is_null() {
+        assert!(began.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let after = instance.run("backup").await;
+    assert_eq!(after["outcome"], "succeeded", "{after}");
+    // The fault the stalled run raised is listed for a day.
+    assert_eq!(instance.attention_kinds().await, ["fault"]);
 }

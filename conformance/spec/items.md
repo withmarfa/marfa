@@ -3210,7 +3210,7 @@ When `POST /items/bulk-actions/jobs/{id}/cancel` names a job that has ended, the
 
 When `POST /items/bulk-actions/jobs/{id}/cancel` names a job that has not ended, the server MUST end it `canceled`.
 
-**Tests:** `compliance/bulk-job-holds.test.ts › ends a job that is queued canceled, and the worker passes it by`, `› ends a job the worker has taken and not yet written canceled, and it stays so when the worker goes on`, `› ends a running job canceled, keeps what it wrote, and stays canceled whatever its next chunk would do`.
+**Tests:** `compliance/bulk-job-holds.test.ts › ends a job that is queued canceled, and the worker passes it by`, `› ends a job the worker has taken and not yet written canceled, and it stays so when the worker goes on`, `› ends a running job canceled, keeps what it wrote, and stays canceled whatever its next chunk would do`, `compliance/bulk-job-restart.test.ts › fails a job whose stored request does not read, ends one that is canceled, and runs the next job`.
 
 ### `items/job-cancel-keeps`
 
@@ -3311,6 +3311,14 @@ If a fault stops a job before it ends, then the server MUST try the job again fr
 If a job meets a fault on each of a bounded number of tries, then the server MUST end the job `failed` with an `error` naming the fault.
 
 **Tests:** `compliance/job-chunk-faults.test.ts › ends the job failed, with an error and the result it gathered, when the write fails every time it is tried`.
+
+### `items/job-request-unread`
+
+If the stored request of a job that has not ended does not read, then the server MUST end the job `failed` with an `error` saying so.
+
+**Reason:** an upgrade can leave a job queued by an earlier release whose request this one does not read. Left open, it would hold every job queued behind it.
+
+**Tests:** `compliance/bulk-job-restart.test.ts › fails a job whose stored request does not read, ends one that is canceled, and runs the next job`.
 
 ### `items/job-resumes`
 
