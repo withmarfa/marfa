@@ -14,11 +14,14 @@ import { tuning } from "../../utils/tuning.js";
 import { askUnread } from "../../utils/unread-answer.js";
 import { pollUntil } from "../../utils/wait.js";
 
-/** Four of these fill a credential's room, and none is held whole by the sockets of a reader that has stopped. */
+/** Four of these fill a credential's room. */
 const LARGE = 16_300_000;
 const FILLS = 4;
 const PART = 90_000;
-const MEBIBYTE = 1024 * 1024;
+// Enough to show that the large event has begun, and no more: Linux grows a socket's receive buffer
+// with what its reader takes, up to 32 MB since 6.16 (`tcp_rmem`), and one that held the whole event
+// would free its room.
+const BEGUN = 4096;
 const PING_MS = 30_000;
 
 interface Log {
@@ -103,7 +106,7 @@ async function filled(
 ): Promise<StreamTap[]> {
   return Promise.all(
     Array.from({ length: FILLS }, async () => {
-      const tap = await opened(log, key, MEBIBYTE);
+      const tap = await opened(log, key, BEGUN);
       await tap.until("it to stop", (tap) => tap.stopped(), signal);
       return tap;
     }),
