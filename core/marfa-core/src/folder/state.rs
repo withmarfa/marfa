@@ -1,10 +1,11 @@
 use crate::store::Cached;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+use super::fields;
 use crate::error::CoreError;
 use crate::model::{ItemState, QueuedWrite, Verdict, WriteKind};
 use crate::store::now_iso;
@@ -100,6 +101,12 @@ impl Writes {
             .any(|entry| entry.change == Change::Edit)
     }
 
+    pub fn refuses(&self, field: &Field) -> bool {
+        self.refused
+            .iter()
+            .any(|entry| entry.fields.contains(field))
+    }
+
     pub fn placement_refused(&self) -> bool {
         self.refused
             .iter()
@@ -114,9 +121,30 @@ impl Writes {
         {
             return;
         }
-        self.refused
-            .retain(|held| !refused.change.supersedes(&held.change));
+        self.replace_refused(&refused.change, refused.save, |field| {
+            refused.fields.contains(field)
+        });
         self.refused.push(refused);
+    }
+
+    /// Lets go of what a write replaces of the refusals up to the save `last`, a refused edit field by field.
+    pub fn replace_refused(
+        &mut self,
+        change: &Change,
+        last: i64,
+        carries: impl Fn(&Field) -> bool,
+    ) {
+        self.refused.retain_mut(|held| {
+            if held.save > last {
+                return true;
+            }
+            if (change, &held.change) == (&Change::Edit, &Change::Edit) {
+                let unnamed = held.fields.is_empty();
+                held.fields.retain(|field| !carries(field));
+                return unnamed || !held.fields.is_empty();
+            }
+            !change.supersedes(&held.change)
+        });
     }
 }
 
@@ -254,12 +282,55 @@ pub struct Refused {
     pub change: Change,
     pub save: i64,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// What still stands of a refused edit. One that names none, as an earlier version recorded it, stands for all that the file shows.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub fields: BTreeSet<Field>,
     /// The queued write the server refused; a refusal of the copy's own checks names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write: Option<String>,
     /// Where the server's log stood when it refused an edge create: `folder-sync/refused-edge-line-met`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<After>,
+}
+
+impl Refused {
+    /// A refusal of the copy's own checks.
+    pub fn by_copy(change: Change, save: i64, error: &CoreError) -> Refused {
+        Refused {
+            change,
+            save,
+            reason: super::local_refusal_reason(error),
+            code: error.local().map(|(code, _)| code.to_string()),
+            fields: BTreeSet::new(),
+            write: None,
+            after: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    Property(String),
+    Removed(String),
+    Type,
+    Tier,
+    OccurredAt,
+}
+
+impl Field {
+    pub const OWN: [Field; 3] = [Field::Type, Field::Tier, Field::OccurredAt];
+
+    pub fn name(&self) -> &str {
+        match self {
+            Field::Property(name) | Field::Removed(name) => name,
+            Field::Type => fields::TYPE_FIELD,
+            Field::Tier => fields::TIER_FIELD,
+            Field::OccurredAt => fields::OCCURRED_AT_FIELD,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -288,8 +359,7 @@ impl Change {
 
     pub fn supersedes(&self, refused: &Change) -> bool {
         match (self, refused) {
-            (Change::Edit, Change::Edit)
-            | (Change::State(_), Change::State(_))
+            (Change::State(_), Change::State(_))
             | (Change::InitialPlacement, Change::InitialPlacement) => true,
             (
                 Change::AddTag(tag) | Change::RemoveTag(tag),

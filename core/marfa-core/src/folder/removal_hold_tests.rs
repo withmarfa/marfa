@@ -320,7 +320,7 @@ fn a_save_a_hold_stops_before_its_last_write_leaves_no_edit_the_record_of_its_fi
 fn first_writes_refused(folder: &Folder, path: &str, changes: Vec<state::Change>) -> String {
     let id = item_of(folder, path);
     let held = hold_for(folder, &id, Removing::Trash);
-    let reason = local_refusal_reason(&folder.core.refuse_removing(&id).unwrap_err());
+    let error = folder.core.refuse_removing(&id).unwrap_err();
     drop(held);
     let conn = folder.core.conn().unwrap();
     conn.execute_batch(
@@ -334,11 +334,8 @@ fn first_writes_refused(folder: &Folder, path: &str, changes: Vec<state::Change>
     bound.writes.refused = changes
         .into_iter()
         .map(|change| state::Refused {
-            write: None,
-            change,
-            save: bound.writes.save,
-            reason: reason.clone(),
-            after: None,
+            reason: "worded another way".into(),
+            ..state::Refused::by_copy(change, bound.writes.save, &error)
         })
         .collect();
     state::bind(&conn, &bound).unwrap();

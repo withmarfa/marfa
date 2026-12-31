@@ -532,6 +532,8 @@ fn a_refused_default_edge_does_not_keep_an_unmatched_file_from_removal() {
     let mut own = bound.clone();
     own.writes.refused.push(state::Refused {
         write: None,
+        code: None,
+        fields: Default::default(),
         change: state::Change::Edit,
         save: 1,
         reason: "validation_error".into(),

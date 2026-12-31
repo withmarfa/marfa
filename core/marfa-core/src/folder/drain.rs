@@ -6,8 +6,7 @@ use super::edge_types::EdgeTypes;
 use super::judge::Judging;
 use super::{
     Catalog, Folder, HashSet, Hold, Result, Serialize, Value, WriteKind, default_edges,
-    local_admission_refusal, local_refusal_reason, over_limit_held, removal_holds, state,
-    waited_on,
+    local_admission_refusal, over_limit_held, removal_holds, state, waited_on,
 };
 use crate::drain::Cut;
 use crate::wire::WireWriteAnswer;
@@ -603,19 +602,22 @@ fn take_off_answered(
                         }
                     }
                 }
-                let refused = state::Refused {
-                    reason: default_edges::reason_of(
-                        &change,
-                        match message {
-                            Some(message) => format!("{code}: {message}"),
-                            None => code,
-                        },
-                    ),
+                let fields = match change {
+                    state::Change::Edit => basing::changed_by(conn, row)?,
+                    _ => BTreeSet::new(),
+                };
+                let refused = default_edges::explained(state::Refused {
+                    reason: match message {
+                        Some(message) => format!("{code}: {message}"),
+                        None => code,
+                    },
+                    code: said.reason.clone(),
+                    fields,
                     write: Some(row.id.clone()),
                     change,
                     save,
                     after,
-                };
+                });
                 bound.writes.keep_refused(refused);
             }
             Some(
@@ -626,8 +628,7 @@ fn take_off_answered(
             ) => {
                 bound
                     .writes
-                    .refused
-                    .retain(|refused| refused.save >= save || !change.supersedes(&refused.change));
+                    .replace_refused(&change, save - 1, |field| basing::carries(&row.body, field));
             }
             Some(crate::model::Verdict::Dead) => continue,
             _ => continue,
@@ -885,16 +886,11 @@ impl Folder {
                 match made_again {
                     Err(error) if local_admission_refusal(&error) => {
                         let save = bound.writes.queued.remove(at).save;
-                        let refused = state::Refused {
-                            write: None,
-                            change: state::Change::Edge {
-                                line: moved.to,
-                                shown: true,
-                            },
-                            save,
-                            reason: local_refusal_reason(&error),
-                            after: None,
+                        let change = state::Change::Edge {
+                            line: moved.to,
+                            shown: true,
                         };
+                        let refused = state::Refused::by_copy(change, save, &error);
                         bound.writes.keep_refused(refused);
                     }
                     other => {

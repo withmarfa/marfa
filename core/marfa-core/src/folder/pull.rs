@@ -2999,6 +2999,12 @@ impl Folder {
                 }
             }
         }
+        for line in &state::Field::OWN {
+            if bound.writes.refuses(line) {
+                let held = presented.front().get(line.name()).cloned();
+                set_aside = set_aside.with(line.name(), held);
+            }
+        }
         let refused_state =
             bound
                 .writes
