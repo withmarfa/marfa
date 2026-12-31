@@ -142,7 +142,15 @@ updates:
       - dependency-name: "notify"
         update-types:
           - "version-update:semver-major"
-      # `x509-cert` arrives through `marfa-proof`; the `/core` entry says why it stays on 0.2.
+      # These arrive through `marfa-proof`; the `/core` entry says why each stays back.
+      - dependency-name: "sigstore-verify"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      - dependency-name: "cms"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
       - dependency-name: "x509-cert"
         update-types:
           - "version-update:semver-minor"
