@@ -53,9 +53,13 @@ const INHERITED = [
 
 const TERMINAL = `
 import os, pty, sys
-prompt, answer, argv = sys.argv[1].encode(), sys.argv[2], sys.argv[3:]
+prompt, answer, unread, argv = sys.argv[1].encode(), sys.argv[2], sys.argv[3], sys.argv[4:]
 pid, fd = pty.fork()
 if pid == 0:
+    if unread == "unread":
+        gone, out = os.pipe()
+        os.close(gone)
+        os.dup2(out, 1)
     os.execv(argv[0], argv)
 seen = b""
 sent = False
@@ -152,6 +156,8 @@ export class Cli {
       cwd?: string;
       /** Called with all the standard error so far each time more arrives. */
       onStderr?: (stderr: string) => void;
+      /** The reader of standard output goes away once it has read this many lines; `stderr` closes standard error with it. */
+      unread?: { after: number; stderr?: boolean };
     } = {},
   ): Promise<Outcome> {
     // A Node environment holds only text, so a value ending in a byte that is not UTF-8
@@ -195,8 +201,18 @@ export class Cli {
       if (stdinFd !== undefined) closeSync(stdinFd);
       let stdout = "";
       let stderr = "";
+      const { unread } = options;
+      // Before the binary has printed anything, so where no line is read, none is.
+      const leave = () => {
+        child.stdout!.destroy();
+        if (unread?.stderr === true) child.stderr!.destroy();
+      };
+      if (unread?.after === 0) leave();
       child.stdout!.on("data", (chunk: Buffer) => {
         stdout += chunk.toString();
+        if (unread !== undefined && stdout.split("\n").length > unread.after) {
+          leave();
+        }
       });
       child.stderr!.on("data", (chunk: Buffer) => {
         stderr += chunk.toString();
@@ -268,6 +284,8 @@ export class Cli {
       prompt?: string;
       /** Called with all the text so far each time more arrives. */
       onText?: (text: string) => void;
+      /** Standard output goes to a pipe nobody reads, and the rest stays at the terminal. */
+      unread?: boolean;
     } = {},
   ): Promise<Outcome> {
     const child = spawn(
@@ -278,6 +296,7 @@ export class Cli {
         TERMINAL,
         options.prompt ?? "[y/N]",
         answer,
+        options.unread === true ? "unread" : "read",
         this.binary,
         ...this.args(args),
       ],

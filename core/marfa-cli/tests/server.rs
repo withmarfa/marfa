@@ -30,6 +30,7 @@ case "$1" in
     case "$action" in
       pull)
         if [ -e "$S/pull-fails" ]; then echo "failed to extract layer: no space left on device" >&2; exit 1; fi
+        if [ -e "$S/talks" ]; then echo "layer pulled"; echo "layer pulled" >&2; fi
         touch "$S/image" ;;
       up)
         port=$(sed -n 's/^MARFA_PORT=//p' "$dir/.env")
@@ -517,7 +518,7 @@ impl Rig {
         command
     }
 
-    fn marfa_with(&self, args: &[&str], env: &[(&str, &Path)]) -> (i32, String, String) {
+    fn server_command(&self, args: &[&str]) -> Command {
         let mut command = self.command();
         command
             .arg("server")
@@ -534,6 +535,32 @@ impl Rig {
             .env("MARFA_AUTOSTART_ROOT", self.root.join("home"))
             .env("MARFA_SERVER_CONTROL", self.root.join("control"))
             .env("PATH", self.path());
+        command
+    }
+
+    /// Runs a server command whose standard output, and with `stderr_too` standard error, nobody reads.
+    fn marfa_unread(&self, args: &[&str], stderr_too: bool) -> (i32, String) {
+        let mut command = self.server_command(args);
+        let child = {
+            let _held = SOCKETS.lock().unwrap();
+            let (gone, to) = std::io::pipe().unwrap();
+            drop(gone);
+            if stderr_too {
+                command.stderr(to.try_clone().unwrap());
+            } else {
+                command.stderr(std::process::Stdio::piped());
+            }
+            command.stdout(to).spawn().unwrap()
+        };
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    fn marfa_with(&self, args: &[&str], env: &[(&str, &Path)]) -> (i32, String, String) {
+        let mut command = self.server_command(args);
         for (name, value) in env {
             command.env(name, value);
         }
@@ -1395,6 +1422,36 @@ fn a_docker_upgrade_moves_newer_or_older_once_the_release_says_it_opens_the_data
         fs::read_to_string(rig.state.join("asked-can-open")).unwrap(),
         "0.0.93\n0.0.91\n"
     );
+}
+
+#[test]
+fn a_restart_nothing_reads_starts_the_server_again() {
+    let rig = Rig::new("unread-restart");
+    rig.installed(&["--access", "local"]);
+    let (code, stderr) = rig.marfa_unread(&["restart", "--wait-seconds", "5"], false);
+    assert_eq!(code, 0, "{stderr}");
+    let log = rig.log();
+    let lines: Vec<&str> = log.lines().collect();
+    let stopped = lines.iter().rposition(|line| line.ends_with(" stop"));
+    let started = lines.iter().rposition(|line| line.contains(" up "));
+    assert!(stopped.is_some() && stopped < started, "{log}");
+}
+
+#[test]
+fn a_docker_upgrade_is_not_ended_by_progress_nothing_reads() {
+    let rig = Rig::new("unread-upgrade");
+    rig.installed(&["--access", "local"]);
+    fs::write(rig.state.join("talks"), "").unwrap();
+    let (code, _) = rig.marfa_unread(
+        &["upgrade", "--release", "0.0.93", "--wait-seconds", "5"],
+        true,
+    );
+    assert_eq!(code, 0, "{}", rig.log());
+    assert!(rig.file(".env").contains("MARFA_RELEASE=0.0.93\n"));
+    // The witness: a reader of standard error is given what Docker says.
+    let (code, _, stderr) = rig.marfa(&["upgrade", "--release", "0.0.94", "--wait-seconds", "5"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("layer pulled"), "{stderr}");
 }
 
 #[test]

@@ -440,6 +440,9 @@ fn main() -> ExitCode {
         },
     };
     let json = cli.json;
+    if changes_unannounced(&cli.command) {
+        output::changing();
+    }
     let aim = hint::Aim::new(&command, std::env::args_os().collect(), named_of(&cli));
     style::set_json(json);
     telemetry::load_carried(&command);
@@ -571,6 +574,23 @@ fn usage(
             .to_string(),
     };
     Some(CliError::Usage(message))
+}
+
+/// Whether a command changes something before it first sends a request that can, or without sending one; `writing::announce` marks every other.
+fn changes_unannounced(command: &Command) -> bool {
+    match command {
+        Command::Server { command } => !matches!(command, server::ServerCommand::Status(_)),
+        Command::Device(_) | Command::Folders { .. } => true,
+        Command::Login(args) => !args.print_token,
+        Command::Cloud { command } => matches!(command, cloud::CloudCommand::Link(_)),
+        Command::Connectors { command } => matches!(
+            command,
+            connectors::ConnectorsCommand::Kept {
+                command: connectors::KeptCommand::Clear { .. }
+            }
+        ),
+        _ => false,
+    }
 }
 
 fn socket_refusal(command: &Command) -> Option<CliError> {

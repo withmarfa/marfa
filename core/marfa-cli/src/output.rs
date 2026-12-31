@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use marfa_core::{Completeness, DrainReport, Item, QueuedWrite, Rows, SearchHit, Shown};
 use serde::Serialize;
@@ -13,10 +14,66 @@ pub struct Terminal<W: Write> {
     text: bool,
 }
 
-pub fn stdout(json: bool) -> Terminal<io::StdoutLock<'static>> {
-    #[allow(clippy::disallowed_methods)]
-    let to = io::stdout().lock();
-    Terminal { to, text: !json }
+static CHANGING: AtomicBool = AtomicBool::new(false);
+static UNREAD: AtomicBool = AtomicBool::new(false);
+
+/// The command changes something, so from here a reader that goes away no longer ends it.
+pub fn changing() {
+    CHANGING.store(true, Ordering::Relaxed);
+}
+
+/// Whether anything written to standard output has found its reader gone.
+pub fn unread() -> bool {
+    UNREAD.load(Ordering::Relaxed)
+}
+
+/// The error of a write to standard output that ends the command, told from a broken pipe anywhere else.
+#[derive(Debug, thiserror::Error)]
+#[error("standard output is closed")]
+pub struct Closed;
+
+/// Standard output. What nobody reads is dropped once the command changes something, so its work goes on; before that, and always for a stream or a download, the write fails with [`Closed`].
+pub struct Stdout {
+    to: io::StdoutLock<'static>,
+    endless: bool,
+}
+
+impl Stdout {
+    fn new(endless: bool) -> Stdout {
+        #[allow(clippy::disallowed_methods)]
+        let to = io::stdout().lock();
+        Stdout { to, endless }
+    }
+
+    fn failed(&self, error: io::Error) -> io::Result<()> {
+        if error.kind() != io::ErrorKind::BrokenPipe {
+            return Err(error);
+        }
+        UNREAD.store(true, Ordering::Relaxed);
+        if !self.endless && CHANGING.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        Err(io::Error::new(io::ErrorKind::BrokenPipe, Closed))
+    }
+}
+
+impl Write for Stdout {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.to
+            .write(bytes)
+            .or_else(|error| self.failed(error).map(|()| bytes.len()))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.to.flush().or_else(|error| self.failed(error))
+    }
+}
+
+pub fn stdout(json: bool) -> Terminal<Stdout> {
+    Terminal {
+        to: Stdout::new(false),
+        text: !json,
+    }
 }
 
 pub fn stderr() -> Terminal<io::Stderr> {
@@ -31,10 +88,9 @@ pub fn stderr_json() -> Terminal<io::Stderr> {
     Terminal { to, text: false }
 }
 
-pub fn stdout_bytes() -> io::StdoutLock<'static> {
-    #[allow(clippy::disallowed_methods)]
-    let lock = io::stdout().lock();
-    lock
+/// A download: the bytes are the result, so a reader that goes away ends it.
+pub fn stdout_bytes() -> Stdout {
+    Stdout::new(true)
 }
 
 pub fn stdout_is_terminal() -> bool {
@@ -143,12 +199,16 @@ pub fn report<T: Serialize>(
     Ok(())
 }
 
+/// A line of a stream, which has no end of its own to reach, so a reader that goes away ends it.
 pub fn line_of<T: Serialize>(
     value: &T,
     json: bool,
     human: impl FnOnce() -> String,
 ) -> Result<(), CliError> {
-    let mut out = stdout(json);
+    let mut out = Terminal {
+        to: Stdout::new(true),
+        text: !json,
+    };
     if json {
         writeln!(out, "{}", serde_json::to_string(value)?)?;
     } else {

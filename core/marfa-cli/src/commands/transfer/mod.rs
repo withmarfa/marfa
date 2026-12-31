@@ -671,6 +671,12 @@ fn import(
                 "nothing was saved: add --yes to save what the preview shows (no prompt is shown with --json or without a terminal), or --preview to look only".into(),
             ));
         }
+        if crate::output::unread() {
+            poll::cancel_or_name(remote, &id, "import")?;
+            return Err(CliError::Usage(
+                "nothing was saved: standard output closed before the preview was shown, so there was nothing to agree to; add --yes to save without seeing it".into(),
+            ));
+        }
         let question = format!(
             "Save {} and {}?",
             qualified(counts.new, "new", noun),

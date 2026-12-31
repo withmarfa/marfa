@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { cleanup, trackFolder } from "../../utils/setup.js";
+import { cleanup, trackFolder, trackItem } from "../../utils/setup.js";
 import { cliContext } from "./harness.js";
 import type { CliContext, Refusal } from "./harness.js";
 import { keepInKeychain, keychainEnv } from "../../utils/keychain.js";
@@ -21,6 +21,47 @@ beforeAll(async () => {
 afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
   await cleanup(c.ctx);
+});
+
+describe("a reader that goes away", () => {
+  it("ends a command that only reads with exit 0 and nothing on standard error", async () => {
+    for (const args of [
+      ["items", "list", "--limit", "1"],
+      ["events", "--for-seconds", "3600"],
+    ]) {
+      const out = await c.cli.run(args, { unread: { after: 0 } });
+      expect(out.code, args.join(" ")).toBe(0);
+      expect(out.stderr, args.join(" ")).toBe("");
+    }
+  });
+
+  it("stops a follow at the first change it cannot print, and exits 0", async () => {
+    const device = ["device", "--db", join(dir, "unread-follow")];
+    await c.cli.json([
+      ...device,
+      "hydrate",
+      "--type",
+      "core.note",
+      "--tier",
+      "library",
+    ]);
+    const made = await c.cli.json<{ item: { id: string } }>([
+      "items",
+      "create",
+      "--type",
+      "core.note",
+      "--properties",
+      JSON.stringify({ title: "followed", body: "fixture" }),
+    ]);
+    trackItem(c.ctx, made.item.id);
+    const followed = await c.cli.run(
+      [...device, "follow", "--for-seconds", "3600"],
+      {
+        unread: { after: 0 },
+      },
+    );
+    expect(followed.code, followed.stderr).toBe(0);
+  });
 });
 
 describe("the exit codes", () => {

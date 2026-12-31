@@ -731,7 +731,10 @@ impl From<CatchUpFailed> for CliError {
 
 impl From<io::Error> for CliError {
     fn from(error: io::Error) -> Self {
-        if error.kind() == io::ErrorKind::BrokenPipe {
+        if error
+            .get_ref()
+            .is_some_and(|source| source.is::<crate::output::Closed>())
+        {
             CliError::ClosedOutput
         } else {
             CliError::Io(error)
@@ -1456,7 +1459,10 @@ mod tests {
             Exit::Environment
         );
         assert_eq!(CliError::Core(CoreError::ReadingHandle).exit(), Exit::Local);
-        assert_eq!(
+        let unread = io::Error::new(io::ErrorKind::BrokenPipe, crate::output::Closed);
+        assert_eq!(CliError::from(unread).exit(), Exit::Done);
+        // A broken pipe anywhere else, standard error included, is a failure.
+        assert_ne!(
             CliError::from(io::Error::from(io::ErrorKind::BrokenPipe)).exit(),
             Exit::Done
         );

@@ -1,10 +1,11 @@
 //! `MARFA_DOCKER` names another program in place of Docker, which the tests use.
 
 use std::ffi::OsString;
+use std::io::{self, Read as _, Write as _};
 use std::net::IpAddr;
 use std::os::fd::AsFd;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use ipnet::IpNet;
@@ -35,6 +36,29 @@ pub struct ContainerState {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_string()
+}
+
+// Passed on by this process, which drops what nobody reads: a child that writes to a closed pipe itself is ended by SIGPIPE partway through its work.
+fn relayed(mut command: Command) -> io::Result<ExitStatus> {
+    let (mut said, to) = io::pipe()?;
+    command.stdout(to.try_clone()?).stderr(to);
+    let mut child = command.spawn()?;
+    // The command holds the pipe's writing end, and the read ends only once every copy is closed.
+    drop(command);
+    #[allow(clippy::disallowed_methods)]
+    let mut err = io::stderr();
+    let mut piece = [0; 8192];
+    loop {
+        match said.read(&mut piece) {
+            Ok(0) => break,
+            Ok(length) => {
+                let _ = err.write_all(&piece[..length]);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    child.wait()
 }
 
 impl Docker {
@@ -239,13 +263,17 @@ impl Docker {
         let mut command = self.command(&all);
         command.current_dir(dir);
         if show {
-            #[allow(clippy::disallowed_methods)]
-            let to_stderr = std::io::stderr().as_fd().try_clone_to_owned()?;
-            command.stdout(Stdio::from(to_stderr));
-            command.stderr(Stdio::inherit());
-            let status = command
-                .status()
-                .map_err(|error| CliError::Install(format!("cannot run Docker: {error}")))?;
+            let ran = if crate::output::stderr_is_terminal() {
+                #[allow(clippy::disallowed_methods)]
+                let to_stderr = std::io::stderr().as_fd().try_clone_to_owned()?;
+                command.stdout(Stdio::from(to_stderr));
+                command.stderr(Stdio::inherit());
+                command.status()
+            } else {
+                relayed(command)
+            };
+            let status =
+                ran.map_err(|error| CliError::Install(format!("cannot run Docker: {error}")))?;
             if status.success() {
                 return Ok(());
             }

@@ -1702,6 +1702,52 @@ If a standard stream of the CLI is not a terminal, or `NO_COLOR` is set and not 
 
 **Tests:** `device/contract.test.ts › writes no escape character to a stream that is not a terminal, with NO_COLOR set, or under --json`.
 
+## A reader that goes away
+
+A command's standard output is closed when whatever reads it stops, such as `head` once it has its lines or a pager that a person quits.
+
+### `cli/output-closed-finishes`
+
+When standard output is closed while a command that changes something runs, the CLI MUST finish the command's work and exit with the code that work earns.
+
+**Reason:** a reader that stops says nothing about the work, so a command that stopped there would leave a bin half emptied and report success.
+
+**Tests:** `cli/item-summaries.test.ts › empties the whole bin when its reader goes away after the first line`, `› exits with the code an emptying earned when nothing reads what it prints`, `cli/app-data.test.ts › deletes all of an app's data when nothing reads what it prints`, `cli/cloud.test.ts › starts the link and follows it to the end though nothing reads the notice before it`.
+
+### `cli/output-closed-stderr`
+
+When standard output and standard error are both closed while a command that changes something runs, the CLI MUST exit with the code it would exit with were they open.
+
+**Tests:** `cli/item-summaries.test.ts › empties the whole bin and exits 0 with standard output and standard error both closed`, `› exits with the code an emptying earned when nothing reads what it prints`.
+
+### `cli/output-closed-read`
+
+When standard output is closed while a command that only reads runs, the CLI MUST exit 0 and print nothing on standard error.
+
+**Tests:** `cli/exits.test.ts › ends a command that only reads with exit 0 and nothing on standard error`.
+
+### `cli/output-closed-follow`
+
+When standard output is closed while `marfa device follow` runs, the CLI MUST stop at the first line it cannot print and exit 0.
+
+**Reason:** a follow has no end of its own to reach, so one that nothing reads would run until a person finds it.
+
+**Tests:** `cli/exits.test.ts › stops a follow at the first change it cannot print, and exits 0`.
+
+### `cli/output-closed-import-saves`
+
+When standard output is closed before `marfa items import --yes` or `rows import --yes` prints its preview, the CLI MUST save what the preview holds.
+
+**Tests:** `cli/items-transfer.test.ts › saves under --yes when nothing reads the preview, with standard error closed too`.
+
+### `cli/output-closed-import-asks`
+
+If standard output is closed where `marfa items import` or `rows import` would ask whether to save, then the CLI MUST save nothing, cancel the transfer, say so on standard error and exit 2.
+
+**Reason:** the person cannot have seen what they would agree to.
+
+**Tests:** `cli/items-transfer.test.ts › saves nothing and cancels the transfer where it would ask about a preview nothing reads`.
+
 ## Telemetry
 
 The command line reports a run only as a trace over OTLP, to the collector the standard `OTEL_EXPORTER_OTLP_*` settings name.
