@@ -1819,7 +1819,7 @@ fn local_refusal_reason(error: &CoreError) -> String {
 }
 
 fn copy_refused(refused: &state::Refused) -> bool {
-    refused.reason.starts_with(hold::LOCAL_REFUSAL)
+    refused.write.is_none()
 }
 
 fn local_admission_refusal(error: &CoreError) -> bool {
@@ -1837,7 +1837,7 @@ fn removal_holds(error: &CoreError) -> bool {
 }
 
 fn held_by_removal(refused: &state::Refused) -> bool {
-    copy_refused(refused) && refused.reason.contains(crate::store::ITEM_BEING_REMOVED)
+    copy_refused(refused) && refused.code.as_deref() == Some(crate::store::ITEM_BEING_REMOVED)
 }
 
 fn state_conflict(error: &CoreError) -> bool {

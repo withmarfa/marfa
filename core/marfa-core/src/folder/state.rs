@@ -254,12 +254,28 @@ pub struct Refused {
     pub change: Change,
     pub save: i64,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     /// The queued write the server refused; a refusal of the copy's own checks names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write: Option<String>,
     /// Where the server's log stood when it refused an edge create: `folder-sync/refused-edge-line-met`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<After>,
+}
+
+impl Refused {
+    /// A refusal of the copy's own checks.
+    pub fn by_copy(change: Change, save: i64, error: &CoreError) -> Refused {
+        Refused {
+            change,
+            save,
+            reason: super::local_refusal_reason(error),
+            code: error.local().map(|(code, _)| code.to_string()),
+            write: None,
+            after: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

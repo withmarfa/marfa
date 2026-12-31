@@ -2175,11 +2175,13 @@ impl Folder {
                 state::Change::Edge { line, shown } => outcome.lines.contains(line) == *shown,
                 _ => true,
             });
-            for (line, reason) in outcome.refused {
+            for (line, error) in outcome.refused {
+                let change = state::Change::Edge { line, shown: true };
+                let refused = state::Refused::by_copy(change, save, &error);
                 report.flagged.push(Flagged {
                     path: pending.path.clone(),
                     flag: "refused",
-                    reason: reason.clone(),
+                    reason: refused.reason.clone(),
                     item: None,
                     over_limit: false,
                 });
@@ -2187,17 +2189,7 @@ impl Folder {
                 if pending.part == lines::Part::Body {
                     continue;
                 }
-                let change = state::Change::Edge { line, shown: true };
-                writes
-                    .refused
-                    .retain(|refused| !change.supersedes(&refused.change));
-                writes.refused.push(state::Refused {
-                    write: None,
-                    change,
-                    save,
-                    reason,
-                    after: None,
-                });
+                writes.keep_refused(refused);
             }
             let tx = conn.unchecked_transaction()?;
             if let Some(record) = &record {

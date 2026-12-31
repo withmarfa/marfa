@@ -9,8 +9,8 @@ use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Hold, Item, ItemState, Kept, Map, Names, Path, Resolver, Result, Retitle, Scanned,
     Settings, Tags, Value, blank, bytes_of, bytes_type, carries_frontmatter, document, executable,
-    fields, held_until_reread, identity, landing, local_admission_refusal, local_refusal_reason,
-    name_of, names, placement, pull, removal_holds, shown, state, state_conflict, title_of,
+    fields, held_until_reread, identity, landing, local_admission_refusal, name_of, names,
+    placement, pull, removal_holds, shown, state, state_conflict, title_of,
 };
 use crate::model::{QueuedWrite, WriteKind};
 
@@ -44,7 +44,7 @@ fn record_refused_state(
     writes: &mut state::Writes,
     flagged: &mut Vec<Flagged>,
 ) {
-    let reason = local_refusal_reason(error);
+    let refused = state::Refused::by_copy(state::Change::State(state), writes.save, error);
     flagged.push(Flagged {
         path: file.key.clone(),
         flag: if removal_holds(error) {
@@ -52,17 +52,11 @@ fn record_refused_state(
         } else {
             "refused"
         },
-        reason: reason.clone(),
+        reason: refused.reason.clone(),
         item: None,
         over_limit: false,
     });
-    writes.keep_refused(state::Refused {
-        write: None,
-        change: state::Change::State(state),
-        save: writes.save,
-        reason,
-        after: None,
-    });
+    writes.keep_refused(refused);
 }
 
 #[derive(Debug, Default)]
@@ -609,13 +603,8 @@ impl Folder {
     ) -> Result<()> {
         match self.place_in(conn, item_id, path, form, withheld) {
             Err(error) if removal_holds(&error) => {
-                writes.keep_refused(state::Refused {
-                    write: None,
-                    change: state::Change::InitialPlacement,
-                    reason: local_refusal_reason(&error),
-                    save: writes.save,
-                    after: None,
-                });
+                let change = state::Change::InitialPlacement;
+                writes.keep_refused(state::Refused::by_copy(change, writes.save, &error));
             }
             Ok(_) => writes
                 .refused
@@ -687,11 +676,11 @@ impl Folder {
                     line: None,
                     default: false,
                 }),
-                Some(Err(error)) => bound.writes.keep_refused(state::Refused {
-                    write: None,
-                    reason: local_refusal_reason(&error),
-                    ..refused
-                }),
+                Some(Err(error)) => bound.writes.keep_refused(state::Refused::by_copy(
+                    refused.change,
+                    refused.save,
+                    &error,
+                )),
                 None => {}
             }
             record.keep(&*self.core.conn()?)?;
