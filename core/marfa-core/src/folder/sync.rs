@@ -478,7 +478,7 @@ impl Folder {
         match registry::listed_at(&root, &listed) {
             Some(entry) => Folder::remove_listed(entry, server, renew, wait),
             None if !held(&root)
-                && !Folder::remembered_by(root.clone(), false, listed)
+                && !Folder::remembered_by(root.clone(), false, listed.clone())
                     .folders
                     .is_empty() =>
             {
