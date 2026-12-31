@@ -2093,16 +2093,10 @@ describe("folders on one Mac", () => {
     const swept = await a.folder.push();
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
-    expect(deletesOf(a.server, gone)).toBe(0);
     expect(
-      swept.value.scan.unsure.map((file) => [file.path, file.reason]),
+      [swept.value.scan.unsure, deletesOf(a.server, gone)],
       "a file that is not text, in this folder or the other, was read as a folder that cannot be read",
-    ).toEqual([
-      [
-        "Gone.md",
-        `another folder is on this computer, at ${realpathSync(b.dir)}, so Marfa cannot tell its delete from a move into it`,
-      ],
-    ]);
+    ).toEqual([[], 1]);
     expect(sentUpdates(a).map((sent) => sent.id)).toEqual([kept]);
     expect(
       swept.value.scan.flagged.filter((file) => file.path === "wide.md"),

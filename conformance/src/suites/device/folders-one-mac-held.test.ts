@@ -1108,57 +1108,69 @@ describe("folders on one Mac", () => {
       "a note was trashed while another folder has its text under its name",
     ).toBe(0);
     expect(await heldIn(a)).toEqual(["Plan.md"]);
-    expect(swept.value.scan.unsure[0]?.reason).toContain(
-      join(realpathSync(b.dir), "Work", "Plan.md"),
+    const copied = join(realpathSync(b.dir), "Work", "Plan.md");
+    expect(swept.value.scan.unsure[0]?.reason).toContain(copied);
+    const said = await a.folder.pushText();
+    expect(said.ok, JSON.stringify(said)).toBe(true);
+    expect(said.ok && said.value).toContain(
+      `Deletion of Plan.md is on hold because ${copied}`,
     );
   });
 
-  it("holds a deleted note while an item beneath it has its file in another folder", async () => {
-    const [project, section, leaf] = [1, 2, 3].map(
-      (n) => `01a00000-0000-7000-8000-0000000460b${String(n)}`,
-    ) as [string, string, string];
-    const titled = (id: string, title: string) => ({
-      id,
-      properties: { title, body: `${title}\n` },
-    });
-    const { a, b } = await onOneMac(
-      "parent-deleted",
-      { query: { types: ["core.note"], filter: 'tags contains "a"' } },
-      { query: { types: ["core.note"], filter: 'tags contains "b"' } },
-      {
-        "core.note": [
-          { item: titled(project, "Project"), tags: ["a"] },
-          { item: titled(section, "Section") },
-          { item: titled(leaf, "Leaf"), tags: ["b"] },
-        ],
-      },
-      undefined,
-      [
-        [project, section],
-        [section, leaf],
-      ].map(([from_id, to_id], n) => ({
-        id: `01a00000-0000-7000-8000-0000000460c${String(n)}`,
-        from_id: from_id!,
-        to_id: to_id!,
-        edge_type: "parent-of",
-      })),
-    );
-    expect((await a.folder.pull()).ok).toBe(true);
-    expect((await b.folder.pull()).ok).toBe(true);
-    expect(existsSync(join(b.dir, "Leaf.md"))).toBe(true);
-    rmSync(join(a.dir, "Project.md"));
-    expect((await a.folder.push()).ok).toBe(true);
-    await pastTheGrace();
-    const swept = await a.folder.push();
-    expect(swept.ok, JSON.stringify(swept)).toBe(true);
-    if (!swept.ok) return;
-    expect(
-      deletesOf(a.server, project),
-      "a delete was sent that takes a note's file out of another folder",
-    ).toBe(0);
-    expect(await heldIn(a)).toEqual(["Project.md"]);
-    expect(swept.value.scan.unsure[0]?.reason).toContain(realpathSync(b.dir));
-  });
+  it.each([
+    ["two levels beneath it", "parent-of"],
+    ["attached to a note beneath it", "attached-to"],
+  ])(
+    "holds a deleted note while an item %s has its file in another folder",
+    async (_, type) => {
+      const [project, section, leaf] = [1, 2, 3].map(
+        (n) => `01a00000-0000-7000-8000-0000000460b${String(n)}`,
+      ) as [string, string, string];
+      const titled = (id: string, title: string) => ({
+        id,
+        properties: { title, body: `${title}\n` },
+      });
+      const { a, b } = await onOneMac(
+        `parent-deleted-${type}`,
+        { query: { types: ["core.note"], filter: 'tags contains "a"' } },
+        { query: { types: ["core.note"], filter: 'tags contains "b"' } },
+        {
+          "core.note": [
+            { item: titled(project, "Project"), tags: ["a"] },
+            { item: titled(section, "Section") },
+            { item: titled(leaf, "Leaf"), tags: ["b"] },
+          ],
+        },
+        undefined,
+        [
+          [project, section, "parent-of"] as const,
+          type === "parent-of"
+            ? ([section, leaf, type] as const)
+            : ([leaf, section, type] as const),
+        ].map(([from_id, to_id, edge_type], n) => ({
+          id: `01a00000-0000-7000-8000-0000000460c${String(n)}`,
+          from_id,
+          to_id,
+          edge_type,
+        })),
+      );
+      expect((await a.folder.pull()).ok).toBe(true);
+      expect((await b.folder.pull()).ok).toBe(true);
+      expect(existsSync(join(b.dir, "Leaf.md"))).toBe(true);
+      rmSync(join(a.dir, "Project.md"));
+      expect((await a.folder.push()).ok).toBe(true);
+      await pastTheGrace();
+      const swept = await a.folder.push();
+      expect(swept.ok, JSON.stringify(swept)).toBe(true);
+      if (!swept.ok) return;
+      expect(
+        deletesOf(a.server, project),
+        "a delete was sent that takes a note's file out of another folder",
+      ).toBe(0);
+      expect(await heldIn(a)).toEqual(["Project.md"]);
+      expect(swept.value.scan.unsure[0]?.reason).toContain(realpathSync(b.dir));
+    },
+  );
 
   it("keeps a missing note undecided while the server does not answer, and trashes it once it does", async () => {
     const gone = "01a00000-0000-7000-8000-0000000460d1";

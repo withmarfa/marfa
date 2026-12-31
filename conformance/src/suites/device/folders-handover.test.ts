@@ -267,7 +267,7 @@ describe("handing a folder to a command", () => {
     const confirmed = await a.folder.confirm();
     expect(confirmed.ok, JSON.stringify(confirmed)).toBe(true);
     if (!confirmed.ok) return;
-    // The other folder on the Mac could hold them, so the confirm holds them.
+    // A confirm asks no server, so beside another folder the files wait for the watch, which does.
     expect(confirmed.value.deleted).toBe(0);
     expect(confirmed.value.unsure.map((file) => file.path).sort()).toEqual([
       "Note 1.md",
@@ -281,8 +281,8 @@ describe("handing a folder to a command", () => {
         "let go",
         "taken back",
       ]);
+      expect(gone.map((id) => deletesOf(a, id))).toEqual([1, 1, 1]);
     }, WAIT);
-    expect(gone.map((id) => deletesOf(a, id))).toEqual([0, 0, 0]);
     const said = lines(watch, a.dir).find(handedOver);
     expect(said?.reason, JSON.stringify(said)).toEqual(expect.any(String));
 
