@@ -522,6 +522,30 @@ export class FolderDoor {
       : answers.updated(this.wire(id), row.tags ?? []);
   }
 
+  /** The item in any state with the versions it left, oldest first, as `GET /items/{id}?state=any&include=versions` answers. */
+  readWithVersions(id: string): Answer {
+    const row = this.rows.get(id);
+    if (row === undefined || !this.reads(row.type ?? "core.note")) {
+      return answers.itemNotFound();
+    }
+    const left = [...(this.snapshots.get(id)?.values() ?? [])]
+      .filter((version) => version.version !== row.version)
+      .sort((a, b) => a.version - b.version);
+    const read = answers.updated(this.wire(id), row.tags ?? []);
+    return read.kind !== "json"
+      ? read
+      : {
+          ...read,
+          body: {
+            ...(read.body as Record<string, unknown>),
+            versions: {
+              data: left.map((version) => this.wireOf(id, version)),
+              next_cursor: null,
+            },
+          },
+        };
+  }
+
   /** The item's history, oldest first: every version it left and the one it holds. */
   versions(id: string): Answer {
     const row = this.rows.get(id);

@@ -31,6 +31,7 @@ afterEach(async () => {
 });
 
 const ID = "01a00000-0000-7000-8000-0000000c0001";
+const OTHER = "01a00000-0000-7000-8000-0000000c0002";
 
 function note(version: number, body: string, tags: string[] = []): DoorItem {
   return {
@@ -319,7 +320,15 @@ describe("a file whose base is unproven", () => {
     ).toEqual(["judging"]);
   });
 
-  it("stops the folder where its copy no longer holds a file's recorded version, and writes, sends and asks for nothing", async () => {
+  /** The requests that ask for the item and its history, which a folder sends about a file its copy is behind. */
+  const questions = (h: FolderHarness, id = ID): number =>
+    h.server.requests.filter(
+      (request) =>
+        request.pathname === `/items/${id}` &&
+        request.query.get("include") === "versions",
+    ).length;
+
+  it("stops the folder where the server no longer holds a file's recorded version, after one question, and writes and sends nothing", async () => {
     harness = await folderHarness("unproven-restored-below", {
       items: {
         "core.note": [
@@ -347,14 +356,15 @@ describe("a file whose base is unproven", () => {
       properties: { title: "Note", body: "two, restored\n" },
     };
     expect((await harness.folder.hydrate()).ok).toBe(true);
-    const before = harness.server.requests.length;
     const pulled = await harness.folder.pull();
     expect(pulled.ok, JSON.stringify(pulled)).toBe(false);
     expect(!pulled.ok && pulled.refusal.raw).toContain("server_restored");
+    expect(questions(harness)).toBe(1);
     expect(
       read(harness, "Note.md"),
       "the restored copy was written over the file",
     ).toContain("three\n");
+    const before = harness.server.requests.length;
     // The stop lasts: a push, which reads and sends, is refused before it reaches the server.
     const pushed = await harness.folder.push();
     expect(pushed.ok).toBe(false);
@@ -363,6 +373,93 @@ describe("a file whose base is unproven", () => {
     expect(copies(harness)).toEqual([]);
     expect(sentUpdates(harness)).toEqual([]);
   });
+
+  /** A folder of two notes at version 3 whose copy then holds version 2 of `ID`, which the server still has at version 3, while another client edits the other. */
+  async function behindOne(label: string): Promise<{
+    rows: Map<string, DoorItem>;
+    door: FolderDoor;
+    answering: { with?: Answer };
+  }> {
+    const answering: { with?: Answer } = {};
+    let door: FolderDoor | undefined;
+    const at = (id: string, version: number, title: string, body: string) => ({
+      item: { id, version, properties: { title, body } },
+    });
+    harness = await folderHarness(label, {
+      items: {
+        "core.note": [
+          at(ID, 3, "Note", "three\n"),
+          at(OTHER, 3, "Other", "three\n"),
+        ],
+      },
+    });
+    const rows = scriptFolderWrites(harness, {
+      door: (made) => {
+        door = made;
+        made.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]);
+      },
+      reading: (answer, request) =>
+        request.query.get("include") === "versions"
+          ? (answering.with ?? answer)
+          : answer,
+    });
+    expect((await harness.folder.pull()).ok).toBe(true);
+    harness.items["core.note"] = [
+      at(ID, 2, "Note", "two\n"),
+      at(OTHER, 4, "Other", "four\n"),
+    ];
+    const held = rows.get(ID)!;
+    rows.set(ID, note(2, "two\n"));
+    expect((await harness.folder.hydrate()).ok).toBe(true);
+    rows.set(ID, held);
+    return { rows, door: door!, answering };
+  }
+
+  it("goes on where the server still holds a file's recorded version and only the copy is behind it, after one question", async () => {
+    const { rows, door } = await behindOne("unproven-copy-behind");
+    // Another client edited the note since, so only the history holds the file's version.
+    door.keepHistory(ID, [note(3, "three\n")]);
+    rows.set(ID, note(4, "four, theirs\n"));
+    const pulled = await harness!.folder.pull();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    expect(read(harness!, "Note.md")).toContain("four, theirs\n");
+    expect(read(harness!, "Other.md")).toContain("four\n");
+    expect((await harness!.folder.pull()).ok).toBe(true);
+    expect(questions(harness!)).toBe(1);
+  });
+
+  it.each([
+    ["does not answer for", refusal(503, "unavailable", "Down")],
+    ["refuses to show", refusal(403, "forbidden", "Not yours")],
+    ["holds no item of", refusal(404, "item_not_found", "Item not found")],
+    ["no longer shows in the item's history", undefined],
+  ] as const)(
+    "leaves the one file whose recorded version the server %s, says why, and asks again at the next pull",
+    async (_label, instead) => {
+      const { rows, door, answering } = await behindOne("unproven-unanswered");
+      if (instead === undefined) rows.set(ID, note(4, "four, theirs\n"));
+      else answering.with = instead;
+      const pulled = await harness!.folder.pull();
+      expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+      expect(read(harness!, "Note.md")).toContain("three\n");
+      expect(
+        pulled.ok && pulled.value.flagged.map((file) => [file.path, file.flag]),
+      ).toEqual([["Note.md", "unwritten"]]);
+      expect(
+        read(harness!, "Other.md"),
+        "another file waited for the answer",
+      ).toContain("four\n");
+      expect(questions(harness!)).toBe(1);
+      // The witness: an answer that shows the file's version with other content still stops the folder.
+      delete answering.with;
+      door.keepHistory(ID, [note(3, "three, restored\n")]);
+      rows.set(ID, note(4, "four, theirs\n"));
+      const again = await harness!.folder.pull();
+      expect(!again.ok && again.refusal.raw).toContain("server_restored");
+      expect(questions(harness!)).toBe(2);
+      expect(read(harness!, "Note.md")).toContain("three\n");
+    },
+  );
 
   it("adds the tags a judged file holds that the item lacks, and removes none and moves no state", async () => {
     const judged = `---\nmarfa_id: ${ID}\nmarfa_version: 3\ntitle: Note\ntags:\n  - mine\nstate: archived\n---\nthree\n`;

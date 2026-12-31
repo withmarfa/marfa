@@ -14,6 +14,7 @@ import { basename, join } from "node:path";
 import { MarfaClient } from "../../client/api.js";
 import { CliFolder } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
+import { png } from "../../utils/avatars.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { withFault } from "../../utils/device-faults.js";
 import { DAY_MS } from "../../utils/moved-clock.js";
@@ -1614,6 +1615,103 @@ describe("a folder whose server did not go back", () => {
       expect(
         (await w.client().getItem(idOf(a))).data?.item.properties,
       ).toMatchObject({ body: "after the purge\n" });
+    },
+    TIMEOUT,
+  );
+
+  // The clock moves on and the log loses events, which a second run could not undo.
+  it(
+    "goes on at a pull after another client purged a note the folder had edited, where a link to it waits and the log aged past the purge, and keeps the text",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("purged-aged-linked");
+      const { a } = await followed(w, "purged-aged-linked");
+      const id = idOf(a);
+      writeFileSync(join(a.dir, "Other.md"), note("Other", "beside it"));
+      value(await a.push());
+      const cursor = value(await a.push()).catch_up.caught_up?.cursor;
+      expect(cursor).toBeDefined();
+      edit(a, "before the image", "sent, and then purged");
+      writeFileSync(
+        join(a.dir, "Other.md"),
+        files(a.dir)["Other.md"]!.replace(
+          "title: Other",
+          'title: Other\nreferences:\n  - "[[Note]]"',
+        ),
+      );
+      // The server takes the edit, and nothing after it: the copy keeps the note as it was before, and the link waits.
+      let sent = false;
+      w.answerInstead((method, path) => {
+        if (sent) return OUT_OF_REACH;
+        sent = method === "PATCH" && path === `/items/${id}`;
+        return undefined;
+      });
+      value(await a.push());
+      w.answerInstead(() => undefined);
+      const held = await w.client().getItem(id);
+      expect(held.data?.item.version, "the witness: the edit arrived").toBe(2);
+      const trashed = await w.client().deleteItem(id);
+      expect(trashed.ok, JSON.stringify(trashed.error)).toBe(true);
+      const purged = await w.client().purgeItem(id);
+      expect(purged.ok, JSON.stringify(purged.error)).toBe(true);
+      await ageLogPast(w, w.original.stateDir, cursor!, signal);
+      await w.client().updateItem(idOf(a, "Other.md"), {
+        properties: { body: "theirs, beside it\n" },
+        version: 1,
+      });
+
+      const pulled = value(await a.pullCatchingUp());
+      expect(pulled.flagged).toEqual([
+        expect.objectContaining({ path: "Note.md", flag: "unwritten" }),
+      ]);
+      expect(files(a.dir)["Note.md"]).toContain("sent, and then purged");
+      expect(files(a.dir)["Other.md"]).toContain("theirs, beside it");
+      value(await a.push());
+      value(await a.pullCatchingUp());
+      expect(files(a.dir)["Note.md"]).toContain("sent, and then purged");
+    },
+  );
+
+  it(
+    "goes on after a person releases a picture's change that Marfa had set aside, and sends the change",
+    async () => {
+      const w = await world("released-picture");
+      const made = await w.client().createFolder({
+        title: "released-picture",
+        query: { types: ["core.note", "core.file.image"] },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const a = mac(w, "released-picture").at("A");
+      value(await a.add(made.data.item.id));
+      writeFileSync(join(a.dir, "Pic.png"), png(8, 8, 1));
+      value(await a.push());
+      value(await a.push());
+      const pictures = async () =>
+        (await w.client().listItems({ type: "core.file.image" })).data.data;
+      const [before] = await pictures();
+      expect(before?.version).toBe(1);
+      writeFileSync(join(a.dir, "Pic.png"), png(8, 8, 2));
+      // Five answers the device cannot read set the upload aside, and the change that waits for it.
+      w.answerInstead((method, path) =>
+        method === "POST" && path === "/blobs"
+          ? { status: 200, body: { unreadable: true } }
+          : undefined,
+      );
+      for (let push = 0; push < 5; push += 1) value(await a.push());
+      w.answerInstead(() => undefined);
+      const aside = value(await a.device().queue()).filter(
+        (write) => write.verdict === "dead",
+      );
+      expect(aside.map((write) => write.kind)).toEqual(["upload_blob"]);
+      value(await a.device().release({ id: aside[0]!.id }));
+
+      value(await a.pullCatchingUp());
+      value(await a.push());
+      value(await a.push());
+      const [after] = await pictures();
+      expect(after).toMatchObject({ id: before!.id, version: 2 });
+      expect(after!.properties.blob_ref).not.toBe(before!.properties.blob_ref);
+      expect(value(await a.device().queue())).toEqual([]);
     },
     TIMEOUT,
   );

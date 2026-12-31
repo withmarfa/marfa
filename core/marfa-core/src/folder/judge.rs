@@ -1009,33 +1009,6 @@ impl Folder {
         Ok(queued)
     }
 
-    /// `folder-setup/restored-disproven-stops`: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.
-    pub(super) fn disproven(&self, bound: &state::Bound, item: &Item) -> Result<bool> {
-        if bound.unproven() {
-            return Ok(false);
-        }
-        let Some(known) = bound.bases.last_known() else {
-            return Ok(false);
-        };
-        if known.version > item.version {
-            return Ok(true);
-        }
-        // Only content the folder wrote from the copy is compared: an answer's fingerprint is the server's word, not the copy's.
-        if known.version < item.version
-            || known.fingerprint.is_none()
-            || known.how != super::bases::How::Written
-        {
-            return Ok(false);
-        }
-        let conn = self.core.conn()?;
-        // Under an untaken create the copy's row is the create, never server content.
-        if !crate::store::untaken_creates_for_item(&conn, &item.id)?.is_empty() {
-            return Ok(false);
-        }
-        let held = super::bases::print_at(&conn, &item.id, item.version)?;
-        Ok(held.is_some() && held != known.fingerprint)
-    }
-
     /// Whether the create that asks for the file's copy is gone from the queue with no answer, as a withdrawal leaves it.
     fn copy_withdrawn(&self, bound: &state::Bound) -> Result<bool> {
         let conn = self.core.conn()?;

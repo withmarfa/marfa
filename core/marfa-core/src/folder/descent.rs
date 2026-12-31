@@ -5,12 +5,14 @@ use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::{Connection, params};
 
+use super::bases::{How, print_at};
 use super::pull::{NotWritten, PullReport};
 use super::{CoreError, Folder, Item, Result, hold_to_judge, state};
 use crate::catch_up::ask_unless_stopped;
 use crate::http::Http;
 use crate::model::Subject;
 use crate::store;
+use crate::wire::WireItemWithMetadata;
 
 const BROKEN: &str = "folder_descent_broken/";
 
@@ -114,19 +116,50 @@ enum Descent {
 }
 
 /// A version a file is known as, with its fingerprint.
-type Known = (i64, String);
+type Known = (i64, Option<String>);
+
+/// What the copy shows of an item's descent from the versions its files are known as.
+struct Held {
+    version: i64,
+    descent: Descent,
+    /// The versions only the server can show.
+    asked: Vec<Known>,
+    /// `folder-setup/restored-sign-asked`: the copy holds less than a file is known as.
+    sign: bool,
+}
+
+/// `folder-setup/restored-sign-asked`: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.
+fn sign_of_restore(conn: &Connection, bound: &state::Bound, item: &Item) -> Result<bool> {
+    let Some(known) = bound.bases.last_known().filter(|_| !bound.unproven()) else {
+        return Ok(false);
+    };
+    if known.version != item.version {
+        return Ok(known.version > item.version);
+    }
+    // Only content the folder wrote from the copy is compared: an answer's fingerprint is the server's word, not the copy's. Under an untaken create the copy's row is the create, never server content.
+    if known.fingerprint.is_none()
+        || known.how != How::Written
+        || !store::untaken_creates_for_item(conn, &item.id)?.is_empty()
+    {
+        return Ok(false);
+    }
+    let held = print_at(conn, &item.id, item.version)?;
+    Ok(held.is_some() && held != known.fingerprint)
+}
 
 impl Folder {
-    /// `folder-setup/restored-descent-asked`: answers the items it could not ask about, whose files the pull leaves.
-    pub(super) fn ask_descents(
+    /// `folder-setup/restored-descent-asked` and `folder-setup/restored-sign-asked`: answers the items it could not ask about, whose files the pull leaves, or `None` where what the pull read is stale, as after it put a row right. `bound` holds the items the pull read that a file is bound to.
+    pub(super) fn ask_descents<'a>(
         &self,
         context: &crate::reach::Context,
+        bound: impl Iterator<Item = &'a Item>,
         report: &mut PullReport,
-    ) -> Result<HashSet<String>> {
+    ) -> Result<Option<HashSet<String>>> {
         self.mark_kept()?;
         let mut unasked = HashSet::new();
         let mut out_of_reach = false;
-        let asking: BTreeMap<String, Option<String>> = {
+        let mut stale = false;
+        let mut asking: BTreeMap<String, Option<String>> = {
             let conn = self.core.conn()?;
             let ahead = store::restored::read_ahead(Subject::Item, "");
             let ahead = store::meta_under(&conn, &ahead)?.into_iter();
@@ -140,25 +173,48 @@ impl Folder {
             }
             asking
         };
+        let mut signs = HashSet::new();
+        for item in bound {
+            let conn = self.core.conn()?;
+            let record = state::records_of(&conn, &item.id)?.into_iter().next();
+            if let Some(record) = record
+                && sign_of_restore(&conn, &record.bound, item)?
+            {
+                signs.insert(item.id.clone());
+                asking.entry(item.id.clone()).or_default();
+            }
+        }
         for (item_id, mark) in asking {
-            let Some((mut descent, asked)) = self.descent_held(&item_id)? else {
+            let held = self.descent_held(&item_id)?;
+            if signs.contains(&item_id) && !held.as_ref().is_some_and(|held| held.sign) {
+                // The copy took another row since the pull read this one.
+                stale |= report.asked.insert(item_id.clone(), None).is_none();
+                self.leave_unasked(&item_id, report)?;
+                unasked.insert(item_id);
+                continue;
+            }
+            let Some(held) = held else {
                 continue;
             };
+            let (mut descent, sign, mut current) = (held.descent, held.sign, None);
             // A row the fill kept and did not bring shows nothing of the server.
-            if asked.is_empty()
+            if held.asked.is_empty()
                 && descent == Descent::Proven
                 && mark.is_some()
                 && !crate::reach::answered(&*self.core.conn()?, &item_id)?
             {
                 continue;
             }
-            if !asked.is_empty() && descent != Descent::Disproven {
-                let answer = match out_of_reach {
+            let earlier = report.asked.get(&item_id).copied();
+            let cleared = !sign && earlier.flatten() == Some(held.version);
+            if !held.asked.is_empty() && !cleared {
+                report.asked.insert(item_id.clone(), None);
+                let answer = match out_of_reach || earlier.is_some() {
                     true => None,
                     false => match self
                         .core
                         .http()
-                        .and_then(|http| descent_in_history(http, &item_id, &asked))
+                        .and_then(|http| descent_on_server(http, &item_id, &held.asked, sign))
                     {
                         Err(error)
                             if matches!(error, CoreError::NoServer) || error.is_environmental() =>
@@ -171,15 +227,21 @@ impl Folder {
                         answer => answer?,
                     },
                 };
-                let Some(answer) = answer else {
+                let answer = answer.map(|(answer, item)| {
+                    current = item;
+                    match answer {
+                        Descent::Silent if mark.as_deref() == Some(KEPT) => Descent::Proven,
+                        answer => answer,
+                    }
+                });
+                // `folder-setup/restored-sign-unanswered`
+                let Some(answer) = answer.filter(|answer| !sign || *answer != Descent::Silent)
+                else {
                     self.leave_unasked(&item_id, report)?;
                     unasked.insert(item_id);
                     continue;
                 };
-                descent = descent.max(match answer {
-                    Descent::Silent if mark.as_deref() == Some(KEPT) => Descent::Proven,
-                    answer => answer,
-                });
+                descent = descent.max(answer);
             }
             let mut conn = self.core.conn()?;
             let tx = conn.transaction()?;
@@ -192,7 +254,20 @@ impl Folder {
                 continue;
             }
             match descent {
-                Descent::Proven => {}
+                Descent::Proven => {
+                    let mut version = held.version;
+                    if let Some(read) = current {
+                        let catalog = crate::catalog::load(&tx)?;
+                        let tags = Some(read.metadata.tags.as_slice());
+                        store::take_server_item(&tx, &read.item, tags, &catalog)?;
+                        version = read.item.version;
+                        stale = true;
+                    }
+                    report
+                        .asked
+                        .entry(item_id.clone())
+                        .and_modify(|cleared| *cleared = Some(version));
+                }
                 Descent::Silent => hold_to_judge(&tx, &item_id)?,
                 Descent::Disproven => {
                     if let Some(stopped) = store::restored::rolled_back(&tx)? {
@@ -204,7 +279,7 @@ impl Folder {
             store::meta_delete(&tx, &broken(&item_id))?;
             tx.commit()?;
         }
-        Ok(unasked)
+        Ok((!stale).then_some(unasked))
     }
 
     /// `folder-setup/restored-descent-witnessed`: finds the latest row from before the fill that the server still holds as it was. A server put back loses everything after one point, so it kept what it had written by then.
@@ -236,34 +311,37 @@ impl Folder {
         Ok(())
     }
 
-    /// What the copy shows of the item's descent from the version each file of it is known as, and the versions only the item's history can show. `None` where the copy holds no version from the server.
-    fn descent_held(&self, item_id: &str) -> Result<Option<(Descent, Vec<Known>)>> {
+    /// `None` where the copy holds no such item.
+    fn descent_held(&self, item_id: &str) -> Result<Option<Held>> {
         let conn = self.core.conn()?;
-        let Some(item) = served(&conn, item_id)?.filter(|item| item.version > 0) else {
+        let Some(item) = served(&conn, item_id)? else {
             return Ok(None);
         };
-        let (mut descent, mut asked) = (Descent::Proven, Vec::new());
+        let mut held = Held {
+            version: item.version,
+            descent: Descent::Proven,
+            asked: Vec::new(),
+            sign: false,
+        };
         for record in state::records_of(&conn, item_id)? {
             let bases = &record.bound.bases;
             let Some(known) = bases.last_known().filter(|_| !record.bound.unproven()) else {
                 continue;
             };
             let shown = shown_as(item.fingerprint(), known.fingerprint.as_deref());
-            descent = descent.max(match known.version.cmp(&item.version) {
-                Ordering::Greater => Descent::Disproven,
-                Ordering::Equal => shown,
+            held.descent = held.descent.max(match known.version.cmp(&item.version) {
+                Ordering::Equal if shown != Descent::Disproven => shown,
                 // Content that came back is the file's, whatever the item held between.
                 Ordering::Less if shown == Descent::Proven => shown,
-                Ordering::Less => match &known.fingerprint {
-                    Some(print) => {
-                        asked.push((known.version, print.clone()));
-                        Descent::Proven
-                    }
-                    None => Descent::Silent,
-                },
+                Ordering::Less if known.fingerprint.is_none() => Descent::Silent,
+                order => {
+                    held.sign |= order != Ordering::Less;
+                    held.asked.push((known.version, known.fingerprint.clone()));
+                    Descent::Proven
+                }
             });
         }
-        Ok(Some((descent, asked)))
+        Ok(Some(held))
     }
 
     fn leave_unasked(&self, item_id: &str, report: &mut PullReport) -> Result<()> {
@@ -284,38 +362,60 @@ fn shown_as(held: Option<String>, known: Option<&str>) -> Descent {
     }
 }
 
-/// Reads the item's history, oldest first, up to the latest version asked about. `None` where the server holds no such item.
-fn descent_in_history(http: &Http, item_id: &str, asked: &[Known]) -> Result<Option<Descent>> {
+/// Reads the item's history, oldest first, up to the latest version asked about, and the item too where a `sign` asks for it. `None` where the server holds no such item.
+fn descent_on_server(
+    http: &Http,
+    item_id: &str,
+    asked: &[Known],
+    sign: bool,
+) -> Result<Option<(Descent, Option<WireItemWithMetadata>)>> {
     let latest = asked.iter().map(|(version, _)| *version).max();
     let mut answers = vec![Descent::Silent; asked.len()];
+    let mut current: Option<WireItemWithMetadata> = None;
     let mut cursor: Option<String> = None;
     loop {
         let (id, after) = (item_id.to_string(), cursor.clone());
         let read = ask_unless_stopped(&crate::NEVER_STOPPED, http, move |http| {
-            match http.version_page(&id, after.as_deref())? {
-                None if after.is_none() => http.first_versions(&id),
-                page => Ok(page),
+            let page = match sign && after.is_none() {
+                true => None,
+                false => http.version_page(&id, after.as_deref())?,
+            };
+            match page {
+                None if after.is_none() => {
+                    Ok((http.first_versions(&id)?).map(|(item, page)| (Some(item), page)))
+                }
+                page => Ok(page.map(|page| (None, page))),
             }
         });
         // `device/expire-write-unreadable`
         let Some(page) = crate::restored::heard(read)? else {
-            return Ok(Some(Descent::Silent));
+            return Ok((!sign).then_some((Descent::Silent, None)));
         };
-        let Some(page) = page else {
+        let Some((item, page)) = page else {
             // The server answers no later page of an item in the bin.
-            return Ok(cursor.and(answers.into_iter().max()));
+            let shown = cursor.and(answers.into_iter().max());
+            return Ok(shown.map(|shown| (shown, current)));
         };
-        for snapshot in &page.data {
-            for ((version, print), answer) in asked.iter().zip(&mut answers) {
-                if snapshot.version == *version {
-                    *answer = shown_as(snapshot.fingerprint(), Some(print));
+        current = current.or(item.filter(|_| sign));
+        let now = current.as_ref().map(|read| &read.item);
+        for ((version, print), answer) in asked.iter().zip(&mut answers) {
+            // The history leaves out the version the item is at.
+            let shown = match now {
+                Some(now) if now.version < *version => Some(Descent::Disproven),
+                Some(now) if now.version == *version => {
+                    Some(shown_as(now.fingerprint(), print.as_deref()))
                 }
-            }
+                _ => (page.data.iter().rev())
+                    .find(|snapshot| snapshot.version == *version)
+                    .map(|snapshot| shown_as(snapshot.fingerprint(), print.as_deref())),
+            };
+            *answer = shown.unwrap_or(*answer);
         }
-        let past = page.data.last().map(|snapshot| snapshot.version) >= latest;
+        let past = page.data.last().map(|snapshot| snapshot.version) >= latest
+            || !answers.contains(&Descent::Silent);
         match page.next_cursor {
             Some(next) if !past => cursor = Some(next),
-            _ => return Ok(answers.into_iter().max()),
+            _ => return Ok(answers.into_iter().max().map(|shown| (shown, current))),
         }
     }
 }

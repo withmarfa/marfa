@@ -2354,13 +2354,15 @@ impl Http {
         }
     }
 
-    /// The first page of an item's history, oldest first, whatever its state: `version_page` answers none of an item in the bin.
+    /// The item with the first page of its history, oldest first, whatever its state: `version_page` answers none of an item in the bin.
     pub(crate) fn first_versions(
         &self,
         id: &str,
-    ) -> Result<Option<crate::wire::WireVersionPage>, CoreError> {
+    ) -> Result<Option<(WireItemWithMetadata, crate::wire::WireVersionPage)>, CoreError> {
         #[derive(serde::Deserialize)]
         struct Read {
+            item: crate::wire::WireItem,
+            metadata: crate::wire::WireMetadata,
             versions: crate::wire::WireVersionPage,
         }
         let plain = Self {
@@ -2369,7 +2371,14 @@ impl Http {
         };
         let params = [("state", "any"), ("include", "versions")];
         match plain.read_json::<Read>(&["items", id], &params, None) {
-            Ok(read) => Ok(Some(read.versions)),
+            Ok(read) => {
+                let item = WireItemWithMetadata {
+                    listed: None,
+                    item: read.item,
+                    metadata: read.metadata,
+                };
+                Ok(Some((item, read.versions)))
+            }
             Err(CoreError::NotFound { .. }) => Ok(None),
             Err(error) => Err(error),
         }

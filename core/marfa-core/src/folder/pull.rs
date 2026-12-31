@@ -255,6 +255,9 @@ pub struct PullReport {
     /// The pull left files until the server says which version of their item it holds.
     #[serde(skip)]
     pub unasked: bool,
+    /// Each item the pull asked the server about, with the version the answer cleared.
+    #[serde(skip)]
+    pub(super) asked: HashMap<String, Option<i64>>,
     /// Why the pull wrote nothing, where the folder's directory is gone.
     pub root_gone: Option<String>,
 }
@@ -499,9 +502,16 @@ impl Folder {
         let mut earlier = PullReport::default();
         let mut attempts = 1;
         let mut relinking = true;
+        let mut next = PullReport::default();
         loop {
-            let mut report = PullReport::default();
-            match self.pull_into(None, &mut report, selection.as_deref_mut()) {
+            let mut report = std::mem::take(&mut next);
+            let pulled = self.pull_into(None, &mut report, selection.as_deref_mut());
+            if pulled.is_ok() {
+                // However often it starts again, one pull asks about an item once.
+                next.asked = std::mem::take(&mut report.asked);
+                next.limited = report.limited.filter(|_| report.unasked);
+            }
+            match pulled {
                 Ok(false) => {
                     earlier.add_writes(&report);
                     if let Some(selection) = selection.as_deref_mut() {
@@ -698,19 +708,14 @@ impl Folder {
         // Before any file is written: one disproven file stops the whole folder.
         let unasked = match planning {
             Some(_) => HashSet::new(),
-            None => self.ask_descents(&context, report)?,
-        };
-        for item in items.iter().filter(|item| bound_items.contains(&item.id)) {
-            let record = state::records_of(&*self.core.conn()?, &item.id)?
-                .into_iter()
-                .next();
-            if let Some(record) = record
-                && self.disproven(&record.bound, item)?
-                && let Some(stopped) = crate::store::restored::rolled_back(&*self.core.conn()?)?
-            {
-                return Err(stopped);
+            None => {
+                let bound = items.iter().filter(|item| bound_items.contains(&item.id));
+                match self.ask_descents(&context, bound, report)? {
+                    Some(unasked) => unasked,
+                    None => return Ok(false),
+                }
             }
-        }
+        };
         let mut work: Vec<(Item, bool)> = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
         for item in items {

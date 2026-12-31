@@ -61,6 +61,90 @@ fn page(snapshots: &[&Value]) -> Answer {
     )
 }
 
+fn with_versions(item: &Item, snapshots: &[&Value], next: Option<&str>) -> Answer {
+    let mut wire = snapshot(item);
+    for (key, value) in [
+        ("id", json!(item.id)),
+        ("state", json!(item.state.as_str())),
+        ("schema_version", json!(item.schema_version)),
+        ("source", json!(item.source)),
+        ("created_at", json!(item.created_at)),
+        ("updated_at", json!(item.updated_at)),
+        ("last_activity_at", json!(item.last_activity_at)),
+    ] {
+        wire[key] = value;
+    }
+    let read = json!({
+        "item": wire,
+        "metadata": {"tags": item.tags},
+        "versions": {"data": snapshots, "next_cursor": next},
+    });
+    answered(200, &read.to_string())
+}
+
+/// Files known as version 2 of their items, whose copy holds version 1 again. Answers each item as it was at version 2.
+fn behind(names: &[&str]) -> (ScannedDir, Folder, Scripted, Vec<Item>) {
+    let (dir, folder, server, mut passes) = watched_notes(names);
+    let ids: Vec<_> = (names.iter())
+        .map(|name| bound_item(&folder, name).unwrap())
+        .collect();
+    for id in &ids {
+        changed_elsewhere(&folder, id, "theirs\n");
+    }
+    passes.run(&folder, true).unwrap();
+    let known = (ids.iter())
+        .map(|id| folder.core.get(id).unwrap().unwrap())
+        .collect();
+    let back = "UPDATE items SET version = 1, properties = json_set(properties, '$.body', 'body\n')
+                 WHERE type = 'core.note'";
+    folder.core.conn().unwrap().execute(back, []).unwrap();
+    (dir, folder, server, known)
+}
+
+#[test]
+fn a_server_out_of_reach_is_asked_about_one_of_the_items_its_copy_is_behind_on() {
+    let names = ["A.md", "B.md", "C.md"];
+    let (dir, folder, server, items) = behind(&names);
+    let asked = || -> usize {
+        (items.iter())
+            .map(|item| server.seen(&format!("/items/{}", item.id)).len())
+            .sum()
+    };
+    for item in &items {
+        let path = format!("/items/{}", item.id);
+        server.on(&path, vec![refusal(503, "unavailable")]);
+    }
+    let left = folder.pull().unwrap();
+    assert_eq!((left.unwritten, left.unasked, asked()), (3, true, 1));
+    for item in &items {
+        let path = format!("/items/{}", item.id);
+        server.on(&path, vec![with_versions(item, &[], None)]);
+    }
+    for _ in 0..2 {
+        let gone_on = folder.pull().unwrap();
+        assert_eq!((gone_on.unwritten, gone_on.unasked, asked()), (0, false, 4));
+    }
+    for name in names {
+        let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert!(text.contains("theirs"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_file_whose_version_a_later_page_of_the_history_holds_takes_the_item_it_is_behind() {
+    let (dir, folder, server, items) = behind(&["Note.md"]);
+    let known = snapshot(&items[0]);
+    let mut now = items[0].clone();
+    now.version = 4;
+    now.properties["body"] = "later\n".into();
+    let path = format!("/items/{}", now.id);
+    server.on(&path, vec![with_versions(&now, &[], Some("next"))]);
+    server.on(&format!("{path}/versions"), vec![page(&[&known])]);
+    assert_eq!(folder.pull().unwrap().rewritten, 1);
+    let text = std::fs::read_to_string(dir.path().join("Note.md")).unwrap();
+    assert!(text.contains("later"), "{text}");
+}
+
 impl Broken {
     fn history(&self, answer: Answer) {
         self.server
@@ -266,10 +350,12 @@ fn a_file_of_an_item_in_the_bin_is_not_taken_away_unasked() {
         note.folder.take_away(&bound, &mut context).unwrap(),
         pull::TakenAway::Held(_)
     ));
-    let history = json!({"data": [note.known], "next_cursor": null});
-    let read = json!({"versions": history}).to_string();
-    note.server
-        .on(&format!("/items/{}", note.id), vec![answered(200, &read)]);
+    let held = crate::store::items_by_ids(&note.folder.core.conn().unwrap(), &[note.id.clone()]);
+    let item = held.unwrap().remove(0);
+    note.server.on(
+        &format!("/items/{}", note.id),
+        vec![with_versions(&item, &[&note.known], None)],
+    );
     assert_eq!(note.text(), before);
     assert_eq!((note.folder.pull().unwrap().removed, note.open()), (1, 0));
     assert!(!note.dir.path().join("Note.md").exists());

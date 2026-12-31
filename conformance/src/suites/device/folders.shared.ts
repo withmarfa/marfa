@@ -231,7 +231,11 @@ export function scriptFolderWrites(
     ],
     read: [
       (request) => {
-        const answer = door.read(request.pathname.split("/").at(-1) ?? "");
+        const id = request.pathname.split("/").at(-1) ?? "";
+        const answer =
+          request.query.get("include") === "versions"
+            ? door.readWithVersions(id)
+            : door.read(id);
         return options.reading?.(answer, request) ?? answer;
       },
     ],
