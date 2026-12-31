@@ -3415,9 +3415,28 @@ impl Folder {
     fn take_over(&self, theirs: &state::Writes) -> Result<state::Writes> {
         let held = match theirs.repeats.as_slice() {
             [] => HashSet::new(),
-            repeats => self
-                .core
-                .queueing(|tx| crate::store::queue_repeats(tx, repeats))?,
+            repeats => {
+                let cache = self.core.cache()?;
+                // Until the uploads are queued, only this keeps their bytes from a trim.
+                let _held = cache.hold();
+                let uploads = repeats.iter().filter_map(|repeat| repeat.upload.as_ref());
+                let opened: std::io::Result<Vec<_>> = uploads
+                    .filter_map(|(_, at)| at.as_ref())
+                    .map(|at| Ok((at, std::fs::File::open(at)?)))
+                    .collect();
+                // Let go of there since: the change stays with that folder.
+                let Ok(opened) = opened else {
+                    return Ok(state::Writes {
+                        misread: theirs.misread,
+                        ..state::Writes::default()
+                    });
+                };
+                for (at, bytes) in opened {
+                    cache.took(&cache.take_reader(at, bytes)?, true);
+                }
+                self.core
+                    .queueing(|tx| crate::store::queue_repeats(tx, repeats))?
+            }
         };
         let mut writes = state::Writes {
             save: theirs.save,

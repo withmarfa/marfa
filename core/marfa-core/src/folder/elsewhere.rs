@@ -285,13 +285,23 @@ impl Peer {
             let read = conn.unchecked_transaction().ok()?;
             let mut found = rows(&read).ok()?;
             for bound in found.iter_mut().filter(|bound| !self.present(&bound.path)) {
-                if let Ok(Some(unsent)) = super::drain::left_unsent(&read, bound) {
+                if let Ok(Some(mut unsent)) = super::drain::left_unsent(&read, bound)
+                    && self.finds_bytes(&mut unsent).is_some()
+                {
                     *bound = unsent;
                 }
             }
             Some(found)
         };
         read().unwrap_or_default()
+    }
+
+    fn finds_bytes(&self, unsent: &mut state::Bound) -> Option<()> {
+        let uploads = unsent.writes.repeats.iter_mut();
+        for (hash, at) in uploads.filter_map(|repeat| repeat.upload.as_mut()) {
+            *at = Some(self.folder.as_ref()?.core.cache().ok()?.held(hash).ok()??);
+        }
+        Some(())
     }
 
     fn awaits(&self, file: &OnDisk, lost: &Lost<'_>, file_item: bool) -> bool {

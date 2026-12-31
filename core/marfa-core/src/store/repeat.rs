@@ -1,27 +1,36 @@
 use super::verdicts::{RECEIPT_PENDING, SELF_CLEARING};
 use super::{
     Cached, WRITE_STATE, edge_ends, hold_beneath_edge, hold_beneath_item, lay_edge_create,
-    meta_get, meta_set, put_back, queued_write, refuse_removing, removal_sent,
+    meta_get, meta_set, put_back, queued_write, queued_writes_named, refuse_removing, removal_sent,
 };
 use crate::error::CoreError;
 use crate::model::{QueuedWrite, Subject, Verdict, WriteKind};
 use rusqlite::{Connection, params_from_iter, types::Value};
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 /// A queued write as another synced folder's queue holds it too: one request under one key, which the server runs once (`items/idempotency-replay`).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Repeat {
     id: String,
+    /// What an upload sends: its blob's hash, and where the folder the file left holds the bytes.
+    pub(crate) upload: Option<(String, Option<PathBuf>)>,
     columns: Vec<Value>,
     marks: Vec<(String, String)>,
 }
 
 // `sent` goes with the body, which the first send fixes.
-const COLUMNS: &str = "id, follows, kind, item_id, to_id, edge_id, namespace, tag, blob, \
+const COLUMNS: &str = "id, follows, depends_on, kind, item_id, to_id, edge_id, namespace, tag, blob, \
      base_version, base_fingerprint, idempotency_key, payload, sent, last_sent_seq, \
      read, queued_at, made_for, made_for_origin";
 
-fn repeat(conn: &Connection, id: &str, follows: bool) -> Result<Repeat, CoreError> {
+fn repeat(
+    conn: &Connection,
+    row: &QueuedWrite,
+    follows: bool,
+    uploads: &[String],
+) -> Result<Repeat, CoreError> {
+    let id = &row.id;
     let mut columns: Vec<Value> = conn.query_row_cached(
         &format!("SELECT {COLUMNS} FROM queue WHERE id = ?1"),
         [id],
@@ -34,13 +43,18 @@ fn repeat(conn: &Connection, id: &str, follows: bool) -> Result<Repeat, CoreErro
     if !follows {
         columns[1] = Value::Null;
     }
+    columns[2] = match uploads {
+        [] => Value::Null,
+        uploads => serde_json::to_string(uploads)?.into(),
+    };
     let mut marks = Vec::new();
     for prefix in WRITE_STATE {
         let key = format!("{prefix}{id}");
         marks.extend(meta_get(conn, &key)?.map(|value| (key, value)));
     }
     Ok(Repeat {
-        id: id.to_string(),
+        id: id.clone(),
+        upload: row.blob.clone().map(|hash| (hash, None)),
         columns,
         marks,
     })
@@ -53,33 +67,42 @@ pub(crate) fn repeats_of(
 ) -> Result<Option<Vec<Repeat>>, CoreError> {
     let landed = |id: &str| -> Result<bool, CoreError> {
         Ok(queued_write(conn, id)?.is_none_or(|ahead| {
-            ahead.kind != WriteKind::UploadBlob
-                && !matches!(ahead.verdict, None | Some(Verdict::Blocked | Verdict::Dead))
+            !matches!(ahead.verdict, None | Some(Verdict::Blocked | Verdict::Dead))
         }) && meta_get(conn, &format!("{RECEIPT_PENDING}{id}"))?.is_none())
+    };
+    // Any other block waits for the person's release.
+    let clears = |row: &QueuedWrite| match (row.verdict, row.reason.as_deref()) {
+        (Some(Verdict::Blocked), reason) => reason.is_some_and(|it| SELF_CLEARING.contains(&it)),
+        (verdict, _) => verdict != Some(Verdict::Dead),
     };
     let mut repeats: Vec<Repeat> = Vec::new();
     for row in rows {
-        // Any other block waits for the person's release.
-        let mut goes = match (row.verdict, row.reason.as_deref()) {
-            (None, _) => true,
-            (Some(Verdict::Blocked), Some(reason)) => SELF_CLEARING.contains(&reason),
-            (Some(Verdict::Blocked), None) => false,
-            _ => continue,
-        };
-        // Laid over an item the copy already holds, it would take that item out.
-        goes &= row.kind != WriteKind::CreateItem;
+        if !matches!(row.verdict, None | Some(Verdict::Blocked)) {
+            continue;
+        }
+        // A create laid over an item the copy already holds would take that item out.
+        let mut goes = clears(row) && row.kind != WriteKind::CreateItem;
         let follows = repeats
             .iter()
             .any(|ahead| Some(&ahead.id) == row.follows.as_ref());
-        for waited in row
-            .depends_on
-            .iter()
-            .chain(row.follows.iter().filter(|_| !follows))
-        {
+        let uploads = queued_writes_named(conn, &row.depends_on)?.into_iter();
+        let uploads: Vec<QueuedWrite> = uploads
+            .filter(|ahead| ahead.kind == WriteKind::UploadBlob)
+            .collect();
+        let named: Vec<String> = uploads.iter().map(|upload| upload.id.clone()).collect();
+        goes &= uploads.iter().all(clears);
+        let ahead = row.follows.iter().filter(|_| !follows);
+        for waited in ahead.chain(row.depends_on.iter().filter(|id| !named.contains(id))) {
             goes &= landed(waited)?;
         }
         if goes {
-            repeats.push(repeat(conn, &row.id, follows)?);
+            // Answered or not: the server credits an upload to the credential that sent it (`blobs/proof-file-refused`).
+            for upload in &uploads {
+                if repeats.iter().all(|ahead| ahead.id != upload.id) {
+                    repeats.push(repeat(conn, upload, false, &[])?);
+                }
+            }
+            repeats.push(repeat(conn, row, follows, &named)?);
         } else if row.kind.subject() == Some(Subject::Item) {
             return Ok(None);
         }

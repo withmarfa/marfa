@@ -255,5 +255,6 @@ fn a_picture_copied_on_through_two_folders_keeps_its_item() {
     std::fs::remove_file(&b).unwrap();
     third.1.scan().unwrap();
     assert_eq!(bound_item(&third.1, "photo.bin"), Some(item));
-    assert_eq!(edits(&third), 0);
+    assert_eq!(edits(&third), 1);
+    assert_eq!(queued_kinds(&third.1, WriteKind::UploadBlob), 1);
 }

@@ -195,7 +195,7 @@ describe("a file moved to another folder on the Mac", () => {
     },
   );
 
-  it.for(EACH.filter(({ kind }) => kind !== "picture"))(
+  it.for(EACH)(
     "keeps both texts where the server refuses a $kind's waiting change after the move, when $first looks first",
     { timeout: TIMEOUT },
     async ({ kind, first }) => {
@@ -239,6 +239,29 @@ describe("a file moved to another folder on the Mac", () => {
       expect(tags).toContain("added");
       expect(tags).not.toContain("gone");
       expect(f.shown()).toBe("mine");
+    },
+  );
+
+  it.for(ORDERS)(
+    "ends with the newest save of a picture saved, moved and saved again before either folder sends, when $first looks first",
+    { timeout: TIMEOUT },
+    async ({ first }) => {
+      const f = await twoFolders("picture");
+      const down = () => ({
+        status: 503,
+        body: { error: { code: "unavailable", message: "Not now." } },
+      });
+      w.answerInstead((method) => (method === "GET" ? undefined : down()));
+      f.save("older");
+      value(await f.left.push());
+      f.move();
+      value(await f.taker.scan());
+      writeFileSync(join(f.taker.dir, KINDS.picture.name), "newest\n");
+      value(await f.taker.scan());
+      w.answerInstead(() => undefined);
+      await f.pushAll(first);
+      expect(await f.items()).toEqual([{ id: f.id, text: "newest" }]);
+      expect(f.shown()).toBe("newest");
     },
   );
 
