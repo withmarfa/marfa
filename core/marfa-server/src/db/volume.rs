@@ -53,7 +53,7 @@ pub fn shares_with(path: &Path, others: &[&Path]) -> bool {
     others.iter().any(|other| shared_by(one, facts_of(other)))
 }
 
-// SQLite 3.54.1's `unixTempFileDir` order; the server sets no `sqlite3_temp_directory`.
+// SQLite 3.55.0's `unixTempFileDir` order; the server sets no `sqlite3_temp_directory`.
 pub fn sqlite_temporary() -> PathBuf {
     let named = ["SQLITE_TMPDIR", "TMPDIR"]
         .into_iter()

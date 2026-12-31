@@ -8,7 +8,7 @@ use std::fmt;
 
 use marfa_rules::time::{self, FIRST_MS, LAST_MS};
 use rusqlite::OptionalExtension;
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use tokio::sync::watch;
 
 use crate::app::refusal::{self, Refusal};
@@ -521,8 +521,8 @@ impl serde::Serialize for Stamp {
 }
 
 impl ToSql for Stamp {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.text()))
+    fn to_sql(&self, to: Assign<'_>) -> rusqlite::Result<()> {
+        self.text().to_sql(to)
     }
 }
 

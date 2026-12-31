@@ -200,7 +200,7 @@ fn reprepares(conn: &Connection, sql: &str) -> i32 {
     let mut first = 0;
     for run in 0..4 {
         let mut statement = conn.prepare_cached(sql).unwrap();
-        let values: Vec<&str> = vec!["a"; statement.parameter_count()];
+        let values = vec![50; statement.parameter_count()];
         let rows = statement
             .query_map(rusqlite::params_from_iter(values), |_| Ok(()))
             .unwrap();
@@ -219,14 +219,15 @@ fn a_cached_statement_is_prepared_once_however_often_it_is_run() {
         "SELECT id FROM edges WHERE from_id = ?1 ORDER BY created_at, id",
         "SELECT id FROM queue WHERE item_id = ?1 AND kind = ?2",
         "SELECT id FROM items WHERE id = ?1 AND source IS NOT ?2",
+        "SELECT id FROM edges WHERE from_id = ?1 LIMIT ?2",
     ];
     let conn = conn();
     for sql in statements {
         assert_eq!(reprepares(&conn, sql), 0, "{sql}");
     }
 
-    // The witness: without the setting, each run from the cache plans again.
+    // The witness: without the setting, a bound limit makes each run from the cache plan again.
     let plain = Connection::open_in_memory().unwrap();
     plain.execute_batch(crate::store::SCHEMA).unwrap();
-    assert_eq!(reprepares(&plain, statements[0]), 3);
+    assert_eq!(reprepares(&plain, statements[3]), 3);
 }

@@ -376,7 +376,7 @@ fn left_part_made(making: &Path) -> bool {
     })
 }
 
-/// Whether the log holds a committed frame, or cannot be shown not to. SQLite 3.54.1 deletes a log beside a database file of no pages (`pagerOpenWalIfPresent`).
+/// Whether the log holds a committed frame, or cannot be shown not to. SQLite 3.55.0 deletes a log beside a database file of no pages (`pagerOpenWalIfPresent`).
 fn commits(log: std::io::Result<File>) -> bool {
     let mut log = match log {
         Ok(log) => log,

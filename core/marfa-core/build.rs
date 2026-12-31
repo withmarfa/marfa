@@ -11,7 +11,7 @@ fn main() {
     let bytes = fs::read(source.join("sqlite3.c")).expect("read pinned SQLite amalgamation");
     assert_eq!(
         hex::encode(Sha256::digest(&bytes)),
-        "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+        "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
         "review the directory extension before changing SQLite"
     );
     let text = String::from_utf8(bytes).unwrap();
