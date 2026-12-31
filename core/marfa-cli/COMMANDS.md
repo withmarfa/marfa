@@ -472,7 +472,7 @@ marfa apps vendors move [OPTIONS] <VENDOR> <CLIENT_ID>
 
 ### marfa apps vendors data
 
-What an app keeps under one of its namespaces, hidden from ordinary listings: list it, or delete it for good. An app's sign-in or a key an app made reaches only its own namespaces.
+What an app keeps under one of its namespaces, hidden from ordinary listings: list it, or delete it for good. An app's sign-in or a key an app made reaches another app's namespace only where the owner allowed the app every app's own data, or that namespace by name.
 
 ```text
 marfa apps vendors data [OPTIONS] <COMMAND>
@@ -480,7 +480,7 @@ marfa apps vendors data [OPTIONS] <COMMAND>
 
 ### marfa apps vendors data list
 
-List the namespace's types, with how many items each holds by state, and its items in every state, the bin included. Requires `grants.manage`; a key also needs read on the namespace's types.
+List the namespace's types, with how many items each holds by state, and its items in every state, the bin included. Requires `grants.manage`; a key or an app's sign-in also needs read on every type under the namespace.
 
 ```text
 marfa apps vendors data list [OPTIONS] <VENDOR>
@@ -498,7 +498,7 @@ marfa apps vendors data list [OPTIONS] <VENDOR>
 
 ### marfa apps vendors data delete
 
-Delete for good every item of the namespace in every state, the bin included, then its types, 1,000 items a request, saying how many have gone as it does. Run `marfa backups run` first: only a backup taken before brings them back, and `marfa items restore` cannot. Items of other types that link to them stay and lose the link. The namespace stays with the app that holds it. Requires `grants.manage` and `items.purge`; a key also needs write on every type under the namespace, and `schema.write` while a type is registered there.
+Delete for good every item of the namespace in every state, the bin included, then its types, 1,000 items a request, saying how many have gone as it does. Run `marfa backups run` first: only a backup taken before brings them back, and `marfa items restore` cannot. Items of other types that link to them stay and lose the link. The namespace stays with the app that holds it. Requires `grants.manage` and `items.purge`; a key or an app's sign-in also needs write on every type under the namespace, and `schema.write` while a type is registered there.
 
 ```text
 marfa apps vendors data delete [OPTIONS] --confirm <WORD> <VENDOR>

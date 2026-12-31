@@ -1,6 +1,6 @@
 use rusqlite::{Connection, Transaction};
 
-use super::{Axis, Caller, Grants, Level, Map, Permission};
+use super::{Axis, Caller, Grants, Level, Map, Part, Permission};
 use crate::app::keys::{Key, Maker};
 use crate::app::oauth;
 use crate::app::refusal::{Code, Refusal, Result};
@@ -241,27 +241,12 @@ impl Caller {
             )
             .with_detail("vendor", vendor)
         })?;
-        self.require_vendor_reach(tx, vendor, &holder)?;
+        self.require_known_maker(&holder)?;
         Ok(holder)
     }
 
-    pub fn require_vendor_reach(
-        &self,
-        tx: &Connection,
-        vendor: &str,
-        holder: &Holder,
-    ) -> Result<()> {
-        if let Some(client) = self.app_client() {
-            if !holds(tx, vendor, client)? {
-                return Err(Refusal::new(
-                    Code::Forbidden,
-                    format!(
-                        "An app's sign-in or a key an app made reaches only the data of its own vendors, and {vendor} is not one."
-                    ),
-                )
-                .with_detail("namespace", vendor));
-            }
-        } else if self.maker_unknown() && matches!(holder, Holder::App(_)) {
+    pub fn require_known_maker(&self, holder: &Holder) -> Result<()> {
+        if self.maker_unknown() && matches!(holder, Holder::App(_)) {
             return Err(unknown_maker("reach the data of a vendor an app holds"));
         }
         Ok(())
@@ -274,23 +259,23 @@ impl Caller {
         removing: bool,
         deletes_types: bool,
     ) -> Result<()> {
-        if self.key().is_none() {
+        let (Some(key), Some(way)) = (self.key(), self.way_to_hold()) else {
             return Ok(());
-        }
+        };
         let level = if removing { Level::Write } else { Level::Read };
-        if types
+        let every = format!("{vendor}.*");
+        let held = types
             .iter()
-            .any(|type_id| self.level_on(Axis::Type, type_id) < level)
-        {
-            let pattern = format!("{vendor}.*");
-            return Err(Refusal::new(
-                Code::TypeNotPermitted,
-                format!(
-                    "This credential's type map does not give {} on every type under {vendor}.",
-                    level.word()
-                ),
-            )
-            .with_detail("grant", super::schema::grant(Axis::Type, &pattern, level)));
+            .map(|type_id| self.level_on(Axis::Type, type_id))
+            .min()
+            .unwrap_or_else(|| key.grants.map(Axis::Type).entry_level(&every));
+        if held < level {
+            let part = Part::Map {
+                axis: Axis::Type,
+                name: every,
+                level,
+            };
+            return Err(part.refused(Code::TypeNotPermitted, &format!("To do this, {way}.")));
         }
         if removing && deletes_types {
             self.require(Permission::SchemaWrite)?;

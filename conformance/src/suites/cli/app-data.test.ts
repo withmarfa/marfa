@@ -21,6 +21,7 @@ let cookie: string;
 let local: Cli;
 
 const REGISTERS = "content:write metadata.types:write";
+const MANAGES = "grants.manage items.purge schema.write";
 const BIG = 1_050;
 
 beforeAll(async () => {
@@ -92,7 +93,14 @@ async function appHolding(count: number): Promise<{
 
 interface Listed {
   types: Array<{ type: string; active: number }>;
-  data: unknown[];
+  data: Array<{ id: string }>;
+}
+
+/** An app the owner signed in to, driving the command line with its token. */
+async function signedIn(scope: string): Promise<Cli> {
+  const app = await registerApp(server, scope);
+  const tokens = await connect(server, origin, cookie, app, scope);
+  return new Cli(requireBinary(), server.apiUrl, tokens.access_token!);
 }
 
 it("lists an app's data and deletes it in pages until none is left, and refuses the delete without --confirm PURGE", async () => {
@@ -152,6 +160,41 @@ it("lists an app's data and deletes it in pages until none is left, and refuses 
     vendor,
   ]);
   expect(after).toMatchObject({ types: [], data: [] });
+});
+
+it("lists and deletes another app's data with a sign-in approved for every app's own data, and says which access one without it lacks", async () => {
+  const { vendor } = await appHolding(3);
+  const list = ["apps", "vendors", "data", "list", vendor];
+  const remove = [
+    "apps",
+    "vendors",
+    "data",
+    "delete",
+    vendor,
+    "--confirm",
+    "PURGE",
+  ];
+  const without = await signedIn(`${MANAGES} *:write`);
+  for (const [command, access] of [
+    [list, "Read"],
+    [remove, "Read and edit"],
+  ] as const) {
+    const { envelope } = await without.refused([...command]);
+    expect(envelope.error.server?.code).toBe("type_not_permitted");
+    expect(envelope.error.message).toContain(
+      `"${access} ${vendor.slice("app.".length)}’s own data"`,
+    );
+  }
+
+  const approved = await signedIn(`${MANAGES} app.*:write`);
+  expect((await approved.json<Listed>(list)).data).toHaveLength(3);
+  const deleted = await approved.run(remove);
+  expect(deleted.code, deleted.stderr).toBe(0);
+  expect(deleted.stdout).toContain(`deleted 3 items and 1 type of ${vendor}`);
+  expect(await approved.json<Listed>(list)).toMatchObject({
+    types: [],
+    data: [],
+  });
 });
 
 it("ends an app with its data with apps revoke --remove-data, and keeps it without", async () => {

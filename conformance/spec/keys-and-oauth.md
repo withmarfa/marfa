@@ -2906,7 +2906,7 @@ If a tool call to an MCP endpoint the server serves carries an app's access toke
 
 **Reason:** RFC 6750 section 3.1: the challenge names what to ask for, so an MCP client can ask the person for more without starting over. A call that already changed something is answered with the tool's error instead (`keys-and-oauth/mcp-challenge-after-write`). An API key is not issued through sign-in, so it has no sign-in to step up, and a refusal to one stays the tool's error.
 
-**Tests:** `compliance/oauth-tokens.test.ts › challenges a tool call the token lacks a scope for with 403 insufficient_scope, naming the scope and the endpoint's metadata`, `compliance/oauth-tokens.test.ts › asks an app holding metadata.types:write alone for the namespace wildcard covering the new name, and registers it for an app holding both`, `compliance/mcp-scripted.test.ts › challenges an app's repeated save that wrote nothing when its attach lacks a scope, and answers the tool's error when the save wrote`.
+**Tests:** `compliance/oauth-tokens.test.ts › challenges a tool call the token lacks a scope for with 403 insufficient_scope, naming the scope and the endpoint's metadata`, `compliance/oauth-tokens.test.ts › asks an app holding metadata.types:write alone for the namespace wildcard covering the new name, and registers it for an app holding both`, `compliance/mcp-scripted.test.ts › challenges an app's repeated save that wrote nothing when its attach lacks a scope, and answers the tool's error when the save wrote`, `compliance/app-data.test.ts › deletes it with marfa_app_data and marfa_end_sign_in for a sign-in with app.*:write, and asks one without app.* for the scope it lacks`.
 
 ### `keys-and-oauth/mcp-challenge-after-write`
 
@@ -3296,7 +3296,7 @@ Where the limiter is on, the server MUST count every request a signed-in app mak
 
 ## An app's own data
 
-An app keeps its own data under the `app.<vendor>` namespaces it holds: the types registered there and their items, which listings leave out unless asked. The owner lists that data by the namespace and removes it, and can remove it in the write that ends the app. A removal purges the data rather than moving it to the trash, so only a backup or an export taken before brings it back.
+An app keeps its own data under the `app.<vendor>` namespaces it holds: the types registered there and their items, which listings leave out unless asked. The owner lists that data by the namespace and removes it, and can remove it in the write that ends the app. A key or an app's sign-in does the same as far as its permissions and its type map reach. A removal purges the data rather than moving it to the trash, so only a backup or an export taken before brings it back.
 
 ### `keys-and-oauth/grants-vendors`
 
@@ -3366,13 +3366,29 @@ If a credential holding `grants.manage` but not `items.purge` sends `DELETE /app
 
 **Tests:** `compliance/app-data.test.ts › refuses a credential without grants.manage with 403 naming it, and a removal without items.purge with 403 naming that`.
 
-### `keys-and-oauth/app-data-own-vendor`
+### `keys-and-oauth/app-data-any-vendor`
 
-If an app's sign-in or a key an app made sends `GET /app-vendors/{vendor}/data` or `DELETE /app-vendors/{vendor}/data` for a vendor its app does not hold, then the server MUST answer `403 forbidden` and remove nothing, whatever permissions the credential holds.
+When an app's sign-in or a key an app made sends `GET /app-vendors/{vendor}/data` or `DELETE /app-vendors/{vendor}/data`, or ends an app with `remove_data` set to `true`, the server MUST decide by the permissions and the type map the credential holds at that request, whichever app or the owner holds the vendor.
 
-**Reason:** an app may look after its own data, and another app's data is the owner's to decide on.
+**Reason:** the owner approves access to every app's own data, or to one app's by name, on the approval page, and what was approved works at every operation. A sign-in without it reaches only its own app's data (`keys-and-oauth/content-excludes-app`).
 
-**Tests:** `compliance/app-data.test.ts › lets an app's sign-in list and remove only the data of its own vendors`.
+**Tests:** `compliance/app-data.test.ts › lists and removes the data of its own vendors`, `› lists another app's data with app.*:read, and removes it with app.*:write`, `› reaches the one app's data its approval names, and no other app's`, `› takes another app's data from a key an app made once the app's grant is narrowed or ended`, `› ends another app with its data for a sign-in with app.*:write at both doors, and ends nothing for one without it`, `› deletes it with marfa_app_data and marfa_end_sign_in for a sign-in with app.*:write, and asks one without app.* for the scope it lacks`, `cli/app-data.test.ts › lists and deletes another app's data with a sign-in approved for every app's own data, and says which access one without it lacks`.
+
+### `keys-and-oauth/app-data-empty-vendor`
+
+While no type is registered under a vendor and no item's type is under it, the server MUST take the level a credential's type map gives `<vendor>.*` as its level on every type under the vendor.
+
+**Reason:** with no type to judge, a credential that reaches none of the vendor's data would otherwise be let through once that data was gone. A map that names only single types under the vendor gives `<vendor>.*` nothing, so it reaches the vendor while those types are there and not after.
+
+**Tests:** `compliance/app-data.test.ts › judges a key by its level on every type under a vendor once no type is registered or held there`, `› refuses a sign-in with *:write or content:write and no app.*, while the vendor holds data and once it holds none`, `› refuses remove_data to a sign-in without app.* for an app whose vendor holds nothing, and ends that app without it`.
+
+### `keys-and-oauth/app-data-refusal-words`
+
+If the server answers `403 type_not_permitted` to a request that lists or removes a vendor's data or ends an app with `remove_data` set to `true`, then the server MUST give in `error.message` the missing level on `<vendor>.*` in access words, followed by its scope in parentheses and by what gets it: signing in again asking for it for an app's sign-in, and using a key that holds it for a key.
+
+**Reason:** the words are those the owner reads on the approval page (`GLOSSARY.md`, Access words), as a refused mint gives them (`keys-and-oauth/mint-ceiling-words`).
+
+**Tests:** `compliance/app-data.test.ts › refuses a sign-in with *:write or content:write and no app.*, while the vendor holds data and once it holds none`, `› refuses a key whose map does not reach the vendor's types its list, its removal and remove_data, and changes nothing`, `cli/app-data.test.ts › lists and deletes another app's data with a sign-in approved for every app's own data, and says which access one without it lacks`.
 
 ### `keys-and-oauth/app-data-list-type-map`
 
@@ -3527,12 +3543,6 @@ If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `remove_data
 If a credential without `items.purge` sends `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` with `remove_data` set to `true`, then the server MUST answer `403 forbidden` with `details.required_scope` `items.purge` and end nothing.
 
 **Tests:** `compliance/app-data.test.ts › refuses remove_data to a credential without items.purge with 403 naming it, and ends nothing`.
-
-### `keys-and-oauth/remove-data-other-app`
-
-If an app's sign-in or a key an app made ends another app with `remove_data` set to `true`, then the server MUST answer `403 forbidden` and end nothing.
-
-**Tests:** `compliance/app-data.test.ts › refuses an app's sign-in removing another app's data as it ends that app, and ends nothing`.
 
 ### `keys-and-oauth/remove-data-cap`
 
