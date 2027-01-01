@@ -76,7 +76,7 @@ pub struct Writes {
     /// A pull read text in the recorded bytes that the record does not say, so they are sent as an edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub misread: bool,
-    /// The embeds of the document that no bound file answered when its edges were last worked out.
+    /// The embeds of the document that no bound file answered when its edges were last worked out, or all of them until a scan has worked out the edges of its last save.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub awaited: Vec<Awaited>,
     /// The requests a file that left waits for, on their way to the folder it is in; never recorded.
@@ -931,6 +931,17 @@ pub fn edge_ends(conn: &Connection) -> Result<Vec<(String, bool)>, CoreError> {
         .into_iter()
         .map(|(id, made)| (id, made == MADE))
         .collect())
+}
+
+/// The items a pull is still to read: recorded as an edge end, and not in the copy.
+pub fn unread_ends(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    let mut unread = Vec::new();
+    for (id, _) in edge_ends(conn)? {
+        if !crate::store::item_held(conn, &id)? {
+            unread.push(id);
+        }
+    }
+    Ok(unread)
 }
 
 pub fn hold_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), CoreError> {

@@ -286,6 +286,47 @@ fn an_attachment_taken_away_elsewhere_stays_away_when_another_picture_comes() {
     assert_eq!(joined_by(&folder, "a.md", "one.png"), [LINK_EDGE]);
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn a_scan_stopped_before_it_joins_a_picture_leaves_it_to_the_next_one() {
+    let stopped = |folder: &Folder| {
+        let _stop = crate::fault::fail_on_this_thread("folder-scan-edges");
+        folder.scan().unwrap_err();
+    };
+    let both = [ATTACHMENT_EDGE, LINK_EDGE];
+    for full in [false, true] {
+        let (dir, folder) = scanned_folder_with(notes_alone(), None);
+        write(&dir, "one.png", PNG);
+        note(&dir, "a.md", "![[one.png]]");
+        note(&dir, "b.md", "![](one.png)");
+        stopped(&folder);
+        assert!(bound_item(&folder, "one.png").is_some());
+        assert!(joined_by(&folder, "a.md", "one.png").is_empty());
+        folder.scan_watching(full, Duration::ZERO).unwrap();
+        assert_eq!(joined_by(&folder, "a.md", "one.png"), both, "full: {full}");
+        assert_eq!(joined_by(&folder, "b.md", "one.png"), both, "full: {full}");
+
+        // An edit that adds a picture, where the attachment of the first was taken away elsewhere.
+        folder
+            .core
+            .conn()
+            .unwrap()
+            .execute_batch(
+                "DELETE FROM queue WHERE edge_id IN
+                   (SELECT id FROM edges WHERE edge_type = 'attached-to');
+                 DELETE FROM edges WHERE edge_type = 'attached-to';",
+            )
+            .unwrap();
+        write(&dir, "two.png", [PNG, b"2"].concat());
+        note(&dir, "a.md", "![[one.png]] ![[two.png]]");
+        stopped(&folder);
+        folder.scan_watching(full, Duration::ZERO).unwrap();
+        assert_eq!(joined_by(&folder, "a.md", "two.png"), both, "full: {full}");
+        assert_eq!(joined_by(&folder, "a.md", "one.png"), [LINK_EDGE]);
+        assert!(awaited(&folder, "a.md").is_empty());
+    }
+}
+
 // The mark a folder has before its one-time read, and records of these notes that list no embed.
 fn as_the_rule_before(folder: &Folder, notes: &[&str]) {
     let conn = folder.core.conn().unwrap();

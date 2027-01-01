@@ -142,6 +142,22 @@ pub(super) fn on_disk(host: &str, embed: &Embed, files: &Files) -> Option<OnDisk
     })
 }
 
+// Each embed of the text that can name a file, as `on_disk` names it.
+pub(super) fn every_awaited(host: &str, body: &str) -> Vec<Awaited> {
+    if !carries_frontmatter(Path::new(host)) {
+        return Vec::new();
+    }
+    text::embeds(body)
+        .iter()
+        .filter_map(read_as)
+        .filter(|(name, by_name)| !is_note(name) && (*by_name || joined(host, name).is_some()))
+        .map(|(name, by_name)| Awaited {
+            name: name.to_string(),
+            by_name,
+        })
+        .collect()
+}
+
 pub(super) fn reason(raw: &str, target: &Target) -> String {
     match target {
         Target::Outside => format!(
