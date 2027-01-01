@@ -32467,7 +32467,7 @@ export interface operations {
                 "application/json": {
                     /** @description The identifier of the type to move items to, such as `acme.contract`. It must be registered. */
                     to: string;
-                    /** @description Properties to merge into every item as it moves, such as a field the new type requires. A `null` value removes a property. */
+                    /** @description Properties to merge into every item as it moves, such as a field the new type requires. A `null` removes nothing: the item keeps its value, and a `null` for a field the new type requires refuses that item. */
                     properties?: {
                         [key: string]: unknown;
                     };

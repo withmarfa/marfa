@@ -34,7 +34,7 @@ pub fn definition() -> Definition {
                 "to": { "type": "string", "minLength": 1,
                     "description": "The type to move them to." },
                 "properties": { "type": "object",
-                    "description": "Properties to merge into every item as it moves, such as a field the new type requires. null removes one." },
+                    "description": "Properties to merge into every item as it moves, such as a field the new type requires. A null removes nothing: the item keeps its value, and a null for a field the new type requires refuses the item." },
                 "confirm": { "type": "string", "minLength": 1,
                     "description": "The confirm token from the preview. Leave out to preview." },
                 "job_id": { "type": "string", "minLength": 1,
