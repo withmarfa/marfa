@@ -8,13 +8,14 @@ pub const LEVELS: [(&str, &str); 3] = [
     ("write", "Read and Edit"),
 ];
 
-pub const ROWS: [(&str, &str); 16] = [
+pub const ROWS: [(&str, &str); 17] = [
     ("*", "Your items"),
     ("content", "Your content"),
     ("user.*", "Your custom types"),
     ("core.*", "Built-in types"),
     ("common.*", "Shared types"),
     ("app.*", "Every app’s own data"),
+    ("system.view", "Saved views"),
     ("edge.*", "Links between items"),
     ("profile", "Your profile"),
     ("profile.name", "Name"),
