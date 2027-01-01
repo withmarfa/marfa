@@ -350,6 +350,8 @@ describe("a change refused because its item was in the bin", () => {
       expect((await note.status())?.status).toBe("in_step");
       value(await note.folder.push());
       expect(note.writes(), "it was sent twice").toBe(before + 1);
+      rmSync(note.path);
+      value(await note.folder.remove());
     },
     TIMEOUT,
   );

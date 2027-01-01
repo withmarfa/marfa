@@ -85,7 +85,8 @@ pub enum FoldersCommand {
     },
     /// Make a directory stop following its folder: its own state under
     /// `.marfa` goes, and its files stay as plain files. Empty administrative directories
-    /// remain. Refused while writes wait, except for a first sync still
+    /// remain. Refused while writes wait, or while a change is left that no
+    /// file here shows, which `folders conflicts` lists, except for a first sync still
     /// waiting to be confirmed, which this cancels, and except where another
     /// Marfa instance answers at the folder's server, which none of them can
     /// reach: the command then names each file holding a change the folder
@@ -373,7 +374,8 @@ pub enum FoldersCommand {
     ///
     /// Both options also take the path of a file in no conflict whose latest
     /// save was refused, as `folders status` shows it. `--use-file` sends it
-    /// again as it is, once its item is out of the bin.
+    /// again as it is, once its item is out of the bin, unless Marfa refused
+    /// it on this computer: then correct the file, or use `--use-item`.
     ///
     /// The list also names each change that the server didn't take and that
     /// no file here shows, as when its file was deleted, moved to another

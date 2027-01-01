@@ -164,7 +164,7 @@ impl Folder {
             .and_then(|row| super::over_limit_held(row.reason.as_deref()?, row.refusal.as_ref())))
     }
 
-    fn refused_creates(&self, item_id: &str, sent: i64) -> Result<Vec<QueuedWrite>> {
+    pub(super) fn refused_creates(&self, item_id: &str, sent: i64) -> Result<Vec<QueuedWrite>> {
         crate::store::read_writes(
             &*self.core.conn()?,
             "WHERE item_id = ?1 AND kind = ?2 AND verdict = ?3 AND sent = ?4",
@@ -580,7 +580,7 @@ impl Folder {
                 entry.because(super::CONFLICT, said)
             }
             (None, Some(reason)) if refused.as_ref() == Some(reason) => FileStatus {
-                reason: Some(self.refused_said(&bound.path, reason)),
+                reason: Some(self.refused_said(bound, reason)),
                 ..entry
             },
             _ => entry,

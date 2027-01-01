@@ -1609,6 +1609,7 @@ impl Folder {
                         Self::unbind_item_at(&conn, &bound.path, &bound.item_id)?;
                         state::end_carried(&conn, &bound.item_id)?;
                     }
+                    self.end_create(&item_id, file, catalog)?;
                     report.requeued += 1;
                     None
                 }

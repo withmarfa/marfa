@@ -293,11 +293,17 @@ impl Folder {
         )
     }
 
-    pub(super) fn refused_said(&self, path: &str, why: &str) -> String {
+    pub(super) fn refused_said(&self, bound: &state::Bound, why: &str) -> String {
+        let path = &bound.path;
+        let latest = bound.writes.refused.iter().rev().find(|one| resends(one));
+        let here = bound.held.as_ref().is_some_and(Hold::local_refusal);
+        let send = match !here && latest.is_some_and(|one| one.write.is_some()) {
+            true => format!(" To send it as it is, run {}.", self.settles("file", path)),
+            false => String::new(),
+        };
         format!(
-            "{}. Correct the file and push it again. To send it as it is, run {}. To take the item's text, run {}; Marfa keeps yours, and `marfa folders kept {}` lists it",
+            "its latest save was refused: {}. Correct the file and push it again.{send} To take the item's text, run {}; Marfa keeps yours, and `marfa folders kept {}` lists it",
             why.trim_end_matches('.'),
-            self.settles("file", path),
             self.settles("item", path),
             watch::shell_word(&self.root.to_string_lossy()),
         )
@@ -519,6 +525,10 @@ impl Folder {
         for row in crate::store::edits_in_conflict(&conn)? {
             let item = row.item_id.as_deref().unwrap_or_default();
             for bound in state::every_bound_to_item(&conn, item)? {
+                // `left_changes` lists it.
+                if state::gone_on_hold(&conn, &bound.path, item)? {
+                    continue;
+                }
                 add(bound, &row);
             }
         }
@@ -588,13 +598,8 @@ impl Folder {
                 files = self.named(name, text, &conflicted)?;
             }
             if files.is_empty() && !left.contains(name) {
-                let left = self.left_changes()?;
-                let left = left
-                    .iter()
-                    .find(|left| left.item == *name || left.path.as_ref() == Some(name));
-                let none = "nothing there is in conflict";
-                let none = left.map_or(none.into(), |left| format!("{none}. {}", left.said()));
-                done.not_settled.push(Unsure::why(name, none));
+                done.not_settled
+                    .push(Unsure::why(name, "nothing there is in conflict"));
             }
             for file in files {
                 let file = self.as_now(file, &conflicted)?;
@@ -812,11 +817,7 @@ impl Folder {
             .filter(|bound| bound.item_id == file.item)
             .ok_or_else(|| self.missing(&file.path))?;
         if let Some(why) = refused_save(&conn, &bound)? {
-            let why = format!(
-                "its text was refused: {}",
-                self.refused_said(&file.path, &why)
-            );
-            return Err(CoreError::Invalid(why));
+            return Err(CoreError::Invalid(self.refused_said(&bound, &why)));
         }
         if let Some(held) = bound.held.as_ref().filter(|held| held.unproven()) {
             return Err(CoreError::Invalid(held.shown().1));

@@ -1302,6 +1302,7 @@ describe("a file in conflict that no copy can settle", () => {
       const [file] = value(await f.folder.status()).files;
       expect(file).toMatchObject({ status: "held", flag: "refused" });
       expect(file?.reason).toContain("--use-item=Note.md");
+      expect(file?.reason?.includes("--use-file=")).toBe(by === "server");
       expect(left.not_settled[0]?.reason).toContain(file?.reason);
       expect(f.text()).toContain("mine, later\n");
       const done = value(await f.folder.settleConflicts("item", "Note.md"));
@@ -1375,6 +1376,85 @@ describe("a file in conflict that no copy can settle", () => {
       expect(done).toMatchObject({ not_settled: [], exit: 0 });
       expect(kept(f).sort()).toEqual(["mine\n", "mine, later\n"]);
       expect(value(await f.folder.status()).left).toEqual([]);
+      value(await f.folder.remove());
+    },
+    TIMEOUT,
+  );
+
+  it.each(["corrected", "rewritten"])(
+    "keeps a new note's refused save only where the person changed its text: %s",
+    async (end) => {
+      // A title no other item has, so that the link below is one.
+      const name = `${fresh(end)}.md`;
+      const { folder, id } = await followed(`new-${end}`, {
+        linked: true,
+        name,
+      });
+      const client = w.client();
+      const { type } = (await client.getItem(id)).data.item;
+      const url = `https://${randomUUID()}.example`;
+      await client.createItem({ type, properties: { url } });
+      const path = join(folder.dir, "Shop.md");
+      const text = `my words [[${name.replace(".md", "")}]]`;
+      writeFileSync(path, `---\nurl: ${url}\n---\n${text}\n`);
+      value(await folder.pushSendOnly());
+      const shop = async () =>
+        value(await folder.status()).files.find((f) => f.path === "Shop.md");
+      const refused = (await shop())?.item_id;
+      expect((await shop())?.reason, "the witness").toContain("was refused");
+
+      const mine = readFileSync(path, "utf8").replace(url, `${url}/mine`);
+      const other = mine.replace("my words", "others");
+      writeFileSync(path, end === "corrected" ? mine : other);
+      value(await folder.push());
+      expect(await shop()).toMatchObject({ status: "in_step" });
+      const { left } = value(await folder.status());
+      expect(left.map(({ item }) => item)).toEqual(
+        end === "corrected" ? [] : [refused],
+      );
+      expect((await folder.remove()).ok).toBe(end === "corrected");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "takes the change of a file in conflict that moved to another folder out of the one it left",
+    async () => {
+      const f = await inConflict("moved-away");
+      const client = w.client();
+      const { type } = (await client.getItem(f.id)).data.item;
+      const made = await client.createFolder({
+        title: fresh("other"),
+        query: { types: [type] },
+        defaults: { type },
+      });
+      const root = join(f.folder.dir, "..");
+      const other = new CliFolder(join(root, "Other"), {
+        binary: requireBinary(),
+        url: w.url,
+        key: w.original.workingKey,
+        registry: join(root, "folders.json"),
+      });
+      value(await other.add(made.data!.item.id));
+      value(await other.push());
+      const moved = join(other.dir, "Note.md");
+      renameSync(join(f.folder.dir, "Note.md"), moved);
+      await f.push(false);
+      value(await other.push());
+      await pastTheGrace();
+      await f.push(false);
+      const before = readFileSync(moved, "utf8");
+      const { left } = value(await f.folder.status());
+      expect(left.map(({ item }) => item)).toEqual([f.id, f.id]);
+      expect(value(await f.folder.conflicts())).toMatchObject({
+        conflicts: [],
+        left,
+      });
+      const done = value(await f.folder.settleConflicts("item", "Note.md"));
+      expect(done).toMatchObject({ not_settled: [], exit: 0 });
+      expect(kept(f).sort()).toEqual(["mine\n", "mine, later\n"]);
+      expect(value(await f.folder.status()).left).toEqual([]);
+      expect(readFileSync(moved, "utf8")).toBe(before);
       value(await f.folder.remove());
     },
     TIMEOUT,

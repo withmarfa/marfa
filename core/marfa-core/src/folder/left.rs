@@ -5,9 +5,11 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::conflicts::{ConflictSettled, ConflictsSettled, stands_off};
-use super::{CoreError, Folder, document, fields, held, joined, landing, placement, state, watch};
+use super::{
+    Catalog, CoreError, Folder, Scanned, document, fields, held, joined, landing, placement, state,
+    watch,
+};
 use crate::Result;
-use crate::body::embed::blob_ref_of;
 use crate::model::{ItemState, QueuedWrite, Verdict, WriteKind};
 
 /// A change of an item that the server didn't take and no push sends by itself, where no file of the folder is the item's.
@@ -27,9 +29,12 @@ pub struct LeftChange {
     pub(super) write: QueuedWrite,
     #[serde(skip)]
     holds: Holds,
-    // Whether the folder has let go of the item's file. Until then the file may only have moved.
+    // The path of the item's missing file, while the folder keeps its record.
     #[serde(skip)]
-    let_go: bool,
+    missing: Option<String>,
+    // Whether a scan looked for the file. Until then it may only have moved.
+    #[serde(skip)]
+    looked_for: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,9 +48,9 @@ impl LeftChange {
     pub fn said(&self) -> String {
         let title = self.title.as_ref().map(|title| format!("“{title}”"));
         let name = title.or_else(|| self.path.clone()).unwrap_or_default();
-        let size = self.bytes.map(|bytes| format!(" ({bytes} bytes)"));
+        let size = self.bytes.map(|bytes| format!(", {bytes} bytes"));
         format!(
-            "{name} ({}) has no file here, but Marfa keeps a change of it{} that the server didn't take: {}",
+            "Marfa keeps a change of {name} ({}{}) that the server didn't take and no file here shows: {}",
             self.item,
             size.unwrap_or_default(),
             self.reason
@@ -53,7 +58,8 @@ impl LeftChange {
     }
 
     fn named(&self, name: &str) -> bool {
-        name == self.item || self.let_go && held::names_held(name, &self.item)
+        let mut names = std::iter::once(&self.item).chain(&self.missing);
+        name == self.item || self.looked_for && names.any(|held| held::names_held(name, held))
     }
 }
 
@@ -67,7 +73,7 @@ impl Folder {
 
     pub(super) fn left_listed(&self) -> Result<Vec<LeftChange>> {
         let mut left = self.left_changes()?;
-        left.retain(|left| left.let_go);
+        left.retain(|left| left.looked_for);
         Ok(left)
     }
 
@@ -99,6 +105,10 @@ impl Folder {
             {
                 continue;
             }
+            let looked_for = match &bound {
+                Some(bound) => state::gone_on_hold(&conn, &bound.path, &item)?,
+                None => true,
+            };
             // Unlike `item_by_id`, answers one in the bin too.
             let held = crate::store::items_by_ids(&conn, std::slice::from_ref(&item))?.pop();
             let binned = (held.as_ref()).is_some_and(|held| held.state == ItemState::Trashed);
@@ -119,7 +129,8 @@ impl Folder {
                 item,
                 write: row,
                 holds,
-                let_go: bound.is_none(),
+                missing: bound.map(|bound| bound.path),
+                looked_for,
             });
         }
         Ok(left)
@@ -147,22 +158,13 @@ impl Folder {
     }
 
     // Everything the change says, since none of it is on a server. `held` is empty where the copy no longer holds the item.
-    fn held_by(
-        &self,
-        row: &QueuedWrite,
-        held: &str,
-        catalog: &marfa_rules::catalog::Catalog,
-    ) -> Result<Holds> {
+    fn held_by(&self, row: &QueuedWrite, held: &str, catalog: &Catalog) -> Result<Holds> {
         let r#type = row.body["type"].as_str().unwrap_or(held);
         let mut front = row.body["properties"].as_object().cloned();
         let front = front.get_or_insert_default();
-        let untyped = || {
-            front
-                .get("blob_ref")?
-                .as_str()
-                .filter(|_| r#type.is_empty())
-        };
-        if let Some(blob) = blob_ref_of(catalog, r#type, front).or_else(untyped) {
+        let file = r#type.is_empty() || catalog.matches(marfa_rules::resolve::FILE_TYPE, r#type);
+        let blob = front.get("blob_ref").and_then(Value::as_str);
+        if let Some(blob) = blob.filter(|_| file) {
             return Ok(Holds::Bytes(self.core.cache()?.held(blob)?));
         }
         let body = front.remove(fields::body_field(catalog, r#type));
@@ -219,8 +221,7 @@ impl Folder {
             Holds::Bytes(None) => return refused("Marfa can't read the bytes it holds".into()),
         };
         let path = left.path.as_deref().unwrap_or(&left.item);
-        let target = path.rsplit_once('/').map_or(path, |(_, name)| name);
-        let keep = |tx: &rusqlite::Transaction| self.keep_bytes(tx, "", target, &bytes);
+        let keep = |tx: &rusqlite::Transaction| self.keep_bytes(tx, "", path, &bytes);
         // In a file before the change is gone: a stop between leaves a copy too many, never none.
         let kept = self.core.queueing(keep)?;
         landing::crash_if_named(&self.root.join(&left.item), "crash-after-text-kept");
@@ -234,13 +235,25 @@ impl Folder {
                 "another change waits on it; push, then try again. A copy of it is in {kept}"
             ));
         }
-        let conn = self.core.conn()?;
-        if let Some(mut bound) = state::bound_to_item(&conn, &left.item)? {
-            bound.bases.remove_sent(write);
-            bound.writes.queued.retain(|queued| queued.id != *write);
-            state::bind(&conn, &bound)?;
-        }
         Ok(kept)
+    }
+
+    // Takes a refused create out of the queue where its file, which goes as a new item, still shows its text or bytes.
+    pub(super) fn end_create(&self, item: &str, file: &Scanned, catalog: &Catalog) -> Result<()> {
+        let mut rows = self.refused_creates(item, 0)?;
+        rows.extend(self.refused_creates(item, 1)?);
+        for row in rows {
+            let sent = &row.body["properties"];
+            let field = fields::body_field(catalog, row.body["type"].as_str().unwrap_or_default());
+            let shown = match (sent["blob_ref"].as_str(), &file.source) {
+                (Some(blob), bytes) => bytes.iter().any(|now| blob == crate::blob::name_of(now)),
+                _ => sent[field].as_str().unwrap_or_default() == file.document().body,
+            };
+            if shown {
+                self.core.discard(&row.id)?;
+            }
+        }
+        Ok(())
     }
 
     // Keeps `bytes` in `dir` as a text only the owner's discard deletes. Answers its path.
