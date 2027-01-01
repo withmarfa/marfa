@@ -162,8 +162,13 @@ describe("scripts/prepare-cloudflared-move.sh", () => {
   });
 
   it("never rewrites a pushed branch, so the next run only makes or edits the issue", () => {
-    const { run, pushed } = checkout("rerun");
+    const { git, run, pushed } = checkout("rerun");
     expect(run({ noIssue: true }).status).not.toBe(0);
+    // A person finishes the move on the branch.
+    git("config", "user.name", "person");
+    git("config", "user.email", "person@example.test");
+    git("commit", "--quiet", "--allow-empty", "-m", "follow the new messages");
+    git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
     const first = pushed();
     expect(first).toContain(BRANCH);
 
