@@ -2080,6 +2080,8 @@ mod open_tests;
 #[cfg(all(test, unix))]
 mod outside_tests;
 #[cfg(test)]
+mod placed_picture_tests;
+#[cfg(test)]
 mod pull_write_tests;
 #[cfg(all(test, debug_assertions))]
 mod put_back_tests;

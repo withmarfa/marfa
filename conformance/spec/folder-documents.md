@@ -2558,21 +2558,39 @@ While a document in a folder embeds a readable active or archived file item, or 
 
 ### `folder-documents/embed-path-placement`
 
-When a pull materializes a path embed, a device MUST place its file where the document's link names it, unless `folder-files/placement-embed-taken` applies.
+When a pull materializes a path embed of a file with no `in-folder` edge, a device MUST place the file where the document's link names it.
 
 **Tests:** `device/folders-frontmatter.test.ts › writes an embedded file where its link says`.
 
 ### `folder-documents/embed-name-placement`
 
-When a pull materializes a name embed, a device MUST use an existing matching placement or file path, otherwise place a bare name beside the embedding document or a name containing a directory at the directory's root, unless `folder-files/placement-embed-taken` applies.
+When a pull materializes a name embed of a file with no `in-folder` edge, a device MUST use an existing matching file path, otherwise place a bare name beside the embedding document or a name containing a directory at the directory's root.
 
-**Tests:** `device/folders-frontmatter.test.ts › writes an embedded file where its link says`, `device/folders-frontmatter.test.ts › writes a file embedded by name where its placement already answers to the name`, `device/folders-frontmatter.test.ts › writes a file embedded by name where another embed's path names it`.
+**Tests:** `device/folders-frontmatter.test.ts › writes an embedded file where its link says`, `device/folders-frontmatter.test.ts › writes a file embedded by name where another embed's path names it`.
 
 ### `folder-documents/embed-placement-follows`
 
-When an embed determines a file's path, a device MUST update that file's `in-folder` placement to the path.
+When a change to a document's text or directory makes an embed name a path that the document didn't name before, or name another path than the edge's, which a path embed of the document named before, and the directory has the embed's file at the path its `in-folder` edge names, a device MUST move the file and its edge to the new path, unless the edge names a numbered sibling of that path (`folder-files/placement-collision-number`), or a path embed of a document in the directory names the path of the edge.
 
-**Tests:** `device/folders-frontmatter.test.ts › writes an embedded file where its link says`.
+**Reason:** a directory that slept can hear of a changed text and of a later move together. Its file isn't where the edge names yet, so the edge decides. A file that several documents show stays while one of them finds it, because a move would break an embed in a document that nobody touched.
+
+**Tests:** `device/folders-frontmatter.test.ts › writes an embedded file where its link says`, `device/folders-renamed-meanwhile-live.test.ts › keeps a picture that two notes show until neither names its place`.
+
+### `folder-documents/embed-placed-stays`
+
+While no change that `folder-documents/embed-placement-follows` names moves a file, a device MUST keep a file that a document embeds or references at the path its `in-folder` edge names.
+
+**Reason:** a person who renames or moves a picture doesn't always change the text that shows it. If the text placed the file again at each pull, the next directory would undo the person's move, and two directories whose documents name two paths could move the file without end.
+
+**Tests:** `device/folders-renamed-meanwhile-live.test.ts › keeps a picture %s where a person put it, on each directory`, `device/folders-frontmatter.test.ts › writes an embedded file where its link says`, `device/folders-frontmatter.test.ts › writes a file embedded by name where its placement already answers to the name`, `device/folders-restored-live.test.ts › keeps each picture's name when the note of the one at the plain name is deleted and restored before a directory hears`, `› follows the placement of a picture numbered beside the path its note names`, `› gives two pictures one pair of names on a directory that slept while the note of one was deleted and restored`.
+
+### `folder-documents/embed-numbered-kept`
+
+When a document is edited, an embed in it is unchanged, the file that the embed named has become a numbered sibling of the file now at the embed's path, and another document references the file now at that path, a device MUST keep the document's `references` edge on the file that the embed named.
+
+**Reason:** the folder gave the file its number, and the person changed neither the picture nor the text that shows it. When no other document references the file now at the path, a person saved it there in place of the old one, so the document shows the new one.
+
+**Tests:** `device/folders-restored-live.test.ts › keeps a note's reference on its own picture when the note is edited after another took the picture's name`, `› references a picture saved in place of one renamed with a number, and writes it on the other directory`.
 
 ### `folder-documents/embed-renamed`
 
@@ -2582,15 +2600,15 @@ When an embedded file is renamed so its old link no longer names it, a device MU
 
 ### `folder-documents/embed-renamed-report`
 
-When an embedded file is renamed so its old link no longer names it, a device MUST report the broken embed.
+When an embedded file is renamed or moved so its old link no longer names its path, a device MUST report the broken embed.
 
-**Tests:** `device/folders-frontmatter.test.ts › follows an embedded file renamed away from its link, and says the link names nothing`.
+**Tests:** `device/folders-renamed-meanwhile-live.test.ts › keeps a picture %s where a person put it, on each directory`, `device/folders-frontmatter.test.ts › follows an embedded file renamed away from its link, and says the link names nothing`.
 
 ### `folder-documents/embed-unresolved-line`
 
 When a renamed attachment no longer resolves from its body embed, a device MUST render its `has-attachment` line.
 
-**Tests:** `device/folders-frontmatter.test.ts › follows an embedded file renamed away from its link, and says the link names nothing`.
+**Tests:** `device/folders-frontmatter.test.ts › follows an embedded file renamed away from its link, and says the link names nothing`, `device/folders-renamed-meanwhile-live.test.ts › writes the has-attachment line of a picture that another directory renamed`.
 
 ### `folder-documents/embed-attachment-hydration`
 
@@ -2618,7 +2636,7 @@ When an embed path leads outside the directory, a device MUST NOT read or write 
 
 ### `folder-documents/embed-several-paths`
 
-When one attachment is embedded at different paths, a device MUST write it at the first path in path order.
+When one attachment with no `in-folder` edge is embedded at different paths, a device MUST write it at the first path in path order.
 
 **Tests:** `device/folders-frontmatter.test.ts › writes an item embedded at two paths at the first, and reports the other`.
 
@@ -2710,9 +2728,9 @@ While a file attached to documents in a folder, which no document there embeds a
 
 ### `folder-documents/attachment-follows`
 
-When a file attached to documents in a folder, which no document there embeds and the folder's query does not hold, is in the directory of none of those documents, or has no path in the directory yet, a device MUST write it in the directory of the first of those documents in path order.
+When a file attached to documents in a folder, which no document there embeds and the folder's query does not hold, has no path in the directory yet, or is in the directory of none of those documents and no document there references it, a device MUST write it in the directory of the first of those documents in path order.
 
-**Reason:** an attachment that no embed places has its document as its only anchor, so it follows the document, and a file moved away from it goes back, as a file an embed places by path does.
+**Reason:** an attachment that no embed places has its document as its only anchor, so it follows the document, and a file moved away from it goes back. A file that a document references stays (`folder-documents/embed-placed-stays`).
 
 **Tests:** `device/folders-frontmatter.test.ts › follows its document to another directory, and goes back beside it when moved away`, `› is written once, beside the first of its documents in path order, and the other is reported`.
 
@@ -2724,7 +2742,7 @@ When a pull writes a file attached to documents in more than one directory below
 
 ### `folder-documents/attachment-written-once-report`
 
-When a pull writes a file attached to documents in more than one directory below the root, which no document there embeds and the folder's query does not hold, a device MUST report each of those documents outside the directory the file is written in, in `embeds` with the flag `attachment`.
+When a pull writes a file attached to documents in more than one directory below the root, which no document there embeds or references and the folder's query does not hold, a device MUST report each of those documents outside the directory the file is written in, in `embeds` with the flag `attachment`.
 
 **Tests:** `device/folders-frontmatter.test.ts › is written once, beside the first of its documents in path order, and the other is reported`.
 

@@ -3295,18 +3295,43 @@ describe("embedded files", () => {
     expect(existsSync(join(harness.dir, "charts", "chart.png"))).toBe(true);
     expect(existsSync(join(harness.dir, "notes", "chart.png"))).toBe(false);
     expect(
-      existsSync(join(harness.dir, "notes", "img", "pic.png")),
-      "a file embedded by path was left where its link no longer finds it",
+      existsSync(join(harness.dir, "notes", "pic.png")),
+      "a file a person moved was taken back to the path its unchanged link names",
     ).toBe(true);
-    expect(existsSync(join(harness.dir, "notes", "pic.png"))).toBe(false);
-    expect((await harness.folder.push()).ok).toBe(true);
-    expect(made.door.placements(harness.settings.id)).toEqual(
+    expect(existsSync(join(harness.dir, "notes", "img", "pic.png"))).toBe(
+      false,
+    );
+    const placed = (at: string) =>
       new Map([
         [host, "notes/Host.md"],
-        [pic, "notes/img/pic.png"],
+        [pic, at],
         [chart, "charts/chart.png"],
         [scan, "art/logo.png"],
-      ]),
+      ]);
+    const again = await harness.folder.push();
+    expect(made.door.placements(harness.settings.id)).toEqual(
+      placed("notes/pic.png"),
+    );
+    expect(
+      again.ok && again.value.pull?.embeds,
+      "a link that names another path than its file's was not reported",
+    ).toContainEqual(
+      expect.objectContaining({
+        path: "notes/Host.md",
+        reason: expect.stringContaining(
+          "![](img/pic.png) names notes/img/pic.png",
+        ) as unknown,
+      }),
+    );
+
+    edit(harness, "notes/Host.md", "![](img/pic.png)", "![](drawn/pic.png)");
+    expect((await harness.folder.push()).ok).toBe(true);
+    expect(
+      readFileSync(join(harness.dir, "notes", "drawn", "pic.png")),
+      "a link changed to name another path did not move its file there",
+    ).toEqual(png(1));
+    expect(made.door.placements(harness.settings.id)).toEqual(
+      placed("notes/drawn/pic.png"),
     );
     expect(
       heldEdges(made.door),
@@ -4089,9 +4114,10 @@ describe("embedded files", () => {
     ).toEqual(png(2));
     expect(existsSync(join(harness.dir, "notes", "chart.png"))).toBe(false);
     expect(
-      readFileSync(join(harness.dir, "notes", "logo.png")),
-      "a placement the name does not answer to was taken for it",
+      readFileSync(join(harness.dir, "art", "other.png")),
+      "a placed file was written where a name its placement does not answer to puts a new one",
     ).toEqual(png(3));
+    expect(existsSync(join(harness.dir, "notes", "logo.png"))).toBe(false);
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
       harness.server.requests
@@ -4100,13 +4126,13 @@ describe("embedded files", () => {
             request.pathname.startsWith("/edges") && request.method !== "GET",
         )
         .map((request) => `${request.method} ${request.pathname}`),
-      "a fresh machine moved a placement the name answers to, or not the one it does not",
-    ).toEqual([`PATCH /edges/${made.placements[scan] ?? ""}`]);
+      "a fresh machine moved a placement",
+    ).toEqual([]);
     expect(made.door.placements(harness.settings.id)).toEqual(
       new Map([
         [host, "notes/Host.md"],
         [chart, "charts/chart.png"],
-        [scan, "notes/logo.png"],
+        [scan, "art/other.png"],
       ]),
     );
   });

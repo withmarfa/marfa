@@ -872,14 +872,6 @@ When several items claim one path, a device MUST rank existing placements by the
 
 **Tests:** `device/folders-restored-live.test.ts › numbers a restored item's file beside the one that took its path, on each directory, whatever it heard`, `› keeps a picture that took the path of one in the bin`, `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders-contract-extra-c.test.ts › orders equal-time placement collisions by edge ID`.
 
-### `folder-files/placement-embed-taken`
-
-When a document's embed gives a file one path, and the file's `in-folder` edge names a numbered sibling of that path, a device MUST write the file at the path its edge names.
-
-**Reason:** the file was numbered because another took the path, and the document still names that path. Without this rule, a picture nobody touched would lose its name when its own note is deleted and restored, and two directories could number the pictures differently and move them without end. The file keeps its number when the path is free again: a directory that slept meanwhile might then have to exchange two files, which `folder-files/placement-swap-waits` forbids.
-
-**Tests:** `device/folders-restored-live.test.ts › keeps each picture's name when the note of the one at the plain name is deleted and restored before a directory hears`, `› follows the placement of a picture numbered beside the path its note names`, `› gives two pictures one pair of names on a directory that slept while the note of one was deleted and restored`.
-
 ### `folder-files/placement-collision-number`
 
 When an item cannot keep a contested path, a device MUST use the first available numbered sibling name after removing any existing number suffix.

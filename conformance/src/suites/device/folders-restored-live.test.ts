@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -413,4 +414,65 @@ it("gives two pictures one pair of names on a directory that slept while the not
   const pictures = { "image (2).png": "the bridge", "image.png": "the river" };
   expect(picturesOf(first, "Trips")).toEqual(pictures);
   expect(picturesOf(second, "Trips")).toEqual(pictures);
+});
+
+it("keeps a note's reference on its own picture when the note is edited after another took the picture's name", async () => {
+  const folder = await serverFolder();
+  const first = await directory(folder);
+  const lisbon = await saveNote(first, folder, "Trips/Lisbon.md", "the bridge");
+  const bridge = await placed(folder, "Trips/image.png");
+  answered(await client.deleteItem(lisbon.from_id));
+  value(await first.push());
+  const porto = await saveNote(first, folder, "Trips/Porto.md", "the river");
+  const river = await placed(folder, "Trips/image.png");
+  answered(await client.restoreItem(lisbon.from_id));
+  for (let push = 0; push < 2; push += 1) value(await first.push());
+  expect((await placed(folder, "Trips/image (2).png")).id).toBe(bridge.id);
+
+  for (const path of ["Trips/Lisbon.md", "Trips/Porto.md"]) {
+    const at = join(first.dir, path);
+    writeFileSync(at, `${readFileSync(at, "utf8")}More words.\n`);
+  }
+  for (let push = 0; push < 2; push += 1) value(await first.push());
+  for (const [note, picture] of [
+    [lisbon, bridge],
+    [porto, river],
+  ] as const) {
+    const { item } = answered(await client.getItem(note.from_id));
+    expect(item.properties.body).toContain("![](image.png)\nMore words.");
+    const { data } = answered(
+      await client.listItemEdges(note.from_id, { edge_type: "references" }),
+    );
+    expect(data.map((edge) => edge.to_id)).toEqual([picture.from_id]);
+  }
+});
+
+it("references a picture saved in place of one renamed with a number, and writes it on the other directory", async () => {
+  const folder = await serverFolder();
+  const first = await directory(folder);
+  const second = await directory(folder);
+  const note = await saveNote(first, folder, "Trips/Lisbon.md", "the bridge");
+  const old = await placed(folder, "Trips/image.png");
+  value(await second.push());
+
+  const at = (path: string) => join(first.dir, path);
+  renameSync(at("Trips/image.png"), at("Trips/image (2).png"));
+  writeFileSync(at("Trips/image.png"), "the river");
+  writeFileSync(
+    at("Trips/Lisbon.md"),
+    `${readFileSync(at("Trips/Lisbon.md"), "utf8")}More words.\n`,
+  );
+  for (const each of [first, second, first, second]) value(await each.push());
+
+  const river = await placed(folder, "Trips/image.png");
+  expect(river.from_id).not.toBe(old.from_id);
+  const { data } = answered(
+    await client.listItemEdges(note.from_id, { edge_type: "references" }),
+  );
+  expect(data.map((edge) => edge.to_id)).toContain(river.from_id);
+  for (const { dir } of [first, second]) {
+    expect(readFileSync(join(dir, "Trips/image.png"), "utf8")).toBe(
+      "the river",
+    );
+  }
 });

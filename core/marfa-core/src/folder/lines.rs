@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use super::edge_types::{self, EdgeTypes};
 use super::embeds::{self, ATTACHMENT_EDGE, OnDisk, Target};
+use super::placement::is_beside;
 use super::shown::MovedLines;
 use super::state::{self, Awaited, Line};
 use super::{
@@ -16,6 +17,7 @@ use crate::{CoreError, Result};
 use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::catalog::{EdgeType, End, WrittenFrom};
+use marfa_rules::names::name_of;
 use marfa_rules::resolve::{Resolved, resolve_reference};
 
 const LOOKED_UP: &str = "is looked up once the server can be asked";
@@ -608,7 +610,7 @@ impl Folder {
         let standing: Vec<String> = references.iter().map(|edge| edge.to_id.clone()).collect();
         for raw in links {
             let typed = Typed::new(raw);
-            let recorded = recorded_link(&*self.core.conn()?, item_id, raw, &standing)?;
+            let recorded = recorded(&*self.core.conn()?, item_id, "link", raw, &standing)?;
             let resolved = match recorded {
                 Some(id) => Resolved::Found { id, r#type: None },
                 None => resolve_reference(&typed, |text| {
@@ -633,11 +635,21 @@ impl Folder {
         let mut embedded: Vec<String> = Vec::new();
         let mut embed_reasons: Vec<String> = Vec::new();
         let mut awaited: Vec<Awaited> = Vec::new();
-        for OnDisk { raw, target, named } in &work.embeds {
-            let item = match target {
+        let mut by_path: Vec<Option<Option<String>>> = Vec::new();
+        for embed in &work.embeds {
+            by_path.push(match &embed.target {
                 Target::At(path) => self.embedded_item(path, catalog)?,
                 _ => None,
+            });
+        }
+        for (OnDisk { raw, target, named }, found) in work.embeds.iter().zip(&by_path) {
+            let own = match (target, found) {
+                (Target::At(path), Some(Some(there))) => self
+                    .numbered_away(item_id, raw, (path, there), &standing)?
+                    .filter(|id| !by_path.contains(&Some(Some(id.clone())))),
+                _ => None,
             };
+            let item = own.map(Some).or_else(|| found.clone());
             match (item, target) {
                 (Some(Some(id)), _) if !embedded.contains(&id) => embedded.push(id),
                 (Some(_), _) => {}
@@ -1027,6 +1039,29 @@ impl Folder {
         })
     }
 
+    // folder-documents/embed-numbered-kept
+    fn numbered_away(
+        &self,
+        item_id: &str,
+        raw: &str,
+        (path, there): (&str, &str),
+        standing: &[String],
+    ) -> Result<Option<String>> {
+        let conn = self.core.conn()?;
+        let Some(id) = recorded(&conn, item_id, "embed", raw, standing)? else {
+            return Ok(None);
+        };
+        // Otherwise a person saved the file there in place of the one the embed named.
+        let others = |edge: &Edge| edge.edge_type == LINK_EDGE && edge.from_id != item_id;
+        if !crate::store::edges_to(&conn, there)?.iter().any(others) {
+            return Ok(None);
+        }
+        // By name alone: a wiki embed finds the nearest file of its name in any directory.
+        Ok(state::bound_to_item(&conn, &id)?
+            .filter(|bound| is_beside(name_of(&bound.path), name_of(path)))
+            .map(|_| id))
+    }
+
     fn embedded_item(&self, path: &str, catalog: &Catalog) -> Result<Option<Option<String>>> {
         let Some(bound) = state::bound_at(&*self.core.conn()?, path)? else {
             return Ok(None);
@@ -1255,8 +1290,10 @@ fn references_of(conn: &Connection, item_id: &str) -> Result<Vec<String>> {
 
 fn names(conn: &Connection, catalog: &Catalog, host: &str, raw: &str, id: &str) -> Result<bool> {
     let name = Typed::new(raw).name;
-    Ok(recorded_link(conn, host, raw, &[id.to_string()])?.is_some()
-        || resolve::answers_to(conn, catalog, &BoundFiles, &name, id)?)
+    Ok(
+        recorded(conn, host, "link", raw, &[id.to_string()])?.is_some()
+            || resolve::answers_to(conn, catalog, &BoundFiles, &name, id)?,
+    )
 }
 
 // folder-documents/edges-flag-new-text
@@ -1299,7 +1336,7 @@ pub(super) fn body_links(
     let references = references_of(conn, &item.id)?;
     let mut found = Vec::new();
     for raw in text::links(body) {
-        if let Some(id) = recorded_link(conn, &item.id, &raw, &references)? {
+        if let Some(id) = recorded(conn, &item.id, "link", &raw, &references)? {
             if id != item.id && !found.contains(&id) {
                 found.push(id);
             }
@@ -1345,17 +1382,18 @@ pub(super) fn held_item(conn: &Connection, id: &str) -> Result<Option<Item>> {
     crate::store::held_or_refused(crate::store::item_by_id(conn, id)?, completeness)
 }
 
-fn recorded_link(
+fn recorded(
     conn: &Connection,
     item_id: &str,
+    kind: &str,
     raw: &str,
     standing: &[String],
 ) -> Result<Option<String>> {
     let other: Option<String> = conn
         .query_row(
             "SELECT other_id FROM body_names
-              WHERE item_id = ?1 AND kind = 'link' AND text = ?2 AND state = 'resolved'",
-            [item_id, raw],
+              WHERE item_id = ?1 AND kind = ?2 AND text = ?3 AND state = 'resolved'",
+            [item_id, kind, raw],
             |row| row.get(0),
         )
         .optional()?
