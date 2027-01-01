@@ -97,7 +97,7 @@ pub enum FoldersCommand {
     ///
     /// Each other folder here waits for the directory until its next full sync
     /// ends, then holds every file that is missing. Run the command again for
-    /// a folder that it says still waits, or for a directory removed earlier.
+    /// a folder that it says may still wait, or for a directory removed earlier.
     Remove {
         /// The directory.
         dir: PathBuf,
