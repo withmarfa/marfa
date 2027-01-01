@@ -11,7 +11,6 @@
 # The environment: GH_TOKEN and GITHUB_REPOSITORY (owner/name).
 set -euo pipefail
 
-MIN_AGE=86400
 VERSION='^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$'
 BOT_NAME="github-actions[bot]"
 BOT_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
@@ -57,20 +56,17 @@ current=${pinned:-$(pin_of version)}
 release=$(gh api repos/cloudflare/cloudflared/releases/latest)
 newest=$(jq -er '.tag_name' <<<"${release}")
 [[ ${newest} =~ ${VERSION} ]] || fail "the newest cloudflared release is $(printf '%q' "${newest}"), not YYYY.M.N"
-published=$(jq -er '.published_at | fromdateiso8601' <<<"${release}")
-published_date=$(jq -er '.published_at | fromdateiso8601 | strftime("%Y-%m-%d")' <<<"${release}")
+published=$(jq -er '.published_at | fromdateiso8601 | strftime("%Y-%m-%d")' <<<"${release}")
 
 echo "Pinned: ${current}"
-echo "Newest: ${newest} (released ${published_date})"
+echo "Newest: ${newest} (released ${published})"
 
-if [[ ${newest} == "${current}" || $(printf '%s\n' "${current}" "${newest}" | sort -V | tail -n 1) != "${newest}" ]]; then
-  echo "No release is newer than the pin. Nothing to do."
+if [[ ${newest} == "${current}" ]]; then
+  echo "The pin is current. Nothing to do."
   exit 0
 fi
-if (($(date +%s) - published < MIN_AGE)); then
-  echo "The newest release is under a day old. Nothing to do."
-  exit 0
-fi
+[[ $(printf '%s\n' "${current}" "${newest}" | sort -V | tail -n 1) == "${newest}" ]] ||
+  fail "the pinned ${current} is newer than Cloudflare's latest, ${newest}: find out whether Cloudflare withdrew it"
 
 "${work}/scripts/update-cloudflared.sh"
 [[ $(pin_of version) == "${newest}" ]] || fail "the newest release changed while the move was prepared; run again"
@@ -87,16 +83,17 @@ Every release carries \`cloudflared\`, so the pin follows Cloudflare's stable re
 ## Context
 
 - Pinned: \`${current}\`.
-- Newest: [\`${newest}\`](https://github.com/cloudflare/cloudflared/releases/tag/${newest}), released ${published_date}.
+- Newest: [\`${newest}\`](https://github.com/cloudflare/cloudflared/releases/tag/${newest}), released ${published}.
 - Branch: [\`${branch}\`](https://github.com/${repo}/tree/${branch}).
 - Open the pull request: https://github.com/${repo}/compare/main...${branch}?expand=1
 - The branch changes \`${pin}\` and \`${bundle}\`. Each download matched the digest that GitHub gives for it.
 
 ## Acceptance criteria
 
-- The pull request from the branch closes this issue and passes \`Full CI\`.
+- The pull request from the branch closes this issue, passes \`Full CI\`, and merges no sooner than a day after the release, so that a bad release can be withdrawn first.
 - **Signing team.** CI on Linux cannot check Apple's signature. On a Mac with Go, on the branch, this passes for all three targets, and holds the macOS program to the \`team\` in \`${pin}\`: \`MARFA_FETCH_REAL=1 pnpm exec vitest run ci/release-archives.test.ts -t "pinned release, downloaded"\`. If the team differs, find out why before you change \`team\`.
 - **What the server relies on.** The new program, started as \`core/marfa-server/src/app/cloud/connector_guard.rs\` starts it (\`tunnel --no-autoupdate --metrics <address> run --token-file <file>\`) with a made-up token, takes those flags, answers 503 on \`/ready\` at that address, and prints one of the refusals that \`REFUSALS\` in \`connector.rs\` beside it names. To get the program, run \`scripts/release/fetch-cloudflared.sh aarch64-apple-darwin <folder>\` with a nonempty \`NOTICES.txt\` in the folder, then \`codesign --force --sign - <folder>/cloudflared\`. A made-up token is the base64 of JSON that holds \`a\` (32 hexadecimal digits), \`t\` (a UUID) and \`s\` (the base64 of 32 bytes).
+- **Licenses.** CI checks that each Go module has a license text, not what the text says. If the \`licence\` line of \`${pin}\` changed, read the new \`LICENSE\`: \`scripts/release/fetch-cloudflared.sh\` always names it Apache-2.0. In \`${bundle}\`, read each license that is new or changed, and confirm that a release can carry it.
 - Cloudflare's [release notes](https://github.com/cloudflare/cloudflared/blob/${newest}/RELEASE_NOTES) since ${current} name no change that an owner has to act on, such as a new host to allow through a firewall. Say in the pull request what you found.
 
 ## Out of scope
@@ -105,7 +102,7 @@ Every release carries \`cloudflared\`, so the pin follows Cloudflare's stable re
 
 ## Notes
 
-GitHub Actions cannot open the pull request in this repository, and one opened with the workflow's token would start no CI. The weekly check never rewrites a branch that it pushed, so commits that the move needs can go on this one. When a newer release appears, the check rewrites this issue for it: close any pull request from an older \`automation/cloudflared-\` branch and delete that branch.
+GitHub Actions cannot open the pull request in this repository, and one opened with the workflow's token would start no CI. The weekly check never rewrites a branch that it pushed, so commits that the move needs can go on this one. When a newer release appears, the check rewrites this issue for it. Copy any commits that the move still needs from an older \`automation/cloudflared-\` branch to the new one, then close the older pull request and delete its branch.
 EOF
 
 echo
@@ -128,8 +125,10 @@ echo
 open=$(
   gh issue list --repo "${repo}" --state open --limit 100 --app github-actions \
     --search '"Move cloudflared to" in:title' --json number,title |
-    jq -r '[.[] | select(.title | startswith("Move cloudflared to "))][0].number // empty'
+    jq -r '[.[] | select(.title | startswith("Move cloudflared to "))][0] // empty | "\(.number) \(.title)"'
 ) || fail "could not list the open issues"
+open_title=${open#* }
+open=${open%% *}
 
 if ${dry_run}; then
   echo "Dry run: would push ${branch} and ${open:+edit issue }${open:-open the issue}."
@@ -155,6 +154,10 @@ case ${status} in
 esac
 
 if [[ -n ${open} ]]; then
+  # Before the edit, which GitHub notifies nobody of and which changes the title this goes by.
+  if [[ ${open_title} != "${title}" ]]; then
+    gh issue comment "${open}" --repo "${repo}" --body "Cloudflare released ${newest}. This issue now covers it."
+  fi
   gh issue edit "${open}" --repo "${repo}" --title "${title}" --body-file "${body}"
   echo "Edited issue ${open}."
 else

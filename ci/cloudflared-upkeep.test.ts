@@ -55,7 +55,7 @@ describe("scripts/prepare-cloudflared-move.sh", () => {
       '  "api repos/cloudflare/cloudflared/releases/latest") cat "$FAKE_DIR/release.json" ;;',
       '  "issue list") printf "%s" "$FAKE_ISSUES" ;;',
       '  "issue create") [ -z "$FAKE_NO_ISSUE" ] ;;',
-      '  "issue edit") ;;',
+      '  "issue edit" | "issue comment") ;;',
       "  *) exit 97 ;;",
       "esac",
     ]);
@@ -88,7 +88,6 @@ describe("scripts/prepare-cloudflared-move.sh", () => {
     const run = (
       setup: {
         newest?: string;
-        age?: number;
         issues?: unknown;
         noIssue?: boolean;
       } = {},
@@ -99,9 +98,7 @@ describe("scripts/prepare-cloudflared-move.sh", () => {
         join(dir, "release.json"),
         JSON.stringify({
           tag_name: newest,
-          published_at: new Date(Date.now() - (setup.age ?? 48) * 3_600_000)
-            .toISOString()
-            .replace(/\.\d+Z$/, "Z"),
+          published_at: "2027-02-01T12:00:00Z",
         }),
       );
       writeFileSync(join(dir, "calls"), "");
@@ -124,22 +121,24 @@ describe("scripts/prepare-cloudflared-move.sh", () => {
         status: ran.status,
         output: ran.stdout + ran.stderr,
         list: calls.find((call) => call.startsWith("issue list")),
-        writes: calls.filter((call) => /^issue (create|edit) /.test(call)),
+        writes: calls.filter((call) =>
+          /^issue (create|edit|comment) /.test(call),
+        ),
       };
     };
     const pushed = () => git("ls-remote", "origin");
     return { git, run, pushed };
   }
 
-  it.each([
-    ["the pin is the newest release", { newest: PINNED }],
-    ["the newer release is under a day old", { age: 23 }],
-  ])("does nothing when %s", (name, setup) => {
-    const { run, pushed } = checkout(name.replaceAll(" ", "-"));
-    const result = run(setup);
-    expect(result.status, result.output).toBe(0);
-    expect(result.output).toContain("Nothing to do");
-    expect(result.writes).toEqual([]);
+  it("does nothing when the pin is the newest release, and fails when the newest is older", () => {
+    const { run, pushed } = checkout("no-move");
+    const current = run({ newest: PINNED });
+    expect(current.status, current.output).toBe(0);
+    expect(current.output).toContain("Nothing to do");
+    const withdrawn = run({ newest: "2026.12.9" });
+    expect(withdrawn.status).not.toBe(0);
+    expect(withdrawn.output).toContain("find out whether Cloudflare withdrew");
+    expect([...current.writes, ...withdrawn.writes]).toEqual([]);
     expect(pushed()).toBe("");
   });
 
@@ -180,10 +179,14 @@ describe("scripts/prepare-cloudflared-move.sh", () => {
     const edited = run({ issues: older });
     expect(edited.status, edited.output).toBe(0);
     expect(edited.list).toContain("--app github-actions");
-    expect(edited.writes).toHaveLength(1);
-    expect(edited.writes[0]).toContain(
+    expect(edited.writes).toHaveLength(2);
+    expect(edited.writes[1]).toContain(
       `issue edit 7 --repo withmarfa/marfa --title Move cloudflared to ${NEWEST}`,
     );
+    expect(edited.writes[0]).toContain(`Cloudflare released ${NEWEST}.`);
+
+    const same = [{ number: 7, title: `Move cloudflared to ${NEWEST}` }];
+    expect(run({ issues: same }).writes).toHaveLength(1);
     expect(pushed()).toBe(first);
   });
 
