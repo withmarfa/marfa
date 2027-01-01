@@ -238,13 +238,15 @@ async function edits(f: Followed): Promise<unknown[][]> {
     .map((write) => [write.verdict, write.reason, write.base_version]);
 }
 
+const UNAVAILABLE = {
+  status: 503,
+  body: { error: { code: "service_unavailable", message: "No" } },
+};
+
 function refuseEdits(creates = false): void {
   w.answerInstead((method, asked) =>
     method === "PATCH" || (creates && isCreate(method, asked))
-      ? {
-          status: 503,
-          body: { error: { code: "service_unavailable", message: "No" } },
-        }
+      ? UNAVAILABLE
       : undefined,
   );
 }
@@ -840,6 +842,76 @@ it(
         expect.objectContaining({ path, status: "in_step" }),
       ),
     );
+  },
+  TIMEOUT,
+);
+
+const waited: [
+  string,
+  {
+    theirs: Record<string, string>;
+    saves: [from: string, to: string][];
+    item: Record<string, unknown>;
+    copy: [body: string, notes: string | undefined];
+  },
+][] = [
+  [
+    "text and a property in turn",
+    {
+      theirs: { body: "their text\n" },
+      saves: [
+        ["one\n", "one\nfirst\n"],
+        ["notes: as read", "notes: first"],
+        ["one\nfirst\n", "one\nfirst\nsecond\n"],
+        ["notes: first", "notes: second"],
+      ],
+      item: { body: "their text\n", notes: "second" },
+      copy: ["one\nfirst\nsecond\n", "as read"],
+    },
+  ],
+  [
+    "a property, text, and the property again",
+    {
+      theirs: { body: "their text\n" },
+      saves: [
+        ["notes: as read", "notes: first"],
+        ["one\n", "mine\n"],
+        ["notes: first", "notes: second"],
+      ],
+      item: { body: "their text\n", notes: "second" },
+      copy: ["mine\n", "first"],
+    },
+  ],
+  [
+    "a property removed, then text",
+    {
+      theirs: { notes: "theirs" },
+      saves: [
+        ["notes: as read\n", ""],
+        ["one\n", "mine\n"],
+      ],
+      item: { body: "mine\n", notes: "theirs" },
+      copy: ["one\n", undefined],
+    },
+  ],
+];
+
+it.each(waited)(
+  "leaves one conflicted copy of saves made with no connection: %s",
+  async (_, { theirs, saves, item, copy }) => {
+    const f = await followed("no-connection");
+    await f.theirs(theirs);
+    w.answerInstead(() => UNAVAILABLE);
+    for (const change of saves) {
+      f.save(change);
+      await f.push(false);
+    }
+    w.answerInstead(() => undefined);
+    await f.push(false);
+    await f.push(false);
+    expect(await f.copies()).toEqual([copy]);
+    expect(await f.item()).toMatchObject(item);
+    expect(await edits(f)).toEqual([]);
   },
   TIMEOUT,
 );

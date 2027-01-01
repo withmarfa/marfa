@@ -91,14 +91,23 @@ fn own_move_from(conn: &Connection, id: &str, item: &WireItem) -> Result<bool> {
     })
 }
 
-struct Change {
-    key: String,
-    was: Value,
-    sent: Value,
+pub(super) struct Change {
+    pub(super) key: String,
+    pub(super) was: Value,
+    pub(super) sent: Value,
 }
 
 // `None` for an edit whose editor may not have read what the copy showed.
 fn changes(conn: &Connection, id: &str) -> Result<Option<Vec<Change>>> {
+    let mut carried = carries(conn, id)?;
+    if let Some(carried) = &mut carried {
+        carried.retain(|Change { was, sent, .. }| !same(sent, was));
+    }
+    Ok(carried)
+}
+
+// What an edit sends of each property it read, unchanged ones included.
+pub(super) fn carries(conn: &Connection, id: &str) -> Result<Option<Vec<Change>>> {
     let Some(read) = store::read_of(conn, id)? else {
         return Ok(None);
     };
@@ -112,7 +121,6 @@ fn changes(conn: &Connection, id: &str) -> Result<Option<Vec<Change>>> {
             .into_iter()
             .flatten()
             .filter_map(|(key, was)| Some((key, was, sent_value(&body, key).or(left_out)?)))
-            .filter(|(_, was, sent)| !same(sent, was))
             .map(|(key, was, sent)| Change {
                 key: key.clone(),
                 was: was.clone(),

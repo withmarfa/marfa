@@ -96,7 +96,7 @@ pub(crate) fn shown_over(
 }
 
 // Whether the edit names the version its editor opened the item at.
-fn said_read(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+pub(crate) fn said_read(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let Some(read) = read_of(conn, id)? else {
         return Ok(true);
     };
