@@ -438,7 +438,9 @@ describe("marfa hosts install", () => {
     rmSync(join(here.home, ".local"), { recursive: true });
     const refused = await here.onSocket().refused(INSTALLING);
     expect(refused.code).toBe(1);
-    expect(refused.envelope.error.message).toContain("hosts install --replace");
+    expect(refused.envelope.error.message).toContain(
+      "this computer already holds a connector host's link. To replace it, run this command again with --replace, which deletes every connector's key and code on this computer.",
+    );
     expect(refused.envelope.error.message).not.toContain("curl");
     expect(await hosts()).toMatchObject([{ id: first.host.id }]);
 

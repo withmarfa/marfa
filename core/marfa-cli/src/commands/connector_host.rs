@@ -533,10 +533,7 @@ fn install(installer: &HostInstaller, made: &Value, wanted: &SetUp) -> Result<()
         }
     };
     if !wanted.replace && ran.status.and_then(|status| status.code()) == Some(LINKED_EXIT) {
-        return Err(format!(
-            "this computer already holds a connector host's link. To replace it, run `marfa{} hosts install --replace`, which deletes every connector's key and code on this computer.",
-            crate::hint::server_words(std::env::args_os())
-        ));
+        return Err("this computer already holds a connector host's link. To replace it, run this command again with --replace, which deletes every connector's key and code on this computer.".into());
     }
     if !ran.succeeded() {
         return Err(hidden(&ran.reason(SCRIPT_LIMIT)));

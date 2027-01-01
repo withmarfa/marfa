@@ -2708,7 +2708,7 @@ Where `marfa hosts install` is given `--replace`, the CLI MUST pass `--replace` 
 
 ### `cli/hosts-install-link-found`
 
-If `install-host.sh` exits with 73, its code for a computer that is already linked, and `marfa hosts install` was not given `--replace`, then the CLI MUST name `marfa hosts install --replace` in place of the installer's own words.
+If `install-host.sh` exits with 73, its code for a computer that is already linked, and `marfa hosts install` was not given `--replace`, then the CLI MUST say to run the command again with `--replace` in place of the installer's own words.
 
 **Reason:** the installer names a `curl` command that needs a link, which the CLI never prints.
 
