@@ -2670,11 +2670,17 @@ If `marfa hosts install` runs without `--replace` and Marfa refuses the key of t
 
 **Tests:** `cli/host-install.test.ts › says that another computer has the host once it moved, and names the host --replace replaces only while this computer has it`.
 
+### `cli/hosts-install-unlinked`
+
+If `marfa hosts install` runs without `--replace` and Marfa refuses the key of the host this computer's program is linked as, while no key of that host is live, then the CLI MUST exit 1 with `connector_host`, saying that no computer has the host and naming `--replace`, and change nothing.
+
+**Tests:** `cli/host-install.test.ts › says that no computer has the host once its key is revoked, and changes nothing`.
+
 ### `cli/hosts-install-link-unknown`
 
 If `marfa hosts install` runs without `--replace` and cannot learn whether this computer's link to a host that Marfa holds works, then the CLI MUST exit 1 with `connector_host`, saying so and naming `--replace`, and change nothing.
 
-**Tests:** `cli/host-install.test.ts › says that it cannot tell whether the link here works, and changes nothing`.
+**Tests:** `cli/host-install.test.ts › says that it cannot tell whether the link here works, and changes nothing`, `› sends the host's key to no other Marfa that answers at the link's address`.
 
 ### `cli/hosts-install-replaced`
 

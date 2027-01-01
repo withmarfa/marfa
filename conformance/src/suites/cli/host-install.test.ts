@@ -432,6 +432,93 @@ describe("marfa hosts install", () => {
     expect(plain.stdout).toContain("marfa-connector-host run");
   });
 
+  it("sends the host's key to no other Marfa that answers at the link's address", async () => {
+    const here = new Computer();
+    await here.onSocket().json(INSTALLING);
+    const hostKey = here.read("host/host.key").trim();
+    // This Marfa behind an address of its own, or, once `other` is set, a Marfa with another instance ID that does not know the key.
+    let other = false;
+    const sent: string[] = [];
+    const between = createServer((request, response) => {
+      const { authorization } = request.headers;
+      if (authorization !== undefined) sent.push(authorization);
+      void (async () => {
+        const answered = await fetch(new URL(request.url!, server.apiUrl), {
+          headers:
+            authorization === undefined
+              ? {}
+              : { authorization: other ? "Bearer unknown" : authorization },
+        });
+        let body = await answered.text();
+        if (other && request.url === "/")
+          body = JSON.stringify({
+            ...(JSON.parse(body) as object),
+            instance_id: "another",
+          });
+        const headers = new Headers(answered.headers);
+        for (const name of [
+          "content-length",
+          "content-encoding",
+          "transfer-encoding",
+        ])
+          headers.delete(name);
+        response
+          .writeHead(answered.status, Object.fromEntries(headers))
+          .end(body);
+      })();
+    });
+    await new Promise<void>((resolve) =>
+      between.listen(0, "127.0.0.1", resolve),
+    );
+    try {
+      const { port } = between.address() as AddressInfo;
+      const address = `http://127.0.0.1:${String(port)}`;
+      here.write(
+        "host/status.json",
+        here
+          .read("host/status.json")
+          .replace(/"origin":"[^"]*"/, `"origin":"${address}"`),
+      );
+      // The witness: the Marfa that holds the host is sent the key.
+      await here.onSocket().json(INSTALLING);
+      expect(sent).toEqual([`Bearer ${hostKey}`]);
+
+      sent.length = 0;
+      other = true;
+      const refused = await here.onSocket().refused(INSTALLING);
+      expect(refused.envelope.error.message).toContain(
+        `another Marfa answers at ${address}`,
+      );
+      expect(refused.envelope.error.message).not.toContain("moved");
+      expect(sent).toEqual([]);
+    } finally {
+      between.close();
+    }
+  });
+
+  it("says that no computer has the host once its key is revoked, and changes nothing", async () => {
+    const here = new Computer();
+    const first = await here.onSocket().json<Answered>(INSTALLING);
+    const held = here.read("host/status.json");
+    const listed = (await owner.listKeys()).data.data as {
+      id: string;
+      source: string;
+    }[];
+    const key = listed.find(
+      (one) => one.source === `connector-host:${first.host.id}`,
+    )!;
+    expect((await owner.revokeKey(key.id)).status).toBe(200);
+    const refused = await here.onSocket().refused(INSTALLING);
+    expect(refused.code).toBe(1);
+    expect(refused.envelope.error.code).toBe("connector_host");
+    expect(refused.envelope.error.message).toContain(
+      "no computer has the host",
+    );
+    expect(refused.envelope.error.message).toContain("--replace");
+    expect(here.read("host/status.json")).toBe(held);
+    expect(await hosts()).toHaveLength(1);
+  });
+
   it("passes --replace on where the program's command is missing, and names it when the installer finds a link", async () => {
     const here = new Computer();
     const first = await here.onSocket().json<Answered>(INSTALLING);
