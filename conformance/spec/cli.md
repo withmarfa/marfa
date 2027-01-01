@@ -2632,7 +2632,7 @@ The CLI MUST NOT print the one-time link or its code from `marfa hosts install`,
 
 **Reason:** whoever holds the link can take the host's place.
 
-**Tests:** `cli/host-install.test.ts › makes the host, runs the release's installer with its link and waits until Marfa hears from it, printing no link`, `› removes the host it made when the installer fails or Marfa never hears from it, giving the installer's reason with no link`.
+**Tests:** `cli/host-install.test.ts › makes the host, runs the release's installer with its link and waits until Marfa hears from it, printing no link`, `› removes the host it made when the installer fails, giving the installer's reason with no link`.
 
 ### `cli/hosts-install-linked`
 
@@ -2724,17 +2724,25 @@ If the server answers `marfa hosts install` with `403 app_sign_in_required`, the
 
 ### `cli/hosts-install-undone`
 
-If `marfa hosts install` fails after it made the host, then the CLI MUST remove the host with `DELETE /connector-hosts/{id}` and exit 1 with `connector_host`, giving the installer's reason.
+If `marfa hosts install` fails after it made the host and before its installer succeeded, then the CLI MUST remove the host with `DELETE /connector-hosts/{id}` and exit 1 with `connector_host`, giving the installer's reason.
 
 **Reason:** a failed set-up leaves no host that never runs.
 
-**Tests:** `cli/host-install.test.ts › removes the host it made when the installer fails or Marfa never hears from it, giving the installer's reason with no link`.
+**Tests:** `cli/host-install.test.ts › removes the host it made when the installer fails, giving the installer's reason with no link`.
 
 ### `cli/hosts-install-unheard`
 
-If a host that `marfa hosts install` set up with a service has no `last_seen_at` 60 seconds after its installer ended, then the CLI MUST treat the set-up as failed (`cli/hosts-install-undone`).
+If a host that `marfa hosts install` set up with a service has no `last_seen_at` 60 seconds after its installer succeeded, then the CLI MUST keep the host and its program and exit 1 with `connector_host`, saying that the computer is linked, that Marfa has not heard from the host, and that `marfa-connector-host logs` shows its log.
 
-**Tests:** `cli/host-install.test.ts › removes the host it made when the installer fails or Marfa never hears from it, giving the installer's reason with no link`.
+**Reason:** the program holds a link that works, so removing the host would leave it with a dead one.
+
+**Tests:** `cli/host-install.test.ts › keeps the host and its program once the installer succeeded, whatever it cannot learn after that`.
+
+### `cli/hosts-install-unread`
+
+If a read of the host fails after the installer of `marfa hosts install` succeeded, then the CLI MUST read it again until 60 seconds have passed since the installer succeeded, and then keep the host and its program and exit 1 with `connector_host`, naming what it does not know.
+
+**Tests:** `cli/host-install.test.ts › asks again after a failed read of the host, and keeps the host when every read fails`.
 
 ### `cli/hosts-install-undo-failed`
 
@@ -2744,17 +2752,23 @@ If `marfa hosts install` cannot remove the host it made, then the CLI MUST name 
 
 ### `cli/hosts-install-stopped`
 
-When `marfa hosts install` is sent `SIGINT` after it made the host and before the set-up ends, the CLI MUST remove the host before it ends.
+When `marfa hosts install` is sent `SIGINT` after it made the host and before its installer succeeded, the CLI MUST remove the host before it ends.
 
 **Tests:** `cli/host-install.test.ts › refuses a second set-up at once, and removes the host a stopped or killed one made`.
+
+### `cli/hosts-install-stopped-linked`
+
+When `marfa hosts install` is sent `SIGINT` after its installer succeeded, the CLI MUST keep the host and its program, and say that the computer is linked and that `marfa-connector-host logs` shows its log, before it ends.
+
+**Tests:** `cli/host-install.test.ts › keeps the host and its program once the installer succeeded, whatever it cannot learn after that`.
 
 ### `cli/hosts-install-interrupted`
 
-When `marfa hosts install` makes a host after an earlier run on the same computer ended without removing the host it made, the CLI MUST remove that earlier host.
+When `marfa hosts install` makes a host after an earlier run on the same computer ended before its installer succeeded and without removing the host it made, the CLI MUST remove that earlier host.
 
 **Reason:** a run that is killed cannot clear up after itself.
 
-**Tests:** `cli/host-install.test.ts › refuses a second set-up at once, and removes the host a stopped or killed one made`.
+**Tests:** `cli/host-install.test.ts › refuses a second set-up at once, and removes the host a stopped or killed one made`, `› keeps the host and its program once the installer succeeded, whatever it cannot learn after that`.
 
 ### `cli/hosts-install-at-once`
 

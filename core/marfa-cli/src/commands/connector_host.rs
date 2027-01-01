@@ -243,7 +243,7 @@ pub fn linked() -> Result<Option<Linked>, CliError> {
     }
 }
 
-/// Makes a host in the Marfa `remote` reaches, and installs, links and starts its program here. Nothing changes before the host is made, and a failure after that removes the host again.
+/// Makes a host in the Marfa `remote` reaches, and installs, links and starts its program here. Nothing changes before the host is made, and a failure before its program is installed and linked removes the host again.
 pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, CliError> {
     let mut lock = fd_lock::RwLock::new(marks_file()?);
     let mut marks = lock.try_write().map_err(|_| {
@@ -296,36 +296,43 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
     let (remote, made, signals) = make(remote, &name, owner, &mut marks)?;
     let host = &made["host"];
     let id = host["id"].as_str().unwrap_or_default();
-    let done = clear_interrupted(&remote, id, &mut marks)
-        .and_then(|()| install(&installer, &made, wanted))
-        .and_then(|()| {
-            if wanted.service {
-                heard_from(&remote, id, &signals)
-            } else {
-                read_host(&remote, id).map_err(|error| error.to_string())
-            }
-        });
-    match done {
-        Ok(host) => {
-            mark(&mut marks, Vec::clear)?;
-            Ok(json!({
-                "outcome": "installed",
-                "host": host,
-                "release": installer.version,
-                "running": wanted.service,
-                "replaced": replaced,
-            }))
-        }
-        Err(reason) => {
-            let failed = undo(&remote, host, &reason, &mut marks);
-            if signals.arrived() {
-                // Letting go of the signals ends this process with the one that came.
-                crate::errln!("marfa: {failed}");
-            }
-            drop(signals);
-            Err(failed)
-        }
+    let installed = clear_interrupted(&remote, id, &mut marks)
+        .and_then(|()| install(&installer, &made, wanted));
+    let done = match installed {
+        Ok(()) => mark(&mut marks, |ids| ids.retain(|held| held != id))
+            .map_err(|error| format!("its set-up record could not be cleared: {error}"))
+            .and_then(|()| settled(&remote, id, wanted.service, &signals))
+            .map_err(|unknown| kept(host, &unknown, wanted.service)),
+        Err(reason) => Err(undo(&remote, host, &reason, &mut marks)),
+    };
+    if let Err(failed) = &done
+        && signals.arrived()
+    {
+        // Letting go of the signals ends this process with the one that came.
+        crate::errln!("marfa: {failed}");
     }
+    drop(signals);
+    Ok(json!({
+        "outcome": "installed",
+        "host": done?,
+        "release": installer.version,
+        "running": wanted.service,
+        "replaced": replaced,
+    }))
+}
+
+fn kept(host: &Value, unknown: &str, service: bool) -> CliError {
+    let start = if service {
+        ""
+    } else {
+        "\nTo start it, run: marfa-connector-host run"
+    };
+    CliError::ConnectorHost(format!(
+        "this computer is linked as the host \"{}\" ({}) and its program is installed, but {}. Both were kept.{start}\nTo see the host's log, run: marfa-connector-host logs",
+        host["name"].as_str().unwrap_or_default(),
+        host["id"].as_str().unwrap_or_default(),
+        unknown.trim_end_matches('.')
+    ))
 }
 
 fn taken(why: &str) -> CliError {
@@ -495,23 +502,27 @@ fn install(installer: &HostInstaller, made: &Value, wanted: &SetUp) -> Result<()
     Ok(())
 }
 
-fn heard_from(remote: &Remote, id: &str, signals: &HeldSignals) -> Result<Value, String> {
+// The host as Marfa holds it, once Marfa has heard from it where a service runs it.
+fn settled(
+    remote: &Remote,
+    id: &str,
+    service: bool,
+    signals: &HeldSignals,
+) -> Result<Value, String> {
     let limit = crate::test_hooks::host_report(REPORT_LIMIT);
     let started = Instant::now();
     loop {
         if signals.arrived() {
-            return Err("it was stopped while it waited to hear from the host".into());
+            return Err("this command was stopped before Marfa said how the host is".into());
         }
         let read = read_host(remote, id);
         match read {
-            Ok(host) if host["last_seen_at"].is_string() => return Ok(host),
+            Ok(host) if !service || host["last_seen_at"].is_string() => return Ok(host),
             read if started.elapsed() >= limit => {
                 return Err(match read {
-                    Err(error) => {
-                        format!("Marfa could not say whether it heard from the host: {error}")
-                    }
+                    Err(error) => format!("Marfa could not say how the host is: {error}"),
                     Ok(_) => format!(
-                        "the host was installed, but Marfa did not hear from it within {} seconds. `marfa-connector-host logs` shows what it did",
+                        "Marfa has not heard from it within {} seconds",
                         limit.as_secs()
                     ),
                 });

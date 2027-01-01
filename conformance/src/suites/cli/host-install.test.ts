@@ -432,7 +432,7 @@ describe("marfa hosts install", () => {
     expect(await hosts()).toHaveLength(1);
   });
 
-  it("removes the host it made when the installer fails or Marfa never hears from it, giving the installer's reason with no link", async () => {
+  it("removes the host it made when the installer fails, giving the installer's reason with no link", async () => {
     const here = new Computer();
     here.write("refuse");
     const failed = await here.onSocket().refused(INSTALLING);
@@ -443,14 +443,81 @@ describe("marfa hosts install", () => {
     expect(message).toContain('"Studio" was removed from Marfa');
     expect(message).not.toContain(here.read("link").split("#")[1]);
     expect(await hosts()).toHaveLength(0);
+  });
 
-    const quiet = new Computer();
-    quiet.write("silent");
-    const unheard = await quiet.onSocket().refused(INSTALLING);
-    expect(unheard.code).toBe(1);
-    expect(unheard.envelope.error.message).toContain("did not hear from it");
-    expect(unheard.envelope.error.message).toContain("--replace");
-    expect(await hosts()).toHaveLength(0);
+  it("keeps the host and its program once the installer succeeded, whatever it cannot learn after that", async (context) => {
+    const unheard = new Computer();
+    unheard.write("silent");
+    const quiet = await unheard.onSocket().refused(INSTALLING);
+    expect(quiet.code).toBe(1);
+    expect(quiet.envelope.error.code).toBe("connector_host");
+    expect(quiet.envelope.error.message).toContain("has not heard from it");
+    expect(quiet.envelope.error.message).toContain("marfa-connector-host logs");
+    expect(unheard.installed).toBe(true);
+    const [kept] = await hosts();
+    const again = await unheard.onSocket().json<Answered>(INSTALLING);
+    expect(again).toMatchObject({
+      outcome: "unchanged",
+      host: { id: kept!.id },
+    });
+
+    const stopped = new Computer();
+    stopped.write("silent");
+    const waiting = stopped.onSocket().hold(INSTALLING);
+    let said = "";
+    waiting.stderr!.on("data", (text: Buffer) => (said += text.toString()));
+    // The command repeats what the script printed once the script has succeeded, just before it waits.
+    await pollUntil(
+      "the installer to end",
+      () => (said.includes("placed the program") ? true : undefined),
+      context.signal,
+    );
+    waiting.kill("SIGINT");
+    await once(waiting, "close");
+    expect(waiting.signalCode).toBe("SIGINT");
+    expect(said).toContain("marfa-connector-host logs");
+    expect(stopped.installed).toBe(true);
+    expect(await hosts()).toHaveLength(2);
+
+    // A host left on the list of interrupted set-ups would be removed here.
+    await stopped.onSocket().refused([...INSTALLING, "--replace"]);
+    expect(await hosts()).toHaveLength(3);
+  });
+
+  it("asks again after a failed read of the host, and keeps the host when every read fails", async (context) => {
+    const back = () =>
+      renameSync(`${server.controlSocket}.gone`, server.controlSocket);
+    const gone = () =>
+      existsSync(`${server.controlSocket}.gone`) ? true : undefined;
+    try {
+      for (const args of [INSTALLING, [...INSTALLING, "--no-service"]]) {
+        const here = new Computer();
+        here.write("away");
+        const [answer] = await Promise.all([
+          here.onSocket().json<Answered>(args),
+          pollUntil("the socket to go", gone, context.signal)
+            .then(() => sleep(1500))
+            .then(back),
+        ]);
+        expect(answer.outcome).toBe("installed");
+      }
+      const before = await hosts();
+      const here = new Computer();
+      here.write("away");
+      const failed = await here
+        .onSocket()
+        .refused([...INSTALLING, "--no-service"]);
+      back();
+      expect(failed.code).toBe(1);
+      expect(failed.envelope.error.code).toBe("connector_host");
+      expect(failed.envelope.error.message).toContain(
+        "marfa-connector-host run",
+      );
+      expect(here.installed).toBe(true);
+      expect(await hosts()).toHaveLength(before.length + 1);
+    } finally {
+      if (gone()) back();
+    }
   });
 
   it("names the command that removes the host when Marfa cannot be reached to remove it", async () => {
