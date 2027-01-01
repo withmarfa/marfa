@@ -1311,7 +1311,7 @@ describe("a backup folder that lacks a file or its disk", () => {
             (job) => job.name === "backup",
           );
         const HOLD_READ = "hold:blob-read";
-        const deadline = 3000;
+        const deadline = 5000;
         await server.setFault(`deadline:backup=${String(deadline)}`);
         await server.setFault(HOLD_READ);
         for (let file = 0; file < 12; file += 1) {
@@ -1321,10 +1321,13 @@ describe("a backup folder that lacks a file or its disk", () => {
         const started = Date.now();
         const running = operator.runHousekeeping("backup");
         // The next point is held before the last is let go, so each step copies at most one file.
+        // The pause runs beside the calls: each starts a process, and a file's two steps must end
+        // well inside the deadline on a slow runner too.
         const step = async (from: string, to: string) => {
+          const pause = new Promise((next) => setTimeout(next, deadline / 5));
           await server.waitForHold(from, signal);
-          await new Promise((next) => setTimeout(next, deadline / 5));
           await server.setFault(to);
+          await pause;
           await server.clearFault(from);
         };
         while (Date.now() - started < 1.5 * deadline) {
