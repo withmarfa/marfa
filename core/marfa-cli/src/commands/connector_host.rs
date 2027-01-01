@@ -43,7 +43,7 @@ pub struct Owner<'a> {
 }
 
 impl Owner<'_> {
-    /// `None` where this command cannot ask: with `--json`, with a key, or where no browser can open.
+    // `None` where this command cannot ask: with `--json`, with a key, or where no browser can open.
     fn confirm(&self, remote: &Remote) -> Result<Option<Remote>, CliError> {
         let Some(Kept::Token { scope, .. }) = remote.kept() else {
             return Ok(None);
@@ -312,7 +312,7 @@ fn can_run(service: bool) -> Result<(), CliError> {
 
 type Made = (Remote, Value, HeldSignals);
 
-/// The host and its one-time link. Signals are held from the request on, so a stop never leaves a host nobody notes.
+// Signals are held from the request on, so a stop never leaves a host nobody notes.
 fn make(remote: Remote, name: &str, owner: &Owner, marks: &mut File) -> Result<Made, CliError> {
     let ask = |remote: &Remote, marks: &mut File| {
         let signals = HeldSignals::hold();
@@ -383,7 +383,7 @@ fn owner_steps(remote: &Remote) -> String {
     format!("  marfa{server} login --fresh-sign-in\n  marfa{server} {again}")
 }
 
-/// Runs the release's script with the link. The script offers no way but an argument to take it.
+// The script takes the link only as an argument.
 fn install(
     installer: &HostInstaller,
     made: &Value,
@@ -502,7 +502,7 @@ fn marks_file() -> Result<File, CliError> {
     })
 }
 
-/// Changes the list of hosts made here whose set-up has not ended, which a run that was killed leaves for the next.
+// Changes the list of hosts made here whose set-up has not ended, which a run that was killed leaves for the next.
 fn mark(marks: &mut File, change: impl FnOnce(&mut Vec<String>)) -> std::io::Result<()> {
     let mut ids = marked(marks)?;
     change(&mut ids);
@@ -564,7 +564,7 @@ fn browser_opens() -> bool {
 }
 
 struct Ran {
-    /// `None` when it was ended here, for a signal or its time limit.
+    // `None` when it was ended here, for a signal or its time limit.
     status: Option<ExitStatus>,
     stopped: bool,
     out: String,
