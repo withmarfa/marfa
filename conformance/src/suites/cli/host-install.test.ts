@@ -108,11 +108,12 @@ case "$1" in
 esac
 `;
 
-// Redeems the link it is given, and asks as the host does unless "$silent" is set.
+// Redeems the link it is given, and asks as the host does unless "silent" is there. It refuses a linked folder as the release's script does.
 const INSTALL = `#!/bin/sh
 set -eu
 link=$1; shift
 mkdir -p "$HOME/host" "$HOME/.local/bin"
+case " $* " in *" --replace "*) ;; *) [ ! -f "$HOME/host/host.key" ] || { echo "marfa-connector-host: This host is already linked. To replace it, run: curl | sh -s -- '<link>' --replace" >&2; exit 73; } ;; esac
 printf '%s\\n' "$MARFA_CONNECTOR_HOST_VERSION" "$MARFA_CONNECTOR_HOST_CHECKSUMS_SHA256" "$*" > "$HOME/host/given"
 printf '%s' "$link" > "$HOME/link"
 [ ! -f "$HOME/hold" ] || { : > "$HOME/holding"; while [ -f "$HOME/hold" ]; do sleep 0.1; done; }
@@ -121,9 +122,12 @@ printf '%s' "$link" > "$HOME/link"
 answer=$(curl -fsS -H 'content-type: application/json' -d "{\\"code\\":\\"\${link#*#}\\"}" "$API/connector-hosts/redeem")
 id=$(printf '%s' "$answer" | sed 's/.*"host":{[^}]*"id":"\\([^"]*\\)".*/\\1/')
 key=$(printf '%s' "$answer" | sed 's/.*"key":"\\([^"]*\\)".*/\\1/')
-printf '{"linked":true,"id":"%s","name":"Kept","origin":"%s","running":true}' "$id" "\${link%%/connect*}" > "$HOME/host/status.json"
+printf '{"linked":true,"id":"%s","name":"Kept","origin":"%s","running":true,"files":"%s"}' "$id" "\${link%%/connect*}" "$HOME/host" > "$HOME/host/status.json"
+printf '%s\\n' "$key" > "$HOME/host/host.key"
 cp "$HOME/program" "$HOME/.local/bin/marfa-connector-host"
+echo "placed the program"
 [ -f "$HOME/silent" ] || curl -fsS -H "authorization: Bearer $key" "$API/connector-hosts/self" >/dev/null
+[ ! -f "$HOME/away" ] || mv "$SOCKET" "$SOCKET.gone"
 `;
 
 /** One computer: a home of its own, a service manager that answers, and an opener that notes what it is handed. */
@@ -307,6 +311,20 @@ describe("marfa hosts install", () => {
       .onSocket()
       .json<Answered>([...INSTALLING, "--replace"]);
     expect(replaced.outcome).toBe("installed");
+    expect(here.read("host/given").split("\n")[2]).toBe("--replace");
+  });
+
+  it("passes --replace on where the program's command is missing, and names it when the installer finds a link", async () => {
+    const here = new Computer();
+    const first = await here.onSocket().json<Answered>(INSTALLING);
+    rmSync(join(here.home, ".local"), { recursive: true });
+    const refused = await here.onSocket().refused(INSTALLING);
+    expect(refused.code).toBe(1);
+    expect(refused.envelope.error.message).toContain("hosts install --replace");
+    expect(refused.envelope.error.message).not.toContain("curl");
+    expect(await hosts()).toMatchObject([{ id: first.host.id }]);
+
+    await here.onSocket().json([...INSTALLING, "--replace"]);
     expect(here.read("host/given").split("\n")[2]).toBe("--replace");
   });
 

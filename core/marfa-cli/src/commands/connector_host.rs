@@ -24,6 +24,8 @@ const SCRIPT_LIMIT: Duration = Duration::from_secs(15 * 60);
 // The program itself waits up to 75 seconds for a running host to stop.
 const UNINSTALL_LIMIT: Duration = Duration::from_secs(3 * 60);
 const STOP_GRACE: Duration = Duration::from_secs(5);
+// What the script exits with over a linked host, from withmarfa/plugins 0.0.71.
+const LINKED_EXIT: i32 = 73;
 const REPORT_LIMIT: Duration = Duration::from_secs(60);
 const REPORT_STEP: Duration = Duration::from_secs(1);
 
@@ -193,9 +195,8 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
         )
     })?;
     let linked = linked();
-    let replace = wanted.replace && !matches!(linked, Ok(None));
     let mut replaced = Value::Null;
-    if replace {
+    if wanted.replace {
         if let Ok(Some(linked)) = &linked {
             match read_host(&remote, &linked.id) {
                 Ok(host) => replaced = json!({ "id": host["id"], "name": host["name"] }),
@@ -231,7 +232,7 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
     let host = &made["host"];
     let id = host["id"].as_str().unwrap_or_default();
     let done = clear_interrupted(&remote, id, &mut marks)
-        .and_then(|()| install(&installer, &made, wanted.service, replace))
+        .and_then(|()| install(&installer, &made, wanted))
         .and_then(|()| {
             if wanted.service {
                 heard_from(&remote, id, &signals)
@@ -384,12 +385,7 @@ fn owner_steps(remote: &Remote) -> String {
 }
 
 // The script takes the link only as an argument.
-fn install(
-    installer: &HostInstaller,
-    made: &Value,
-    service: bool,
-    replace: bool,
-) -> Result<(), String> {
+fn install(installer: &HostInstaller, made: &Value, wanted: &SetUp) -> Result<(), String> {
     let link = made["link"]
         .as_str()
         .ok_or("the server answered a host with no link")?;
@@ -405,8 +401,8 @@ fn install(
     command
         .arg(&script)
         .arg(link)
-        .args((!service).then_some("--no-service"))
-        .args(replace.then_some("--replace"))
+        .args((!wanted.service).then_some("--no-service"))
+        .args(wanted.replace.then_some("--replace"))
         .env("MARFA_CONNECTOR_HOST_VERSION", &installer.version)
         .env(
             "MARFA_CONNECTOR_HOST_CHECKSUMS_SHA256",
@@ -421,6 +417,12 @@ fn install(
             None => text,
         }
     };
+    if !wanted.replace && ran.status.and_then(|status| status.code()) == Some(LINKED_EXIT) {
+        return Err(format!(
+            "this computer already holds a connector host's link. To replace it, run `marfa{} hosts install --replace`, which deletes every connector's key and code on this computer.",
+            crate::hint::server_words(std::env::args_os())
+        ));
+    }
     if !ran.succeeded() {
         return Err(hidden(&ran.reason(SCRIPT_LIMIT)));
     }

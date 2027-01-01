@@ -2658,9 +2658,19 @@ If `marfa hosts install` runs without `--replace` and this computer's program is
 
 ### `cli/hosts-install-replace`
 
-Where `marfa hosts install` is given `--replace` on a computer whose program is linked, the CLI MUST pass `--replace` to `install-host.sh`.
+Where `marfa hosts install` is given `--replace`, the CLI MUST pass `--replace` to `install-host.sh`.
 
-**Tests:** `cli/host-install.test.ts › refuses a computer linked to another Marfa or to a host its Marfa forgot until --replace is given`.
+**Reason:** the host's folder can hold a link where the program's command is missing.
+
+**Tests:** `cli/host-install.test.ts › refuses a computer linked to another Marfa or to a host its Marfa forgot until --replace is given`, `› passes --replace on where the program's command is missing, and names it when the installer finds a link`.
+
+### `cli/hosts-install-link-found`
+
+If `install-host.sh` exits with 73, its code for a computer that is already linked, and `marfa hosts install` was not given `--replace`, then the CLI MUST name `marfa hosts install --replace` in place of the installer's own words.
+
+**Reason:** the installer names a `curl` command that needs a link, which the CLI never prints.
+
+**Tests:** `cli/host-install.test.ts › passes --replace on where the program's command is missing, and names it when the installer finds a link`.
 
 ### `cli/hosts-install-confirm`
 
