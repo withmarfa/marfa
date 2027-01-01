@@ -471,6 +471,17 @@ impl Folder {
                 file.reason = Some(why.clone());
             }
         }
+        for (document, attached) in self.unread_attachments()? {
+            for file in &mut files {
+                if file.status == "in_step" && file.item_id.as_ref() == Some(&document) {
+                    file.status = "held";
+                    file.flag = Some("attachment");
+                    file.reason = Some(format!(
+                        "its attached file {attached} has not been read from the server yet, so it is not in the folder; the next push or pull reads it again"
+                    ));
+                }
+            }
+        }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         let additions = files
             .iter()
@@ -666,6 +677,20 @@ impl Folder {
             "in_step"
         };
         Ok(FileStatus { status, ..entry })
+    }
+
+    fn unread_attachments(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.core.conn()?;
+        let mut found = Vec::new();
+        for attached in state::unread_ends(&conn)? {
+            found.extend(
+                crate::store::edges_from(&conn, &attached)?
+                    .into_iter()
+                    .filter(|edge| edge.edge_type == super::ATTACHMENT_EDGE)
+                    .map(|edge| (edge.to_id, edge.from_id)),
+            );
+        }
+        Ok(found)
     }
 
     fn unbound_status(

@@ -6,6 +6,7 @@ import type { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { CliFolder, type HeldCommand } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
+import { withFault } from "../../utils/device-faults.js";
 import {
   cleanup,
   createTestContext,
@@ -252,3 +253,27 @@ it("leaves an attachment taken away before a second copy read the embed, and joi
   expect(types(await joined("one.png"))).toEqual(["references"]);
   expect(readFileSync(join(there.dir, "two.png"))).toEqual(png("two"));
 });
+
+it.each([
+  ["the note", "Note.md"],
+  ["the picture", "one.png"],
+])(
+  "joins a picture to its note in the push after one that stopped once it took in %s",
+  async (_, taken) => {
+    const { here, there, save, joined } = await twoCopies();
+    save("Note.md", "![[one.png]]\n");
+    save("one.png", png("one"));
+    await expect(
+      withFault(`crash-after-item-made=${taken}`, () => here.push()),
+    ).rejects.toThrow(/could not be run/);
+    value(await here.push());
+    expect(types(await joined("one.png"))).toEqual([
+      "attached-to",
+      "references",
+    ]);
+
+    value(await there.push());
+    expect(readFileSync(join(there.dir, "one.png"))).toEqual(png("one"));
+    expect(existsSync(join(there.dir, "Note.md"))).toBe(true);
+  },
+);

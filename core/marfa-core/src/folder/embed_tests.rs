@@ -1,3 +1,4 @@
+use super::edge_refusal_tests::status_of_file;
 use super::test_support::{
     ScannedDir, bound_item, folder_with, landed, queued_edge_writes, scanned_folder,
     scanned_folder_with,
@@ -504,9 +505,13 @@ fn a_pull_holds_the_attachment_whose_read_is_refused_and_writes_the_rest() {
             failed.push(format!("{case}: {report:?}"));
             continue;
         }
-        let recorded = state::edge_ends(&folder.core.conn().unwrap()).unwrap();
-        if recorded.iter().any(|(end, _)| end == id) {
-            failed.push(format!("{case}: the attachment was recorded as held"));
+        let said = |path: &str| status_of_file(&folder, path);
+        let (note, other) = (said("Note.md"), said("Other.md"));
+        if (note.status, note.flag) != ("held", Some("attachment"))
+            || !note.reason.as_ref().is_some_and(|said| said.contains(id))
+            || other.flag.is_some()
+        {
+            failed.push(format!("{case}: the status says {note:?} and {other:?}"));
         }
         let again = folder.pull().unwrap();
         if server.seen("/items/bulk-get").len() != 2

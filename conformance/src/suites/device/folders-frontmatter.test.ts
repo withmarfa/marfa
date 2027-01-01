@@ -30,7 +30,13 @@ import {
   typeCatalog,
   wireType,
 } from "../../device/marfa-answers.js";
-import { acceptUploads, folderHarness, hashOf, scriptBlob } from "./harness.js";
+import {
+  acceptUploads,
+  folderHarness,
+  hashOf,
+  readsOf,
+  scriptBlob,
+} from "./harness.js";
 import {
   CliFolder,
   type FolderSettings,
@@ -65,6 +71,7 @@ import {
   sentUpdates,
   withoutPlacements,
 } from "./folders.shared.js";
+import { pollUntil } from "../../utils/wait.js";
 
 let harness: FolderHarness | undefined;
 let second: FolderHarness | undefined;
@@ -4890,6 +4897,21 @@ describe("embedded files", () => {
         ]);
         expect(held[0]?.reason).toContain(pic);
         expect(held[0]?.reason).toContain("cannot be read");
+        const status = async () => {
+          const read = await harness!.folder.status();
+          return read.ok
+            ? read.value.files.map((file) => [
+                file.path,
+                file.status,
+                file.flag,
+                file.reason?.includes(pic),
+              ])
+            : read.refusal;
+        };
+        expect(await status(), "the folder said it was in step").toEqual([
+          ["Host.md", "held", "attachment", true],
+          ["Other.md", "in_step", undefined, undefined],
+        ]);
 
         made.unread.delete(pic);
         const again = await harness.folder.pull();
@@ -4901,8 +4923,51 @@ describe("embedded files", () => {
             .filter((name) => !name.startsWith("."))
             .sort(),
         ).toEqual(["Host.md", "Other.md", "pic.png"]);
+        expect(await status()).toEqual(
+          ["Host.md", "Other.md", "pic.png"].map((path) => [
+            path,
+            "in_step",
+            undefined,
+            undefined,
+          ]),
+        );
       },
     );
+
+    it("reads an attachment again when the pull before was stopped while it read it", async ({
+      signal,
+    }) => {
+      const made = await placedEmbeds(
+        "folder-pull-stopped-attachment",
+        [
+          { id: host, properties: { title: "Host", body: "![](pic.png)\n" } },
+          fileRow(pic, "pic.png", png(5)),
+        ],
+        [attached("01a00000-0000-7000-8000-00000000e3f2", pic, host)],
+        { [host]: "Host.md", [pic]: "pic.png" },
+        ["core.note"],
+      );
+      harness = made.harness;
+      scriptBlob(harness.server, png(5));
+      made.unread.set(pic, { kind: "stall" });
+      const stopped = harness.folder.hold(["folders", "pull", harness.dir]);
+      await pollUntil(
+        "the read of the attachment",
+        () => readsOf(made.harness.server, pic) || undefined,
+        signal,
+      );
+      await stopped.stop();
+
+      made.unread.delete(pic);
+      const pulled = await harness.folder.pull();
+      expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+      expect(
+        readdirSync(harness.dir)
+          .filter((name) => !name.startsWith("."))
+          .sort(),
+        "the attachment whose read was cut off was never read again",
+      ).toEqual(["Host.md", "pic.png"]);
+    });
   });
 
   it("removes the reference of an embed taken out between two scans before a push", async () => {

@@ -4,6 +4,7 @@ use rusqlite::Connection;
 
 use super::bases::{Bases, Generation, Mapped};
 use super::basing;
+use super::embeds;
 use super::lines::{Unmade, Unsent};
 use super::state::Field;
 use super::{
@@ -570,6 +571,7 @@ impl Folder {
                 )?;
                 let mut writes = state::Writes {
                     save: 1,
+                    awaited: embeds::every_awaited(&file.key, &document.body),
                     ..state::Writes::default()
                 };
                 if read.lines.state == Some(ItemState::Archived) {
@@ -1029,6 +1031,7 @@ impl Folder {
             writes.save += 1;
         }
         writes.deferred_title = deferred;
+        writes.awaited = embeds::every_awaited(&file.key, &document.body);
         let save = writes.save;
         let mut queued: Vec<(String, Option<i64>)> = Vec::new();
         let left = changed.as_ref().map(|changed| changed.left.clone());

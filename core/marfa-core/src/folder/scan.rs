@@ -439,6 +439,10 @@ impl Folder {
             ControlFlow::Continue(work) => work,
         };
         drop(taking);
+        #[cfg(debug_assertions)]
+        if crate::fault::fails(|| "folder-scan-edges") {
+            return Err(CoreError::Store("folder-scan-edges".into()));
+        }
         self.queue_edge_work(&mut scan, work)?;
         self.give_judged_beside()?;
         self.send_forms(

@@ -2394,6 +2394,14 @@ When a scan finds a file that an unchanged document embeds, and no file the fold
 
 **Tests:** `device/folders-late-embeds-live.test.ts › joins a picture saved with its note to it under a watch, and a second copy of the folder receives it`, `› joins a picture written after its note was sent to it under a watch`, `› joins the pictures that come between separate scans and pushes, and leaves an attachment taken away elsewhere`.
 
+### `folder-documents/embed-scan-stopped`
+
+If a scan stops after it takes in a new or changed document and before it makes the edges of the document's embeds, then a device MUST make those edges at the next scan, except where `folder-documents/embed-attachment-left` applies.
+
+**Reason:** the next scan finds the document unchanged, and a picture outside the query that no edge joins to the document reaches no other copy of the folder.
+
+**Tests:** `device/folders-late-embeds-live.test.ts › joins a picture to its note in the push after one that stopped once it took in %s`.
+
 ### `folder-documents/embed-attachment-left`
 
 When a device makes the edges of an unchanged document again and a `references` edge from the document to a file it embeds already stands, a device MUST NOT create the file's `attached-to` edge to the document, unless a link in the body also names the file or `folder-documents/embed-edge-held-line` asks for the edge.
@@ -2736,9 +2744,17 @@ If a pull does not write an attached item's file because the read of the item fa
 
 ### `folder-documents/attachment-unread-asked-again`
 
-If a pull did not write an attached item's file because the read of the item failed, then a device MUST read the item again at the next pull.
+If a pull did not write an attached item's file because the read of the item failed, or because the pull stopped during that read, then a device MUST read the item again at the next pull.
 
-**Reason:** A pull records an item it has read as held, and one it could not read is recorded as nothing, so it is not taken as done.
+**Reason:** A device records the item before it asks for it, and a record without the item says that the read isn't done.
+
+**Tests:** `device/folders-frontmatter.test.ts › writes the other files, reports the attachment and asks for it again, when its read is %s`, `› reads an attachment again when the pull before was stopped while it read it`.
+
+### `folder-documents/attachment-unread-status`
+
+While the last read of an item attached to a document was cut off or failed, a device MUST report the document's file, where it would otherwise be in step, in the folder's status as `held` with the flag `attachment`, naming the item, unless the server answered that it does not hold the item or will not show it and has not given the item since.
+
+**Reason:** that answer stands while the server cannot be reached, so a picture in the bin does not make its note `held` after a push made offline.
 
 **Tests:** `device/folders-frontmatter.test.ts › writes the other files, reports the attachment and asks for it again, when its read is %s`.
 

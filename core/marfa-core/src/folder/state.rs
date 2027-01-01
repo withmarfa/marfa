@@ -76,7 +76,7 @@ pub struct Writes {
     /// A pull read text in the recorded bytes that the record does not say, so they are sent as an edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub misread: bool,
-    /// The embeds of the document that no bound file answered when its edges were last worked out.
+    /// The embeds of the document that no bound file answered when its edges were last worked out, or all of them until a scan has worked out the edges of its last save.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub awaited: Vec<Awaited>,
     /// The requests a file that left waits for, on their way to the folder it is in; never recorded.
@@ -532,14 +532,17 @@ pub fn unpin_if_unheld(conn: &Connection, item_id: &str) -> Result<(), CoreError
         return Ok(());
     }
     crate::store::forget_purged(conn, item_id)?;
-    match crate::store::meta_get(conn, &format!("{EDGE_END}{item_id}"))? {
-        Some(_) => crate::store::meta_set(conn, &format!("{EDGE_END}{item_id}"), MADE),
-        None => crate::store::unpin(conn, item_id).map(|_| ()),
+    let key = format!("{EDGE_END}{item_id}");
+    match crate::store::meta_get(conn, &key)? {
+        Some(end) if end != ABSENT => crate::store::meta_set(conn, &key, MADE),
+        _ => crate::store::unpin(conn, item_id).map(|_| ()),
     }
 }
 
 const EDGE_END: &str = "folder_edge_end:";
 const MADE: &str = "made";
+// The server answered that it does not hold the item or will not show it, which stands until it gives the item. The folder has no pin on it.
+const ABSENT: &str = "absent";
 
 /// A key range rather than `LIKE`, so the key's index answers it; `prefix` must end in `:`, the byte just below `;`.
 fn under(conn: &Connection, prefix: &str) -> Result<Vec<(String, String)>, CoreError> {
@@ -933,6 +936,21 @@ pub fn edge_ends(conn: &Connection) -> Result<Vec<(String, bool)>, CoreError> {
         .collect())
 }
 
+pub fn edge_end_absent(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(crate::store::meta_get(conn, &format!("{EDGE_END}{id}"))?.as_deref() == Some(ABSENT))
+}
+
+/// The items a pull is still to read: recorded as an edge end, not in the copy, and not absent from the server.
+pub fn unread_ends(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    let mut unread = Vec::new();
+    for (id, end) in under(conn, EDGE_END)? {
+        if end != ABSENT && !crate::store::item_held(conn, &id)? {
+            unread.push(id);
+        }
+    }
+    Ok(unread)
+}
+
 pub fn hold_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), CoreError> {
     crate::store::meta_set(
         conn,
@@ -955,6 +973,11 @@ pub fn release_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), C
         crate::store::unpin(conn, id)?;
     }
     Ok(())
+}
+
+pub fn lack_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), CoreError> {
+    release_edge_end(conn, id, made)?;
+    crate::store::meta_set(conn, &format!("{EDGE_END}{id}"), ABSENT)
 }
 
 /// In the order `read_bound` reads and `bindings` digests; `seen_at` is left out because every scan rewrites it.
