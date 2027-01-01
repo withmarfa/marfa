@@ -2562,11 +2562,11 @@ When a pull materializes a name embed of a file with no `in-folder` edge, a devi
 
 ### `folder-documents/embed-placement-follows`
 
-When a change to a document's text or directory makes an embed name a path that the document didn't name before, and the directory has the embed's file at the path its `in-folder` edge names, a device MUST move the file and its edge to the new path, unless the edge names a numbered sibling of that path (`folder-files/placement-collision-number`), or the text came from another device and a person last moved the file in this directory away from that path.
+When a change to a document's text or directory makes an embed name a path that the document didn't name before, and the directory has the embed's file at the path its `in-folder` edge names, a device MUST move the file and its edge to the new path, unless the edge names a numbered sibling of that path (`folder-files/placement-collision-number`), or a path embed of a document in the directory names the path of the edge.
 
-**Reason:** a directory that slept can hear of a changed text and of a later move together. Its file isn't where the edge names yet, so the edge decides. Another device's text can also be older than a move that a person made here.
+**Reason:** a directory that slept can hear of a changed text and of a later move together. Its file isn't where the edge names yet, so the edge decides. A file that several documents show stays while one of them finds it, because a move would break an embed in a document that nobody touched.
 
-**Tests:** `device/folders-frontmatter.test.ts › writes an embedded file where its link says`.
+**Tests:** `device/folders-frontmatter.test.ts › writes an embedded file where its link says`, `device/folders-renamed-meanwhile-live.test.ts › keeps a picture that two notes show until neither names its place`.
 
 ### `folder-documents/embed-placed-stays`
 
@@ -2578,11 +2578,11 @@ While no change that `folder-documents/embed-placement-follows` names moves a fi
 
 ### `folder-documents/embed-numbered-kept`
 
-When a document is edited, an embed in it is unchanged, and the file that the embed named has become a numbered sibling of the file now at the embed's path, a device MUST keep the document's `references` edge on the file that the embed named.
+When a document is edited, an embed in it is unchanged, the file that the embed named has become a numbered sibling of the file now at the embed's path, and another document references the file now at that path, a device MUST keep the document's `references` edge on the file that the embed named.
 
-**Reason:** the folder gave the file its number, and the person changed neither the picture nor the text that shows it.
+**Reason:** the folder gave the file its number, and the person changed neither the picture nor the text that shows it. When no other document references the file now at the path, a person saved it there in place of the old one, so the document shows the new one.
 
-**Tests:** `device/folders-restored-live.test.ts › keeps a note's reference on its own picture when the note is edited after another took the picture's name`.
+**Tests:** `device/folders-restored-live.test.ts › keeps a note's reference on its own picture when the note is edited after another took the picture's name`, `› references a picture saved in place of one renamed with a number, and writes it on the other directory`.
 
 ### `folder-documents/embed-renamed`
 
@@ -2600,7 +2600,7 @@ When an embedded file is renamed or moved so its old link no longer names its pa
 
 When a renamed attachment no longer resolves from its body embed, a device MUST render its `has-attachment` line.
 
-**Tests:** `device/folders-frontmatter.test.ts › follows an embedded file renamed away from its link, and says the link names nothing`.
+**Tests:** `device/folders-frontmatter.test.ts › follows an embedded file renamed away from its link, and says the link names nothing`, `device/folders-renamed-meanwhile-live.test.ts › writes the has-attachment line of a picture that another directory renamed`.
 
 ### `folder-documents/embed-attachment-hydration`
 

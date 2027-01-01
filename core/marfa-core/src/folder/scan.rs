@@ -1455,15 +1455,8 @@ impl Folder {
 
         let lists = settings.lists()?;
         let follow = |bound: &state::Bound, file: &Scanned| {
-            let embeds = shown.get(&file.key).map_or(&[][..], Vec::as_slice);
-            self.place_by_text(
-                bound,
-                (file, embeds),
-                &scan.snapshot,
-                &lists,
-                catalog,
-                &withheld,
-            )
+            let before = &scan.snapshot;
+            self.place_by_text(bound, (file, shown), before, &lists, catalog, &withheld)
         };
         for (at, (file, claim)) in files.iter().zip(claims).enumerate() {
             if let Some(gone) = self.root_gone() {

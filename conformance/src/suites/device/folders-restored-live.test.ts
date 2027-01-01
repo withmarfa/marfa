@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -443,5 +444,35 @@ it("keeps a note's reference on its own picture when the note is edited after an
       await client.listItemEdges(note.from_id, { edge_type: "references" }),
     );
     expect(data.map((edge) => edge.to_id)).toEqual([picture.from_id]);
+  }
+});
+
+it("references a picture saved in place of one renamed with a number, and writes it on the other directory", async () => {
+  const folder = await serverFolder();
+  const first = await directory(folder);
+  const second = await directory(folder);
+  const note = await saveNote(first, folder, "Trips/Lisbon.md", "the bridge");
+  const old = await placed(folder, "Trips/image.png");
+  value(await second.push());
+
+  const at = (path: string) => join(first.dir, path);
+  renameSync(at("Trips/image.png"), at("Trips/image (2).png"));
+  writeFileSync(at("Trips/image.png"), "the river");
+  writeFileSync(
+    at("Trips/Lisbon.md"),
+    `${readFileSync(at("Trips/Lisbon.md"), "utf8")}More words.\n`,
+  );
+  for (const each of [first, second, first, second]) value(await each.push());
+
+  const river = await placed(folder, "Trips/image.png");
+  expect(river.from_id).not.toBe(old.from_id);
+  const { data } = answered(
+    await client.listItemEdges(note.from_id, { edge_type: "references" }),
+  );
+  expect(data.map((edge) => edge.to_id)).toContain(river.from_id);
+  for (const { dir } of [first, second]) {
+    expect(readFileSync(join(dir, "Trips/image.png"), "utf8")).toBe(
+      "the river",
+    );
   }
 });

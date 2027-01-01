@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use super::lists::Lists;
 use super::placement::{Withheld, cleaned, is_beside, path_of};
-
 use super::state::{Awaited, Bound};
 use super::{Flagged, Folder, LINK_EDGE, Scanned, bytes_of, fields, pull, state};
 use crate::Result;
@@ -157,7 +156,6 @@ pub(super) fn reason(raw: &str, target: &Target) -> String {
     }
 }
 
-/// Where an embed of the document at `host` puts a file that has no place.
 fn place_named(host: &str, name: &str, by_name: bool) -> Option<String> {
     match by_name {
         false => joined(host, name),
@@ -166,15 +164,14 @@ fn place_named(host: &str, name: &str, by_name: bool) -> Option<String> {
     }
 }
 
-/// Whether the document, as last recorded, embedded nothing at `path`.
-fn newly_named(document: &Bound, path: &str) -> bool {
-    document.presentation.as_ref().is_some_and(|recorded| {
-        !text::embeds(recorded.body()).iter().any(|embed| {
-            read_as(embed)
-                .and_then(|(name, by_name)| place_named(&document.path, name, by_name))
-                .is_some_and(|before| same(&before, path))
-        })
-    })
+fn recorded_names(document: &Bound, path: &str, by_path_only: bool) -> Option<bool> {
+    let recorded = document.presentation.as_ref()?;
+    Some(text::embeds(recorded.body()).iter().any(|embed| {
+        read_as(embed)
+            .filter(|(_, by_name)| !(by_path_only && *by_name))
+            .and_then(|(name, by_name)| place_named(&document.path, name, by_name))
+            .is_some_and(|named| same(&named, path))
+    }))
 }
 
 // folder-documents/embed-placed-stays
@@ -182,7 +179,7 @@ fn moves(placed: &str, file: Option<&Bound>, document: Option<&Bound>, named: &s
     !same(placed, named)
         && !is_beside(placed, named)
         && file.is_some_and(|file| same(&file.path, placed))
-        && document.is_some_and(|document| newly_named(document, named))
+        && document.and_then(|document| recorded_names(document, named, false)) == Some(false)
 }
 
 fn unattached(raw: &str) -> String {
@@ -354,41 +351,56 @@ impl Folder {
         Ok(paths)
     }
 
-    /// Whether the text a document brings moves a file from the path its placement names.
     fn moved_by(&self, host: &Item, id: &str, named: &str) -> Result<bool> {
         let Some(placed) = self.placed_at(id)?.filter(|placed| !same(placed, named)) else {
             return Ok(false);
         };
         let conn = self.core.conn()?;
-        let (file, document) = (
-            state::bound_to_item(&conn, id)?,
-            state::bound_to_item(&conn, &host.id)?,
-        );
-        // Another device's text can be older than the move a person made here.
-        Ok(moves(&placed, file.as_ref(), document.as_ref(), named)
-            && state::left_at(&conn)?
-                .get(id)
-                .is_none_or(|left| !same(left, named)))
+        let file = state::bound_to_item(&conn, id)?;
+        let document = state::bound_to_item(&conn, &host.id)?;
+        Ok(moves(&placed, file.as_ref(), document.as_ref(), named))
     }
 
-    /// Places each file that the text of a saved or moved document now names elsewhere, before the scan records that text.
+    // folder-documents/embed-placement-follows
+    fn shown_there(
+        &self,
+        (id, placed): (&str, &str),
+        document: &Bound,
+        shown: &HashMap<String, Vec<OnDisk>>,
+    ) -> Result<bool> {
+        let by_path = |embed: &&OnDisk| embed.named.as_ref().is_some_and(|named| !named.by_name);
+        let mut by_path = shown.values().flatten().filter(by_path);
+        if by_path.any(|embed| matches!(&embed.target, Target::At(at) if same(at, placed))) {
+            return Ok(true);
+        }
+        let edges = self.core.edges_to(id)?;
+        let conn = self.core.conn()?;
+        for edge in edges.iter().filter(|edge| edge.edge_type == LINK_EDGE) {
+            let other = state::bound_to_item(&conn, &edge.from_id)?
+                .filter(|other| other.item_id != document.item_id);
+            if other.and_then(|other| recorded_names(&other, placed, true)) == Some(true) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    // Runs before the scan records the new text: it compares with the text recorded last.
     pub(super) fn place_by_text(
         &self,
         document: &Bound,
-        (file, shown): (&Scanned, &[OnDisk]),
+        (file, shown): (&Scanned, &HashMap<String, Vec<OnDisk>>),
         before: &[Bound],
         lists: &Lists,
         catalog: &Catalog,
         withheld: &Withheld,
     ) -> Result<()> {
-        let nothing = |raw: &str| {
-            shown.iter().any(|embed| {
-                embed.raw == raw && matches!(embed.target, Target::Nothing | Target::Unknown)
-            })
-        };
-        if document.path == file.key && document.took(&file.hash)
-            || !shown.iter().any(|embed| nothing(&embed.raw))
-        {
+        let here = shown.get(&file.key).into_iter().flatten();
+        let nothing: Vec<&String> = here
+            .filter(|embed| matches!(embed.target, Target::Nothing | Target::Unknown))
+            .map(|embed| &embed.raw)
+            .collect();
+        if nothing.is_empty() || document.path == file.key && document.took(&file.hash) {
             return Ok(());
         }
         let Some(host) = self.core.get(&document.item_id)? else {
@@ -396,8 +408,9 @@ impl Folder {
         };
         let body = file.document().body;
         let embeds = shown_in(&*self.core.conn()?, &host, &file.key, &body, catalog)?;
-        for embed in embeds.into_iter().filter(|embed| nothing(&embed.raw)) {
-            let (Some(id), Some(named)) = (embed.item, embed.named) else {
+        for embed in embeds {
+            let awaited = embed.named.filter(|_| nothing.contains(&&embed.raw));
+            let (Some(id), Some(named)) = (embed.item, awaited) else {
                 continue;
             };
             let named =
@@ -406,11 +419,11 @@ impl Folder {
                 continue;
             };
             // As the scan found it: a person who moved the file as well has placed it.
-            let at = match before.iter().find(|bound| bound.item_id == id) {
-                Some(bound) => Some(bound.clone()),
-                None => state::bound_to_item(&*self.core.conn()?, &id)?,
-            };
-            if moves(&placed, at.as_ref(), Some(document), &named) && self.writes_at(lists, &named)
+            let now = state::bound_to_item(&*self.core.conn()?, &id)?;
+            let at = before.iter().find(|bound| bound.item_id == id);
+            if moves(&placed, at.or(now.as_ref()), Some(document), &named)
+                && self.writes_at(lists, &named)
+                && !self.shown_there((&id, &placed), document, shown)?
             {
                 self.place(&id, &named, withheld)?;
             }
@@ -434,6 +447,7 @@ impl Folder {
         let mut embedded = Embedded::default();
         let mut links: BTreeMap<String, Vec<Link>> = BTreeMap::new();
         let mut by_name: Vec<(&String, String, String, String, &Item)> = Vec::new();
+        let mut shown_there: HashSet<String> = HashSet::new();
         for (host, host_path) in hosts {
             let body = host
                 .properties
@@ -450,6 +464,9 @@ impl Folder {
                             .find(|own| same(own, &path))
                             .unwrap_or(path);
                         let moves = self.moved_by(host, &id, &path)?;
+                        if self.placed_at(&id)?.is_some_and(|at| same(&at, &path)) {
+                            shown_there.insert(id.clone());
+                        }
                         links.entry(id).or_default().push(Link {
                             path,
                             host: host_path.clone(),
@@ -480,8 +497,7 @@ impl Folder {
                 Some(placed) if answers(&placed, &name) => (placed, false),
                 Some(_) => {
                     let path = place_named(host_path, &name, true).unwrap_or_default();
-                    let moves = self.moved_by(host, &id, &path)?;
-                    (path, moves)
+                    (path.clone(), self.moved_by(host, &id, &path)?)
                 }
                 None => {
                     let bound =
@@ -510,34 +526,23 @@ impl Folder {
         for (id, mut found) in links {
             found.sort_by(|a, b| (!a.moves, &a.path).cmp(&(!b.moves, &b.path)));
             let placed = self.placed_at(&id)?;
-            // folder-documents/embed-placed-stays
+            // folder-documents/embed-placed-stays, folder-documents/embed-placement-follows
             let first = match &placed {
-                Some(placed) if !found[0].moves => placed.clone(),
+                Some(placed) if !found[0].moves || shown_there.contains(&id) => placed.clone(),
                 _ => found[0].path.clone(),
             };
-            for link in &found {
-                if same(&link.path, &first) {
-                    continue;
-                }
-                if placed.is_some() {
-                    if !is_beside(&first, &link.path) {
-                        embedded.reports.push(reported(
-                            &link.host,
-                            format!(
-                                "{} names {}, and the file is at {first}",
-                                link.raw, link.path
-                            ),
-                        ));
-                    }
-                } else {
-                    embedded.reports.push(reported(
-                        &link.host,
-                        format!(
-                            "{} names {}, and another link names the same file at {first}, first in path order, where it is written",
-                            link.raw, link.path
-                        ),
-                    ));
-                }
+            for link in found.iter().filter(|link| !same(&link.path, &first)) {
+                let at = match &placed {
+                    Some(_) if is_beside(&first, &link.path) => continue,
+                    Some(_) => format!("the file is at {first}"),
+                    None => format!(
+                        "another link names the same file at {first}, first in path order, where it is written"
+                    ),
+                };
+                embedded.reports.push(reported(
+                    &link.host,
+                    format!("{} names {}, and {at}", link.raw, link.path),
+                ));
             }
             match cleaned(&first).filter(|path| self.writes_at(lists, path)) {
                 Some(path) => {

@@ -1111,9 +1111,12 @@ impl Folder {
             .filter(|(index, _)| !nameless.contains(index))
             .map(|(_, entry)| entry)
             .collect();
-        // A document's lines name its files as they're named now, so the files go first.
-        let document = |entry: &Placing<'_>| bytes_of(entry.item, &catalog).is_none();
-        placing.sort_by(|a, b| (document(a), &a.rank).cmp(&(document(b), &b.rank)));
+        // A document's lines name its files as they're named now, so a file that moves goes first.
+        let stays = |entry: &Placing<'_>| {
+            bytes_of(entry.item, &catalog).is_none()
+                || (entry.bound.as_ref()).is_none_or(|bound| bound.path == entry.want)
+        };
+        placing.sort_by(|a, b| (stays(a), &a.rank).cmp(&(stays(b), &b.rank)));
         if let Some(plan) = planning {
             let bound: Vec<String> = state::bound_paths(&*self.core.conn()?)?
                 .into_iter()

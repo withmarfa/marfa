@@ -60,6 +60,12 @@ impl Trip {
         std::fs::rename(self.dir.path().join(from), to).unwrap();
     }
 
+    fn says(&self, body: &str) {
+        let note = self.dir.path().join("Trips/A.md");
+        let text = std::fs::read_to_string(&note).unwrap();
+        std::fs::write(&note, text.replace("![](image.png)", body)).unwrap();
+    }
+
     fn rests_at(&self, path: &str, case: &str) {
         for _ in 0..2 {
             self.folder.pull().unwrap();
@@ -116,14 +122,13 @@ fn a_note_moved_alone_takes_its_picture_and_one_moved_with_its_picture_leaves_it
 }
 
 #[test]
-fn a_picture_moved_with_its_text_stays_when_another_device_keeps_the_text_it_had() {
+fn a_text_put_back_elsewhere_takes_a_picture_back() {
     let trip = trip();
     trip.moved("Trips/image.png", "Pictures/image.png");
-    let note = trip.dir.path().join("Trips/A.md");
-    let text = std::fs::read_to_string(&note).unwrap();
-    std::fs::write(&note, text.replace("image.png)", "../Pictures/image.png)")).unwrap();
+    trip.says("![](../Pictures/image.png)");
     trip.folder.scan().unwrap();
+    trip.rests_at("Pictures/image.png", "moved with its text");
     trip.sent();
-    changed_elsewhere(&trip.folder, &trip.note, "words ![](image.png)");
-    trip.rests_at("Pictures/image.png", "the text that won");
+    changed_elsewhere(&trip.folder, &trip.note, "![](image.png)");
+    trip.rests_at("Trips/image.png", "the text put back");
 }

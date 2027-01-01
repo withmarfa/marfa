@@ -299,3 +299,83 @@ it.for(MOVES)(
     expect(data.map((edge) => edge.to_id)).toEqual([picture!.from_id]);
   },
 );
+
+it("keeps a picture that two notes show until neither names its place", async () => {
+  const folder = await notesFolder();
+  const mine = await directory(folder, {
+    "Trips/Lisbon.md": "![](image.png)\n",
+    "Trips/Porto.md": "![](image.png)\n",
+    "Trips/image.png": "the bridge",
+  });
+  const theirs = await directory(folder);
+  const { data: placements } = (
+    await client.listItemBackrefs(folder, { edge_type: "in-folder" })
+  ).data;
+  for (const edge of placements) trackItem(ctx, edge.from_id);
+  const porto = placements.find(
+    (edge) => edge.properties?.path === "Trips/Porto.md",
+  )!.from_id;
+  const rests = async (at: string, broken: string[]) => {
+    for (const each of [mine, theirs, mine, theirs]) {
+      const { pull } = value(await each.push());
+      expect(
+        readdirSync(each.dir, { recursive: true, encoding: "utf8" }).filter(
+          (path) => path.endsWith(".png"),
+        ),
+      ).toEqual([at]);
+      expect((pull?.embeds ?? []).map(({ path }) => path)).toEqual(broken);
+    }
+  };
+  const says = async (body: string) => {
+    const { version } = (await client.getItem(porto)).data.item;
+    const answer = await client.updateItem(porto, {
+      version,
+      properties: { body },
+    });
+    expect(answer.ok).toBe(true);
+  };
+
+  mkdirSync(join(mine.dir, "Zeta"));
+  renameSync(
+    join(mine.dir, "Trips/Lisbon.md"),
+    join(mine.dir, "Zeta/Lisbon.md"),
+  );
+  await rests("Trips/image.png", ["Zeta/Lisbon.md"]);
+
+  renameSync(
+    join(mine.dir, "Zeta/Lisbon.md"),
+    join(mine.dir, "Trips/Lisbon.md"),
+  );
+  await rests("Trips/image.png", []);
+  await says("![](photos/image.png)\n");
+  await rests("Trips/image.png", ["Trips/Porto.md"]);
+
+  const path = join(mine.dir, "Trips/Lisbon.md");
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace("image.png", "photos/image.png"),
+  );
+  await rests("Trips/photos/image.png", []);
+});
+
+it("writes the has-attachment line of a picture that another directory renamed", async () => {
+  const folder = await notesFolder();
+  const mine = await directory(folder, {
+    "Trips/Lisbon.md": "![](image.png)\n",
+    "Trips/image.png": "the bridge",
+  });
+  const theirs = await directory(folder);
+  const { data } = (
+    await client.listItemBackrefs(folder, { edge_type: "in-folder" })
+  ).data;
+  for (const edge of data) trackItem(ctx, edge.from_id);
+  const note = () => readFileSync(join(theirs.dir, "Trips/Lisbon.md"), "utf8");
+  expect(note()).not.toContain("has-attachment");
+
+  renameSync(
+    join(mine.dir, "Trips/image.png"),
+    join(mine.dir, "Trips/bridge.png"),
+  );
+  for (const each of [mine, theirs]) value(await each.push());
+  expect(note()).toContain('has-attachment: ["[[bridge.png]]"]');
+});

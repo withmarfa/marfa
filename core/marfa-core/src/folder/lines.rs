@@ -643,9 +643,9 @@ impl Folder {
             });
         }
         for (OnDisk { raw, target, named }, found) in work.embeds.iter().zip(&by_path) {
-            let own = match target {
-                Target::At(path) => self
-                    .numbered_away(item_id, raw, path, &standing)?
+            let own = match (target, found) {
+                (Target::At(path), Some(Some(there))) => self
+                    .numbered_away(item_id, raw, (path, there), &standing)?
                     .filter(|id| !by_path.contains(&Some(Some(id.clone())))),
                 _ => None,
             };
@@ -1044,13 +1044,18 @@ impl Folder {
         &self,
         item_id: &str,
         raw: &str,
-        path: &str,
+        (path, there): (&str, &str),
         standing: &[String],
     ) -> Result<Option<String>> {
         let conn = self.core.conn()?;
         let Some(id) = recorded(&conn, item_id, "embed", raw, standing)? else {
             return Ok(None);
         };
+        // Otherwise a person saved the file there in place of the one the embed named.
+        let others = |edge: &Edge| edge.edge_type == LINK_EDGE && edge.from_id != item_id;
+        if !crate::store::edges_to(&conn, there)?.iter().any(others) {
+            return Ok(None);
+        }
         // By name alone: a wiki embed finds the nearest file of its name in any directory.
         Ok(state::bound_to_item(&conn, &id)?
             .filter(|bound| is_beside(name_of(&bound.path), name_of(path)))
