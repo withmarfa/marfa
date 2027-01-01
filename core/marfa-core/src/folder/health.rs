@@ -1562,6 +1562,7 @@ pub(in crate::folder) mod tests {
             over_limit: false,
         };
         let status = StatusReport {
+            left: Vec::new(),
             files: vec![
                 file("secret.md", None, "waiting"),
                 file("restored.md", Some("put_back"), "waiting"),

@@ -5504,7 +5504,7 @@ marfa folders directories [OPTIONS] <ID>
 
 ### marfa folders remove
 
-Make a directory stop following its folder: its own state under `.marfa` goes, and its files stay as plain files. Empty administrative directories remain. Refused while writes wait, except for a first sync still waiting to be confirmed, which this cancels, and except where another Marfa instance answers at the folder's server, which none of them can reach: the command then names each file holding a change the folder could not send, and how to send the changes there. Follows no symbolic link, and takes a path through one only where it is the path `folders list` shows. Where that path is gone, passes through a link, or holds state the registry does not show to be the directory's own, the directory is only taken off the list and nothing is deleted.
+Make a directory stop following its folder: its own state under `.marfa` goes, and its files stay as plain files. Empty administrative directories remain. Refused while writes wait, or while a change is left that no file here shows, which `folders conflicts` lists, except for a first sync still waiting to be confirmed, which this cancels, and except where another Marfa instance answers at the folder's server, which none of them can reach: the command then names each file holding a change the folder could not send, and how to send the changes there. Follows no symbolic link, and takes a path through one only where it is the path `folders list` shows. Where that path is gone, passes through a link, or holds state the registry does not show to be the directory's own, the directory is only taken off the list and nothing is deleted.
 
 Each other folder here waits for the directory until its next full sync ends, then holds every file that is missing. Run the command again for a folder that it says may still wait, or for a directory removed earlier.
 
@@ -5733,11 +5733,15 @@ marfa folders held [OPTIONS] <DIR>
 
 ### marfa folders conflicts
 
-List the files in conflict, and choose the text each one takes.
+List what a directory holds back, and settle it: files in conflict, refused files and changes left without a file.
 
 A file is in conflict when its item changed somewhere else too and Marfa can't keep both texts, as where the item's type requires its link. The item keeps the other text and the file keeps yours, and no change of the file is sent over the other text, until you choose.
 
-With `--use-item`, each named file takes its item's text, as the server holds it now. Marfa first keeps the file's own text under a name that starts with `.marfa-kept-`. `folders kept` lists it, and it stays until you delete it with `folders kept --discard`. `--use-item` also takes the path of a file in no conflict whose latest save was refused.
+With `--use-item`, each named file takes its item's text, as the server holds it now. Marfa first keeps the file's own text under a name that starts with `.marfa-kept-`. `folders kept` lists it, and it stays until you delete it with `folders kept --discard`.
+
+Both options also take the path of a file in no conflict whose latest save was refused, as `folders status` shows it. `--use-file` sends it again as it is, once its item is out of the bin, unless Marfa refused it on this computer: then correct the file, or use `--use-item`.
+
+The list also names each change that the server didn't take and that no file here shows, as when its file was deleted, moved to another folder or became another item. `--use-item` with its item's ID takes the change out of the directory and keeps a copy, which `folders kept` lists. `folders remove` refuses while one is left. Marfa can't send such a change again, since it could put an old draft over the item.
 
 With `--use-file`, each named file's text replaces its item's. Only what you changed is sent. Where Marfa can't tell which version you edited, it sends everything the file shows. If the item changed after you listed the file, your text replaces that change too, and the item's versions keep it.
 
@@ -5753,7 +5757,7 @@ marfa folders conflicts [OPTIONS] <DIR>
 
 | Option | Description |
 | --- | --- |
-| `--use-item <PATH>...` | Write its item's text to each of these files, by their paths in the directory. A subdirectory means every file in conflict beneath it, and `.` every one. |
+| `--use-item <PATH>...` | Write its item's text to each of these files, by their paths in the directory, or take out a change left without a file, by its item's ID. A subdirectory means every file in conflict beneath it, and `.` every one and every change left. |
 | `--use-file <PATH>...` | Send the text of each of these files to its item, by their paths in the directory. A subdirectory means every file in conflict beneath it, and `.` every one. |
 
 ### marfa folders forget

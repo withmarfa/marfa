@@ -416,7 +416,7 @@ impl Folder {
         }
     }
 
-    /// Takes the folder at `dir` off this machine: its own state goes and its files stay. Refused while writes wait, unless the first sync still waits to be confirmed or another instance answered at the folder's server. No symbolic link is followed.
+    /// Takes the folder at `dir` off this machine: its own state goes and its files stay. Refused while writes wait or the folder has the only copy of a change, unless the first sync still waits to be confirmed or another instance answered at the folder's server. No symbolic link is followed.
     pub fn remove_at(dir: impl AsRef<Path>) -> Result<Removal> {
         Folder::remove_waiting(dir.as_ref(), None, None, None)
     }

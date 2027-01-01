@@ -28,6 +28,7 @@ pub mod identity;
 mod in_step;
 mod judge;
 mod landing;
+mod left;
 mod lines;
 pub mod lists;
 mod made;
@@ -100,6 +101,7 @@ pub use health::CopyReport;
 pub use held::{HeldFile, Settle, Settled};
 pub use hold::Hold;
 pub use in_step::StepEvent;
+pub use left::LeftChange;
 pub use status::{FileStatus, FirstSyncStatus, Paused, StatusReport};
 pub use storage::StorageCause;
 #[cfg(unix)]
@@ -770,7 +772,7 @@ impl Folder {
         }
     }
 
-    /// Leaves the folder's files; refused while writes wait, unless the first
+    /// Leaves the folder's files; refused while writes wait or the folder has the only copy of a change, unless the first
     /// sync still waits to be confirmed, the folder's server was rolled back,
     /// or another instance answered at its server, which no write from it can
     /// reach, and its server does not now answer as the copy's own instance.
@@ -800,14 +802,25 @@ impl Folder {
                 files: self.unsent_files(&waiting)?,
                 why: Some(why),
             }
-        } else if waiting.is_empty() {
-            UnsentChanges::default()
         } else {
-            return Err(CoreError::Invalid(format!(
-                "{} has {} write(s) not yet sent; push it first, or they are lost with the folder",
-                self.root.display(),
-                waiting.len()
-            )));
+            let left = match self.awaiting_confirmation()? {
+                true => Vec::new(),
+                false => self.left_changes()?,
+            };
+            if !waiting.is_empty() || !left.is_empty() {
+                let mut said = vec![self.still_holds(&waiting, &left)];
+                let mut held = self.conflict_flags()?;
+                held.retain(|file| {
+                    left.iter()
+                        .all(|left| file.item.as_ref() != Some(&left.item))
+                });
+                for file in held {
+                    said.push(format!("{} is held: {}", file.path, file.reason));
+                }
+                said.extend(left.iter().map(LeftChange::said));
+                return Err(CoreError::Invalid(said.join(". ")));
+            }
+            UnsentChanges::default()
         };
         if let Some(registry) = Registry::located() {
             registry.unregister(&self.root, elsewhere::listed_store(&self.core).as_deref())?;
@@ -829,6 +842,23 @@ impl Folder {
             ))
         })?;
         Ok((unsent, report))
+    }
+
+    fn still_holds(&self, waiting: &[crate::model::QueuedWrite], left: &[LeftChange]) -> String {
+        let pushed = waiting.iter().filter(|row| {
+            conflicts::stands_off(row).is_none() && left.iter().all(|left| left.write.id != row.id)
+        });
+        let root = self.root.display();
+        match pushed.count() {
+            0 => {
+                format!(
+                    "{root} holds changes that no push sends, and removing it now would lose them"
+                )
+            }
+            count => format!(
+                "{root} has {count} write(s) not yet sent; push it first, or they are lost with the folder"
+            ),
+        }
     }
 
     fn another_instance_answers(&self) -> Result<bool> {
@@ -2027,6 +2057,8 @@ mod late_embed_tests;
 
 #[cfg(test)]
 mod kept_move_tests;
+#[cfg(test)]
+mod left_tests;
 #[cfg(test)]
 mod moved_refused_tests;
 #[cfg(test)]

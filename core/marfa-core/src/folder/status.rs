@@ -44,6 +44,8 @@ pub struct FileStatus {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct StatusReport {
     pub files: Vec<FileStatus>,
+    /// The changes that no file here shows, each with why it stands and how to take it out.
+    pub left: Vec<super::LeftChange>,
     pub paused: Paused,
     /// What waits for the person to confirm it. A removal that a confirm answered for and left paused is in `paused` alone.
     pub to_confirm: Vec<super::ToConfirm>,
@@ -162,7 +164,7 @@ impl Folder {
             .and_then(|row| super::over_limit_held(row.reason.as_deref()?, row.refusal.as_ref())))
     }
 
-    fn refused_creates(&self, item_id: &str, sent: i64) -> Result<Vec<QueuedWrite>> {
+    pub(super) fn refused_creates(&self, item_id: &str, sent: i64) -> Result<Vec<QueuedWrite>> {
         crate::store::read_writes(
             &*self.core.conn()?,
             "WHERE item_id = ?1 AND kind = ?2 AND verdict = ?3 AND sent = ?4",
@@ -493,6 +495,7 @@ impl Folder {
             .count();
         Ok(StatusReport {
             files,
+            left: self.left_listed()?,
             directories: walked
                 .directories
                 .into_iter()
@@ -588,7 +591,7 @@ impl Folder {
                 entry.because(super::CONFLICT, said)
             }
             (None, Some(reason)) if refused.as_ref() == Some(reason) => FileStatus {
-                reason: Some(self.refused_said(&bound.path, reason)),
+                reason: Some(self.refused_said(bound, reason)),
                 ..entry
             },
             _ => entry,

@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -14,6 +15,7 @@ import { BindingDevice } from "../../device/binding-adapter.js";
 import { CliFolder } from "../../device/cli-adapter.js";
 import { withFault } from "../../utils/device-faults.js";
 import { runJob } from "../../utils/own-blob-server.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import {
   queue,
@@ -1372,6 +1374,7 @@ describe("a file in conflict that no copy can settle", () => {
       const [file] = value(await f.folder.status()).files;
       expect(file).toMatchObject({ status: "held", flag: "refused" });
       expect(file?.reason).toContain("--use-item=Note.md");
+      expect(file?.reason?.includes("--use-file=")).toBe(by === "server");
       expect(left.not_settled[0]?.reason).toContain(file?.reason);
       expect(f.text()).toContain("mine, later\n");
       const done = value(await f.folder.settleConflicts("item", "Note.md"));
@@ -1410,6 +1413,132 @@ describe("a file in conflict that no copy can settle", () => {
       expect(value(await f.folder.conflicts()).conflicts).toHaveLength(1);
       expect(await f.item()).toMatchObject({ body: "their text 1\n" });
       expect(f.text()).toContain("mine, later\n");
+    },
+    TIMEOUT,
+  );
+
+  it.each(["taken out", "taken out at once", "restored"])(
+    "names the changes of a note deleted while it was in conflict, until they are %s",
+    async (end) => {
+      const f = await inConflict(`deleted-${end.replaceAll(" ", "-")}`);
+      await f.push(false);
+      rmSync(join(f.folder.dir, "Note.md"));
+      if (end !== "taken out at once") {
+        await f.push(false);
+        await pastTheGrace();
+        await f.push(false);
+        const { left } = value(await f.folder.status());
+        expect(left.map(({ item }) => item)).toEqual([f.id, f.id]);
+      }
+      const refused = await f.folder.remove();
+      expect(refused.ok).toBe(false);
+      expect(JSON.stringify(refused)).toContain(`--use-item=${f.id}`);
+      if (end === "restored") {
+        const restored = await w.client().restoreItem(f.id);
+        expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+        await f.push(false);
+        expect(f.text()).toContain("mine, later\n");
+        expect(value(await f.folder.conflicts())).toMatchObject({
+          conflicts: [{ path: "Note.md" }],
+          left: [],
+        });
+        return;
+      }
+      const done = value(await f.folder.settleConflicts("item", f.id));
+      expect(done).toMatchObject({ not_settled: [], exit: 0 });
+      expect(kept(f).sort()).toEqual(["mine\n", "mine, later\n"]);
+      expect(value(await f.folder.status()).left).toEqual([]);
+      value(await f.folder.remove());
+    },
+    TIMEOUT,
+  );
+
+  it.each(["link", "text", "notes", "title"])(
+    "keeps a new note's refused save only where more than its link changed: %s",
+    async (end) => {
+      // A title no other item has, so that the link below is one.
+      const name = `${fresh(end)}.md`;
+      const { folder, id } = await followed(`new-${end}`, {
+        linked: true,
+        name,
+        // The create sets it, and no file shows it.
+        defaults: { extra: "set by the folder" },
+      });
+      const client = w.client();
+      const { type } = (await client.getItem(id)).data.item;
+      const url = `https://${randomUUID()}.example`;
+      await client.createItem({ type, properties: { url } });
+      const path = join(folder.dir, "Shop.md");
+      const text = `my words [[${name.replace(".md", "")}]]`;
+      const title = end === "title" ? "title: mine\n" : "";
+      const front = `url: ${url}\n${title}notes: mine`;
+      writeFileSync(path, `---\n${front}\n---\n${text}\n`);
+      value(await folder.pushSendOnly());
+      const shop = async () =>
+        value(await folder.status()).files.find((f) => f.path === "Shop.md");
+      const refused = (await shop())?.item_id;
+      expect((await shop())?.reason, "the witness").toContain("was refused");
+
+      let saved = readFileSync(path, "utf8").replace(url, `${url}/mine`);
+      if (end !== "link") {
+        const was = end === "text" ? "my words" : `${end}: mine`;
+        expect(saved).toContain(was);
+        saved = saved.replace(
+          was,
+          end === "text" ? "others" : `${end}: theirs`,
+        );
+      }
+      writeFileSync(path, saved);
+      value(await folder.push());
+      expect(await shop()).toMatchObject({ status: "in_step" });
+      const { left } = value(await folder.status());
+      expect(left.map(({ item }) => item)).toEqual(
+        end === "link" ? [] : [refused],
+      );
+      expect((await folder.remove()).ok).toBe(end === "link");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "takes the change of a file in conflict that moved to another folder out of the one it left",
+    async () => {
+      const f = await inConflict("moved-away");
+      const client = w.client();
+      const { type } = (await client.getItem(f.id)).data.item;
+      const made = await client.createFolder({
+        title: fresh("other"),
+        query: { types: [type] },
+        defaults: { type },
+      });
+      const root = join(f.folder.dir, "..");
+      const other = new CliFolder(join(root, "Other"), {
+        binary: requireBinary(),
+        url: w.url,
+        key: w.original.workingKey,
+        registry: join(root, "folders.json"),
+      });
+      value(await other.add(made.data!.item.id));
+      value(await other.push());
+      const moved = join(other.dir, "Note.md");
+      renameSync(join(f.folder.dir, "Note.md"), moved);
+      await f.push(false);
+      value(await other.push());
+      await pastTheGrace();
+      await f.push(false);
+      const before = readFileSync(moved, "utf8");
+      const { left } = value(await f.folder.status());
+      expect(left.map(({ item }) => item)).toEqual([f.id, f.id]);
+      expect(value(await f.folder.conflicts())).toMatchObject({
+        conflicts: [],
+        left,
+      });
+      const done = value(await f.folder.settleConflicts("item", "Note.md"));
+      expect(done).toMatchObject({ not_settled: [], exit: 0 });
+      expect(kept(f).sort()).toEqual(["mine\n", "mine, later\n"]);
+      expect(value(await f.folder.status()).left).toEqual([]);
+      expect(readFileSync(moved, "utf8")).toBe(before);
+      value(await f.folder.remove());
     },
     TIMEOUT,
   );

@@ -800,6 +800,21 @@ pub(super) fn refused(
         .collect())
 }
 
+// Whether the item holds everything that an edit changed.
+pub(super) fn item_has(conn: &Connection, row: &QueuedWrite, item: &str) -> Result<bool> {
+    let Some(item) = server_item(conn, item)? else {
+        return Ok(false);
+    };
+    let held = serde_json::to_value(&item)?;
+    Ok(changed_by(conn, row)?.iter().all(|field| match field {
+        Field::Property(name) | Field::Removed(name) => same(
+            present(item.properties.get(name)),
+            present(row.body["properties"].get(name)),
+        ),
+        line => held[line.name()] == row.body[line.name()],
+    }))
+}
+
 pub(super) fn carries(body: &Value, field: &Field) -> bool {
     match field {
         Field::Property(name) | Field::Removed(name) => {

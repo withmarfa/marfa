@@ -2085,6 +2085,12 @@ pub fn journaled_at(
         .optional()?)
 }
 
+/// Whether the deletion of the item's file is on hold, at a place that can be read.
+pub fn gone_on_hold(conn: &Connection, path: &str, item_id: &str) -> Result<bool, CoreError> {
+    let gone = journaled_at(conn, path, item_id)?;
+    Ok(gone.is_some_and(|gone| gone.held() && gone.away().is_none()))
+}
+
 const JOURNALED: &str = "path, item_id, missing_since, kept, reason, identity, content_hash, waits_on, unanswered, away";
 
 fn journaled_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Journaled> {

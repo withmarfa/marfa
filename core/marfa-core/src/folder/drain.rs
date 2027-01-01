@@ -855,7 +855,22 @@ impl Folder {
             let rows = writes_of(&conn, &was)?;
             settle(&conn, &mut record.bound, &rows, (&catalog, &edge_types))?;
             if record.bound != was {
-                record.keep(&conn)?;
+                let tx = conn.unchecked_transaction()?;
+                record.keep(&tx)?;
+                let now = &record.bound.writes.refused;
+                let stands =
+                    |one: &state::Refused| now.iter().any(|still| still.write == one.write);
+                for gone in was.writes.refused.iter().filter(|one| !stands(one)) {
+                    // Only here while the item lacks it: no history has a refused save.
+                    if let Some(write) = &gone.write
+                        && let Some(row) = crate::store::queued_write(&tx, write)?
+                        && row.kind == WriteKind::UpdateItem
+                        && basing::item_has(&tx, &row, &was.item_id)?
+                    {
+                        crate::store::discard(&tx, write)?;
+                    }
+                }
+                tx.commit()?;
             }
         }
         Ok(())

@@ -8,8 +8,8 @@ use serde::Serialize;
 use super::bases::{Apart, Bases, Generation, How, InCopy, Mapped, Since, print_at};
 use super::lines::{self, EdgeWork, Part};
 use super::{
-    BoundFiles, Catalog, CoreError, Flagged, Folder, Hold, ItemState, Map, Resolver, ScanReport,
-    Unsure, Value, basing, bytes_of, embeds, fields, joined, landing, shown, state, title_of,
+    BoundFiles, Catalog, CoreError, Flagged, Folder, Hold, Item, ItemState, Map, Resolver,
+    ScanReport, Unsure, Value, basing, bytes_of, embeds, fields, landing, shown, state, title_of,
     watch,
 };
 use crate::Result;
@@ -77,6 +77,9 @@ pub struct ConflictSettled {
     /// What a later push still does for the file, and why.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waits: Option<String>,
+    /// Whether it was a left change, which `path` names by its item's ID.
+    #[serde(skip)]
+    pub left: bool,
 }
 
 #[derive(Clone)]
@@ -125,14 +128,58 @@ fn ancestor(row: &QueuedWrite) -> Option<(i64, Map<String, Value>)> {
     Some((ancestor["version"].as_i64()?, held.clone()))
 }
 
+// Whether a person can send the refused change again, or take it back. A hold that refused one sends it by itself.
+fn resends(refused: &state::Refused) -> bool {
+    use state::Change::{AddTag, Edit, RemoveTag, State};
+    matches!(refused.change, Edit | AddTag(_) | RemoveTag(_) | State(_))
+        && !super::held_by_removal(refused)
+}
+
+// Queues each refused tag and state again, and lets go of one the item has by now.
+fn send_again(tx: &Connection, item: &Item, bound: &mut state::Bound) -> Result<()> {
+    let (again, kept) = std::mem::take(&mut bound.writes.refused)
+        .into_iter()
+        .partition(|one| resends(one) && one.change != state::Change::Edit);
+    bound.writes.refused = kept;
+    let again: Vec<state::Refused> = again;
+    for refused in again {
+        let id = &item.id;
+        let queued = match &refused.change {
+            state::Change::AddTag(tag) if !item.tags.contains(tag) => {
+                crate::write::add_tag_in(tx, id, tag)?
+            }
+            state::Change::RemoveTag(tag) if item.tags.contains(tag) => {
+                crate::write::remove_tag_in(tx, id, tag)?
+            }
+            state::Change::State(state) if *state != item.state => {
+                let kind = WriteKind::TransitionItem;
+                crate::write::transition_in(tx, id, kind, *state, Some(item.state), "{}")?
+            }
+            _ => continue,
+        };
+        bound.writes.queued.push(state::Queued {
+            id: queued.id,
+            save: refused.save,
+            line: None,
+            default: false,
+        });
+    }
+    Ok(())
+}
+
+fn outside_bin(tx: &Connection, id: &str) -> Result<Item> {
+    basing::server_item(tx, id)?
+        .filter(|item| item.version > 0 && item.state != ItemState::Trashed)
+        .ok_or_else(|| {
+            CoreError::Invalid("its item is in the bin or gone; restore the item first".into())
+        })
+}
+
 // Why the latest save of a file whose item the server holds was refused, by the server or by this device.
 pub(super) fn refused_save(conn: &Connection, bound: &state::Bound) -> Result<Option<String>> {
     let held = bound.held.as_ref().map(Hold::shown);
     let held = held.filter(|(flag, _)| *flag == "refused");
-    let edit = |refused: &&state::Refused| {
-        refused.change == state::Change::Edit && !super::held_by_removal(refused)
-    };
-    let refused = || bound.writes.refused.iter().rev().find(edit);
+    let refused = || bound.writes.refused.iter().rev().find(|one| resends(one));
     let why = held.map(|(_, why)| why);
     let Some(why) = why.or_else(|| Some(refused()?.reason.clone())) else {
         return Ok(None);
@@ -231,7 +278,7 @@ fn let_go(tx: &Connection, file: &Conflicted) -> Result<LetGo> {
 }
 
 impl Folder {
-    fn settles(&self, text: &str, path: &str) -> String {
+    pub(super) fn settles(&self, text: &str, path: &str) -> String {
         let (dir, path) = (self.root.to_string_lossy(), watch::shell_word(path));
         let dir = watch::shell_word(&dir);
         format!("`marfa folders conflicts {dir} --use-{text}={path}`")
@@ -246,11 +293,19 @@ impl Folder {
         )
     }
 
-    pub(super) fn refused_said(&self, path: &str, why: &str) -> String {
+    pub(super) fn refused_said(&self, bound: &state::Bound, why: &str) -> String {
+        let path = &bound.path;
+        let latest = bound.writes.refused.iter().rev().find(|one| resends(one));
+        let here = bound.held.as_ref().is_some_and(Hold::local_refusal);
+        let send = match !here && latest.is_some_and(|one| one.write.is_some()) {
+            true => format!(" To send it as it is, run {}.", self.settles("file", path)),
+            false => String::new(),
+        };
         format!(
-            "{}. Correct the file and push it again, or take the item's text with {}, which keeps yours",
+            "its latest save was refused: {}. Correct the file and push it again.{send} To take the item's text, run {}; Marfa keeps yours, and `marfa folders kept {}` lists it",
             why.trim_end_matches('.'),
             self.settles("item", path),
+            watch::shell_word(&self.root.to_string_lossy()),
         )
     }
 
@@ -470,6 +525,10 @@ impl Folder {
         for row in crate::store::edits_in_conflict(&conn)? {
             let item = row.item_id.as_deref().unwrap_or_default();
             for bound in state::every_bound_to_item(&conn, item)? {
+                // `left_changes` lists it.
+                if state::gone_on_hold(&conn, &bound.path, item)? {
+                    continue;
+                }
                 add(bound, &row);
             }
         }
@@ -510,7 +569,7 @@ impl Folder {
         folder.conflicts()
     }
 
-    /// Settles each file in conflict that `paths` name, as `held_named` reads them, with the text the person chose, and changes no other file. The item's text also settles a file that a path names itself and whose latest save was refused. A file that can't be settled is said.
+    /// Settles each file in conflict that `paths` name, as `held_named` reads them, with the text the person chose, and changes no other file. Either text also settles a file that a path names itself and whose latest save was refused, and the item's takes out a left change that its item's ID names, with a copy kept. What can't be settled is said.
     pub fn settle_conflicts(
         &self,
         paths: &[String],
@@ -528,15 +587,19 @@ impl Folder {
         // A copy cut off while it is built again tells nothing of an item.
         crate::store::refuse_unless_usable(&*self.core.conn()?)?;
         let mut done = ConflictsSettled::default();
+        let left = match text {
+            ConflictText::Item => self.take_left_out(paths, unread.as_deref(), &mut done)?,
+            ConflictText::File => Default::default(),
+        };
         let mut chosen = BTreeMap::new();
         let conflicted = self.conflicted()?;
         for (name, mut files) in paths.iter().zip(known) {
             if files.is_empty() {
                 files = self.named(name, text, &conflicted)?;
             }
-            if files.is_empty() {
-                let none = "nothing there is in conflict";
-                done.not_settled.push(Unsure::why(name, none));
+            if files.is_empty() && !left.contains(name) {
+                done.not_settled
+                    .push(Unsure::why(name, "nothing there is in conflict"));
             }
             for file in files {
                 let file = self.as_now(file, &conflicted)?;
@@ -559,10 +622,14 @@ impl Folder {
     ) -> Result<Vec<Conflicted>> {
         let named = |file: &&Conflicted| super::held::names_held(name, &file.path);
         let mut files: Vec<Conflicted> = conflicted.iter().filter(named).cloned().collect();
-        if files.is_empty() && text == ConflictText::Item {
+        if files.is_empty() {
             let conn = self.core.conn()?;
+            // To say that the item of one is in the bin.
+            let binned = |bound: &state::Bound| {
+                text == ConflictText::File && bound.writes.refused.iter().any(resends)
+            };
             if let Some(bound) = state::bound_at(&conn, name)?
-                && refused_save(&conn, &bound)?.is_some()
+                && (binned(&bound) || refused_save(&conn, &bound)?.is_some())
             {
                 files.push(Conflicted {
                     path: bound.path,
@@ -643,6 +710,7 @@ impl Folder {
                 path: beside.unwrap_or(file.path),
                 kept: Some(kept),
                 waits: waits.or_else(|| unread.map(stale)),
+                left: false,
             });
         }
     }
@@ -654,9 +722,6 @@ impl Folder {
             return Err(self.missing(&file.path));
         };
         let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
-        let failed = |error: std::io::Error| CoreError::Io(error.to_string());
-        let place = self.place_dir(dir).map_err(failed)?;
-        let at = landing::identity(&place.metadata().map_err(failed)?);
         let settled = self.core.queueing(|tx| {
             let LetGo {
                 mut bound, beside, ..
@@ -670,24 +735,18 @@ impl Folder {
                 .presentation
                 .and_then(|_| now.unreadable.is_none().then(shown));
             bound.writes.misread = false;
+            bound.writes.refused.retain(|refused| !resends(refused));
             if beside.is_none() {
                 state::bind(tx, &bound)?;
             }
             // On disk before the edits are gone, and only once nothing can refuse to let them go: a stop here leaves a text too many, never none.
             let bytes = now.source.as_deref().unwrap_or_default();
-            let kept = state::Retained {
-                dir: dir.into(),
-                dir_at: at,
-                aside: dir.into(),
-                aside_at: at,
-                retained: landing::keep_text(&place, name, bytes).map_err(failed)?,
-                base: None,
-            };
-            state::set_retained(tx, &kept)?;
+            let kept = self.keep_bytes(tx, dir, name, bytes)?;
             landing::crash_if_named(&now.path, "crash-after-text-kept");
-            Ok((joined(dir, &kept.retained.kept), beside))
+            Ok((kept, beside))
         })?;
         if settled.1.is_some() {
+            let failed = |error: std::io::Error| CoreError::Io(error.to_string());
             let kept = |found: &[u8]| state::hash(found) == now.hash;
             let removed = self.remove_file(&*self.core.conn()?, &now.path, kept);
             removed.and_then(|_| self.flush_landed()).map_err(failed)?;
@@ -706,9 +765,13 @@ impl Folder {
         for more in [true, true, false] {
             let mut chosen = Vec::new();
             for file in files {
-                match file.why.as_ref().map(|_| self.stand_on_newest(&file)) {
-                    Some(Err(error)) => done.leave(file.path, error),
-                    _ => chosen.push(file),
+                let ready = match file.why {
+                    Some(_) => self.stand_on_newest(&file),
+                    None => self.stand_refused(&file),
+                };
+                match ready {
+                    Err(error) => done.leave(file.path, error),
+                    Ok(()) => chosen.push(file),
                 }
             }
             files = Vec::new();
@@ -733,6 +796,7 @@ impl Folder {
                         path: file.path,
                         kept: None,
                         waits,
+                        left: false,
                     }),
                     Err(error) => done.leave(file.path, error),
                 }
@@ -753,11 +817,7 @@ impl Folder {
             .filter(|bound| bound.item_id == file.item)
             .ok_or_else(|| self.missing(&file.path))?;
         if let Some(why) = refused_save(&conn, &bound)? {
-            let why = format!(
-                "its text was refused: {}",
-                self.refused_said(&file.path, &why)
-            );
-            return Err(CoreError::Invalid(why));
+            return Err(CoreError::Invalid(self.refused_said(&bound, &why)));
         }
         if let Some(held) = bound.held.as_ref().filter(|held| held.unproven()) {
             return Err(CoreError::Invalid(held.shown().1));
@@ -769,6 +829,30 @@ impl Folder {
                 .any(edits);
         let why = unread.map(|why| format!(" ({why})")).unwrap_or_default();
         Ok(waits.then(|| format!("the next push sends its text{why}")))
+    }
+
+    // Has the scan that follows send a refused save again. The refusal stays until the server answers.
+    fn stand_refused(&self, file: &Conflicted) -> Result<()> {
+        self.core.queueing(|tx| {
+            let Some(mut bound) =
+                state::bound_at(tx, &file.path)?.filter(|bound| bound.item_id == file.item)
+            else {
+                return Ok(());
+            };
+            let refused = bound.writes.refused.iter().any(resends);
+            if !refused && refused_save(tx, &bound)?.is_none() {
+                return Ok(());
+            }
+            if !self.is_file(self.root.join(&file.path)) {
+                return Err(self.missing(&file.path));
+            }
+            let item = outside_bin(tx, &file.item)?;
+            send_again(tx, &item, &mut bound)?;
+            if refused_save(tx, &bound)?.is_some() {
+                bound.content_hash = state::UNTAKEN.into();
+            }
+            state::bind(tx, &bound)
+        })
     }
 
     // Records the item as it is now as what the file showed of each field in conflict, in the step that withdraws the edits: a scan then sends the file's text as an edit of that version, also after a stop here.
@@ -794,13 +878,7 @@ impl Folder {
                     "its item has the file {own} here too; put your text in that one, then run {item} for this one"
                 )));
             }
-            let item = basing::server_item(tx, &file.item)?
-                .filter(|item| item.state != ItemState::Trashed)
-                .ok_or_else(|| {
-                    CoreError::Invalid(
-                        "its item is in the bin or gone; restore the item first".into(),
-                    )
-                })?;
+            let item = outside_bin(tx, &file.item)?;
             let print = print_at(tx, &item.id, item.version)?;
             let shows = || -> BTreeSet<String> {
                 if bytes_of(&item, catalog).is_some() {
@@ -857,6 +935,7 @@ impl Folder {
                     .any(|edit| edit.kind == WriteKind::UpdateItem && edit.body[key].is_string())
             };
             shown::ask_again(tx, &item, now.line, asks)?;
+            send_again(tx, &item, &mut bound)?;
             state::bind(tx, &bound)
         })?;
         landing::crash_if_named(&now.path, "crash-after-edits-let-go");
@@ -865,7 +944,7 @@ impl Folder {
 }
 
 impl ConflictsSettled {
-    fn leave(&mut self, path: String, error: CoreError) {
+    pub(super) fn leave(&mut self, path: String, error: CoreError) {
         let why = match error {
             CoreError::Invalid(why) => why,
             error => error.to_string(),

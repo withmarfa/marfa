@@ -1314,6 +1314,7 @@ export interface StatusReport {
   beneath_waiting?: string;
   beneath_waiting_reason?: string;
   directories: FlaggedFile[];
+  left: LeftChange[];
   files: Array<{
     path: string;
     item_id?: string;
@@ -1510,6 +1511,15 @@ export interface ConflictedFile {
   path: string;
   item: string;
   reason: string;
+}
+
+/** A change the folder keeps that no file there shows. */
+export interface LeftChange {
+  item: string;
+  title?: string;
+  path?: string;
+  reason: string;
+  bytes?: number;
 }
 
 export interface ConflictsSettled {
@@ -1816,7 +1826,9 @@ export class CliFolder {
     ]);
   }
 
-  async conflicts(): Promise<Outcome<{ conflicts: ConflictedFile[] }>> {
+  async conflicts(): Promise<
+    Outcome<{ conflicts: ConflictedFile[]; left: LeftChange[] }>
+  > {
     return this.run(["folders", "conflicts", this.dir]);
   }
 
