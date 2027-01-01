@@ -227,6 +227,8 @@ pub fn restore(
             last_activity_at: &last_activity_at,
             restored_at: restored_at.as_deref(),
             mark: mark.as_ref(),
+            archived_before_trash: mark.is_some()
+                && line.get("archived_before_trash") == Some(&Value::Bool(true)),
             state_writer: state_writer.as_ref(),
             retained_from: (state == "trashed").then_some(retained_from),
         },

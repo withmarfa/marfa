@@ -2913,8 +2913,17 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     fn brought_back(&self, row: &Item) -> Result<Vec<String>> {
         let mut carried = Vec::new();
         for back in plan::returning(&self.gate(), row)? {
-            let item = self.moved_out(&back.item, "active")?;
-            self.unit.audit("item", &item.id, None)?;
+            let state = if back.item.archived_before_trash {
+                "archived"
+            } else {
+                "active"
+            };
+            let item = self.moved_out(&back.item, state)?;
+            self.unit.audit(
+                "item",
+                &item.id,
+                Some(json!({ "from_state": back.item.state, "to_state": state })),
+            )?;
             self.unit.announce(&Event {
                 event_type: "item.restored",
                 item_id: &item.id,

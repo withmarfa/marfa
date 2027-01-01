@@ -138,8 +138,13 @@ fn one(
         head.trashed_by_server = None;
         let item = with_properties(&head, &row.properties)?;
         let trashed_by: Option<&Writer> = row.trashed_by.as_ref();
+        let archived = if row.archived_before_trash {
+            "\"archived_before_trash\":true,"
+        } else {
+            ""
+        };
         format!(
-            "{{\"item\":{item},\"metadata\":{metadata},\"writer\":{},\"restored_at\":{},\
+            "{{\"item\":{item},\"metadata\":{metadata},\"writer\":{},\"restored_at\":{},{archived}\
              \"trashed_by\":{},\"state_writer\":{},\"lending_blobs\":{},\
              \"lending_extensions\":{}}}",
             print(&writer)?,

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use rusqlite::{
     Connection, OptionalExtension, Row, Statement, ToSql, Transaction, params, params_from_iter,
@@ -26,7 +26,7 @@ const ITEM: &str = concat!(
      capture_latitude, capture_longitude, link, trashed_by_kind, trashed_by_id, \
      trashed_by_name, trashed_with, trashed_with_type, went_with_hosts, last_activity_at, \
      state_writer_kind, state_writer_id, state_writer_name, restored_at, fingerprint, \
-     only_source_wrote, read_only_reason, ",
+     only_source_wrote, read_only_reason, archived_before_trash, ",
     retained_from!(),
     " FROM items"
 );
@@ -119,7 +119,8 @@ fn item_of(row: &Row<'_>) -> rusqlite::Result<Item> {
         fingerprint: row.get(28)?,
         only_source_wrote: row.get(29)?,
         read_only_reason: row.get(30)?,
-        retained_from: row.get(31)?,
+        archived_before_trash: row.get(31)?,
+        retained_from: row.get(32)?,
     })
 }
 
@@ -561,6 +562,7 @@ pub(super) fn move_state(tx: &Transaction<'_>, item: &Item, to: &Moved<'_>) -> R
          trashed_by_kind = ?4, trashed_by_id = ?5, trashed_by_name = ?6, \
          updated_at = ?7, last_activity_at = MAX(last_activity_at, ?7), \
          trashed_with = ?8, trashed_with_type = ?9, went_with_hosts = ?10, \
+         archived_before_trash = (?8 IS NOT NULL AND state = 'archived'), \
          state_writer_kind = ?11, state_writer_id = ?12, state_writer_name = ?13, \
          only_source_wrote = only_source_wrote AND ?14 WHERE seq = ?1",
     )?
@@ -634,6 +636,22 @@ pub(super) fn selected(tx: &Transaction<'_>, ids: &[String]) -> Result<Vec<super
             })
         })
         .collect()
+}
+
+pub(super) fn takers_first(tx: &Transaction<'_>, ids: Vec<String>) -> Result<Vec<String>> {
+    let listed = serde_json::to_string(&ids)
+        .map_err(|_| crate::app::refusal::Refusal::internal("a list of IDs did not print"))?;
+    let mut statement = tx.prepare_cached(
+        "WITH listed (id) AS MATERIALIZED (SELECT value FROM json_each(?1)) \
+         SELECT id FROM items WHERE id IN listed AND trashed_with IN listed",
+    )?;
+    let taken = statement
+        .query_map([listed], |row| row.get(0))?
+        .collect::<rusqlite::Result<HashSet<String>>>()?;
+    let (last, mut ordered): (Vec<String>, Vec<String>) =
+        ids.into_iter().partition(|id| taken.contains(id));
+    ordered.extend(last);
+    Ok(ordered)
 }
 
 pub(super) fn types_of(tx: &Transaction<'_>, ids: &[String]) -> Result<Vec<String>> {
@@ -1352,6 +1370,7 @@ pub(super) struct Restoring<'a> {
     pub last_activity_at: &'a str,
     pub restored_at: Option<&'a str>,
     pub mark: Option<&'a Mark>,
+    pub archived_before_trash: bool,
     pub state_writer: Option<&'a Writer>,
     pub retained_from: Option<&'a str>,
 }
@@ -1367,10 +1386,10 @@ pub(super) fn insert_restored(
          capture_latitude, capture_longitude, writer_kind, writer_id, writer_name, link, \
          trashed_by_kind, trashed_by_id, trashed_by_name, restored_at, last_activity_at, \
          trashed_with, trashed_with_type, state_writer_kind, state_writer_id, state_writer_name, \
-         fingerprint, only_source_wrote, read_only_reason, retained_from) \
+         fingerprint, only_source_wrote, read_only_reason, retained_from, archived_before_trash) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, jsonb(?7), ?8, ?22, ?9, ?10, ?11, ?23, ?12, ?13, ?14, \
          ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, \
-         ?34)",
+         ?34, ?35)",
     )?;
     let digest = row_digest(row)?;
     statement.execute(params![
@@ -1408,6 +1427,7 @@ pub(super) fn insert_restored(
         row.by_source,
         row.read_only_reason,
         kept.retained_from,
+        kept.archived_before_trash,
     ])?;
     clear_tombstones(tx, row.type_id, row.link, row.source, row.source_id)?;
     crate::app::connectors::drop_purged_links(tx, row.id)?;
