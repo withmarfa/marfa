@@ -2812,6 +2812,31 @@ describe("what a pull does with a file whose item is purged", () => {
     expect(status.ok && status.value.files).toEqual([]);
   });
 
+  it("places nothing for an item that goes to the bin before its placement is queued, and takes its file away at the next pull", async () => {
+    harness = await folderHarness("folder-binned-before-placement", {
+      items: { "core.note": [{ item: purged }] },
+    });
+    scriptFolderWrites(harness);
+    const pulled = await withFault(`trash-before-placement=${purged.id}`, () =>
+      harness!.folder.pull(),
+    );
+    expect(
+      pulled.ok,
+      `a placement of an item in the bin ended the pull: ${JSON.stringify(pulled)}`,
+    ).toBe(true);
+    if (!pulled.ok) return;
+    expect(pulled.value.placed).toBe(0);
+    const queued = await harness.folder.device().queue();
+    expect(
+      queued.ok && queued.value.filter((row) => row.kind === "create_edge"),
+      "a placement was queued from an item in the bin",
+    ).toEqual([]);
+    expect(existsSync(join(harness.dir, "going.md"))).toBe(true);
+    const next = await harness.folder.pull();
+    expect(next.ok, JSON.stringify(next)).toBe(true);
+    expect(existsSync(join(harness.dir, "going.md"))).toBe(false);
+  });
+
   it("lets go of a refused placement once its item is purged", async () => {
     const edges = new EdgeDoor();
     edges.placing = (edge) =>

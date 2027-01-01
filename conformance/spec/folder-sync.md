@@ -722,11 +722,19 @@ If an item leaves the working copy before a pull queues its placement, then a de
 
 **Tests:** `device/folders-identity.test.ts › places nothing for an item purged before its placement is queued, and takes its file away at the next pull`.
 
+### `folder-sync/pull-binned-item-placement`
+
+If an item goes to the bin before a pull queues its placement, then a device MUST NOT queue a placement for that item.
+
+**Reason:** the server refuses a link from an item in the bin. The next pull takes the item's file away.
+
+**Tests:** `device/folders-identity.test.ts › places nothing for an item that goes to the bin before its placement is queued, and takes its file away at the next pull`.
+
 ### `folder-sync/pull-gone-item-continue`
 
-If an item leaves the working copy during a pull, then a device MUST continue the pull without failing solely because that item is gone.
+If an item leaves the working copy or goes to the bin during a pull, then a device MUST continue the pull without failing solely because of that item.
 
-**Tests:** `device/folders-identity.test.ts › writes no file for an item purged while the pull writes it, and reads the copy again`, `device/folders-identity.test.ts › places nothing for an item purged before its placement is queued, and takes its file away at the next pull`.
+**Tests:** `device/folders-identity.test.ts › writes no file for an item purged while the pull writes it, and reads the copy again`, `device/folders-identity.test.ts › places nothing for an item purged before its placement is queued, and takes its file away at the next pull`, `device/folders-identity.test.ts › places nothing for an item that goes to the bin before its placement is queued, and takes its file away at the next pull`.
 
 ### `folder-sync/pull-retry-copy`
 

@@ -760,9 +760,25 @@ When a device renders a file, a device MUST omit its `in-folder` edge from front
 
 ### `folder-files/placement-give-way-duplicate`
 
-When another device's existing placement causes this device's placement create to be refused as a duplicate, a device MUST follow the accepted placement.
+When another device's existing placement causes this device's placement create to be refused as a duplicate, a device MUST follow the accepted placement, except where `folder-files/placement-saved-wins` moves it.
 
 **Tests:** `device/folders-placement.test.ts › follows the placement another Mac made first, and leaves no refusal behind`, `device/fidelity.test.ts › matches the refusal of a second placement of one item in one folder`.
+
+### `folder-files/placement-saved-wins`
+
+If the server refuses as a duplicate the placement a device queued with the item it made from a person's new file, and the placement the server holds is still at its first version, then a device MUST move that placement to the file's path.
+
+**Reason:** the server takes the item before its placement, so another device that hears of the item in between places it by its title. The place where a person saved the file wins over that one. A placement at a later version was changed since it was made, as when a person moved the file on the other device, so the device follows it. A file that a pull wrote has no place a person chose, so two devices that pull one unplaced item never move its placement in turn.
+
+**Tests:** `device/folders-placement.test.ts › keeps a new note in the directory it was saved in when another Mac placed it before this Mac's placement landed`, `› follows the directory a person moved a new note to on another Mac before this Mac's placement landed`.
+
+### `folder-files/placement-saved-unanswered`
+
+While the server has not accepted or refused the placement a device queued with the item it made from a person's new file, or has refused it as a duplicate and the device has not read the placement the server holds, a device MUST keep the file where the person put it, whatever other placement of the item the device hears of.
+
+**Reason:** the server's answer, and after a duplicate the version of the placement it holds, decides which placement stands. To follow the other one first would move a new file out of the directory it was saved in, and the device would then take that place for the person's.
+
+**Tests:** `device/folders-placement.test.ts › keeps a new note in the directory it was saved in when another Mac placed it before this Mac's placement landed`, `› keeps a new note in the directory it was saved in while it cannot read the placement another Mac made first`.
 
 ### `folder-files/placement-give-way-stale`
 
@@ -784,7 +800,7 @@ When a device gives way to another device's placement, a device MUST remove its 
 
 ### `folder-files/placement-give-way-later`
 
-When a folder drains while its queue holds one of its placement writes that the server answered as stale or refused as a duplicate, a device MUST give way to the server's placement in that drain, whichever drain the answer came in, unless that drain found the server unable to answer or was stopped by a refused credential, an earlier give-way read in that drain met an environmental failure, or a watch waits to read for that write again (`folder-files/placement-give-way-watch-throttled`).
+When a folder drains while its queue holds one of its placement writes that the server answered as stale or refused as a duplicate, a device MUST give way to the server's placement in that drain, or move it where `folder-files/placement-saved-wins` says so, whichever drain the answer came in, unless that drain found the server unable to answer or was stopped by a refused credential, an earlier give-way read in that drain met an environmental failure, or a watch waits to read for that write again (`folder-files/placement-give-way-watch-throttled`).
 
 **Reason:** a give-way whose read failed is finished by a later drain that can read the server, so the copy does not keep showing a move the server answered as stale. Against a server that is failing, each further read would wait out its own timeout.
 

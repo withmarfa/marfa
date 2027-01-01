@@ -45,6 +45,8 @@ enum Hold {
     Copy {
         landed: bool,
     },
+    // folder-files/placement-saved-unanswered
+    Saved,
 }
 
 impl Held {
@@ -111,10 +113,20 @@ impl Folder {
         item_id: &str,
     ) -> Result<Option<Edge>> {
         store::refuse_unless_usable(conn)?;
-        Ok(store::edges_from(conn, item_id)?
+        let mut placed: Vec<Edge> = store::edges_from(conn, item_id)?
             .into_iter()
             .filter(|edge| edge.edge_type == PLACEMENT_EDGE && edge.to_id == self.folder)
-            .min_by_key(rank_of))
+            .collect();
+        placed.sort_by_key(rank_of);
+        if placed.len() > 1 {
+            // folder-files/placement-saved-unanswered
+            for (at, edge) in placed.iter().enumerate() {
+                if edge.version == 0 && saved_here(conn, &edge.id)? {
+                    return Ok(Some(placed.swap_remove(at)));
+                }
+            }
+        }
+        Ok(placed.into_iter().next())
     }
 
     pub(super) fn placed_here(&self) -> Result<HashMap<String, Vec<Edge>>> {
@@ -161,14 +173,10 @@ impl Folder {
         if crate::fault::named("purge-before-placement").as_deref() == Some(item_id) {
             store::purge_item(conn, item_id)?;
         }
-        let placed =
-            store::catalog_scope(conn, |conn| self.queue_placement(conn, item_id, path, form));
-        match placed {
-            Err(_) if !conn.is_autocommit() && !crate::store::item_held(conn, item_id)? => {
-                Ok(false)
-            }
-            placed => placed,
+        if crate::fault::named("trash-before-placement").as_deref() == Some(item_id) {
+            store::set_item_state(conn, item_id, ItemState::Trashed, &store::now_iso())?;
         }
+        store::catalog_scope(conn, |conn| self.queue_placement(conn, item_id, path, form))
     }
 
     pub(super) fn end_placement(&self, item_id: &str, leaving: &str) -> Result<usize> {
@@ -233,6 +241,12 @@ impl Folder {
                     },
                 )?;
             }
+            // folder-sync/pull-gone-item-placement, folder-sync/pull-binned-item-placement
+            None if store::held_state(conn, item_id)?
+                .is_none_or(|state| state == ItemState::Trashed.as_str()) =>
+            {
+                return Ok(false);
+            }
             None => {
                 store::refuse_unless_whole(conn)?;
                 let draft = EdgeDraft {
@@ -267,6 +281,20 @@ impl Folder {
                     hold: Hold::Copy { landed },
                 },
             );
+        }
+        let conn = self.core.conn()?;
+        for row in give_way_candidates(&conn, &self.folder)? {
+            if made_with_its_item(&row)
+                && let Some(item) = row.item_id
+                && let Some(bound) = state::bound_to_item(&conn, &item)?
+            {
+                withheld.entry(item).or_insert(Held {
+                    path: bound.path,
+                    at: None,
+                    from: None,
+                    hold: Hold::Saved,
+                });
+            }
         }
         Ok(withheld)
     }
@@ -507,16 +535,16 @@ impl Folder {
         &self,
         report: &mut DrainReport,
         watched: bool,
-    ) -> Result<(usize, HashSet<String>)> {
+    ) -> Result<(usize, HashSet<String>, bool)> {
         self.remember_refusals(report)?;
         if report.unavailable.is_some() || report.stopped.is_some() {
-            return Ok((0, HashSet::new()));
+            return Ok((0, HashSet::new(), false));
         }
-        let (gave_way, withdrawn) = self.give_way(watched)?;
+        let (gave_way, withdrawn, moved) = self.give_way(watched)?;
         report
             .verdicts
             .retain(|verdict| !withdrawn.contains(&verdict.id));
-        Ok((gave_way, withdrawn))
+        Ok((gave_way, withdrawn, moved))
     }
 
     pub(super) fn remember_refusals(&self, report: &DrainReport) -> Result<()> {
@@ -569,13 +597,10 @@ impl Folder {
         Ok(())
     }
 
-    fn give_way(&self, watched: bool) -> Result<(usize, HashSet<String>)> {
-        let queue = give_way_candidates(&*self.core.conn()?)?;
+    fn give_way(&self, watched: bool) -> Result<(usize, HashSet<String>, bool)> {
+        let queue = give_way_candidates(&*self.core.conn()?, &self.folder)?;
         let mut latest: Vec<QueuedWrite> = Vec::new();
         for row in queue {
-            if !gives_way(&row) || !places_by(&*self.core.conn()?, &self.folder, &row)? {
-                continue;
-            }
             match latest.iter_mut().find(|held| held.edge_id == row.edge_id) {
                 Some(held) => *held = row,
                 None => latest.push(row),
@@ -586,14 +611,16 @@ impl Folder {
             .retain(|_, at| crate::clock::now().saturating_duration_since(*at) < GIVE_WAY_REREAD);
         let mut gave_way = 0;
         let mut withdrawn = HashSet::new();
+        let mut moved = false;
         for row in latest {
             if watched && self.waits_to_be_read(&row.id)? {
                 continue;
             }
             match self.take_servers_placement(&row) {
-                Ok(Some(left)) => {
-                    gave_way += 1;
+                Ok(Some((left, moves))) => {
+                    gave_way += usize::from(!moves);
                     withdrawn.extend(left);
+                    moved |= moves;
                 }
                 Ok(None) => {}
                 Err(error) if !goes_on(&error) => return Err(error),
@@ -607,7 +634,7 @@ impl Folder {
                 }
             }
         }
-        Ok((gave_way, withdrawn))
+        Ok((gave_way, withdrawn, moved))
     }
 
     fn unread(&self) -> Result<MutexGuard<'_, HashMap<String, Instant>>> {
@@ -625,7 +652,10 @@ impl Folder {
         Ok(())
     }
 
-    fn take_servers_placement(&self, answered: &QueuedWrite) -> Result<Option<Vec<String>>> {
+    fn take_servers_placement(
+        &self,
+        answered: &QueuedWrite,
+    ) -> Result<Option<(Vec<String>, bool)>> {
         let (Some(source), Some(edge_id)) =
             (answered.item_id.as_deref(), answered.edge_id.as_deref())
         else {
@@ -691,23 +721,42 @@ impl Folder {
             if !store::queued_write(&tx, &answered.id)?.is_some_and(|row| gives_way(&row)) {
                 return Ok(None);
             }
+            let asked = store::payload_of(&tx, &answered.id)?;
             let withdrawn = store::withdraw_edge_writes(&tx, edge_id, through)?;
             #[cfg(debug_assertions)]
             crate::fault::hold(|| "folder-give-way-withdrawn");
             for read in &reads {
                 crate::drain::apply_read_back(&tx, read)?;
             }
-            if let Some(record) = refusals.as_mut() {
-                self.refuse_due_copy(&tx, source, record)?;
-            }
+            let moved = match refusals.as_mut() {
+                Some(record) => {
+                    self.refuse_due_copy(&tx, source, record)?;
+                    false
+                }
+                None => made_with_its_item(answered) && self.place_saved(&tx, source, &asked)?,
+            };
             tx.commit()?;
-            Ok(Some(withdrawn))
+            Ok(Some((withdrawn, moved)))
         })();
         result.map_err(|error| {
             context
                 .failed(&self.core, error)
                 .unwrap_or_else(|error| error)
         })
+    }
+
+    // folder-files/placement-saved-wins
+    fn place_saved(&self, tx: &rusqlite::Connection, item_id: &str, asked: &str) -> Result<bool> {
+        let never_moved = self
+            .placement_in(tx, item_id)?
+            .is_some_and(|edge| edge.version == 1);
+        let Some(bound) = state::bound_to_item(tx, item_id)?.filter(|_| never_moved) else {
+            return Ok(false);
+        };
+        let form = serde_json::from_str::<Value>(asked)?
+            .pointer("/properties/form")
+            .cloned();
+        self.place_in(tx, item_id, &bound.path, form, &Withheld::new())
     }
 
     #[cfg(all(test, debug_assertions))]
@@ -786,8 +835,8 @@ impl Folder {
     }
 }
 
-fn give_way_candidates(conn: &rusqlite::Connection) -> Result<Vec<QueuedWrite>> {
-    store::read_writes(
+fn give_way_candidates(conn: &rusqlite::Connection, folder: &str) -> Result<Vec<QueuedWrite>> {
+    let answered = store::read_writes(
         conn,
         "WHERE (kind = ?1 AND verdict = ?2) OR (verdict = ?3 AND reason = ?4)",
         [
@@ -796,7 +845,14 @@ fn give_way_candidates(conn: &rusqlite::Connection) -> Result<Vec<QueuedWrite>> 
             Verdict::Blocked.as_str(),
             BlockedReason::ConflictUnresolved.as_str(),
         ],
-    )
+    )?;
+    let mut placing = Vec::new();
+    for row in answered {
+        if gives_way(&row) && places_by(conn, folder, &row)? {
+            placing.push(row);
+        }
+    }
+    Ok(placing)
 }
 
 fn places_by(conn: &rusqlite::Connection, folder: &str, row: &QueuedWrite) -> Result<bool> {
@@ -825,6 +881,20 @@ fn gives_way(row: &QueuedWrite) -> bool {
         && row.kind == WriteKind::CreateEdge
         && row.answer.as_deref().is_some_and(is_duplicate);
     duplicate || row.blocked_reason() == Some(BlockedReason::ConflictUnresolved)
+}
+
+// A pull places only items the server holds, so a placement that waits on its item's create is of a file saved here.
+fn made_with_its_item(row: &QueuedWrite) -> bool {
+    row.kind == WriteKind::CreateEdge && !row.depends_on.is_empty()
+}
+
+fn saved_here(conn: &rusqlite::Connection, edge_id: &str) -> Result<bool> {
+    let creates = store::read_writes(
+        conn,
+        "WHERE edge_id = ?1 AND kind = ?2",
+        [edge_id, WriteKind::CreateEdge.as_str()],
+    )?;
+    Ok(creates.iter().any(made_with_its_item))
 }
 
 pub(super) fn goes_on(error: &CoreError) -> bool {
@@ -1685,6 +1755,27 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(held_path(&folder).as_deref(), Some("First/Plan.md"));
+    }
+
+    #[test]
+    fn placing_an_item_in_the_bin_queues_nothing_and_another_refusal_still_fails() {
+        let (_dir, folder) = moved_and_refused_as_stale("http://127.0.0.1:1".into());
+        let place = |item: &str| folder.place(item, "New.md", &Withheld::new());
+        {
+            let conn = folder.core.conn().unwrap();
+            for id in ["binned", "live"] {
+                let note = store::testing::note(id, "New", "", "2026-01-01T00:00:00Z");
+                store::put_server_item(&conn, &note, None, &Catalog::empty()).unwrap();
+            }
+            let settings = store::testing::note("folder", "Folder", "", "2026-01-01T00:00:00Z");
+            store::put_server_item(&conn, &settings, None, &Catalog::empty()).unwrap();
+            for id in ["binned", "folder"] {
+                store::set_item_state(&conn, id, ItemState::Trashed, &store::now_iso()).unwrap();
+            }
+        }
+        assert!(!place("binned").unwrap());
+        assert!(!place("gone").unwrap());
+        place("live").expect_err("the folder itself is in the bin");
     }
 
     fn bound_file(path: &str) -> state::Bound {
