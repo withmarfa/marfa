@@ -134,14 +134,16 @@ fn dead_partial_effects_mask_both_payload_and_read_and_merge_null_is_noop() {
 }
 
 #[test]
-fn only_accepted_effects_settle_dead_intent_and_receipt_rollback_is_atomic() {
-    for verdict in [
-        Verdict::Merged,
-        Verdict::Conflicted,
-        Verdict::Refused,
-        Verdict::Dead,
-        Verdict::Blocked,
-    ] {
+fn only_a_write_the_server_took_settles_dead_intent_and_receipt_rollback_is_atomic() {
+    for verdict in [Verdict::Accepted, Verdict::Merged, Verdict::Conflicted] {
+        let conn = effect_fixture();
+        effect_answer(&conn, "later", r#"{"properties":{"body":"new"}}"#, verdict);
+        lay_waiting_writes_over(&conn, "held", &|_| Indexing::default()).unwrap();
+        let item = item_by_id(&conn, "held").unwrap().unwrap();
+        assert_eq!(item.properties["body"], "server body", "{verdict:?}");
+        assert_eq!(item.properties["title"], "old title", "{verdict:?}");
+    }
+    for verdict in [Verdict::Refused, Verdict::Dead, Verdict::Blocked] {
         let conn = effect_fixture();
         effect_answer(
             &conn,

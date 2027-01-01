@@ -2512,7 +2512,7 @@ When a drain sends a write the server last answered `409 instance_changed`, a de
 
 ## Writes laid over the copy
 
-A write waits until it is answered, and a `blocked` or `dead` write remains available for release. The local projection retains unresolved effects; a later write that is accepted, or that takes an item out of the bin, can supersede effects of a `blocked` or `dead` write without removing its recoverable body.
+A write waits until it is answered, and a `blocked` or `dead` write remains available for release. The local projection retains unresolved effects; a later write that is answered `accepted`, `merged` or `conflicted`, or that takes an item out of the bin, can supersede effects of a `blocked` or `dead` write without removing its recoverable body.
 
 ### `queue-and-verdicts/waiting-over-answer`
 
@@ -2544,11 +2544,11 @@ When a later item or edge from the server comes beneath a `dead` write, a device
 
 ### `queue-and-verdicts/dead-covered-effects`
 
-When a later queued write to the same item or edge is answered `accepted` while an earlier update, tag change, metadata replacement, state change, or edge deletion is `dead`, a device MUST omit from the dead attempt's local projection only those effects that the accepted write applies to the same fields or state.
+When a later queued write to the same item or edge is answered `accepted`, `merged` or `conflicted` while an earlier update, tag change, metadata replacement, state change, or edge deletion is `dead`, a device MUST omit from the dead attempt's local projection only those effects on fields or state that the later write sets.
 
-**Reason:** a later confirmed edit takes precedence over an older failed edit, while unresolved content remains available; an item's merge-mode null applies no change (`queue-and-verdicts/merge-null-leaves`), while an edge update stores null (`edges/update-merge`).
+**Reason:** a later edit the server took takes precedence over an older failed edit, whether the item or a conflicted copy holds it, while unresolved content remains available; an item's merge-mode null applies no change (`queue-and-verdicts/merge-null-leaves`), while an edge update stores null (`edges/update-merge`).
 
-**Tests:** `device/folder-health.test.ts › keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`, `› preserves accepted %s membership when projecting dead metadata intent`.
+**Tests:** `device/folder-health.test.ts › keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`, `› preserves accepted %s membership when projecting dead metadata intent`, `device/folders-second-save-live.test.ts › shows a later save over an older dead one once the server takes it: %s`.
 
 ### `queue-and-verdicts/dead-covered-persistent`
 
@@ -2562,13 +2562,13 @@ When a caller clears answered writes or reopens a working copy, a device MUST pr
 
 When a caller releases a dead write whose effects were superseded, a device MUST restore the original write's full effects to the local projection independently of answers the server replays to attempts already queued when it was released.
 
-**Reason:** explicit release renews the caller's intent without changing the original recoverable body (`queue-and-verdicts/release-lays-over` and `queue-and-verdicts/queue-shows-body`).
+**Reason:** explicit release renews the caller's intent without changing the original recoverable body (`queue-and-verdicts/release-lays-over` and `queue-and-verdicts/queue-shows-body`). The server judges the released write against the newer content by the type's merge policy: it keeps the older text in a conflicted copy, or takes the older value and keeps the newer one in the item's history.
 
 **Tests:** `device/folder-health.test.ts › keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`, `› preserves accepted %s membership when projecting dead metadata intent`.
 
 ### `queue-and-verdicts/blocked-covered-effects`
 
-When a later queued write to the same item or edge is answered `accepted` while an earlier update, tag change, metadata replacement, state change, or edge deletion is `blocked`, a device MUST omit from the blocked write's local projection only those effects that the accepted write applies to the same fields or state, a value `queue-and-verdicts/waiting-copy-unchanged` puts in the accepted write not among them.
+When a later queued write to the same item or edge is answered `accepted`, `merged` or `conflicted` while an earlier update, tag change, metadata replacement, state change, or edge deletion is `blocked`, a device MUST omit from the blocked write's local projection only those effects on fields or state that the later write sets, a value `queue-and-verdicts/waiting-copy-unchanged` puts in the later write not among them.
 
 **Reason:** the server holds the later edit, so a copy that laid the older blocked write over it would show content the server no longer holds, and an app that edits from that copy would send the older content again. The blocked write keeps its verdict and body for a release or a withdraw, and a withdraw cannot read the item back while the server cannot be reached.
 
