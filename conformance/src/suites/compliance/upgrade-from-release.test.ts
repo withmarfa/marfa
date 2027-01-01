@@ -442,6 +442,49 @@ describe("starting on a database an earlier release wrote", () => {
   );
 
   it(
+    "brings back active an item that v0.0.90 left in the bin with its parent, and as it was one a later trash takes",
+    async () => {
+      const [parent, child] = ITEM_IDS;
+      const at = "2026-11-22T23:00:00.000Z";
+      await startedOn(
+        async ({ client }) => {
+          const stateOf = async (id: string) => {
+            const read = await client.getItem(id, "any");
+            expect(read.ok, JSON.stringify(read.error)).toBe(true);
+            return read.data.item.state;
+          };
+          const restored = await client.restoreItem(parent);
+          expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+          expect(await stateOf(child)).toBe("active");
+
+          const linked = await client.createEdge({
+            from_id: parent,
+            to_id: child,
+            edge_type: "parent-of",
+          });
+          expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+          expect((await client.transitionItem(child, "archived")).ok).toBe(
+            true,
+          );
+          expect((await client.deleteItem(parent)).ok).toBe(true);
+          expect((await client.restoreItem(parent)).ok).toBe(true);
+          expect(await stateOf(child)).toBe("archived");
+        },
+        {
+          alter: (db) => {
+            const binned = db.prepare(
+              "UPDATE items SET state = 'trashed', trashed_at = ?, updated_at = ?, trashed_with = ?, trashed_with_type = ? WHERE id = ?",
+            );
+            binned.run(at, at, null, null, parent);
+            binned.run(at, at, parent, TYPE_ID, child);
+          },
+        },
+      );
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "upgrades the database v0.0.90 wrote to the schema version this build makes, and answers its type as before but for the origin v0.0.91 renamed",
     async () => {
       const empty = tempFolder("marfa-upgrade-empty-");

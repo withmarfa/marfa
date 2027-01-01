@@ -1630,7 +1630,7 @@ When the server moves a part into the bin with its hosts, the server MUST mark t
 
 When `POST /items/{id}/restore`, a transition out of the bin or a bulk transition out of the bin brings an item back, the server MUST also bring back each item in the bin, at every depth, that went to the bin with its hosts and has a `with-hosts` to item out of the bin again.
 
-**Reason:** a comment restored on its own brings back the replies its host's trash took, because the replies went with their hosts, not with the item restored.
+**Reason:** a comment restored on its own brings back the replies its host's trash took, because the replies went with their hosts, not with the item restored. The state each part comes back to is `items/restore-state`.
 
 **Tests:** `correctness/edges/edges-parts.test.ts › stays out while one host is out, goes with the last, and comes back with any`, `› brings back with a comment restored on its own the replies its host's trash took`, `› takes the parts a transition into the bin takes, and brings them back on a transition out`, `› takes a part on a bulk transition into the bin and brings it back on one out`, `correctness/edges/edges-excerpt-of.test.ts › goes to the bin with its source at every depth, comes back with it and is purged with it`.
 

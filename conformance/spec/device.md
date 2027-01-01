@@ -1332,7 +1332,7 @@ When an event carries the version and the `updated_at` of the item the copy hold
 
 **Reason:** every transition, delete, restore and tag write carries the version the copy holds, and a device that skipped them would never learn an item had been archived, deleted or restored.
 
-**Tests:** `device/catch-up.test.ts › applies a transition, a delete and a restore, none of which move the version`, `› applies a tag write that leaves the version where it was`.
+**Tests:** `device/catch-up.test.ts › applies a transition, a delete and a restore, none of which move the version`, `› applies a tag write that leaves the version where it was`, `device/restored-archived-live.test.ts › holds an archived child as archived once another writer restores its parent, and leaves it out of a copy of active items alone`.
 
 ### `device/catch-up-own-conflict`
 
