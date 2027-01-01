@@ -2752,7 +2752,9 @@ If a pull did not write an attached item's file because the read of the item fai
 
 ### `folder-documents/attachment-unread-status`
 
-While the last read of an item attached to a document was cut off, or failed for a reason other than that the server does not hold the item or will not show it, a device MUST report the document's file, where it would otherwise be in step, in the folder's status as `held` with the flag `attachment`, naming the item.
+While the last read of an item attached to a document was cut off or failed, a device MUST report the document's file, where it would otherwise be in step, in the folder's status as `held` with the flag `attachment`, naming the item, unless the server answered that it does not hold the item or will not show it and has not given the item since.
+
+**Reason:** that answer stands while the server cannot be reached, so a picture in the bin does not make its note `held` after a push made offline.
 
 **Tests:** `device/folders-frontmatter.test.ts › writes the other files, reports the attachment and asks for it again, when its read is %s`.
 

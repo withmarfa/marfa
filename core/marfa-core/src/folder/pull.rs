@@ -3510,11 +3510,12 @@ impl Folder {
             let tx = conn.unchecked_transaction()?;
             for id in wanted {
                 let held = crate::store::item_held(&tx, id)?;
-                let known = match held {
+                let absent = state::edge_end_absent(&tx, id)?;
+                let known = match held && !absent {
                     true => recorded.get(id).copied(),
                     false => recorded.remove(id),
                 };
-                let made = match known {
+                let made = match known.filter(|_| !absent) {
                     Some(made) => made,
                     None => {
                         let made = !crate::store::pinned(&tx, id)?;
@@ -3522,7 +3523,9 @@ impl Folder {
                             crate::store::pin(&tx, id)?;
                         }
                         // Before `pin_many` takes the pin: a stop between the two would leave a pin that looks like another holder's and is never let go.
-                        state::hold_edge_end(&tx, id, made)?;
+                        if held || !absent {
+                            state::hold_edge_end(&tx, id, made)?;
+                        }
                         made
                     }
                 };
@@ -3535,9 +3538,9 @@ impl Folder {
         let asked: Vec<String> = unheld.keys().cloned().collect();
         for (id, answer) in self.core.pin_many(&asked) {
             match answer {
-                Ok(true) => {}
+                Ok(true) => state::hold_edge_end(&*self.core.conn()?, &id, unheld[&id])?,
                 Ok(false) | Err(CoreError::NotFound { .. } | CoreError::Forbidden { .. }) => {
-                    state::release_edge_end(&*self.core.conn()?, &id, unheld[&id])?;
+                    state::lack_edge_end(&*self.core.conn()?, &id, unheld[&id])?;
                 }
                 // The record stays, for the next pull and the status.
                 Err(error) => unread(&id, error)?,
@@ -3798,7 +3801,11 @@ mod tests {
 
             cut_off();
             hold();
-            assert_eq!(ends(), [], "{recorded:?}: an end the server lacks is owed");
+            let unread = state::unread_ends(&folder.core.conn().unwrap()).unwrap();
+            assert!(
+                unread.is_empty(),
+                "{recorded:?}: an end the server lacks is owed"
+            );
             assert_eq!(pinned(), !own, "{recorded:?}");
 
             cut_off();
@@ -3809,6 +3816,45 @@ mod tests {
             assert_eq!(server.seen("/items/bulk-get").len(), 2, "{recorded:?}");
             state::release_edge_end(&folder.core.conn().unwrap(), &end, own).unwrap();
             assert_eq!(pinned(), !own, "{recorded:?}");
+        }
+    }
+
+    #[test]
+    fn an_end_the_server_lacks_is_not_owed_after_a_failed_read_and_is_an_ordinary_one_once_back() {
+        use crate::store;
+        let end = "end".to_string();
+        let wanted = std::collections::BTreeSet::from([end.clone()]);
+        // Whether the folder reads the end once it is back, or an app that pins it does.
+        for own in [true, false] {
+            let server = crate::scripted::Scripted::start();
+            server.on(
+                "/items/bulk-get",
+                vec![
+                    bulk_get_of(&[]),
+                    crate::scripted::certified(crate::scripted::refusal(400, "invalid_request")),
+                    bulk_get_of(&[&end]),
+                ],
+            );
+            let (_dir, folder) = folder_of(&server);
+            let hold = || folder.hold_ends(&wanted, |_, error| Err(error));
+            let unread = || state::unread_ends(&folder.core.conn().unwrap()).unwrap();
+            let pinned = || store::pinned(&folder.core.conn().unwrap(), &end).unwrap();
+
+            hold().unwrap();
+            assert_eq!((unread(), pinned()), (vec![], false));
+            assert!(hold().is_err(), "the end was not asked for again");
+            assert_eq!((unread(), pinned()), (vec![], false));
+
+            if !own {
+                folder.core.pin_many(std::slice::from_ref(&end));
+            }
+            assert!(!hold().unwrap().contains_key(&end), "not newly held");
+            assert_eq!(server.seen("/items/bulk-get").len(), 3);
+            let conn = folder.core.conn().unwrap();
+            assert_eq!(state::edge_ends(&conn).unwrap(), [(end.clone(), own)]);
+            state::release_edge_end(&conn, &end, own).unwrap();
+            drop(conn);
+            assert_eq!(pinned(), !own);
         }
     }
 
