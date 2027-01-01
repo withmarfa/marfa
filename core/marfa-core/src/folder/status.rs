@@ -679,7 +679,6 @@ impl Folder {
         Ok(FileStatus { status, ..entry })
     }
 
-    // Each document an attachment is still to be read for, with the attachment.
     fn unread_attachments(&self) -> Result<Vec<(String, String)>> {
         let conn = self.core.conn()?;
         let mut found = Vec::new();

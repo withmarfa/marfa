@@ -142,7 +142,7 @@ pub(super) fn on_disk(host: &str, embed: &Embed, files: &Files) -> Option<OnDisk
     })
 }
 
-// Each embed of the text that can name a file, as `on_disk` names it.
+// Names each embed as `on_disk` does: a later scan compares the two.
 pub(super) fn every_awaited(host: &str, body: &str) -> Vec<Awaited> {
     if !carries_frontmatter(Path::new(host)) {
         return Vec::new();
