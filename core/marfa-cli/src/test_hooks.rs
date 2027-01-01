@@ -76,6 +76,10 @@ mod injected {
         milliseconds("MARFA_TEST_HOST_REPORT_MS", otherwise)
     }
 
+    pub fn first_run(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_FIRST_RUN_MS", otherwise)
+    }
+
     /// A stand-in for the script a release's proof named: no proof covers one a fixture writes.
     pub fn host_script(proven: Vec<u8>) -> Vec<u8> {
         match std::env::var_os("MARFA_TEST_HOST_SCRIPT") {
@@ -153,6 +157,10 @@ mod absent {
     }
 
     pub fn host_report(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn first_run(otherwise: Duration) -> Duration {
         otherwise
     }
 

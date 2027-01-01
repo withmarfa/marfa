@@ -35,6 +35,8 @@ pub struct SetUp<'a> {
     pub replace: bool,
     /// Without it, the person runs the host under a supervisor of their own.
     pub service: bool,
+    /// Leaves out what the installer's progress says, for a command with words of its own.
+    pub quiet: bool,
 }
 
 /// How a command may ask the owner to confirm it's them.
@@ -336,7 +338,7 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
         })?,
     };
     can_run(wanted.service)?;
-    let installer = plugins::host_installer()?;
+    let installer = plugins::host_installer(wanted.quiet)?;
     let (remote, made, signals) = make(remote, &name, owner, &mut marks)?;
     let host = &made["host"];
     let id = host["id"].as_str().unwrap_or_default();
@@ -481,20 +483,38 @@ fn make(remote: Remote, name: &str, owner: &Owner, marks: &mut File) -> Result<M
     }
 }
 
-fn is_stale(error: &CliError) -> bool {
-    matches!(error, CliError::Refused { status: 401, code, .. } if code == "insufficient_user_authentication")
+pub fn needs_owner(error: &CliError) -> bool {
+    is_stale(error) || needs_person(error)
+}
+
+pub fn is_stale(error: &CliError) -> bool {
+    matches!(unadvised(error), CliError::Refused { status: 401, code, .. } if code == "insufficient_user_authentication")
 }
 
 fn needs_person(error: &CliError) -> bool {
-    matches!(error, CliError::Refused { status: 403, code, .. } if code == "app_sign_in_required")
+    matches!(unadvised(error), CliError::Refused { status: 403, code, .. } if code == "app_sign_in_required")
+}
+
+fn unadvised(error: &CliError) -> &CliError {
+    match error {
+        CliError::Advised { error, .. } => unadvised(error),
+        error => error,
+    }
+}
+
+/// The flags that reach this server from the owner's own terminal, where this command's environment may not hold.
+pub fn server_flags(remote: &Remote) -> String {
+    let server = crate::hint::server_words(std::env::args_os());
+    if server.is_empty() && remote.credential() != Some(CredentialSource::Keychain) {
+        format!(" --url {}", crate::hint::shell_word(remote.url()))
+    } else {
+        server
+    }
 }
 
 fn owner_steps(remote: &Remote) -> String {
     let args: Vec<_> = std::env::args_os().collect();
-    let mut server = crate::hint::server_words(args.iter().cloned());
-    if server.is_empty() && remote.credential() != Some(CredentialSource::Keychain) {
-        server = format!(" --url {}", crate::hint::shell_word(remote.url()));
-    }
+    let server = server_flags(remote);
     let again = crate::hint::same_command(&args);
     format!("  marfa{server} login --fresh-sign-in\n  marfa{server} {again}")
 }
@@ -511,7 +531,9 @@ fn install(installer: &HostInstaller, made: &Value, wanted: &SetUp) -> Result<()
     let script = folder.path().join("install.sh");
     std::fs::write(&script, &installer.script)
         .map_err(|error| format!("its installer could not be saved: {error}"))?;
-    crate::errln!("installing the connector host {}", installer.version);
+    if !wanted.quiet {
+        crate::errln!("installing the connector host {}", installer.version);
+    }
     let mut command = Command::new("/bin/sh");
     command
         .arg(&script)
@@ -539,7 +561,9 @@ fn install(installer: &HostInstaller, made: &Value, wanted: &SetUp) -> Result<()
         return Err(hidden(&ran.reason(SCRIPT_LIMIT)));
     }
     // On Linux this names the command that keeps the host running once the person logs out.
-    crate::errln!("{}", hidden(&ran.out));
+    if !wanted.quiet || cfg!(target_os = "linux") {
+        crate::errln!("{}", hidden(&ran.out));
+    }
     Ok(())
 }
 
@@ -630,6 +654,14 @@ fn mark(marks: &mut File, change: impl FnOnce(&mut Vec<String>)) -> std::io::Res
         writeln!(marks, "{id}")?;
     }
     marks.sync_all()
+}
+
+/// The hosts that a set-up which has not ended made, which the next set-up removes.
+pub fn interrupted() -> Vec<String> {
+    marks_file()
+        .ok()
+        .and_then(|mut marks| marked(&mut marks).ok())
+        .unwrap_or_default()
 }
 
 fn marked(marks: &mut File) -> std::io::Result<Vec<String>> {

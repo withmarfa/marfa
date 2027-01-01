@@ -52,8 +52,8 @@ const INHERITED = [
 ];
 
 const TERMINAL = `
-import os, pty, sys
-prompt, answer, unread, argv = sys.argv[1].encode(), sys.argv[2], sys.argv[3], sys.argv[4:]
+import json, os, pty, sys
+steps, unread, argv = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3:]
 pid, fd = pty.fork()
 if pid == 0:
     if unread == "unread":
@@ -62,7 +62,6 @@ if pid == 0:
         os.dup2(out, 1)
     os.execv(argv[0], argv)
 seen = b""
-sent = False
 while True:
     try:
         data = os.read(fd, 4096)
@@ -72,9 +71,9 @@ while True:
         break
     os.write(1, data)
     seen += data
-    if not sent and prompt in seen:
-        os.write(fd, (answer + "\\n").encode())
-        sent = True
+    if steps and steps[0][0].encode() in seen:
+        os.write(fd, (steps.pop(0)[1] + "\\n").encode())
+        seen = b""
 _, status = os.waitpid(pid, 0)
 sys.exit(os.waitstatus_to_exitcode(status))
 `;
@@ -282,6 +281,8 @@ export class Cli {
     options: {
       /** The text the answer is typed after. */
       prompt?: string;
+      /** Each later answer, after the text it waits for. */
+      then?: [prompt: string, answer: string][];
       /** Called with all the text so far each time more arrives. */
       onText?: (text: string) => void;
       /** Standard output goes to a pipe nobody reads, and the rest stays at the terminal. */
@@ -294,8 +295,10 @@ export class Cli {
         "-I",
         "-c",
         TERMINAL,
-        options.prompt ?? "[y/N]",
-        answer,
+        JSON.stringify([
+          [options.prompt ?? "[y/N]", answer],
+          ...(options.then ?? []),
+        ]),
         options.unread === true ? "unread" : "read",
         this.binary,
         ...this.args(args),

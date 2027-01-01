@@ -15,6 +15,7 @@ pub mod ending;
 pub mod events;
 pub mod export;
 pub mod extensions;
+pub mod first_run;
 pub mod folders;
 pub mod hosts;
 pub mod housekeeping;

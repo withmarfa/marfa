@@ -1,0 +1,187 @@
+{
+  "format": 1,
+  "name": "apple-reminders",
+  "title": "Apple Reminders",
+  "description": "Reminders and lists from Apple Reminders on a Mac, kept in step both ways through the Apple bridge.",
+  "mark": "simple-icons:apple",
+  "maker": "WithMarfa",
+  "marfa": "0.0.178",
+  "version": "0.0.70",
+  "types": [
+    {
+      "id": "apple.reminders.list",
+      "label": "Apple Reminders List",
+      "description": "A list in Apple Reminders on a Mac, read and written through the Apple bridge. Its reminders join it with in-collection.",
+      "parent": "core.collection",
+      "link_field": "list_id",
+      "fields": {
+        "list_id": {
+          "type": "string",
+          "description": "Reminders' own identifier for the list, an uppercase UUID. A row without one has not been made in Reminders yet."
+        },
+        "color": {
+          "type": "string",
+          "description": "The list's color as #RRGGBB."
+        },
+        "sections": {
+          "type": "array",
+          "items_type": "string",
+          "description": "The names of the list's sections, in the list's order."
+        },
+        "group": {
+          "type": "string",
+          "description": "The name of the group of lists that holds the list."
+        },
+        "group_id": {
+          "type": "string",
+          "description": "Reminders' identifier for that group."
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "Whether the list is shared with other people."
+        },
+        "editable": {
+          "type": "boolean",
+          "description": "No longer written: the connector clears it. A list Marfa may not change is marked read only, with the reason."
+        },
+        "uneditable_reason": {
+          "type": "string",
+          "description": "No longer written: the connector clears it. A list Marfa may not change is marked read only, with the reason."
+        },
+        "account_id": {
+          "type": "string",
+          "description": "Reminders' identifier for the account the list belongs to."
+        },
+        "account_name": {
+          "type": "string",
+          "description": "The name of that account, such as iCloud."
+        }
+      },
+      "display_hints": {
+        "title_field": "title"
+      },
+      "guidance": "**Use for:** a list in Apple Reminders on the owner's Mac. Its reminders join it with `in-collection`. Groups of lists and smart lists are not items: a list's group is its `group` field.\n\n**Fields:** `title` is the list's name, and renaming it in Marfa renames it in Reminders. `sections` names its sections in order. A shared or read-only list is marked read only, with the reason, and is never written.\n\n**Deleting:** moving a list to the bin deletes it in Reminders only while it holds no reminders, since Reminders deletes a list's reminders with it. Otherwise the list stays in Reminders and a condition says why."
+    },
+    {
+      "id": "apple.reminders.reminder",
+      "label": "Apple Reminder",
+      "description": "A reminder in Apple Reminders on a Mac, read and written through the Apple bridge: a task whose title, notes, due date, priority and completion are the core task's.",
+      "parent": "core.task",
+      "link_field": "reminder_id",
+      "fields": {
+        "reminder_id": {
+          "type": "string",
+          "description": "Reminders' own identifier for the reminder, an uppercase UUID. A row without one has not been made in Reminders yet."
+        },
+        "due_timezone": {
+          "type": "string",
+          "description": "No longer written: the connector clears it. A timed due date names its zone in `timezone`."
+        },
+        "section": {
+          "type": "string",
+          "description": "The name of the reminder's section in its list. A name its list doesn't have makes the section there."
+        },
+        "section_id": {
+          "type": "string",
+          "description": "Reminders' identifier for the reminder's section."
+        },
+        "list_id": {
+          "type": "string",
+          "description": "Reminders' identifier for the list the reminder is in."
+        },
+        "account_id": {
+          "type": "string",
+          "description": "Reminders' identifier for the account the reminder belongs to."
+        },
+        "repeats": {
+          "type": "string",
+          "description": "How the reminder repeats, in words, as Reminders holds the rule. Reminders' own: a change made in Marfa is put back."
+        },
+        "editable": {
+          "type": "boolean",
+          "description": "No longer written: the connector clears it. A reminder in a shared or read-only list is marked read only, with the reason."
+        },
+        "uneditable_reason": {
+          "type": "string",
+          "description": "No longer written: the connector clears it. A reminder in a shared or read-only list is marked read only, with the reason."
+        }
+      },
+      "display_hints": {
+        "title_field": "title"
+      },
+      "guidance": "**Use for:** a reminder in Apple Reminders on the owner's Mac. Something meant to stay in Marfa only is a `core.task`.\n\n**Fields:** `due_at` is a calendar date for an all-day reminder, and an instant for a timed one, with its zone in `timezone`; a time that floats with the Mac is stated in the Mac's zone and stays floating in Reminders. `section` is the section's name. Completing a repeating reminder completes the occurrence it showed, and the row comes back with its next date. `canceled` closes it in Reminders; `in_progress` leaves it open.\n\n**Tags:** the reminder's tags are Marfa tags, and its flag is the `favorite` tag. A tag with a space or # is refused.\n\n**Edges:** `in-collection` runs to its one list, and `child-of` to its parent. A reminder in a shared or read-only list is marked read only: a change to it is put back."
+    }
+  ],
+  "edge_types": [],
+  "connector": {
+    "source": "apple-reminders",
+    "source_name": "Apple Reminders",
+    "source_mark": "simple-icons:apple",
+    "kinds": [
+      {
+        "name": "reminder",
+        "type": "apple.reminders.reminder",
+        "direction": "both",
+        "tags": true,
+        "favorite": true
+      },
+      {
+        "name": "list",
+        "type": "apple.reminders.list",
+        "direction": "both"
+      }
+    ],
+    "edge_types": [
+      "in-collection",
+      "parent-of"
+    ],
+    "settings": [
+      {
+        "name": "apple_bridge_key",
+        "label": "Apple bridge key",
+        "kind": "text",
+        "secret": true,
+        "required": true
+      },
+      {
+        "name": "apple_reminders_confirm_accounts",
+        "label": "Confirm a change of Apple accounts",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "apple_reminders_confirm_archives",
+        "label": "Confirm a large batch of archives",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "apple_reminders_confirm_deletes",
+        "label": "Confirm a large batch of deletes",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "apple_reminders_read_only",
+        "label": "Keep Reminders read only",
+        "kind": "boolean",
+        "default": false,
+        "required": false
+      },
+      {
+        "name": "apple_reminders_new_list",
+        "label": "List for new reminders, by id or exact name",
+        "kind": "text",
+        "required": false
+      }
+    ],
+    "runs": {
+      "on": "host"
+    },
+    "code": {
+      "url": "https://github.com/withmarfa/plugins/releases/download/v0.0.70/apple-reminders-0.0.70.connector.mjs",
+      "sha256": "fb4d9959c16c97c2a75b6a6d9fdf9e8da20ee27cb2c620cd3473545f89f37fd8",
+      "size": 2634558
+    }
+  }
+}

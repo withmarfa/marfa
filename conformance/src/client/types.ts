@@ -401,6 +401,7 @@ export interface ConnectorRunInput {
   finished_at: string;
   summary?: string;
   error?: string;
+  run_requested_at?: string | null;
 }
 
 export type MappingField =

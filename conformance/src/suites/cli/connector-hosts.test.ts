@@ -246,14 +246,15 @@ describe("connector hosts from the terminal", () => {
     expect((await cli.run(["plugins", "remove", plugin])).code).toBe(0);
   });
 
-  it("installs a plugin with a connector onto a host with --host, and names the one host it could use without it", async () => {
+  it("installs a plugin with a connector onto a host with --host, and without it says that it runs on no host", async () => {
     await removeEveryHost();
     const only = `Only ${fresh()}`;
     expect((await onSocket.run(["hosts", "add", only])).code).toBe(0);
     const unassigned = `unassigned-${fresh()}`;
     const named = await cli.run(["plugins", "install", bundleFile(unassigned)]);
     expect(named.code, named.stderr).toBe(0);
-    expect(named.stdout).toContain(`host ${only} could run it`);
+    expect(named.stdout).toContain("runs on no host yet");
+    expect(named.stdout).not.toContain(only);
     expect((await owner.getPlugin(unassigned)).data.connector_host).toBeNull();
 
     const second = `Second ${fresh()}`;
@@ -273,11 +274,6 @@ describe("connector hosts from the terminal", () => {
     expect((await owner.getPlugin(assigned)).data.connector_host).toBe(
       secondId,
     );
-    const another = `another-${fresh()}`;
-    const neither = await cli.run(["plugins", "install", bundleFile(another)]);
-    expect(neither.code, neither.stderr).toBe(0);
-    expect(neither.stdout).not.toContain("could run it");
-    expect(neither.stdout).toContain("runs on no host yet");
   });
 
   it("assigns a connector to a host and to none, and says what removing its plugin stops and keeps", async () => {

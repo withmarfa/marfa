@@ -1,0 +1,170 @@
+{
+  "format": 1,
+  "name": "google-tasks",
+  "title": "Google Tasks",
+  "description": "Tasks and lists from a Google account, kept in step both ways through the Google Tasks API.",
+  "mark": "simple-icons:googletasks",
+  "maker": "WithMarfa",
+  "marfa": "0.0.178",
+  "version": "0.0.70",
+  "types": [
+    {
+      "id": "google.tasks.list",
+      "label": "Google Tasks List",
+      "description": "A list in Google Tasks. Its tasks join it with in-collection.",
+      "parent": "core.collection",
+      "link_field": "list_id",
+      "fields": {
+        "list_id": {
+          "type": "string",
+          "description": "Google's own ID for the list. A row without one has not been made in Google Tasks yet."
+        },
+        "is_default": {
+          "type": "boolean",
+          "description": "Whether this is the list Google Tasks puts a new task in. Google doesn't let it be deleted."
+        }
+      },
+      "display_hints": {
+        "title_field": "title"
+      },
+      "guidance": "**Use for:** a list in Google Tasks. Its tasks join it with `in-collection`. Something meant to stay in Marfa only is a `core.collection`.\n\n**Fields:** `title` is the list's name, and renaming it in Marfa renames it in Google Tasks. `is_default` marks the list Google puts a new task in.\n\n**Deleting:** Google deletes a list's tasks with it and can bring neither back. So a list moved to the bin stays in Google Tasks until the owner confirms it, with the number of its tasks named. Once deleted, its tasks are archived in Marfa. The default list, and one that holds a task assigned from Google Docs or Chat, are never deleted."
+    },
+    {
+      "id": "google.tasks.task",
+      "label": "Google Task",
+      "description": "A task from Google Tasks, whose title, details, date and completion are the core task's.",
+      "parent": "core.task",
+      "link_field": "task_id",
+      "fields": {
+        "task_id": {
+          "type": "string",
+          "description": "Google's own ID for the task, which stays the same when the task moves to another list. A row without one has not been made in Google Tasks yet."
+        },
+        "deadline": {
+          "type": "date",
+          "description": "The day the task must be done by, which Google keeps apart from its date."
+        },
+        "links": {
+          "type": "array",
+          "items_type": "object",
+          "items_fields": {
+            "type": {
+              "type": "string",
+              "description": "What the link is, in Google's words, such as `email`, `chat_message` or `keep_note`."
+            },
+            "description": {
+              "type": "string",
+              "description": "The link's own words, such as the subject of an email."
+            },
+            "url": {
+              "type": "url",
+              "label": "URL",
+              "description": "The address of what the task came from."
+            }
+          },
+          "description": "What the task came from, such as the email it was made from."
+        },
+        "assigned_from": {
+          "type": "string",
+          "description": "Where the task was assigned to you: `document` for Google Docs or `space` for Google Chat. Empty for a task of your own."
+        },
+        "assigned_url": {
+          "type": "url",
+          "label": "Assigned URL",
+          "description": "The address of the original task in the document or the space."
+        },
+        "list_id": {
+          "type": "string",
+          "description": "Google's ID for the list the task is in."
+        }
+      },
+      "display_hints": {
+        "title_field": "title",
+        "body_field": "body"
+      },
+      "guidance": "**Use for:** a task in Google Tasks. Something meant to stay in Marfa only is a `core.task`.\n\n**Dates:** Google holds a day, never a time. `due_at` is a calendar date with `precision` `day`. A time set here stays in Marfa, and Google gets its day in the row's `timezone`. `deadline` is the day it must be done by. Google gives no repeat rule: only a repeating task's next date shows.\n\n**Status:** Google has only open and done. `in_progress` stays open there and `canceled` is done there; both words stay in Marfa.\n\n**Limits:** `title` holds 1,024 characters and `body` 8,192. A longer one is refused, never cut.\n\n**Edges:** `in-collection` runs to its one list, and `child-of` to its parent, in the same list. Adding either moves the task.\n\n**Deleting:** moving it to the bin deletes it and its subtasks in Google, and restoring it brings back the same ones. One with `assigned_from` is never deleted from Marfa."
+    }
+  ],
+  "edge_types": [],
+  "connector": {
+    "source": "google-tasks",
+    "source_name": "Google Tasks",
+    "source_mark": "simple-icons:googletasks",
+    "kinds": [
+      {
+        "name": "task",
+        "type": "google.tasks.task",
+        "direction": "both"
+      },
+      {
+        "name": "list",
+        "type": "google.tasks.list",
+        "direction": "both"
+      }
+    ],
+    "edge_types": [
+      "in-collection",
+      "parent-of"
+    ],
+    "settings": [
+      {
+        "name": "google_client_id",
+        "label": "Google client ID",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "name": "google_client_secret",
+        "label": "Google client secret",
+        "kind": "text",
+        "secret": true,
+        "required": true
+      },
+      {
+        "name": "google_refresh_token",
+        "label": "Google refresh token",
+        "kind": "text",
+        "secret": true,
+        "required": false
+      },
+      {
+        "name": "google_tasks_confirm_deletes",
+        "label": "Confirmation of deletes that wait",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "google_tasks_confirm_archives",
+        "label": "Confirmation of a held batch of archives",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "google_tasks_read_only",
+        "label": "Read only, so nothing changes in Google Tasks",
+        "kind": "boolean",
+        "default": false,
+        "required": false
+      }
+    ],
+    "sign_in": {
+      "kind": "oauth2",
+      "provider": "google",
+      "scopes": [
+        "openid",
+        "https://www.googleapis.com/auth/tasks"
+      ],
+      "client_id_setting": "google_client_id",
+      "client_secret_setting": "google_client_secret",
+      "token_setting": "google_refresh_token"
+    },
+    "runs": {
+      "on": "host"
+    },
+    "code": {
+      "url": "https://github.com/withmarfa/plugins/releases/download/v0.0.70/google-tasks-0.0.70.connector.mjs",
+      "sha256": "5d9558f9e786a0b193a1e0d09000917d54f97c9ccfeedba7dac7b55cbe25bc4c",
+      "size": 2646352
+    }
+  }
+}

@@ -1,0 +1,770 @@
+//! Takes a plugin installed by name to its connector's first run. Each step is read from Marfa, so a run that stopped part way goes on from there.
+
+use std::time::{Duration, Instant};
+
+use marfa_rules::wire::plural_from_label;
+use serde_json::{Map, Value, json};
+
+use super::connector_host::{self, Owner, SetUp};
+use super::hosts::Held;
+use super::plugins;
+use crate::error::{CliError, Exit};
+use crate::output::{Printer, printable};
+use crate::remote::request::Request;
+use crate::remote::{Named, Remote};
+use crate::server::prompt::Prompter;
+
+const WAIT_LIMIT: Duration = Duration::from_secs(5 * 60);
+const WAIT_STEP: Duration = Duration::from_secs(2);
+// A host asks Marfa for its work once a minute.
+const HEARD_WITHIN: Duration = Duration::from_secs(3 * 60);
+const TYPES_AT_ONCE: usize = 10;
+const BRIDGE_KEY: &str = "apple_bridge_key";
+
+/// What the command was given and how it may ask.
+pub struct Setting<'a> {
+    pub named: &'a Named,
+    pub open: &'a dyn Fn() -> Result<Remote, CliError>,
+    pub out: &'a Printer,
+    pub resume: &'a dyn Fn(&str),
+}
+
+/// How far a plugin is, as Marfa holds it.
+pub struct Standing {
+    host: Option<String>,
+    registration: Option<Value>,
+    settled: bool,
+}
+
+impl Standing {
+    /// `source` is the connector's.
+    pub fn read(remote: &Remote, plugin: &str, source: &str) -> Result<Standing, CliError> {
+        let installed = match remote.json(&plugins::get_request(plugin)) {
+            Ok(installed) => installed,
+            Err(CliError::Refused { code, .. }) if code == "plugin_not_found" => Value::Null,
+            Err(error) => return Err(error),
+        };
+        let registration = registration(remote, source)?;
+        let settled = match &registration {
+            Some(held) if installed["connector"].is_object() => has_succeeded(remote, held)?,
+            _ => false,
+        };
+        Ok(Standing {
+            host: installed["connector_host"].as_str().map(str::to_string),
+            registration,
+            settled,
+        })
+    }
+
+    /// Whether the connector has had a run that succeeded, which ends its set-up.
+    pub fn is_settled(&self) -> bool {
+        self.settled
+    }
+}
+
+fn registration(remote: &Remote, source: &str) -> Result<Option<Value>, CliError> {
+    let listed = remote.json(&super::connectors::list_request())?;
+    Ok(super::connectors::of_source(&listed, source).cloned())
+}
+
+fn has_succeeded(remote: &Remote, registration: &Value) -> Result<bool, CliError> {
+    match registration["last_run"]["outcome"].as_str() {
+        None => Ok(false),
+        Some("succeeded") => Ok(true),
+        Some(_) => {
+            let id = registration["id"].as_str().unwrap_or_default();
+            let runs =
+                remote.json(&Request::get(&["connectors", id, "runs"]).query("limit", "200"))?;
+            Ok(runs["data"]
+                .as_array()
+                .is_some_and(|runs| runs.iter().any(|run| run["outcome"] == "succeeded")))
+        }
+    }
+}
+
+enum Runner {
+    Known(Held),
+    /// Marfa has no host, so this computer becomes one.
+    Here,
+}
+
+struct Missing {
+    step: &'static str,
+    setting: Option<String>,
+    words: String,
+    command: String,
+}
+
+struct Guide<'a> {
+    with: &'a Setting<'a>,
+    remote: Remote,
+    plugin: String,
+    title: String,
+    prompter: Prompter,
+    asking: bool,
+    /// The flags that reach the same server.
+    server: String,
+    again: String,
+    done: Vec<&'static str>,
+    missing: Vec<Missing>,
+}
+
+pub fn take(
+    with: &Setting,
+    remote: Remote,
+    bundle: &Value,
+    text: String,
+    host: Option<&str>,
+    standing: Standing,
+) -> Result<Exit, CliError> {
+    let plugin = bundle["name"].as_str().unwrap_or_default().to_string();
+    let title = bundle["title"].as_str().unwrap_or(&plugin);
+    let connector = &bundle["connector"];
+    let prompter = Prompter::new(with.out.json);
+    let server = crate::hint::server_words(std::env::args_os());
+    let named = host.map_or_else(String::new, |host| {
+        format!(" --host {}", crate::hint::shell_word(host))
+    });
+    let mut guide = Guide {
+        with,
+        remote,
+        title: printable(title),
+        asking: prompter.asking() && crate::output::stderr_is_terminal(),
+        prompter,
+        again: format!("marfa{server} plugins install {plugin}{named}"),
+        server,
+        plugin,
+        done: Vec::new(),
+        missing: Vec::new(),
+    };
+    if needs_bridge(connector) {
+        let mut answer = guide.install(text)?;
+        guide.bridge_left(host);
+        return guide.stop(&mut answer);
+    }
+    let runner = guide.runner(host, standing.host.as_deref())?;
+    let mut answer = guide.install(text)?;
+    let taken = guide.after_install(connector, runner, &standing, &mut answer);
+    taken.map_err(|error| match error {
+        // It says how to go on itself.
+        CliError::FirstRunFailed(_) => error,
+        error => error.with(&format!(
+            "What was done so far is kept. To go on from there, run: {}",
+            guide.again
+        )),
+    })
+}
+
+fn needs_bridge(connector: &Value) -> bool {
+    connector["settings"]
+        .as_array()
+        .is_some_and(|settings| settings.iter().any(|setting| setting["name"] == BRIDGE_KEY))
+}
+
+impl Guide<'_> {
+    fn after_install(
+        &mut self,
+        connector: &Value,
+        runner: Runner,
+        standing: &Standing,
+        answer: &mut Value,
+    ) -> Result<Exit, CliError> {
+        let settings = self.settings()?;
+        self.sign_in(connector, &settings)?;
+        let host = match runner {
+            Runner::Known(host) => Some(host),
+            Runner::Here => self.set_up_here()?,
+        };
+        if let Some(host) = &host {
+            answer["host"] = json!({ "id": host.id, "name": host.name });
+        }
+        let Some(host) = host.filter(|_| self.missing.is_empty()) else {
+            return self.stop(answer);
+        };
+        if standing.host.as_deref() != Some(&host.id) {
+            self.remote
+                .json(&plugins::assign_request(&self.plugin, Some(&host.id)))?;
+            self.done.push("assignment");
+        }
+        answer["connector_host"] = host.id.as_str().into();
+        let control = self.remote.json(&plugins::control_request(&self.plugin))?;
+        if control["paused"] == true {
+            self.miss(
+                "resume",
+                None,
+                format!("{} is paused", self.title),
+                format!("marfa{} plugins resume {}", self.server, self.plugin),
+            );
+            return self.stop(answer);
+        }
+        if self.silent(&host)? {
+            return self.stop(answer);
+        }
+        self.first_run(&host, connector, standing, answer)
+    }
+
+    fn say(&self, line: &str) {
+        if !self.with.out.json {
+            crate::errln!("{line}");
+        }
+    }
+
+    fn miss(&mut self, step: &'static str, setting: Option<&str>, words: String, command: String) {
+        self.missing.push(Missing {
+            step,
+            setting: setting.map(str::to_string),
+            words,
+            command,
+        });
+    }
+
+    fn runner(&self, host: Option<&str>, assigned: Option<&str>) -> Result<Runner, CliError> {
+        if let Some(word) = host {
+            return super::hosts::find(&self.remote, word).map(Runner::Known);
+        }
+        let hosts = super::hosts::all(&self.remote)?;
+        if let Some(id) = assigned {
+            let held = hosts.into_iter().find(|host| host.id == id);
+            return Ok(Runner::Known(held.unwrap_or_else(|| Held {
+                id: id.to_string(),
+                name: id.to_string(),
+            })));
+        }
+        // What a killed set-up left is removed by the next one.
+        let left = connector_host::interrupted();
+        let mut hosts: Vec<Held> = hosts
+            .into_iter()
+            .filter(|host| !left.contains(&host.id))
+            .collect();
+        match hosts.len() {
+            0 => Ok(Runner::Here),
+            1 => Ok(Runner::Known(hosts.remove(0))),
+            _ => {
+                let choices: Vec<String> = hosts
+                    .iter()
+                    .map(|host| format!("  {} --host {}", self.again, host.shell_word()))
+                    .collect();
+                Err(CliError::Usage(format!(
+                    "{} can run on any of your {} connector hosts, so choose one. Nothing was changed.",
+                    self.title,
+                    hosts.len()
+                ))
+                .with(&format!("Run one of these:\n{}", choices.join("\n"))))
+            }
+        }
+    }
+
+    fn install(&mut self, text: String) -> Result<Value, CliError> {
+        let mut answer = self.remote.json(&plugins::install_request(text))?;
+        let version = printable(answer["version"].as_str().unwrap_or_default());
+        if answer["outcome"] == "unchanged" {
+            self.say(&format!("Going on with {} {version}.", self.title));
+        } else {
+            self.done.push("plugin");
+            self.say(&format!("Installed {} {version}.", self.title));
+        }
+        if !self.with.out.json {
+            crate::held_signals::say_when_interrupted(&format!(
+                "\nStopped. What was done so far is kept. To go on from there, run: {}\n",
+                self.again
+            ));
+        }
+        answer["host"] = Value::Null;
+        answer["run"] = Value::Null;
+        Ok(answer)
+    }
+
+    fn settings(&mut self) -> Result<Value, CliError> {
+        let listing = self.remote.json(&plugins::settings_request(&self.plugin))?;
+        let missing = listing["missing"].as_array().cloned().unwrap_or_default();
+        for setting in listing["settings"].as_array().into_iter().flatten() {
+            let name = setting["name"].as_str().unwrap_or_default();
+            if !missing.iter().any(|missing| missing == name) {
+                continue;
+            }
+            if self.asking {
+                self.ask(name, setting)?;
+                if !self.done.contains(&"settings") {
+                    self.done.push("settings");
+                }
+                continue;
+            }
+            let label = printable(setting["label"].as_str().unwrap_or(name));
+            let (words, command) = if setting["secret"] == true {
+                (
+                    format!("{label}, sent on standard input"),
+                    format!("secret {} {name}", self.plugin),
+                )
+            } else {
+                (
+                    label,
+                    format!("settings {} --set {name}=<value>", self.plugin),
+                )
+            };
+            self.miss(
+                "setting",
+                Some(name),
+                words,
+                format!("marfa{} plugins {command}", self.server),
+            );
+        }
+        Ok(listing)
+    }
+
+    fn ask(&self, name: &str, setting: &Value) -> Result<(), CliError> {
+        let label = printable(setting["label"].as_str().unwrap_or(name));
+        let choices: Vec<&str> = setting["choices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        loop {
+            let value = if setting["secret"] == true {
+                let multiline = setting["multiline"] == true;
+                Ok(super::config::hidden_value(&label, multiline)?.map(Value::String))
+            } else {
+                let hint = match setting["kind"].as_str() {
+                    Some("boolean") => " (true or false)".to_string(),
+                    Some("choice") => format!(" ({})", printable(&choices.join(", "))),
+                    _ => String::new(),
+                };
+                let text = self.prompter.text(&format!("{label}{hint}"), None, "")?;
+                plugins::setting_value(&label, setting, &text).map(Some)
+            };
+            let refused = match value {
+                Ok(None) => "It needs a value.".to_string(),
+                Ok(Some(value)) => {
+                    let body = Value::Object(Map::from_iter([(name.to_string(), value)]));
+                    let request = plugins::update_settings_request(&self.plugin, body);
+                    match self.remote.json(&request) {
+                        Ok(_) => return Ok(()),
+                        Err(CliError::Refused {
+                            status: 400,
+                            details,
+                            message,
+                            ..
+                        }) => details
+                            .as_deref()
+                            .and_then(|details| details["errors"][0]["message"].as_str())
+                            .unwrap_or(&message)
+                            .to_string(),
+                        Err(error) => return Err(error),
+                    }
+                }
+                Err(wrong) => wrong.to_string(),
+            };
+            crate::errln!("{}. Try again.", printable(refused.trim_end_matches('.')));
+        }
+    }
+
+    fn sign_in(&mut self, connector: &Value, settings: &Value) -> Result<(), CliError> {
+        let Some(token) = connector["sign_in"]["token_setting"].as_str() else {
+            return Ok(());
+        };
+        let held = settings["settings"].as_array().is_some_and(|all| {
+            all.iter()
+                .any(|one| one["name"] == token && one["set"] == true)
+        });
+        let status = self
+            .remote
+            .json(&plugins::sign_in_status_request(&self.plugin))?;
+        if held && status["refused_at"].is_null() {
+            return Ok(());
+        }
+        let command = format!(
+            "marfa{} plugins sign-in {} --wait",
+            self.server, self.plugin
+        );
+        if !self.asking {
+            let words = format!("the sign-in to {}, in a browser", self.title);
+            self.miss("sign_in", None, words, command);
+            return Ok(());
+        }
+        let args = plugins::SignInArgs {
+            name: self.plugin.clone(),
+            return_to: None,
+            wait: true,
+        };
+        plugins::sign_in(&self.remote, &args, self.with.out)?;
+        self.done.push("sign_in");
+        Ok(())
+    }
+
+    /// `None` where the owner has a step to take first, which is then listed as missing.
+    fn set_up_here(&mut self) -> Result<Option<Held>, CliError> {
+        let here = self.remote.is_local() || on_this_computer(self.remote.url());
+        let awake = if here {
+            String::new()
+        } else {
+            format!(" {} syncs only while it's awake.", self.title)
+        };
+        self.say(&format!(
+            "No computer runs plugins for your Marfa yet, so this one will.{awake}"
+        ));
+        let wanted = SetUp {
+            name: None,
+            replace: false,
+            service: true,
+            quiet: true,
+        };
+        let owner = Owner {
+            named: self.with.named,
+            json: !self.asking,
+            resume: self.with.resume,
+        };
+        let made = match connector_host::set_up(&wanted, (self.with.open)()?, &owner) {
+            Ok(made) => made,
+            Err(error) if !self.asking && connector_host::needs_owner(&error) => {
+                let (words, command) = if connector_host::is_stale(&error) {
+                    (
+                        "a sign-in from the last fifteen minutes",
+                        "login --fresh-sign-in",
+                    )
+                } else {
+                    (
+                        "a connector host, which the owner sets up in their own terminal, with MARFA_API_KEY and MARFA_NO_KEYCHAIN unset",
+                        "hosts install",
+                    )
+                };
+                let server = connector_host::server_flags(&self.remote);
+                self.miss(
+                    "host",
+                    None,
+                    words.into(),
+                    format!("marfa{server} {command}"),
+                );
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        // Confirming it's the owner leaves a newer sign-in in the keychain.
+        self.remote = (self.with.open)()?;
+        self.done.push("host");
+        let host = Held::read(&made["host"]);
+        self.say(&format!(
+            "This computer is now the connector host {}.",
+            printable(&host.name)
+        ));
+        Ok(Some(host))
+    }
+
+    /// Where Marfa doesn't hear from the host, lists what brings it back.
+    fn silent(&mut self, host: &Held) -> Result<bool, CliError> {
+        let read = connector_host::read_host(&self.remote, &host.id)?;
+        let seen = read["last_seen_at"].as_str();
+        if seen.is_some_and(heard_lately) {
+            return Ok(false);
+        }
+        let name = printable(&host.name);
+        let (words, command) = if read["linked"] == true {
+            let heard = seen.map_or_else(
+                || "which Marfa has never heard from".to_string(),
+                |seen| format!("which Marfa last heard from at {seen}"),
+            );
+            (
+                format!(
+                    "the connector host {name}, {heard}. {} starts once it's running. On that computer, this says how to start it",
+                    self.title
+                ),
+                "marfa hosts install".to_string(),
+            )
+        } else {
+            (
+                format!(
+                    "the connector host {name}, which no computer is linked as. This makes the link that its program needs"
+                ),
+                format!("marfa{} hosts link {}", self.server, host.shell_word()),
+            )
+        };
+        self.miss("host", None, words, command);
+        Ok(true)
+    }
+
+    fn first_run(
+        &mut self,
+        host: &Held,
+        connector: &Value,
+        standing: &Standing,
+        answer: &mut Value,
+    ) -> Result<Exit, CliError> {
+        let source = connector["source"].as_str().unwrap_or_default();
+        let earlier = standing
+            .registration
+            .as_ref()
+            .and_then(|held| held["last_run"]["id"].as_str());
+        // A host holds back a connector that failed, one installed again included, until its owner asks for a run.
+        self.remote
+            .json(&plugins::act_request(&self.plugin, "run"))?;
+        self.say(&format!(
+            "Waiting for the first run on {}, which can take a few minutes.",
+            printable(&host.name)
+        ));
+        let limit = crate::test_hooks::first_run(WAIT_LIMIT);
+        let started = Instant::now();
+        let ended = loop {
+            let late = started.elapsed() >= limit;
+            match self.ended_run(source, earlier, late) {
+                Ok(Some(held)) => break Some(held),
+                Err(error) if error.exit() != Exit::Environment => return Err(error),
+                _ if late => break None,
+                _ => std::thread::sleep(WAIT_STEP.min(limit)),
+            }
+        };
+        let Some(held) = ended else {
+            if self.silent(host)? {
+                return self.stop(answer);
+            }
+            self.close(answer)?;
+            self.finish(answer, |guide, _| {
+                format!(
+                    "{}'s first run hasn't ended yet. It goes on by itself. To see how it went, run: marfa{} connectors list",
+                    guide.title, guide.server
+                )
+            })?;
+            return Ok(Exit::Done);
+        };
+        let run = &held["last_run"];
+        answer["run"] = run.clone();
+        if run["outcome"] != "succeeded" {
+            let failed = CliError::FirstRunFailed(self.failure(connector, run));
+            self.close(answer)?;
+            if self.with.out.json {
+                self.with.out.value(answer)?;
+            }
+            return Err(failed);
+        }
+        self.done.push("run");
+        let arrived = self.arrived(source, connector, &held);
+        answer["run"]["arrived"] = arrived.as_ref().map_or(Value::Null, |arrived| {
+            arrived
+                .iter()
+                .map(|(name, count)| (name.clone(), json!(count)))
+                .collect::<Map<_, _>>()
+                .into()
+        });
+        self.close(answer)?;
+        let problems = held["problems"].as_object().map_or(0, Map::len);
+        self.finish(answer, |guide, answer| {
+            let mut said = match &arrived {
+                Some(arrived) => arrived_words(arrived),
+                None => answer["run"]["summary"]
+                    .as_str()
+                    .unwrap_or("The first run ended well")
+                    .to_string(),
+            };
+            said.push_str(&format!(". {} now syncs by itself.", guide.title));
+            if problems > 0 {
+                said.push_str(&format!(
+                    "\nIt also reported {problems} {}. To read {}, run: marfa{} connectors list",
+                    if problems == 1 { "problem" } else { "problems" },
+                    if problems == 1 { "it" } else { "them" },
+                    guide.server
+                ));
+            }
+            said
+        })?;
+        Ok(Exit::Done)
+    }
+
+    /// The registration once the run this command asked for has ended, or, when `late`, once any has since.
+    fn ended_run(
+        &self,
+        source: &str,
+        earlier: Option<&str>,
+        late: bool,
+    ) -> Result<Option<Value>, CliError> {
+        // Read first: a run that answers the request is then in the registration read after it.
+        let asked = earlier.is_some()
+            && !late
+            && !self.remote.json(&plugins::control_request(&self.plugin))?["run_requested_at"]
+                .is_null();
+        let Some(held) = registration(&self.remote, source)? else {
+            return Ok(None);
+        };
+        let run = &held["last_run"];
+        let new = run["id"].as_str().is_some_and(|id| Some(id) != earlier);
+        // A failed run that was under way when this one was asked for says nothing of what changed since.
+        Ok((new && (run["outcome"] == "succeeded" || !asked)).then_some(held))
+    }
+
+    /// How many items of each kind Marfa holds from this connector since it first registered, or `None` where this credential cannot count them.
+    fn arrived(
+        &self,
+        source: &str,
+        connector: &Value,
+        registration: &Value,
+    ) -> Option<Vec<(String, u64)>> {
+        let since = registration["registered_at"].as_str()?;
+        let mut arrived = Vec::new();
+        for kinds in connector["kinds"].as_array()?.chunks(TYPES_AT_ONCE) {
+            // Each type is named, so one this credential cannot read is refused and not left out of the counts.
+            let types: Vec<&str> = kinds
+                .iter()
+                .filter_map(|kind| kind["type"].as_str())
+                .collect();
+            let counts = self
+                .remote
+                .json(
+                    &super::items::stats_request(Some(super::items::StatsBy::Type))
+                        .query("type", types.join(","))
+                        .query("source", source)
+                        .query("filter", format!("created_at gte \"{since}\"")),
+                )
+                .ok()?;
+            for kind in kinds {
+                let count = counts[kind["type"].as_str()?].as_u64().unwrap_or_default();
+                arrived.push((kind["name"].as_str()?.to_string(), count));
+            }
+        }
+        Some(arrived)
+    }
+
+    fn failure(&self, connector: &Value, run: &Value) -> String {
+        let error = run["error"].as_str().unwrap_or("it gave no reason").trim();
+        let mut said = format!("{}'s first run failed: {error}", self.title);
+        // A connector's own words often name the command.
+        if !error.contains("marfa plugins ") {
+            let secrets = connector["settings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|setting| setting["required"] == true && setting["secret"] == true)
+                .filter_map(|setting| setting["name"].as_str())
+                .map(|name| format!("secret {} {name}", self.plugin));
+            let sign_in = connector["sign_in"]
+                .is_object()
+                .then(|| format!("sign-in {} --wait", self.plugin));
+            let mut fixes: Vec<String> = secrets.chain(sign_in).collect();
+            if fixes.is_empty() {
+                fixes.push(format!("settings {}", self.plugin));
+            }
+            said.push_str("\nTo change what it was given, run:");
+            for fix in fixes {
+                said.push_str(&format!("\n  marfa{} plugins {fix}", self.server));
+            }
+        }
+        said.push_str(&format!("\nThen run this again:\n  {}", self.again));
+        said
+    }
+
+    fn bridge_left(&mut self, host: Option<&str>) {
+        let host = host.map_or_else(|| "<host>".into(), crate::hint::shell_word);
+        let (server, plugin) = (self.server.clone(), self.plugin.clone());
+        self.miss(
+            "host",
+            None,
+            "the connector host on your Mac, once the Apple bridge runs there".into(),
+            format!("marfa{server} plugins assign {plugin} --host {host}"),
+        );
+        self.miss(
+            "setting",
+            Some(BRIDGE_KEY),
+            "the bridge's approval, on that Mac".into(),
+            format!(
+                "apple-bridge approve {plugin} | marfa{server} plugins secret {plugin} {BRIDGE_KEY}"
+            ),
+        );
+    }
+
+    /// Ends with what is left for the person to do.
+    fn stop(&mut self, answer: &mut Value) -> Result<Exit, CliError> {
+        self.close(answer)?;
+        let bridge = self
+            .missing
+            .iter()
+            .any(|one| one.setting.as_deref() == Some(BRIDGE_KEY));
+        self.finish(answer, |guide, _| {
+            let mut said = format!("{} isn't syncing yet. It still needs:", guide.title);
+            for missing in &guide.missing {
+                said.push_str(&format!("\n- {}:\n  {}", missing.words, missing.command));
+            }
+            if !bridge {
+                said.push_str(&format!("\nThen run this again:\n  {}", guide.again));
+            }
+            said
+        })?;
+        Ok(Exit::Unfinished)
+    }
+
+    fn close(&self, answer: &mut Value) -> Result<(), CliError> {
+        answer["done"] = serde_json::to_value(&self.done)?;
+        answer["missing"] = self
+            .missing
+            .iter()
+            .map(|one| {
+                json!({
+                    "step": one.step,
+                    "setting": one.setting,
+                    "needs": one.words,
+                    "command": one.command,
+                })
+            })
+            .collect();
+        Ok(())
+    }
+
+    fn finish(
+        &self,
+        answer: &Value,
+        words: impl FnOnce(&Self, &Value) -> String,
+    ) -> Result<(), CliError> {
+        self.with.out.report(answer, |answer| words(self, answer))
+    }
+}
+
+fn arrived_words(arrived: &[(String, u64)]) -> String {
+    let mut counted: Vec<String> = arrived
+        .iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(name, count)| {
+            let name = name.replace('_', " ");
+            let name = if *count == 1 {
+                name
+            } else {
+                plural_from_label(&name)
+            };
+            format!("{count} {name}")
+        })
+        .collect();
+    let last = counted.pop();
+    match (counted.is_empty(), last) {
+        (_, None) => "Nothing new arrived".into(),
+        (true, Some(only)) => format!("{only} arrived"),
+        (false, Some(last)) => format!("{} and {last} arrived", counted.join(", ")),
+    }
+}
+
+fn heard_lately(seen: &str) -> bool {
+    let since = crate::auth::now_seconds().saturating_sub(HEARD_WITHIN.as_secs()) as i64;
+    marfa_rules::time::epoch_ms(seen).is_some_and(|seen| seen / 1000 >= since)
+}
+
+fn on_this_computer(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| marfa_telemetry::host::is_loopback(&url))
+        || crate::server::serving(url).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_arrived_is_counted_in_the_plugin_s_own_names() {
+        for (arrived, words) in [
+            (&[("task", 0)][..], "Nothing new arrived"),
+            (&[("task", 1)], "1 task arrived"),
+            (&[("list", 2), ("task", 42)], "2 lists and 42 tasks arrived"),
+            (
+                &[("file_image", 3), ("entry", 2), ("issue", 0), ("list", 1)],
+                "3 file images, 2 entries and 1 list arrived",
+            ),
+        ] {
+            let arrived: Vec<_> = arrived
+                .iter()
+                .map(|(name, n)| (name.to_string(), *n))
+                .collect();
+            assert_eq!(arrived_words(&arrived), words);
+        }
+    }
+}

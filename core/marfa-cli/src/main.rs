@@ -45,9 +45,9 @@ use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::commands::{
     apps, attention, audit, backups, blobs, cloud, config, connectors, docs, edge_types, edges,
-    events, export, extensions, hosts, housekeeping, items, keys, login, logout, metrics,
-    operations, overview, owner, plugins, profile, restore, rows, search, sign_ins, sources,
-    status, tables, tags, transfer, transfers, types, update, views, webhooks, whoami,
+    events, export, extensions, first_run, hosts, housekeeping, items, keys, login, logout,
+    metrics, operations, overview, owner, plugins, profile, restore, rows, search, sign_ins,
+    sources, status, tables, tags, transfer, transfers, types, update, views, webhooks, whoami,
 };
 use crate::device::DeviceArgs;
 use crate::error::{CliError, DOCS_HINT, Exit, long_help_footer};
@@ -523,7 +523,8 @@ fn refusal_text(error: &CliError) -> String {
         CliError::ServerRestored { .. }
         | CliError::Advised { .. }
         | CliError::ConnectorHost(_)
-        | CliError::ConnectorHostStopped(_) => output::printable_lines(&error.to_string()),
+        | CliError::ConnectorHostStopped(_)
+        | CliError::FirstRunFailed(_) => output::printable_lines(&error.to_string()),
         _ => output::printable(&error.to_string()),
     };
     if let Some(id) = error.request_id() {
@@ -812,6 +813,19 @@ fn run(mut cli: Cli) -> Result<Exit, CliError> {
             &out,
             &crate::autostart::resume_after_credential_kept,
         ),
+        Command::Plugins {
+            command: plugins::PluginsCommand::Install(args),
+        } => {
+            return plugins::install(
+                &args,
+                &first_run::Setting {
+                    named: &named,
+                    open: &remote,
+                    out: &out,
+                    resume: &crate::autostart::resume_after_credential_kept,
+                },
+            );
+        }
         Command::Plugins { command } => plugins::run(command, remote, &out),
         Command::Search(args) => search::run(args, &remote()?, &out),
         Command::Tags => tags::run(&remote()?, &out),
