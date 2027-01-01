@@ -5506,6 +5506,8 @@ marfa folders directories [OPTIONS] <ID>
 
 Make a directory stop following its folder: its own state under `.marfa` goes, and its files stay as plain files. Empty administrative directories remain. Refused while writes wait, except for a first sync still waiting to be confirmed, which this cancels, and except where another Marfa instance answers at the folder's server, which none of them can reach: the command then names each file holding a change the folder could not send, and how to send the changes there. Follows no symbolic link, and takes a path through one only where it is the path `folders list` shows. Where that path is gone, passes through a link, or holds state the registry does not show to be the directory's own, the directory is only taken off the list and nothing is deleted.
 
+Each other folder here waits for the directory until its next full sync ends, then holds every file that is missing. Run the command again for a folder that it says still waits, or for a directory removed earlier.
+
 ```text
 marfa folders remove [OPTIONS] <DIR>
 ```
