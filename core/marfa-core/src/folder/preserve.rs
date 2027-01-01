@@ -403,9 +403,10 @@ impl Editor<'_> {
                         .is_some_and(|last| n.start_byte() >= last.end_byte())
             });
             for (i, (piece, tail, from)) in pieces.iter().enumerate() {
-                // Two values that sat side by side keep what the person put between them.
+                // Values the list already held, and any two that sat side by side, keep the person's spacing.
                 if text.ends_with(',')
                     && (from.is_none() || *from != pieces[i - 1].2.map(|before| before + 1))
+                    && (!old.contains(&new[i]) || !old.contains(&new[i - 1]))
                 {
                     text.push(' ');
                 }
@@ -678,7 +679,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_value_new_to_an_inline_list_is_written_after_a_comma_and_a_space() {
+    fn only_a_value_new_to_an_inline_list_brings_a_space_with_it() {
         for (list, old, new, written) in [
             ("[a, b]", &["a", "b"][..], &["a", "b", "c"][..], "[a, b, c]"),
             ("[a,b]", &["a", "b"], &["a", "b", "c"], "[a,b, c]"),
@@ -687,6 +688,14 @@ mod tests {
             ("[a,b]", &["a", "b"], &["b", "c"], "[b, c]"),
             ("[a, b,]", &["a", "b"], &["a", "b", "c"], "[a, b, c,]"),
             ("[a,b]", &["a", "b"], &["d", "b"], "[d,b]"),
+            ("[a,b,c]", &["a", "b", "c"], &["a", "c"], "[a,c]"),
+            (
+                "[a,b,c,d]",
+                &["a", "b", "c", "d"],
+                &["a", "c", "d"],
+                "[a,c,d]",
+            ),
+            ("[a,b,c]", &["a", "b", "c"], &["b", "a", "c"], "[b,a,c]"),
         ] {
             assert_eq!(
                 super::write(

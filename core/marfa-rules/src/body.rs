@@ -520,6 +520,9 @@ fn image(rest: &str) -> Option<Image> {
                 || title.starts_with('\'') && title.ends_with('\''))
     {
         Some(Image::Path(destination.to_string(), length))
+    } else if tail[..after + paren].contains("![") {
+        // The `)` found is a later embed's.
+        None
     } else {
         Some(Image::Spaced(
             tail[..after + paren].trim().to_string(),
@@ -539,6 +542,8 @@ pub(crate) fn destination_end(glyphs: impl Iterator<Item = (usize, char)>) -> Op
                 escaped = true;
                 continue;
             }
+            // CommonMark lets a reader limit the nesting, which keeps a long run of `(` cheap.
+            '(' if open == 32 => return None,
             '(' => open += 1,
             ')' if open == 0 => return Some(at),
             ')' => open -= 1,
@@ -1088,6 +1093,29 @@ mod tests {
             2,
             "angle brackets take a lone parenthesis, and the next embed is still read"
         );
+    }
+
+    #[test]
+    fn an_unclosed_parenthesis_leaves_the_next_embed_of_its_line() {
+        for written in [
+            "![](a(.png) then ![](b.png)",
+            "| ![](a(.png) | ![](b.png) |",
+            "![](a(.png)![](b.png) (note)",
+        ] {
+            assert!(
+                matches!(&embeds(written)[..], [Embed::Path { path, .. }] if path == "b.png"),
+                "{written} read as {:?}",
+                embeds(written)
+            );
+        }
+    }
+
+    #[test]
+    fn a_destination_nests_parentheses_to_thirty_two_and_no_deeper() {
+        let nested = |depth| format!("![]({}{}.png)", "(".repeat(depth), ")".repeat(depth));
+        assert_eq!(embeds(&nested(32)).len(), 1);
+        assert!(embeds(&nested(33)).is_empty());
+        assert!(embeds(&"![](()".repeat(20_000)).is_empty());
     }
 
     #[test]

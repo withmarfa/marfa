@@ -9544,7 +9544,7 @@ When an embed in a body, `![[name\|size]]`, sits inside a table cell, including 
 
 ### `device/destination-end`
 
-When an embed, an image or a link gives its destination without angle brackets, a device MUST end the destination at the first whitespace or at the first `)` that closes no `(` of the destination, a backslash-escaped parenthesis opening and closing none.
+When an embed, an image or a link gives its destination without angle brackets, a device MUST end the destination at the first whitespace or at the first `)` that closes no `(` of the destination, a backslash-escaped parenthesis opening and closing none, and read no embed where more than 32 `(` of the destination are open at once.
 
 **Reason:** an editor writes `image%20(copy).png`, and an address can end `_(bar)`. CommonMark keeps balanced and escaped parentheses in a destination (https://spec.commonmark.org/0.31.2/#link-destination).
 
