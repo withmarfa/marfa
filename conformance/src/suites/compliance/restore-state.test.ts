@@ -98,7 +98,6 @@ interface Project {
   back: Record<string, Held>;
 }
 
-/** Children, a grandchild under each, comments and highlights, each archived beside an active one. */
 async function project(tag: string): Promise<Project> {
   const root = await task(`${tag} project`, [tag, `${tag}-root`]);
   const back: Record<string, Held> = {};

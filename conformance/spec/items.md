@@ -2470,7 +2470,7 @@ When `POST /items/{id}/restore` or `POST /items/{id}/transition` brings back an 
 
 When a bulk transition out of the bin matches an item and the item whose trash took it, the server MUST bring the first back with the second, and not as an item the action names.
 
-**Reason:** the bin lists the newest first, so a job that kept that order would name most children before their parent and make them `active` (`items/restore`). Where the filter leaves out the item whose trash took two others, the job's order decides between those two: one named before the item above it comes back `active`.
+**Reason:** the bin lists the newest first, so a job that kept that order would name most children before their parent and make them `active` (`items/restore`). Where the action does not match the item whose trash took two others, because the filter leaves it out or it is purged, the job's order decides between those two: one named before the item above it comes back `active`.
 
 **Tests:** `compliance/restore-state.test.ts › brings each back as it was where the children are matched before their parent and fill more than one page of the job`, `› is the one it had when its parent or host took it, at every depth, by %s, on the item and on its item.restored`.
 
