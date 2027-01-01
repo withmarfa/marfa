@@ -116,13 +116,15 @@ mkdir -p "$HOME/host" "$HOME/.local/bin"
 case " $* " in *" --replace "*) ;; *) [ ! -f "$HOME/host/host.key" ] || { echo "marfa-connector-host: This host is already linked. To replace it, run: curl | sh -s -- '<link>' --replace" >&2; exit 73; } ;; esac
 printf '%s\\n' "$MARFA_CONNECTOR_HOST_VERSION" "$MARFA_CONNECTOR_HOST_CHECKSUMS_SHA256" "$*" > "$HOME/host/given"
 printf '%s' "$link" > "$HOME/link"
+case " $* " in *" --no-service "*) echo '{"service":"none"}' > "$HOME/host/service.json" ;; esac
 [ ! -f "$HOME/hold" ] || { : > "$HOME/holding"; while [ -f "$HOME/hold" ]; do sleep 0.1; done; }
 [ ! -f "$HOME/sever" ] || { mv "$SOCKET" "$SOCKET.gone"; exit 1; }
 [ ! -f "$HOME/refuse" ] || { echo "marfa-connector-host: No room for $link, or \${link#*#}." >&2; exit 1; }
 answer=$(curl -fsS -H 'content-type: application/json' -d "{\\"code\\":\\"\${link#*#}\\"}" "$API/connector-hosts/redeem")
 id=$(printf '%s' "$answer" | sed 's/.*"host":{[^}]*"id":"\\([^"]*\\)".*/\\1/')
 key=$(printf '%s' "$answer" | sed 's/.*"key":"\\([^"]*\\)".*/\\1/')
-printf '{"linked":true,"id":"%s","name":"Kept","origin":"%s","running":true,"files":"%s"}' "$id" "\${link%%/connect*}" "$HOME/host" > "$HOME/host/status.json"
+running=true; [ ! -f "$HOME/silent" ] || running=false
+printf '{"linked":true,"id":"%s","name":"Kept","origin":"%s","running":%s,"files":"%s","service":{"file":"%s","label":"so.marfa.connector-host"}}' "$id" "\${link%%/connect*}" "$running" "$HOME/host" "$HOME/a service file" > "$HOME/host/status.json"
 printf '%s\\n' "$key" > "$HOME/host/host.key"
 cp "$HOME/program" "$HOME/.local/bin/marfa-connector-host"
 echo "placed the program"
@@ -376,6 +378,60 @@ describe("marfa hosts install", () => {
     }
   });
 
+  it("says that the program here isn't running, with its log and how to start it, and leaves one under the person's own supervisor to them", async () => {
+    const here = new Computer();
+    here.write("silent");
+    await here.onSocket().refused(INSTALLING);
+    const [kept] = await hosts();
+    const refused = await here.onSocket().refused(INSTALLING);
+    expect(refused.code).toBe(1);
+    expect(refused.envelope).toMatchObject({ running: false });
+    expect(refused.envelope.error.code).toBe("connector_host");
+    const { message } = refused.envelope.error;
+    expect(message).toContain(kept!.id);
+    expect(message).toContain("its program isn't running");
+    expect(message).toContain("marfa-connector-host logs");
+    expect(message).toContain(
+      process.platform === "darwin"
+        ? `launchctl bootstrap gui/$(id -u) '${here.home}/a service file'`
+        : "systemctl --user start so.marfa.connector-host",
+    );
+    expect(await hosts()).toMatchObject([{ id: kept!.id }]);
+
+    // With no service file to start, the program's own command is what is left.
+    const held = here.read("host/status.json");
+    here.write(
+      "host/status.json",
+      held.replace(/"service":\{[^}]*\}/, '"service":null'),
+    );
+    const bare = await here.onSocket().refused(INSTALLING);
+    expect(bare.envelope.error.message).toContain(
+      "To start it, run: marfa-connector-host run",
+    );
+
+    // The witness: the same computer with its program running.
+    here.write(
+      "host/status.json",
+      held.replace('"running":false', '"running":true'),
+    );
+    expect(await here.onSocket().json<Answered>(INSTALLING)).toMatchObject({
+      outcome: "unchanged",
+      running: true,
+    });
+
+    const own = new Computer();
+    own.write("silent");
+    await own.onSocket().json([...INSTALLING, "--no-service"]);
+    expect(await own.onSocket().json<Answered>(INSTALLING)).toMatchObject({
+      outcome: "unchanged",
+      running: false,
+    });
+    const plain = await own.onSocket().run(INSTALLING);
+    expect(plain.code, plain.stderr).toBe(0);
+    expect(plain.stdout).toContain("isn't running");
+    expect(plain.stdout).toContain("marfa-connector-host run");
+  });
+
   it("passes --replace on where the program's command is missing, and names it when the installer finds a link", async () => {
     const here = new Computer();
     const first = await here.onSocket().json<Answered>(INSTALLING);
@@ -454,12 +510,6 @@ describe("marfa hosts install", () => {
     expect(quiet.envelope.error.message).toContain("has not heard from it");
     expect(quiet.envelope.error.message).toContain("marfa-connector-host logs");
     expect(unheard.installed).toBe(true);
-    const [kept] = await hosts();
-    const again = await unheard.onSocket().json<Answered>(INSTALLING);
-    expect(again).toMatchObject({
-      outcome: "unchanged",
-      host: { id: kept!.id },
-    });
 
     const stopped = new Computer();
     stopped.write("silent");

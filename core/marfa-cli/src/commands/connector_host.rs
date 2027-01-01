@@ -75,6 +75,13 @@ struct Status {
     origin: Option<String>,
     running: bool,
     files: PathBuf,
+    service: Option<Service>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Service {
+    file: Option<PathBuf>,
+    label: Option<String>,
 }
 
 /// The host this computer's program is linked as.
@@ -84,6 +91,7 @@ pub struct Linked {
     origin: String,
     running: bool,
     files: PathBuf,
+    service: Option<Service>,
 }
 
 enum Standing {
@@ -155,6 +163,37 @@ impl Linked {
             )));
         }
         at_link.json(&Request::get(&["connector-hosts", "self"]))
+    }
+
+    // `status --json` reports a `--no-service` install as it does a service that was lost (connector host 0.0.71), and only this file tells them apart.
+    fn own_supervisor(&self) -> bool {
+        std::fs::read_to_string(self.files.join("service.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|record| record["service"] == "none")
+    }
+
+    fn stopped(&self, host: &Value) -> CliError {
+        let start = match &self.service {
+            Some(Service {
+                file: Some(file),
+                label: Some(label),
+            }) if cfg!(target_os = "macos") => format!(
+                // The first starts a job launchd holds, the second loads one it doesn't.
+                "launchctl kickstart gui/$(id -u)/{label} || launchctl bootstrap gui/$(id -u) {}",
+                crate::hint::shell_word(&file.to_string_lossy())
+            ),
+            Some(Service {
+                file: Some(_),
+                label: Some(label),
+            }) => format!("systemctl --user start {label}"),
+            _ => "marfa-connector-host run".into(),
+        };
+        CliError::ConnectorHostStopped(format!(
+            "this computer already has the host \"{}\" ({}) for this Marfa, but its program isn't running.\nTo see its log, run: marfa-connector-host logs\nTo start it, run: {start}",
+            host["name"].as_str().unwrap_or_default(),
+            self.id
+        ))
     }
 
     fn but(&self, why: &str) -> String {
@@ -232,12 +271,14 @@ pub fn linked() -> Result<Option<Linked>, CliError> {
             origin: Some(origin),
             running,
             files,
+            service,
         } => Ok(Some(Linked {
             id,
             name: name.unwrap_or_default(),
             origin,
             running,
             files,
+            service,
         })),
         _ => Ok(None),
     }
@@ -273,6 +314,9 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
                     return Err(taken(&doubt));
                 }
                 mark(&mut marks, |ids| ids.retain(|id| *id != linked.id))?;
+                if !linked.running && !linked.own_supervisor() {
+                    return Err(linked.stopped(&host));
+                }
                 Ok(json!({
                     "outcome": "unchanged",
                     "host": host,

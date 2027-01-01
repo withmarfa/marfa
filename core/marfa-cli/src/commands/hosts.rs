@@ -10,7 +10,7 @@ use crate::server::prompt::Prompter;
 
 #[derive(Debug, Subcommand)]
 pub enum HostsCommand {
-    /// Set up the connector host on this computer, so that it runs connectors for the Marfa this command is signed in to, which may be on another computer. It checks GitHub's proof of the newest plugins release, makes the host, installs and links its program, starts it and waits until Marfa hears from it. When this computer already has a host for this Marfa, it says which and changes nothing. Requires `connectors.manage` and a sign-in from the last fifteen minutes, which it asks for in the browser, or the private local command (`--socket`).
+    /// Set up the connector host on this computer, so that it runs connectors for the Marfa this command is signed in to, which may be on another computer. It checks GitHub's proof of the newest plugins release, makes the host, installs and links its program, starts it and waits until Marfa hears from it. When this computer already has a host for this Marfa, it says which and changes nothing, and exits 1 if the host's program isn't running, unless you set it up with `--no-service`. Requires `connectors.manage` and a sign-in from the last fifteen minutes, which it asks for in the browser, or the private local command (`--socket`).
     Install {
         /// The name people see for the host. Defaults to this computer's name.
         name: Option<String>,
@@ -266,7 +266,7 @@ fn set_up_words(answer: &Value) -> String {
         let state = if running {
             ""
         } else {
-            "; it isn't running, and `marfa-connector-host status` says more"
+            "; it isn't running: start it under your supervisor with `marfa-connector-host run`, and see its log with `marfa-connector-host logs`"
         };
         return format!("this computer already has the host {host} for this Marfa{state}");
     }

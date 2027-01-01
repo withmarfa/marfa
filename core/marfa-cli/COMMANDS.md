@@ -1697,7 +1697,7 @@ marfa hosts [OPTIONS] <COMMAND>
 
 ### marfa hosts install
 
-Set up the connector host on this computer, so that it runs connectors for the Marfa this command is signed in to, which may be on another computer. It checks GitHub's proof of the newest plugins release, makes the host, installs and links its program, starts it and waits until Marfa hears from it. When this computer already has a host for this Marfa, it says which and changes nothing. Requires `connectors.manage` and a sign-in from the last fifteen minutes, which it asks for in the browser, or the private local command (`--socket`).
+Set up the connector host on this computer, so that it runs connectors for the Marfa this command is signed in to, which may be on another computer. It checks GitHub's proof of the newest plugins release, makes the host, installs and links its program, starts it and waits until Marfa hears from it. When this computer already has a host for this Marfa, it says which and changes nothing, and exits 1 if the host's program isn't running, unless you set it up with `--no-service`. Requires `connectors.manage` and a sign-in from the last fifteen minutes, which it asks for in the browser, or the private local command (`--socket`).
 
 ```text
 marfa hosts install [OPTIONS] [NAME]

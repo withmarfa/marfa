@@ -2582,7 +2582,7 @@ When `marfa connectors agreements list` or `lookup` prints without `--json`, the
 
 ## Setting up the connector host on this computer
 
-The connector host's program is `marfa-connector-host`, which withmarfa/plugins releases with its installer, `install-host.sh`. The program is installed here when `.local/bin/marfa-connector-host` is in the home folder, and `marfa-connector-host status --json` says which host it is linked as, at which address and in which folder. That folder's `host.key` holds the host's key. A host that moved to another computer leaves its ID behind with a key that ended, so the link works only when `GET /connector-hosts/self` at the link's address answers that key with the host, and the instance there is the one of the command. The CLI reads the release as `cli/plugins-install-name` and `cli/plugins-install-tag` say.
+The connector host's program is `marfa-connector-host`, which withmarfa/plugins releases with its installer, `install-host.sh`. The program is installed here when `.local/bin/marfa-connector-host` is in the home folder, and `marfa-connector-host status --json` says which host it is linked as, at which address and in which folder. That folder's `host.key` holds the host's key. A host that moved to another computer leaves its ID behind with a key that ended, so the link works only when `GET /connector-hosts/self` at the link's address answers that key with the host, and the instance there is the one of the command. That request moves the host's `last_seen_at` (`plugins/host-last-seen`), so the check counts as Marfa hearing from the host, whether or not its program runs. The CLI reads the release as `cli/plugins-install-name` and `cli/plugins-install-tag` say.
 
 ### `cli/hosts-install`
 
@@ -2636,11 +2636,33 @@ The CLI MUST NOT print the one-time link or its code from `marfa hosts install`,
 
 ### `cli/hosts-install-linked`
 
-While this computer's program is linked as a host that the Marfa of the command holds and its link works, the CLI MUST answer `marfa hosts install` without `--replace` with exit 0, that host and the outcome `unchanged`, making no host and running no installer.
+While this computer's program runs and is linked as a host that the Marfa of the command holds, by a link that works, the CLI MUST answer `marfa hosts install` without `--replace` with exit 0, that host and the outcome `unchanged`, making no host and running no installer.
 
 **Reason:** a person or an agent can run the command again safely.
 
 **Tests:** `cli/host-install.test.ts › names the host this computer already has and changes nothing, with a key too`.
+
+### `cli/hosts-install-not-running`
+
+If `marfa hosts install` runs without `--replace`, this computer's link works, `marfa-connector-host status --json` says that the program isn't running and the program wasn't installed with `--no-service`, then the CLI MUST exit 1 with `connector_host`, saying that the program isn't running, that `marfa-connector-host logs` shows its log and how to start it, making no host and running no installer.
+
+**Reason:** a host whose program is stopped runs no connector. The command to start it is the service manager's where `status` names the service's file and label, and `marfa-connector-host run` otherwise.
+
+**Tests:** `cli/host-install.test.ts › says that the program here isn't running, with its log and how to start it, and leaves one under the person's own supervisor to them`.
+
+### `cli/hosts-install-not-running-json`
+
+When the CLI refuses a command under `cli/hosts-install-not-running` with `--json`, the CLI MUST set `running` to `false` beside the envelope's `exit`.
+
+**Tests:** `cli/host-install.test.ts › says that the program here isn't running, with its log and how to start it, and leaves one under the person's own supervisor to them`.
+
+### `cli/hosts-install-own-supervisor`
+
+If `marfa hosts install` runs without `--replace`, this computer's link works, the program isn't running and the program was installed with `--no-service`, then the CLI MUST exit 0 with the outcome `unchanged` and `running` `false`, saying that it isn't running.
+
+**Reason:** the person starts the host under a supervisor of their own.
+
+**Tests:** `cli/host-install.test.ts › says that the program here isn't running, with its log and how to start it, and leaves one under the person's own supervisor to them`.
 
 ### `cli/hosts-install-moved`
 

@@ -35,6 +35,9 @@ pub enum CliError {
     /// The connector host on this computer could not be set up, read or removed.
     #[error("{0}")]
     ConnectorHost(String),
+    /// The connector host on this computer is set up, and its program isn't running.
+    #[error("{0}")]
+    ConnectorHostStopped(String),
     #[error(
         "the server's check for new releases is off: turn it on with `marfa config set update_check_enabled true`"
     )]
@@ -411,7 +414,7 @@ own_codes! {
     CliError::DocsPageNotFound { .. } => "docs_page_not_found",
     CliError::DocsSectionNotFound { .. } => "docs_section_not_found",
     CliError::DocsUnreachable { .. } => "docs_unreachable",
-    CliError::ConnectorHost(_) => "connector_host",
+    CliError::ConnectorHost(_) | CliError::ConnectorHostStopped(_) => "connector_host",
     CliError::PluginsUnreachable { .. } => "plugins_unreachable",
     CliError::PluginsUnproven { .. } => "plugins_unproven",
     CliError::ReleaseCheckFailed(_) => "release_check_failed",
@@ -541,6 +544,7 @@ impl CliError {
             | CliError::DocsSectionNotFound { .. }
             | CliError::PluginsUnproven { .. }
             | CliError::ConnectorHost(_)
+            | CliError::ConnectorHostStopped(_)
             | CliError::ContractMismatch { .. }
             | CliError::Redirected { .. }
             | CliError::SignInEnded { .. } => Exit::Refused,
@@ -668,6 +672,9 @@ impl CliError {
         }
         if let CliError::BinPartlyEmptied { purged, .. } = self {
             envelope["purged"] = (*purged).into();
+        }
+        if let CliError::ConnectorHostStopped(_) = self {
+            envelope["running"] = false.into();
         }
         envelope
     }
@@ -1099,6 +1106,7 @@ mod tests {
                 reason: String::new(),
             },
             CliError::ConnectorHost(String::new()),
+            CliError::ConnectorHostStopped(String::new()),
             CliError::ReleaseCheckFailed(String::new()),
             CliError::Core(CoreError::BytesAbsent {
                 hash: String::new(),
