@@ -9542,6 +9542,14 @@ When an embed in a body, `![[name\|size]]`, sits inside a table cell, including 
 
 **Tests:** `device/body-edges-live.test.ts › binds an embed with a size in a table cell, and one with a Markdown escape in its path, to its file`, `device/folders-frontmatter.test.ts › reads an embed's path as Obsidian reads one`.
 
+### `device/destination-end`
+
+When an embed, an image or a link gives its destination without angle brackets, a device MUST end the destination at the first whitespace or at the first `)` that closes no `(` of the destination, a backslash-escaped parenthesis opening and closing none, and read no embed where more than 32 `(` of the destination are open at once.
+
+**Reason:** an editor writes `image%20(copy).png`, and an address can end `_(bar)`. CommonMark keeps balanced and escaped parentheses in a destination (https://spec.commonmark.org/0.31.2/#link-destination).
+
+**Tests:** `device/body-edges-live.test.ts › binds an embed with a size in a table cell, and one with a Markdown escape in its path, to its file`, `device/folders-frontmatter.test.ts › reads an embed's path as Obsidian reads one`, `device/binding-item-display.test.ts › names and previews every shared case from the copy's catalog, without asking the server`.
+
 ### `device/embed-path-markdown-escape`
 
 When an embed names a path, `![alt](path)`, a device MUST read the path in this order: first a backslash followed by an ASCII punctuation character as that character, then cut the path at the first `?` or `#`, then each percent escape as its byte.

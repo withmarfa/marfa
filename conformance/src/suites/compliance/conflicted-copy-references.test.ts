@@ -661,6 +661,8 @@ describe("a conflicted copy's references", () => {
     ]);
     const word = slug("word");
     await note(word);
+    const numberedStem = slug("numbered");
+    const numbered = await file(`${numberedStem} (2).png`);
     const missing = `${slug("missing")}.png`;
     const hostPath = `notes/${slug("host")}.md`;
     const before = async (original: string) => {
@@ -673,6 +675,7 @@ describe("a conflicted copy's references", () => {
         `![[${titledName!.toUpperCase()}]]`,
         `![[${placedName}]]`,
         `![alt](img/${twinName})`,
+        `![alt](${numberedStem}%20(2).png)`,
         `![[${attachedName}]]`,
         `![[${word}]]`,
         `![[${word}.md]]`,
@@ -684,7 +687,7 @@ describe("a conflicted copy's references", () => {
     );
 
     expect(await typed(copy, "references")).toEqual(
-      [titled, placed, near, attached].sort(),
+      [titled, placed, near, numbered, attached].sort(),
     );
     expect(namesake).not.toBe(attached);
 

@@ -3940,7 +3940,7 @@ If an item that the original of a keep-both copy has a `references` edge to answ
 
 ### `items/conflicted-copy-embed-names`
 
-When the server reads an `![[name]]` or `![](path)` embed in the body of a keep-both copy, the server MUST read it as naming only the one file item with bytes, outside the bin, that the writer may read and that holds the embed's file name as its title or is placed at a file of that name, ignoring case and Unicode form, and as naming no item where more than one does, or where the embed is of a `.md`, `.markdown` or `.txt` file, a web address or a Markdown path holding a space.
+When the server reads an `![[name]]` or `![](path)` embed in the body of a keep-both copy, the server MUST read it, ending and reading a path as `device/destination-end` and `device/embed-path-markdown-escape` say, as naming only the one file item with bytes, outside the bin, that the writer may read and that holds the embed's file name as its title or is placed at a file of that name, ignoring case and Unicode form, and as naming no item where more than one does, or where the embed is of a `.md`, `.markdown` or `.txt` file, a web address or a Markdown path holding a space.
 
 **Reason:** a device makes a `references` edge of an embed of a file (`device/body-embed`) and reads an embed of a note as text (`device/body-embed-note`).
 

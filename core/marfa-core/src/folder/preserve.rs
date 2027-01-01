@@ -381,16 +381,14 @@ impl Editor<'_> {
                 } else {
                     String::new()
                 };
-                pieces.push((rendered, tail));
+                pieces.push((rendered, tail, Some(i)));
             } else {
-                pieces.push(if flow {
-                    (json(desired), String::new())
+                let piece = if flow {
+                    json(desired)
                 } else {
-                    (
-                        format!("- {}{}", json(desired), self.newline),
-                        String::new(),
-                    )
-                });
+                    format!("- {}{}", json(desired), self.newline)
+                };
+                pieces.push((piece, String::new(), None));
             }
         }
         let (span, text) = if flow {
@@ -404,7 +402,14 @@ impl Editor<'_> {
                         .last()
                         .is_some_and(|last| n.start_byte() >= last.end_byte())
             });
-            for (i, (piece, tail)) in pieces.iter().enumerate() {
+            for (i, (piece, tail, from)) in pieces.iter().enumerate() {
+                // Values the list already held, and any two that sat side by side, keep the person's spacing.
+                if text.ends_with(',')
+                    && (from.is_none() || *from != pieces[i - 1].2.map(|before| before + 1))
+                    && (!old.contains(&new[i]) || !old.contains(&new[i - 1]))
+                {
+                    text.push(' ');
+                }
                 text.push_str(piece);
                 if i + 1 < pieces.len() || trailing {
                     text.push(',');
@@ -418,7 +423,7 @@ impl Editor<'_> {
                 node.start_byte()..end,
                 pieces
                     .into_iter()
-                    .map(|(piece, _)| piece)
+                    .map(|(piece, ..)| piece)
                     .collect::<Vec<_>>()
                     .join(&indent),
             )
@@ -667,4 +672,42 @@ fn apply(source: &str, mut edits: Vec<Edit>) -> Result<String> {
     }
     result.push_str(&source[end..]);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn only_a_value_new_to_an_inline_list_brings_a_space_with_it() {
+        for (list, old, new, written) in [
+            ("[a, b]", &["a", "b"][..], &["a", "b", "c"][..], "[a, b, c]"),
+            ("[a,b]", &["a", "b"], &["a", "b", "c"], "[a,b, c]"),
+            ("[]", &[], &["a", "c"], "[a, c]"),
+            ("[a]", &["a"], &["c", "a"], "[c, a]"),
+            ("[a,b]", &["a", "b"], &["b", "c"], "[b, c]"),
+            ("[a, b,]", &["a", "b"], &["a", "b", "c"], "[a, b, c,]"),
+            ("[a,b]", &["a", "b"], &["d", "b"], "[d,b]"),
+            ("[a,b,c]", &["a", "b", "c"], &["a", "c"], "[a,c]"),
+            (
+                "[a,b,c,d]",
+                &["a", "b", "c", "d"],
+                &["a", "c", "d"],
+                "[a,c,d]",
+            ),
+            ("[a,b,c]", &["a", "b", "c"], &["b", "a", "c"], "[b,a,c]"),
+        ] {
+            assert_eq!(
+                super::write(
+                    &format!("tags: {list}\n"),
+                    &json!({ "tags": old }),
+                    &json!({ "tags": new }),
+                    "\n",
+                )
+                .unwrap(),
+                format!("tags: {written}\n"),
+                "{list} to {new:?}"
+            );
+        }
+    }
 }

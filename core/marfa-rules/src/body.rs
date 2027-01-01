@@ -502,9 +502,7 @@ fn image(rest: &str) -> Option<Image> {
             (&inner[..end], 1 + end + 1)
         }
         None => {
-            let end = tail
-                .find(|glyph: char| glyph.is_whitespace() || glyph == ')')
-                .unwrap_or(tail.len());
+            let end = destination_end(tail.char_indices()).unwrap_or(tail.len());
             (&tail[..end], end)
         }
     };
@@ -522,12 +520,39 @@ fn image(rest: &str) -> Option<Image> {
                 || title.starts_with('\'') && title.ends_with('\''))
     {
         Some(Image::Path(destination.to_string(), length))
+    } else if tail[..after + paren].contains("![") {
+        // The `)` found is a later embed's.
+        None
     } else {
         Some(Image::Spaced(
             tail[..after + paren].trim().to_string(),
             length,
         ))
     }
+}
+
+// Where a destination with no angle brackets ends, by https://spec.commonmark.org/0.31.2/#link-destination.
+pub(crate) fn destination_end(glyphs: impl Iterator<Item = (usize, char)>) -> Option<usize> {
+    let mut open = 0usize;
+    let mut escaped = false;
+    for (at, glyph) in glyphs {
+        match glyph {
+            '(' | ')' | '\\' if escaped => {}
+            '\\' => {
+                escaped = true;
+                continue;
+            }
+            // CommonMark lets a reader limit the nesting, which keeps a long run of `(` cheap.
+            '(' if open == 32 => return None,
+            '(' => open += 1,
+            ')' if open == 0 => return Some(at),
+            ')' => open -= 1,
+            _ if glyph.is_whitespace() => return Some(at),
+            _ => {}
+        }
+        escaped = false;
+    }
+    None
 }
 
 fn is_address(destination: &str) -> bool {
@@ -1034,6 +1059,63 @@ mod tests {
             "reading took {:?}, so each link looks through every cell",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn an_embed_path_keeps_balanced_and_escaped_parentheses() {
+        for (written, path) in [
+            ("![](image%20(2).png)", "image (2).png"),
+            ("![](image%20\\(2\\).png)", "image (2).png"),
+            ("![shown](a(b(c))(d).png \"title\")", "a(b(c))(d).png"),
+            ("![](a\\(b.png)", "a(b.png"),
+            ("![](a(1)\\\\).png)", "a(1)\\"),
+            ("![](a).png)", "a"),
+        ] {
+            assert!(
+                matches!(&embeds(written)[..], [Embed::Path { path: read, .. }] if read == path),
+                "{written} read as {:?}",
+                embeds(written)
+            );
+        }
+        assert!(
+            embeds("![](a(.png)").is_empty(),
+            "a parenthesis left open took the embed's own closer as its end"
+        );
+        assert_eq!(
+            embeds("![](a(1) b.png)"),
+            vec![Embed::Spaced {
+                raw: "![](a(1) b.png)".into(),
+                path: "a(1) b.png".into()
+            }]
+        );
+        assert_eq!(
+            embeds("![](<a (1.png>) ![](b(2).png)").len(),
+            2,
+            "angle brackets take a lone parenthesis, and the next embed is still read"
+        );
+    }
+
+    #[test]
+    fn an_unclosed_parenthesis_leaves_the_next_embed_of_its_line() {
+        for written in [
+            "![](a(.png) then ![](b.png)",
+            "| ![](a(.png) | ![](b.png) |",
+            "![](a(.png)![](b.png) (note)",
+        ] {
+            assert!(
+                matches!(&embeds(written)[..], [Embed::Path { path, .. }] if path == "b.png"),
+                "{written} read as {:?}",
+                embeds(written)
+            );
+        }
+    }
+
+    #[test]
+    fn a_destination_nests_parentheses_to_thirty_two_and_no_deeper() {
+        let nested = |depth| format!("![]({}{}.png)", "(".repeat(depth), ")".repeat(depth));
+        assert_eq!(embeds(&nested(32)).len(), 1);
+        assert!(embeds(&nested(33)).is_empty());
+        assert!(embeds(&"![](()".repeat(20_000)).is_empty());
     }
 
     #[test]

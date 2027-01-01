@@ -156,6 +156,16 @@
       "preview": "Some link text and here. const x = 1; quoted text first second end a_b*c gone snake_case bold and strong"
     },
     {
+      "description": "ends a link or an image where its destination ends, past the parentheses in it",
+      "type": "core.note",
+      "properties": {
+        "title": "Parentheses",
+        "body": "See [the page](https://example.test/Foo_(bar)), ![one](image%20(2).png) ![two](<image (2).png>) [escaped](a\\)b.md) and [titled]( c(1).md \"title\")."
+      },
+      "name": "Parentheses",
+      "preview": "See the page, escaped and titled."
+    },
+    {
       "description": "answers no preview for a body that is only Markdown syntax",
       "type": "core.note",
       "properties": {
