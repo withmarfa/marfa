@@ -484,7 +484,7 @@ impl Folder {
             .count();
         Ok(StatusReport {
             files,
-            left: self.left_changes(super::left::Gone::OnHold)?,
+            left: self.left_listed()?,
             directories: walked
                 .directories
                 .into_iter()

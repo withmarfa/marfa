@@ -1186,17 +1186,17 @@ A device MUST list, in `folders conflicts` and through a binding, each file that
 
 ### `folder-sync/conflict-refused-said`
 
-While the latest save of a file whose item the server holds is refused, by the server or by the device, a device MUST give, in the file's status, a reason that has the refusal and the command that takes the item's text for the file.
+While the latest save of a file whose item the server holds, its text, type, tier, time, tags or state, is refused, by the server or by the device, a device MUST give, in the file's status, a reason that has the refusal, the command that sends the save again and the command that takes the item's text for the file.
 
-**Reason:** a file whose text the person chose over its item's can be refused, and then it is in conflict no more: without the command, only a text the item can take would settle it.
+**Reason:** a file whose text the person chose over its item's can be refused, and then it is in conflict no more: without the commands, only a text the item can take would settle it, and no save would send a refused tag.
 
-**Tests:** `device/folders-second-save-live.test.ts › says what the person can do where the %s refuses the file's text, and then takes the item's`.
+**Tests:** `device/folders-second-save-live.test.ts › says what the person can do where the %s refuses the file's text, and then takes the item's`, `device/folders-refused-edit-live.test.ts › sends the $what again as the file shows it, once the item is restored and the person asks`.
 
 ### `folder-sync/conflict-use-item`
 
-When a person takes the item's text for a file in conflict, or for a file they name by its own path whose latest save was refused, with `folders conflicts --use-item` or through a binding, a device MUST withdraw the edits that hold the file's text back and write to the file the item as the server holds it, or as the copy holds it where the server cannot be reached.
+When a person takes the item's text for a file in conflict, or for a file they name by its own path whose latest save was refused, its tags and state included, with `folders conflicts --use-item` or through a binding, a device MUST withdraw the edits that hold the file's text back and write to the file the item as the server holds it, or as the copy holds it where the server cannot be reached.
 
-**Tests:** `device/folders-second-save-live.test.ts › settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s`, `› settles a file whose conflicted copy the server refused: %s`, `› says what the person can do where the %s refuses the file's text, and then takes the item's`, `› is listed and settled through a binding: %s`, `› settles a file once another app has added a type: %s`.
+**Tests:** `device/folders-second-save-live.test.ts › settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s`, `› settles a file whose conflicted copy the server refused: %s`, `› says what the person can do where the %s refuses the file's text, and then takes the item's`, `› is listed and settled through a binding: %s`, `› settles a file once another app has added a type: %s`, `device/folders-refused-edit-live.test.ts › shows the item's tags once the person takes its text for a refused tag`.
 
 ### `folder-sync/conflict-use-item-kept`
 
@@ -1214,6 +1214,14 @@ When a person takes the file's text for a file in conflict, with `folders confli
 
 **Tests:** `device/folders-second-save-live.test.ts › settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s`, `› keeps the person's text where a settle stops, and settles when it is run again: the %s's, at %s`, `› sends a save made since the last push with the file's text, where it met the other writer's change too`, `› sends the tier the person changed with the text`, `› is listed and settled through a binding: %s`, `› settles a file once another app has added a type: %s`.
 
+### `folder-sync/conflict-use-file-refused`
+
+When a person takes the file's text for a file they name by its own path whose latest save was refused, and the item is outside the bin, a device MUST send the refused change again, once, as the file shows it.
+
+**Reason:** the cause of a refusal can end, as when the item is restored, and a push alone never repeats the change (`folder-documents/refused-edit-no-repeat`).
+
+**Tests:** `device/folders-refused-edit-live.test.ts › sends the $what again as the file shows it, once the item is restored and the person asks`.
+
 ### `folder-sync/conflict-use-file-unknown`
 
 Where nothing tells which version a file in conflict was edited from, when a person takes the file's text, a device MUST send every field the file shows.
@@ -1227,6 +1235,28 @@ Where nothing tells which version a file in conflict was edited from, when a per
 If the item changes elsewhere before the server takes the file's text a person chose, then a device MUST send the text again as an edit of the item's newer version, three times at most.
 
 **Tests:** `device/folders-second-save-live.test.ts › sends the text on the item's newer version where another writer changes it %s times as it is sent: settled %s`.
+
+### `folder-sync/left-change-listed`
+
+While a queued create or edit of an item is a _left change_, one that the server refused, or that waits blocked or dead for a person, where no file or record of a file in the directory is the item's and no conflicted copy took it, a device MUST list it in `left`, in `folders status` and `folders conflicts`, with its item, the size of the text or file it holds, and a reason that says why the server didn't take it and gives the command that takes it out.
+
+**Reason:** the file was deleted, moved to another directory or became another item, so no file's entry can name the change, and a directory that says it is in step would hide it. The queue doesn't say that a later save replaced a refused one. So a refused save that the person corrected is listed once its file is gone, and one whose item gets a file again, as when the item is restored, isn't.
+
+**Tests:** `device/folders-refused-edit-live.test.ts › lists the change of a $what whose file became another item, and takes it out with a copy kept`, `device/folders-second-save-live.test.ts › names the changes of a note deleted while it was in conflict, until they are %s`.
+
+### `folder-sync/left-change-taken-out`
+
+When a person takes the item's text for a left change, naming its item's ID, a device MUST take the change out of the queue and send nothing for it, once it has kept the change's text or bytes, as `folder-sync/conflict-use-item-kept` says, in the directory itself.
+
+**Reason:** sent again, an old draft could replace what the item holds now. The text is on no server, so it is kept before the change goes, and a stop between the two leaves a copy too many.
+
+**Tests:** `device/folders-refused-edit-live.test.ts › lists the change of a $what whose file became another item, and takes it out with a copy kept`, `device/folders-second-save-live.test.ts › names the changes of a note deleted while it was in conflict, until they are %s`.
+
+### `folder-sync/left-change-unreachable`
+
+If the server can't be reached when a person asks for a left change to be taken out, then a device MUST leave the change as it is, keep no copy of its text, and answer with a reason.
+
+**Tests:** `device/folders-refused-edit-live.test.ts › lists the change of a $what whose file became another item, and takes it out with a copy kept`.
 
 ### `folder-sync/conflict-settle-alone`
 

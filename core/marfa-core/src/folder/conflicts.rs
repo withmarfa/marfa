@@ -519,11 +519,6 @@ impl Folder {
         for row in crate::store::edits_in_conflict(&conn)? {
             let item = row.item_id.as_deref().unwrap_or_default();
             for bound in state::every_bound_to_item(&conn, item)? {
-                // `left_changes` lists it.
-                let gone = state::journaled_at(&conn, &bound.path, item)?;
-                if gone.is_some_and(|gone| gone.held() && gone.away().is_none()) {
-                    continue;
-                }
                 add(bound, &row);
             }
         }
@@ -593,7 +588,12 @@ impl Folder {
                 files = self.named(name, text, &conflicted)?;
             }
             if files.is_empty() && !left.contains(name) {
-                let none = self.not_in_conflict(name)?;
+                let left = self.left_changes()?;
+                let left = left
+                    .iter()
+                    .find(|left| left.item == *name || left.path.as_ref() == Some(name));
+                let none = "nothing there is in conflict";
+                let none = left.map_or(none.into(), |left| format!("{none}. {}", left.said()));
                 done.not_settled.push(Unsure::why(name, none));
             }
             for file in files {

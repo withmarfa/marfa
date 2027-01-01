@@ -772,7 +772,7 @@ impl Folder {
         }
     }
 
-    /// Leaves the folder's files; refused while writes wait, unless the first
+    /// Leaves the folder's files; refused while writes wait or the folder has the only copy of a change, unless the first
     /// sync still waits to be confirmed, the folder's server was rolled back,
     /// or another instance answered at its server, which no write from it can
     /// reach, and its server does not now answer as the copy's own instance.
@@ -802,13 +802,25 @@ impl Folder {
                 files: self.unsent_files(&waiting)?,
                 why: Some(why),
             }
-        } else if waiting.is_empty()
-            && (self.awaiting_confirmation()?
-                || self.left_changes(left::Gone::FromDisk)?.is_empty())
-        {
-            UnsentChanges::default()
         } else {
-            return Err(self.still_holds(&waiting)?);
+            let left = match self.awaiting_confirmation()? {
+                true => Vec::new(),
+                false => self.left_changes()?,
+            };
+            if !waiting.is_empty() || !left.is_empty() {
+                let mut said = vec![self.still_holds(&waiting, &left)];
+                let mut held = self.conflict_flags()?;
+                held.retain(|file| {
+                    left.iter()
+                        .all(|left| file.item.as_ref() != Some(&left.item))
+                });
+                for file in held {
+                    said.push(format!("{} is held: {}", file.path, file.reason));
+                }
+                said.extend(left.iter().map(LeftChange::said));
+                return Err(CoreError::Invalid(said.join(". ")));
+            }
+            UnsentChanges::default()
         };
         if let Some(registry) = Registry::located() {
             registry.unregister(&self.root, elsewhere::listed_store(&self.core).as_deref())?;
@@ -832,34 +844,21 @@ impl Folder {
         Ok((unsent, report))
     }
 
-    // folder-setup/remove-waiting-refused
-    fn still_holds(&self, waiting: &[crate::model::QueuedWrite]) -> Result<CoreError> {
-        let left = self.left_changes(left::Gone::FromDisk)?;
+    fn still_holds(&self, waiting: &[crate::model::QueuedWrite], left: &[LeftChange]) -> String {
         let pushed = waiting.iter().filter(|row| {
             conflicts::stands_off(row).is_none() && left.iter().all(|left| left.write.id != row.id)
         });
-        let mut said = match pushed.count() {
-            0 => vec![format!(
-                "{} holds changes that no push sends, and they would be lost with the folder",
-                self.root.display()
-            )],
-            count => vec![format!(
-                "{} has {count} write(s) not yet sent; push it first, or they are lost with the folder",
-                self.root.display(),
-            )],
-        };
-        let mut conflicts = self.conflict_flags()?;
-        conflicts.retain(|file| {
-            left.iter()
-                .all(|left| file.item.as_ref() != Some(&left.item))
-        });
-        said.extend(
-            conflicts
-                .iter()
-                .map(|file| format!("{} is held: {}", file.path, file.reason)),
-        );
-        said.extend(left.iter().map(LeftChange::said));
-        Ok(CoreError::Invalid(said.join(". ")))
+        let root = self.root.display();
+        match pushed.count() {
+            0 => {
+                format!(
+                    "{root} holds changes that no push sends, and removing it now would lose them"
+                )
+            }
+            count => format!(
+                "{root} has {count} write(s) not yet sent; push it first, or they are lost with the folder"
+            ),
+        }
     }
 
     fn another_instance_answers(&self) -> Result<bool> {
@@ -2058,6 +2057,8 @@ mod late_embed_tests;
 
 #[cfg(test)]
 mod kept_move_tests;
+#[cfg(test)]
+mod left_tests;
 #[cfg(test)]
 mod moved_refused_tests;
 #[cfg(test)]

@@ -1092,7 +1092,7 @@ When a held file is renamed, reformatted, or changed without replacing its refus
 
 ### `folder-documents/refused-edit-no-repeat`
 
-While a document or a file item's file that holds a refused change remains unchanged, a device MUST NOT send the same change again.
+While a document or a file item's file that holds a refused change remains unchanged, a device MUST NOT send the same change again unless the person asks for it (`folder-sync/conflict-use-file-refused`).
 
 **Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 

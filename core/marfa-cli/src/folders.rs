@@ -358,7 +358,8 @@ pub enum FoldersCommand {
         #[arg(long, requires = "trash")]
         yes: bool,
     },
-    /// List the files in conflict, and choose the text each one takes.
+    /// List what a directory holds back, and settle it: files in conflict,
+    /// refused files and changes left without a file.
     ///
     /// A file is in conflict when its item changed somewhere else too and
     /// Marfa can't keep both texts, as where the item's type requires its
@@ -368,8 +369,18 @@ pub enum FoldersCommand {
     /// With `--use-item`, each named file takes its item's text, as the server
     /// holds it now. Marfa first keeps the file's own text under a name that
     /// starts with `.marfa-kept-`. `folders kept` lists it, and it stays until
-    /// you delete it with `folders kept --discard`. `--use-item` also takes
-    /// the path of a file in no conflict whose latest save was refused.
+    /// you delete it with `folders kept --discard`.
+    ///
+    /// Both options also take the path of a file in no conflict whose latest
+    /// save was refused, as `folders status` shows it. `--use-file` sends it
+    /// again as it is, once its item is out of the bin.
+    ///
+    /// The list also names each change that the server didn't take and that
+    /// no file here shows, as when its file was deleted, moved to another
+    /// folder or became another item. `--use-item` with its item's ID takes
+    /// the change out of the directory and keeps a copy, which `folders kept`
+    /// lists. `folders remove` refuses while one is left. Marfa can't send
+    /// such a change again, since it could put an old draft over the item.
     ///
     /// With `--use-file`, each named file's text replaces its item's. Only
     /// what you changed is sent. Where Marfa can't tell which version you
@@ -384,8 +395,9 @@ pub enum FoldersCommand {
         /// The directory.
         dir: PathBuf,
         /// Write its item's text to each of these files, by their paths in the
-        /// directory. A subdirectory means every file in conflict beneath it,
-        /// and `.` every one.
+        /// directory, or take out a change left without a file, by its item's
+        /// ID. A subdirectory means every file in conflict beneath it, and `.`
+        /// every one and every change left.
         #[arg(long, num_args = 1.., value_name = "PATH", conflicts_with = "use_file")]
         use_item: Vec<String>,
         /// Send the text of each of these files to its item, by their paths in

@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -14,6 +15,7 @@ import { BindingDevice } from "../../device/binding-adapter.js";
 import { CliFolder } from "../../device/cli-adapter.js";
 import { withFault } from "../../utils/device-faults.js";
 import { runJob } from "../../utils/own-blob-server.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import {
   queue,
@@ -1338,6 +1340,41 @@ describe("a file in conflict that no copy can settle", () => {
       expect(value(await f.folder.conflicts()).conflicts).toHaveLength(1);
       expect(await f.item()).toMatchObject({ body: "their text 1\n" });
       expect(f.text()).toContain("mine, later\n");
+    },
+    TIMEOUT,
+  );
+
+  it.each(["taken out", "taken out at once", "restored"])(
+    "names the changes of a note deleted while it was in conflict, until they are %s",
+    async (end) => {
+      const f = await inConflict(`deleted-${end.replaceAll(" ", "-")}`);
+      rmSync(join(f.folder.dir, "Note.md"));
+      if (end !== "taken out at once") {
+        await f.push(false);
+        await pastTheGrace();
+        await f.push(false);
+        const { left } = value(await f.folder.status());
+        expect(left.map(({ item }) => item)).toEqual([f.id, f.id]);
+      }
+      const refused = await f.folder.remove();
+      expect(refused.ok).toBe(false);
+      expect(JSON.stringify(refused)).toContain(`--use-item=${f.id}`);
+      if (end === "restored") {
+        const restored = await w.client().restoreItem(f.id);
+        expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+        await f.push(false);
+        expect(f.text()).toContain("mine, later\n");
+        expect(value(await f.folder.conflicts())).toMatchObject({
+          conflicts: [{ path: "Note.md" }],
+          left: [],
+        });
+        return;
+      }
+      const done = value(await f.folder.settleConflicts("item", f.id));
+      expect(done).toMatchObject({ not_settled: [], exit: 0 });
+      expect(kept(f).sort()).toEqual(["mine\n", "mine, later\n"]);
+      expect(value(await f.folder.status()).left).toEqual([]);
+      value(await f.folder.remove());
     },
     TIMEOUT,
   );

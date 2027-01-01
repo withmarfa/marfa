@@ -1130,11 +1130,11 @@ When a bound file’s directory becomes another folder, a device MUST NOT journa
 
 ### `folder-setup/remove-waiting-refused`
 
-If a confirmed folder that is not stopped under `folder-setup/restored-stops` has unanswered or blocked queued writes, and no server at its address has answered as another Marfa instance since its copy's last hydration began, or the server there now answers as the copy's own instance, then a device MUST refuse to remove its state.
+If a confirmed folder that is not stopped under `folder-setup/restored-stops` has unanswered or blocked queued writes or a left change (`folder-sync/left-change-listed`), also one whose file is gone since the last scan, and no server at its address has answered as another Marfa instance since its copy's last hydration began, or the server there now answers as the copy's own instance, then a device MUST refuse to remove its state, naming each file in conflict and each left change with the command that settles it.
 
-**Reason:** a server that cannot be reached may still take the writes later, and only an answer from another instance shows that none of them can reach the folder; the copy's own instance answering again takes them once the copy is rebuilt.
+**Reason:** a server that cannot be reached may still take the writes later, and only an answer from another instance shows that none of them can reach the folder; the copy's own instance answering again takes them once the copy is rebuilt. No push sends a file in conflict or a left change, and the folder can have the only copy of its text.
 
-**Tests:** `device/folders-one-mac-held.test.ts › refuses to remove a folder with a blocked write`, `device/folders.test.ts › refuses to remove a folder whose writes wait while its server is out of reach`, `› refuses to remove a folder whose writes wait once its server answers as its own instance again after another instance answered`.
+**Tests:** `device/folders-one-mac-held.test.ts › refuses to remove a folder with a blocked write`, `device/folders.test.ts › refuses to remove a folder whose writes wait while its server is out of reach`, `› refuses to remove a folder whose writes wait once its server answers as its own instance again after another instance answered`, `device/folders-refused-edit-live.test.ts › doesn't remove a folder that has the only copy of a deleted note's change`, `device/folders-second-save-live.test.ts › names the changes of a note deleted while it was in conflict, until they are %s`.
 
 ### `folder-setup/remove-instance-changed`
 
