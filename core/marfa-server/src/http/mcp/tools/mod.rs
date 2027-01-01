@@ -66,7 +66,7 @@ impl Group {
     pub const fn instructions(self) -> &'static str {
         match self {
             Group::Items => {
-                "Marfa is the person's own data store. Call marfa_overview first. Find, read, save, change and delete items with marfa_find, marfa_get, marfa_create, marfa_update and marfa_delete. When no type fits what the person wants to track, make one with marfa_save_type. Read an item before you change it and send the version you read. marfa_delete, marfa_move_items and marfa_import preview first: show the person and ask before you confirm. To point the person at an item, give its web_url. Docs: https://docs.marfa.so"
+                "Marfa is the person's own data store. Call marfa_overview first. When no type fits what the person wants to track, make one with marfa_save_type; if that tool isn't listed, the person needs to sign in to this connection again. Read an item before you change it and send the version you read. marfa_delete, marfa_move_items and marfa_import preview first: show the person and ask before you confirm. To point the person at an item, give its web_url. Docs: https://docs.marfa.so"
             }
             Group::Admin => {
                 "Marfa is the person's own data store, and here you run it. Call marfa_health first. Tools that remove, end, replace, restore or restart something preview first, such as marfa_purge and marfa_restore_backup: show the person exactly what would happen, and confirm only once they agree. A change refused for want of a recent sign-in needs the person to sign in to this app's connection again (re-authenticate it, not only reconnect). To point at an item, give its web_url. Docs: https://docs.marfa.so"

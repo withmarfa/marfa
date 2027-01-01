@@ -344,6 +344,14 @@ When a client starts a session at `/mcp`, the server MUST answer `instructions` 
 
 **Tests:** `compliance/mcp.test.ts › gives each endpoint instructions of at most 512 characters that name the docs site and only tools it lists`.
 
+### `mcp/instructions-new-type-unlisted`
+
+When a client starts a session at `/mcp`, the server MUST answer `instructions` that say the person needs to sign in to the connection again when `marfa_save_type` isn't listed.
+
+**Reason:** a connection approved without the access to add a type isn't listed the tool, and a call to it is answered as any unlisted tool (`mcp/unlisted-tool`), so nothing else sends the person to sign in again.
+
+**Tests:** `compliance/mcp.test.ts › gives each endpoint instructions of at most 512 characters that name the docs site and only tools it lists`.
+
 ### `mcp/instructions-admin-confirm`
 
 When a client starts a session at `/mcp/admin`, the server MUST answer `instructions` that say the tools that remove, end, replace, restore or restart something preview first and act only once the person agrees.

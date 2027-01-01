@@ -1980,6 +1980,9 @@ describe("what a client is told about the tools", () => {
         expect(instructions, path).toContain("https://docs.marfa.so");
         if (path === "/mcp") {
           expect(instructions).toMatch(/no type fits.*marfa_save_type/);
+          expect(instructions).toMatch(
+            /marfa_save_type.*isn't listed.*sign in to this connection again/,
+          );
         }
         if (path === "/mcp/admin") {
           expect(instructions).toMatch(/preview first/);
