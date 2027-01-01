@@ -25,8 +25,8 @@ pub struct Remembered {
     pub folders: Vec<Remembering>,
     /// Listed folders whose memory could not be read, each with why.
     pub not_read: Vec<NotRead>,
-    /// Directories remembered that differ from `dir` only in case. They are
-    /// not forgotten.
+    /// Directories remembered, or waited on by a held delete, that differ from
+    /// `dir` only in case. They are not forgotten.
     pub alike: Vec<PathBuf>,
 }
 
@@ -367,10 +367,16 @@ fn read(
     {
         return Err("its saved state does not match the folder or store in the registry".into());
     }
+    let waited = held.iter().filter_map(|row| match &row.kept {
+        Some(state::Kept::Unsure(unsure)) => unsure.waits_on.as_ref(),
+        _ => None,
+    });
     let alike = others
         .iter()
-        .filter(|other| other.dir != target && alike(&other.dir, target))
-        .map(|other| other.dir.clone())
+        .map(|other| &other.dir)
+        .chain(waited.flatten())
+        .filter(|dir| *dir != target && alike(dir, target))
+        .cloned()
         .collect();
     let waiting: Vec<WaitingHold> = held
         .into_iter()
