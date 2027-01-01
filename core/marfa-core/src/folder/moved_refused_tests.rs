@@ -328,3 +328,75 @@ fn a_picture_copied_on_through_two_folders_keeps_its_item() {
     assert_eq!(edits(&third), 1);
     assert_eq!(queued_kinds(&third.1, WriteKind::UploadBlob), 1);
 }
+
+#[test]
+fn a_line_typed_where_a_note_moved_with_an_unsent_save_is_sent_once_and_nothing_else_is() {
+    let named = |names: &[&str]| -> Vec<String> { names.iter().map(|it| it.to_string()).collect() };
+    let edited = |folder: &Synced, was: &str, now: &str| {
+        let text = std::fs::read_to_string(path(folder)).unwrap();
+        assert!(text.contains(was), "{text}");
+        std::fs::write(path(folder), text.replace(was, now)).unwrap();
+    };
+    // Where a tag was refused, or the folder has a record of the note, the line is flagged and not sent.
+    for (refused, known) in [(false, false), (true, false), (false, true)] {
+        let case = format!("refused {refused}, known {known}");
+        let (_registry, _own) = registry::tests::own_registry();
+        let [from, to, _third] = folders();
+        let item = bound_item(&from.1, "note.md").unwrap();
+        let holds = |folder: &Synced, version: i64, words: &str, tags: &[&str]| {
+            let mut wire = folder.1.core.get(&item).unwrap().unwrap().as_wire();
+            wire.version = version;
+            wire.properties.insert("body".into(), words.into());
+            let conn = folder.1.core.conn().unwrap();
+            crate::store::upsert_item(&conn, &wire, Some(&named(tags)), &Default::default())
+                .unwrap();
+        };
+        holds(&from, 2, "words\n", &["kept", "out"]);
+        from.1.pull().unwrap();
+        edited(&from, "\"kept\"", "\"kept\",\"queued\"");
+        save(&from, "mine");
+        if refused {
+            on_store(
+                &from,
+                "UPDATE queue SET verdict = 'refused' WHERE kind = 'add_tag'",
+            );
+        }
+        holds(&to, 3, "theirs\n", &["kept"]);
+        if known {
+            let own = fields::Own::of(&to.1.core.get(&item).unwrap().unwrap());
+            let tags = Some(shown::TagRecord::first(None, 1, own));
+            let record = shown::Shown {
+                tags,
+                ..shown::Shown::default()
+            };
+            shown::keep(&to.1.core.conn().unwrap(), &item, &record).unwrap();
+        }
+
+        std::fs::rename(path(&from), path(&to)).unwrap();
+        edited(&to, "\"kept\"", "\"kept\",\"added\"");
+        edited(&to, "tier: library", "tier: feed");
+        let report = to.1.scan().unwrap();
+        let queue = to.1.core.queue().unwrap();
+        let mut tags: Vec<_> = queue
+            .iter()
+            .filter(|write| write.kind == WriteKind::AddTag)
+            .filter_map(|write| write.tag.as_deref())
+            .collect();
+        tags.sort_unstable();
+        let tier = queue.iter().any(|write| write.body["tier"] == "feed");
+        assert_eq!(queued_kinds(&to.1, WriteKind::RemoveTag), 0, "{case}");
+        let flagged = report.flagged.iter().any(|it| it.reason.contains("added"));
+        match (refused, known) {
+            (false, false) => assert_eq!(
+                (tags, tier, flagged),
+                (vec!["added", "queued"], true, false)
+            ),
+            (true, _) => assert_eq!((tags, tier, flagged), (vec![], false, true), "{case}"),
+            (_, true) => assert_eq!(
+                (tags, tier, flagged),
+                (vec!["queued"], false, true),
+                "{case}"
+            ),
+        }
+    }
+}

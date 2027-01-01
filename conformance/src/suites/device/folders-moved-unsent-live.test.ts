@@ -249,6 +249,45 @@ describe("a file moved to another folder on the Mac", () => {
     },
   );
 
+  it.for([
+    "the answer to the save was lost",
+    "another device wrote while the save waited",
+  ])(
+    "sends a tag and a tier typed in a note after its move, and adds no tag back, where %s",
+    { timeout: TIMEOUT },
+    async (why) => {
+      const f = await twoFolders("note", true, "gone");
+      const lost = why.includes("lost");
+      const client = w.client();
+      if (lost) w.loseAnswers((method) => method === "PATCH");
+      else answerEdits(f.id, 503, "unavailable");
+      f.save("mine");
+      await f.left.push();
+      f.move();
+      if (!lost) await f.changeElsewhere("theirs");
+      expect((await client.removeTag(f.id, "gone")).ok).toBe(true);
+      w.loseAnswers(() => false);
+      w.answerInstead(() => undefined);
+      const path = join(f.taker.dir, KINDS.note.name);
+      const text = readFileSync(path, "utf8");
+      const typed = text
+        .replace("gone", "gone, added")
+        .replace("tier: library", "tier: feed");
+      expect(typed).toMatch(
+        /gone, added[^]*tier: feed|tier: feed[^]*gone, added/,
+      );
+      writeFileSync(path, typed);
+      await f.pushAll("the folder it moved to");
+      const { item, metadata } = (await client.getItem(f.id)).data;
+      expect(metadata.tags).toContain("added");
+      expect(metadata.tags).not.toContain("gone");
+      expect(item.tier).toBe("feed");
+      expect((await f.items()).map(({ text }) => text).sort()).toEqual(
+        lost ? ["mine"] : ["mine", "theirs"],
+      );
+    },
+  );
+
   it.for(ORDERS)(
     "ends with the newest save of a picture saved, moved and saved again before either folder sends, when $first looks first",
     { timeout: TIMEOUT },

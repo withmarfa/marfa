@@ -6,7 +6,7 @@ use super::edge_types::EdgeTypes;
 use super::judge::Judging;
 use super::{
     Catalog, Folder, HashSet, Hold, Result, Serialize, Value, WriteKind, default_edges,
-    local_admission_refusal, over_limit_held, removal_holds, state, waited_on,
+    local_admission_refusal, over_limit_held, removal_holds, shown, state, waited_on,
 };
 use crate::drain::Cut;
 use crate::wire::WireWriteAnswer;
@@ -498,6 +498,12 @@ pub(super) fn left_unsent(
     let types = (&crate::catalog::load(conn)?, &EdgeTypes::load(conn)?);
     settle(conn, &mut settled, &rows, types)?;
     settled.writes.repeats = repeats;
+    use state::Change::{AddTag, RemoveTag, State};
+    let mut refused = settled.writes.refused.iter().map(|it| &it.change);
+    // The record counts a refused tag or state as sent, so with it the next folder would drop that line unsaid.
+    if !refused.any(|change| matches!(change, AddTag(_) | RemoveTag(_) | State(_))) {
+        settled.writes.tags = shown::shown(conn, &bound.item_id)?.and_then(|shown| shown.tags);
+    }
     // An edit that waits sends again what it carries of a refused one.
     for queued in settled.writes.queued.clone() {
         if let Some(row) = rows.iter().find(|row| row.id == queued.id)

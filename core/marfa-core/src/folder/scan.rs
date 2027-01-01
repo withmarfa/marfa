@@ -21,7 +21,7 @@ use super::{
     captured_identities, carries_frontmatter, copy_refused, document, embeds, executable, fields,
     held_by_removal, held_until_reread, id_named, identity, is_document, landing, line_of, lines,
     local_admission_refusal, named_by_its_file, near_limit, one_per_name, placement, removal_holds,
-    stat_metadata, state, suited, swap_root, text_of, typed_title,
+    shown, stat_metadata, state, suited, swap_root, text_of, typed_title,
 };
 
 /// The files a removal's hold keeps waiting in one scan.
@@ -3432,8 +3432,14 @@ impl Folder {
                         for (at, bytes) in opened {
                             cache.took(&cache.take_reader(at, bytes)?, true);
                         }
-                        self.core
-                            .queueing(|tx| crate::store::queue_repeats(tx, repeats))?
+                        self.core.queueing(|tx| {
+                            let record = shown::shown(tx, &theirs.item_id)?.unwrap_or_default();
+                            if left.tags.is_some() && record.tags.is_none() {
+                                let tags = left.tags.clone();
+                                shown::keep(tx, &theirs.item_id, &shown::Shown { tags, ..record })?;
+                            }
+                            crate::store::queue_repeats(tx, repeats)
+                        })?
                     }
                 }
             }

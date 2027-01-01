@@ -82,6 +82,9 @@ pub struct Writes {
     /// The requests a file that left waits for, on their way to the folder it is in; never recorded.
     #[serde(skip)]
     pub(crate) repeats: Vec<crate::store::Repeat>,
+    /// The tag record that goes with `repeats`; never recorded here.
+    #[serde(skip)]
+    pub(super) tags: Option<super::shown::TagRecord>,
 }
 
 /// What an embed names, as `marfa_rules::resolve::read_as` reads it.
