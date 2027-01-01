@@ -10,7 +10,7 @@ use super::read_back::{
 };
 use super::report::DrainVerdict;
 use super::send::unavailable;
-use super::unshown::{Base, Properties, decide_edits_behind, hides_words, place};
+use super::unshown::{Base, Properties, carries, decide_edits_behind, hides_words, place};
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::Answer;
@@ -19,7 +19,7 @@ use crate::store;
 use crate::telemetry;
 use crate::wire::{WireEdgeAnswer, WireItem, WireWriteAnswer};
 use crate::{Core, Result};
-use marfa_rules::conflict::Strategy;
+use marfa_rules::conflict::{Strategy, same};
 use marfa_rules::time::projected;
 
 pub(super) struct AnsweredAt<'a> {
@@ -135,6 +135,72 @@ pub(super) fn move_edits_behind(
         };
         let onto = onto.map(|item| &item.properties);
         store::move_edit_printed(conn, &id, to, onto, print.as_deref())?;
+    }
+    Ok(())
+}
+
+/// `queue-and-verdicts/edit-drops-placed`. After `move_edits_to_copy`, whose edits carry their values on to the conflicted copy.
+pub(super) fn drop_placed(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    answer: &WireWriteAnswer,
+) -> Result<()> {
+    let item = &answer.item;
+    let mut placed = carries(conn, &row.id)?.unwrap_or_default();
+    let mut copy = None;
+    if let Some(met) = &answer.conflict_resolution {
+        copy = met.conflicted_copy_id.as_deref();
+        // The server gives the copy no link (`items/link-keep-both`).
+        let link = store::link_field(conn, &item.r#type)?;
+        let keep_both = Strategy::KeepBothCopies.word();
+        placed.retain(|put| {
+            !met.fields.contains(&put.key)
+                || copy.is_some()
+                    && link.as_ref() != Some(&put.key)
+                    && met.strategy.get(&put.key).and_then(|word| word.as_str()) == Some(keep_both)
+        });
+    }
+    let in_folder = store::restored::in_folder(conn)?;
+    let behind = store::edits_behind(conn, row, &item.id)?;
+    for edit in store::waiting_edits_after(conn, &row.id, &item.id, copy)? {
+        // Nothing says what an edit with no recorded read changed.
+        let Some(carried) = carries(conn, &edit.id)? else {
+            break;
+        };
+        let on_copy = edit.item_id.as_deref() == copy;
+        let mut repeated = Vec::new();
+        placed.retain_mut(|put| {
+            let Some(next) = carried.iter().find(|next| next.key == put.key) else {
+                return sent_value(&edit.body, &put.key).is_none();
+            };
+            if same(&next.sent, &put.sent)
+                && (same(&next.was, &put.was) || same(&next.was, &put.sent))
+            {
+                repeated.push(next.key.as_str());
+                return true;
+            }
+            put.sent.clone_from(&next.sent);
+            on_copy
+        });
+        if placed.is_empty() {
+            break;
+        }
+        let whole = store::replaces_properties(&edit.body);
+        if repeated.is_empty()
+            || !behind.iter().any(|(id, _)| *id == edit.id)
+            || store::refused_when_moved(conn, &edit.id)?
+            || store::said_read(conn, &edit.id)?
+            || whole && !in_folder
+        {
+            continue;
+        }
+        let mut body = if whole {
+            store::as_merge(conn, &edit)?
+        } else {
+            edit.body
+        };
+        store::drop_properties(&mut body, &repeated);
+        store::set_unsent_payload(conn, &edit.id, &body.to_string())?;
     }
     Ok(())
 }
@@ -432,10 +498,11 @@ pub(super) fn holds(conn: &rusqlite::Connection, id: &str, at: &AnsweredAt<'_>) 
     let read: serde_json::Value = serde_json::from_str(&read)?;
     let body: serde_json::Value = serde_json::from_str(&store::payload_of(conn, id)?)?;
     let null = serde_json::Value::Null;
+    let whole = store::replaces_properties(&body);
     if let Some(serde_json::Value::Object(properties)) = read.get("properties") {
         for (key, value) in properties {
             let sent = sent_value(&body, key);
-            if sent == Some(value) {
+            if sent == Some(value) || sent.is_none() && !whole {
                 continue;
             }
             if item.properties.get(key).unwrap_or(&null) != value {
@@ -911,8 +978,11 @@ pub(super) fn land_item_answer(
         take_answered_edges(conn, &parsed.item)?;
         create_edges::owe(conn, row, &parsed.item)?;
     }
-    if verdict == Verdict::Conflicted && row.kind == WriteKind::UpdateItem {
-        move_edits_to_copy(conn, row, parsed)?;
+    if row.kind == WriteKind::UpdateItem {
+        if verdict == Verdict::Conflicted {
+            move_edits_to_copy(conn, row, parsed)?;
+        }
+        drop_placed(conn, row, parsed)?;
     }
     move_edits_behind(
         conn,

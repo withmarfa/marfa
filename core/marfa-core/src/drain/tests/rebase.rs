@@ -745,6 +745,125 @@ fn a_folders_whole_save_follows_the_copy_as_what_it_changes() {
     );
 }
 
+/// Lands the first of `edits`, each a body and its read, as the conflict `answer` gives, and answers where each of the others then goes and with what.
+fn left_after(
+    conn: &rusqlite::Connection,
+    answer: &crate::wire::WireWriteAnswer,
+    edits: &[(serde_json::Value, serde_json::Value)],
+) -> Vec<(String, serde_json::Value)> {
+    let queue = |(body, read): &(serde_json::Value, serde_json::Value)| {
+        let edit = store::enqueue(
+            conn,
+            &store::NewWrite {
+                payload: &body.to_string(),
+                ..write(WriteKind::UpdateItem, "mine", None, Some(3), &[])
+            },
+        )
+        .unwrap();
+        store::record_read(conn, &edit.id, &json!({ "properties": read })).unwrap();
+        edit
+    };
+    let queued: Vec<_> = edits.iter().map(queue).collect();
+    move_edits_to_copy(conn, &queued[0], answer).unwrap();
+    drop_placed(conn, &queued[0], answer).unwrap();
+    let left = |edit: &QueuedWrite| {
+        let edit = store::queued_write(conn, &edit.id).unwrap().unwrap();
+        (edit.item_id.unwrap(), edit.body)
+    };
+    queued[1..].iter().map(left).collect()
+}
+
+fn sets(properties: serde_json::Value) -> serde_json::Value {
+    json!({ "version": 3, "properties": properties })
+}
+
+#[test]
+fn an_edit_a_conflict_keeps_apart_drops_what_the_answer_delivered() {
+    let first = (sets(json!({ "body": "first" })), json!({ "body": "held" }));
+    let removal = json!({ "version": 3, "properties": {}, "clear_properties": ["body"] });
+    let removal = (removal, json!({ "body": "held" }));
+    let named = sets(json!({ "body": "first", "title": "t" }));
+    let mut whole = named.clone();
+    whole["properties_mode"] = "replace".into();
+    let title = sets(json!({ "title": "t" }));
+    for (carries, first, body, read, left) in [
+        ("the change again", &first, &named, "held", &title),
+        ("a whole save", &first, &whole, "held", &title),
+        ("the value as read", &first, &named, "first", &title),
+        ("over another writer's", &first, &named, "theirs", &named),
+        (
+            "a removal alone",
+            &removal,
+            &removal.0,
+            "held",
+            &sets(json!({})),
+        ),
+    ] {
+        let edits = [
+            first.clone(),
+            (body.clone(), json!({ "body": read, "title": "held" })),
+        ];
+        let after = |strategy| {
+            let conn = store::testing::conn();
+            store::meta_set(&conn, crate::folder::settings_file::META_FOLDER, "folder").unwrap();
+            left_after(&conn, &conflicted("copy", strategy), &edits).remove(0)
+        };
+        assert_eq!(
+            after("keep_both_copies"),
+            ("mine".into(), left.clone()),
+            "{carries}"
+        );
+        // The witness: where the server kept nothing of the first edit, the later one carries it all.
+        assert_eq!(
+            after("last_writer_wins"),
+            ("mine".into(), body.clone()),
+            "{carries}"
+        );
+    }
+
+    // Outside a folder, a whole edit says all that its app wants the item to hold.
+    let conn = store::testing::conn();
+    let edits = [
+        first,
+        (whole.clone(), json!({ "body": "held", "title": "held" })),
+    ];
+    let left = left_after(&conn, &conflicted("copy", "keep_both_copies"), &edits);
+    assert_eq!(left[0], ("mine".into(), whole));
+}
+
+#[test]
+fn an_edit_keeps_a_property_changed_between_it_and_the_answered_edit() {
+    let edit = |was: [&str; 2], is: [&str; 2]| {
+        let [body, title] = was;
+        let read = json!({ "body": body, "title": title });
+        (sets(json!({ "body": is[0], "title": is[1] })), read)
+    };
+    let first = (sets(json!({ "body": "first" })), json!({ "body": "held" }));
+    let back = edit(["first", "held"], ["held", "1"]);
+    let again = edit(["held", "1"], ["first", "2"]);
+    let answer = conflicted("copy", "keep_both_copies");
+    let conn = store::testing::conn();
+    let left = left_after(
+        &conn,
+        &answer,
+        &[first.clone(), back.clone(), again.clone()],
+    );
+    assert_eq!(left[0], ("mine".into(), back.0));
+    assert_eq!(left[1], ("mine".into(), again.0.clone()));
+
+    // An edit that went on to the copy takes its value there, so a later one need not carry it.
+    let more = (
+        sets(json!({ "body": "second" })),
+        json!({ "body": "first" }),
+    );
+    let named = edit(["second", "held"], ["second", "1"]);
+    let conn = store::testing::conn();
+    let left = left_after(&conn, &answer, &[first, more, named, again.clone()]);
+    assert_eq!(left[0].0, "copy");
+    assert_eq!(left[1], ("mine".into(), sets(json!({ "title": "1" }))));
+    assert_eq!(left[2], ("mine".into(), again.0));
+}
+
 /// The row writes taken to move `edits` chained edits from `mine` to the copy.
 fn row_writes_moving(edits: usize) -> usize {
     use rusqlite::trace::{TraceEvent, TraceEventCodes};

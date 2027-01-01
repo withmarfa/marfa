@@ -1478,7 +1478,7 @@ When a file that shows a field otherwise than its item holds it is saved with th
 
 When a conflicted copy that the device holds outside the bin has what a document shows of a field its item holds otherwise, a device MUST send a change of that field in the document as an edit of the copy, based on the version of the copy that holds what the file showed.
 
-**Reason:** the copy is where the person's text went, so a person has one copy to compare however often they save. Where another writer has changed the copy, the server judges the edit as any concurrent one, and keeps both.
+**Reason:** the copy is where the person's text went, so a person has one copy to compare however often they save. Where another writer has changed the copy, the server judges the edit as any concurrent one, and keeps both. An editor that never reloads the file is a limit: it makes about one copy for each save, because the device can't tell its buffer from that of another window, and the newest copy has all of its text.
 
 **Tests:** `device/folders-second-save-live.test.ts › goes to a conflicted copy, never over the other writer's text: %s`, `› keeps what another writer put in the copy, and what the file shows in a copy of its own`.
 

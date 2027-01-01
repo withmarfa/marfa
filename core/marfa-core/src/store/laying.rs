@@ -383,6 +383,16 @@ fn retain_cleared(body: &mut Map<String, Value>, keep: impl Fn(&str) -> bool) {
     }
 }
 
+pub(crate) fn drop_properties(body: &mut Value, names: &[&str]) {
+    let Some(body) = body.as_object_mut() else {
+        return;
+    };
+    retain_cleared(body, |key| !names.contains(&key));
+    if let Some(Value::Object(properties)) = body.get_mut("properties") {
+        properties.retain(|key, _| !names.contains(&key.as_str()));
+    }
+}
+
 pub(crate) fn lay_item_edit(
     conn: &Connection,
     item: &mut Item,

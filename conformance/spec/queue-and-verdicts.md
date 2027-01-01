@@ -132,7 +132,7 @@ When the server answers a write with the success its own operation gives, whethe
 
 ### `queue-and-verdicts/whole-values-sent`
 
-When a drain sends an update, a device MUST send each property the update names with the whole value its caller gave, but where `queue-and-verdicts/edit-drops-unchanged` or `queue-and-verdicts/whole-moved-onto-answer` says otherwise.
+When a drain sends an update, a device MUST send each property the update names with the whole value its caller gave, but where `queue-and-verdicts/edit-drops-unchanged`, `queue-and-verdicts/edit-drops-placed` or `queue-and-verdicts/whole-moved-onto-answer` says otherwise.
 
 **Reason:** a device does not merge inside a property, and it does not assume the server will: whether a body is ever merged line by line is not settled. A property is never sent in part. A moved edit sends a property it names whole or leaves it out, and one that sends its properties whole sends the properties of the answer it is moved onto with the caller's changes laid over them.
 
@@ -2833,6 +2833,14 @@ When a device sends an unsent edit that merges its properties on a version other
 **Reason:** a property carried at the value read is no change of the person's, so a move never asserts it over another device's write.
 
 **Tests:** `device/queue.test.ts › drops from a moved edit a property it carries at the value it read`.
+
+### `queue-and-verdicts/edit-drops-placed`
+
+When this device's edit of an item is answered, and the item or the answer's conflicted copy holds a property as the edit sent it, a device MUST drop the property from each later unsent edit of the item that merges its properties, or that a folder made from a whole file, sends the same value, was made on that value or on the one the answered edit was made on, and is neither queued exact nor said to be read, unless an edit that waits between the two sends the property at another value or has no record of what it was made on, where an edit that `queue-and-verdicts/edit-follows-copy` sends to the copy counts as part of the answered edit.
+
+**Reason:** a save repeats what an earlier one changed while the server can still refuse that one. Once the change is delivered, the server would judge the repeat as a new edit and make another conflicted copy of the same text. An edit made from a whole file then goes as what it changes, because the server clears a property left out of a whole edit. Two limits remain, and neither loses text. Saves that each change both the text and a property leave two copies, because one edit can't go to the item and to the copy. A corrected value sent together with more text leaves one copy, although the item also gets the text.
+
+**Tests:** `device/folders-second-save-live.test.ts › leaves one conflicted copy of saves made with no connection: %s`.
 
 ### `queue-and-verdicts/edge-edit-on-answer`
 

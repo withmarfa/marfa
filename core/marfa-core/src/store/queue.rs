@@ -506,6 +506,28 @@ pub fn waiting_writes_for_item(conn: &Connection, id: &str) -> Result<Vec<Queued
     )
 }
 
+/// The waiting edits of the item, and of `copy`, queued after the edit `id`, sent ones included.
+pub(crate) fn waiting_edits_after(
+    conn: &Connection,
+    id: &str,
+    item: &str,
+    copy: Option<&str>,
+) -> Result<Vec<QueuedWrite>, CoreError> {
+    read_writes(
+        conn,
+        "WHERE item_id IN (?1, ?2) AND kind = ?3 AND (verdict IS NULL OR verdict IN (?4, ?5))
+           AND seq > (SELECT seq FROM queue WHERE id = ?6)",
+        params![
+            item,
+            copy,
+            WriteKind::UpdateItem.as_str(),
+            Verdict::Blocked.as_str(),
+            Verdict::Dead.as_str(),
+            id
+        ],
+    )
+}
+
 pub fn edge_write_waits(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(!waiting_writes_for_edge(conn, id)?.is_empty())
 }
