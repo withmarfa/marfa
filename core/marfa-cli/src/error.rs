@@ -360,7 +360,7 @@ impl Exit {
                 "there is no credential, a profile's key command gave none, the credential was refused, or the sign-in ended; run `marfa login` to start one"
             }
             Exit::Unfinished => {
-                "`plugins install` installed the plugin, and its connector needs a step that only a person can take before it runs; the answer lists each one with its command, and the same command goes on from there"
+                "`plugins install` installed the plugin, and its connector needs a step that this command can't take before it runs; the answer lists each one with its command, and the same command goes on from there"
             }
             Exit::Interrupted => {
                 "you ended a long-lived command (`folders watch`, `events`, `device changes`, `cloud link`) with Ctrl-C, or ended one that was still stopping with a second Ctrl-C"

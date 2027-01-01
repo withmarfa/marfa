@@ -192,7 +192,7 @@ impl Guide<'_> {
             self.miss(
                 "resume",
                 None,
-                format!("{} is paused", self.title),
+                "to be resumed, because its connector is paused".into(),
                 format!("marfa{} plugins resume {}", self.server, self.plugin),
             );
             return self.stop(answer);
