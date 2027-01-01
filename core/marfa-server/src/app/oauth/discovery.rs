@@ -5,14 +5,16 @@ use super::issuer;
 use super::resource::MCP_PATHS;
 use super::scope::{Registries, ScopeSet, data_alone};
 use crate::app::App;
-use crate::app::access::AdminTask;
+use crate::app::access::{AdminTask, Permission};
 
-const SCHEMA_SCOPES: [&str; 3] = ["metadata.types:write", "schema.write", "system.view:write"];
+const SHAPING_SCOPES: [&str; 2] = ["metadata.types:write", "system.view:write"];
 
 fn admin_scopes() -> Vec<&'static str> {
     AdminTask::permissions()
         .into_iter()
+        .chain([Permission::SchemaWrite])
         .map(|permission| permission.word())
+        .chain(SHAPING_SCOPES)
         .collect()
 }
 
@@ -52,7 +54,7 @@ pub fn protected_resource(app: &App, path: &str) -> Option<Value> {
         return None;
     }
     let endpoint_scopes: Vec<&str> = match path {
-        "/mcp/schema" => SCHEMA_SCOPES.to_vec(),
+        "/mcp" => SHAPING_SCOPES.to_vec(),
         "/mcp/admin" => admin_scopes(),
         _ => Vec::new(),
     };

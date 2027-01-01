@@ -474,11 +474,7 @@ describe("every entry of details.errors names its fault in path", () => {
       ],
     ];
     for (const [tool, args, path, code = "validation_error"] of tools) {
-      const refused = await callRaw(
-        tool,
-        args,
-        tool === "marfa_bulk_save" ? "/mcp/schema" : "/mcp",
-      );
+      const refused = await callRaw(tool, args);
       expect(refused.error.code, `${tool} ${args}`).toBe(code);
       expectPointsInto(JSON.parse(args), refused, path);
     }

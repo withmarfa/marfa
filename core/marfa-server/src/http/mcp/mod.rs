@@ -386,10 +386,6 @@ async fn post_items(State(app): State<Arc<App>>, request: Request) -> Response {
     post(app, Group::Items, request).await
 }
 
-async fn post_schema(State(app): State<Arc<App>>, request: Request) -> Response {
-    post(app, Group::Schema, request).await
-}
-
 async fn post_admin(State(app): State<Arc<App>>, request: Request) -> Response {
     post(app, Group::Admin, request).await
 }
@@ -402,11 +398,6 @@ pub fn doors() -> super::Routes {
             post_to(post_items).get(only_post).delete(only_post),
         )
         .refusing(axum::http::Method::DELETE, Group::Items.path())
-        .route(
-            Group::Schema.path(),
-            post_to(post_schema).get(only_post).delete(only_post),
-        )
-        .refusing(axum::http::Method::DELETE, Group::Schema.path())
         .route(
             Group::Admin.path(),
             post_to(post_admin).get(only_post).delete(only_post),

@@ -18,17 +18,16 @@ import {
   ADMIN_TOOLS,
   ADMIN_TOOLS_BY_PERMISSION,
   adminToolsFor,
-  ALL_TOOLS,
+  DEFAULT_TOOLS,
   callTool,
   connectMcp,
-  EVERY_CREDENTIAL_SCHEMA_TOOLS,
   READ_TOOLS,
-  SCHEMA_TOOLS,
-  TRANSFER_READ_TOOLS,
+  SOURCE_TOOLS,
   toolError,
   toolNames,
   toolResult,
   type McpConnection,
+  WRITE_TOOLS,
 } from "../../utils/mcp.js";
 
 let ctx: TestContext;
@@ -162,7 +161,7 @@ describe("who may call /mcp", () => {
   });
 
   it("answers a GET or DELETE to an MCP endpoint 405 with Allow POST, to a caller with a credential and to one without", async () => {
-    for (const path of ["/mcp", "/mcp/schema", "/mcp/admin"]) {
+    for (const path of ["/mcp", "/mcp/admin"]) {
       for (const method of ["GET", "DELETE"]) {
         for (const headers of [
           {},
@@ -193,7 +192,7 @@ describe("protocol revisions", () => {
   it("serves a client of revision 2026-07-28 without an initialize handshake", async () => {
     const modern = await connectMcp(apiUrl, apiKey, "2026-07-28");
     try {
-      expect(await toolNames(modern)).toEqual(ALL_TOOLS);
+      expect(await toolNames(modern)).toEqual(DEFAULT_TOOLS);
       expect(modern.methods).not.toContain("initialize");
     } finally {
       await modern.close();
@@ -204,7 +203,7 @@ describe("protocol revisions", () => {
     const legacy = await connectMcp(apiUrl, apiKey, "2025-11-25");
     try {
       expect(legacy.methods[0]).toBe("initialize");
-      expect(await toolNames(legacy)).toEqual(ALL_TOOLS);
+      expect(await toolNames(legacy)).toEqual(DEFAULT_TOOLS);
     } finally {
       await legacy.close();
     }
@@ -257,13 +256,13 @@ describe("protocol revisions", () => {
 });
 
 describe("which tools a credential is offered", () => {
-  it("lists the eight tools to a credential that writes a type", async () => {
+  it("lists the tools that read and write items to a credential that writes a type", async () => {
     const writer = await connectMcp(
       apiUrl,
       await keyWith("writer", { "core.note": "write" }),
     );
     try {
-      expect(await toolNames(writer)).toEqual(ALL_TOOLS);
+      expect(await toolNames(writer)).toEqual(WRITE_TOOLS);
     } finally {
       await writer.close();
     }
@@ -274,13 +273,13 @@ describe("which tools a credential is offered", () => {
     const hints = Object.fromEntries(
       tools.map((tool) => [tool.name, tool.annotations?.openWorldHint]),
     );
-    expect(Object.keys(hints).sort()).toEqual(ALL_TOOLS);
-    for (const name of ALL_TOOLS) {
+    expect(Object.keys(hints).sort()).toEqual(DEFAULT_TOOLS);
+    for (const name of Object.keys(hints)) {
       expect(hints[name], name).toBe(name === "marfa_create");
     }
   });
 
-  it("lists only marfa_overview, marfa_find, marfa_get and marfa_read_rows to a credential that only reads", async () => {
+  it("lists only the tools that read items, marfa_export and marfa_transfer to a credential that only reads", async () => {
     const reader = await connectMcp(
       apiUrl,
       await keyWith("reader", { "core.note": "read" }),
@@ -292,7 +291,7 @@ describe("which tools a credential is offered", () => {
     }
   });
 
-  it("offers no tools at /mcp to a credential whose type map reaches no type", async () => {
+  it("offers no tools at /mcp to a credential that reaches no type and holds no permission a tool there needs", async () => {
     const key = await keyWith("none", {}, { permissions: ["webhooks.manage"] });
     const none = await connectMcp(apiUrl, key);
     try {
@@ -300,16 +299,25 @@ describe("which tools a credential is offered", () => {
     } finally {
       await none.close();
     }
-    const schema = await connectMcp(apiUrl, key, "2026-07-28", "/mcp/schema");
+    // The witness: one permission a tool there needs is enough to be offered it.
+    const registrar = await connectMcp(
+      apiUrl,
+      await keyWith(
+        "no-type",
+        {},
+        { metadata_permissions: { types: "write" } },
+      ),
+    );
     try {
-      expect(await toolNames(schema)).toEqual(EVERY_CREDENTIAL_SCHEMA_TOOLS);
+      expect(await toolNames(registrar)).toEqual(["marfa_save_type"]);
     } finally {
-      await schema.close();
+      await registrar.close();
     }
     const admin = await connectMcp(apiUrl, key, "2026-07-28", "/mcp/admin");
     try {
       expect(await toolNames(admin)).toEqual([
         "marfa_manage_webhook",
+        ...SOURCE_TOOLS,
         "marfa_webhooks",
       ]);
       toolResult(await callTool(admin, "marfa_webhooks", {}));
@@ -1544,48 +1552,23 @@ describe("marfa_delete", () => {
   });
 });
 
-describe("the schema and admin endpoints", () => {
-  async function schemaKey(label: string): Promise<string> {
-    return keyWith(
-      label,
+describe("the tools each endpoint lists", () => {
+  it("lists every tool at /mcp to a credential that may use each, and the same tools with the source tools at /mcp/admin", async () => {
+    const key = await keyWith(
+      "shaper",
       { "*": "write" },
       { permissions: ["schema.write"], metadata_permissions: { "*": "write" } },
     );
-  }
-
-  it("lists the eight tools and every schema tool at /mcp/schema to a credential that may use each", async () => {
-    const schema = await connectMcp(
-      apiUrl,
-      await schemaKey("schema-lister"),
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const items = await connectMcp(apiUrl, key);
+    const admin = await connectMcp(apiUrl, key, "2026-07-28", "/mcp/admin");
     try {
-      expect(await toolNames(schema)).toEqual(
-        [...ALL_TOOLS, ...SCHEMA_TOOLS].sort(),
+      expect(await toolNames(items)).toEqual(DEFAULT_TOOLS);
+      expect(await toolNames(admin)).toEqual(
+        [...DEFAULT_TOOLS, ...SOURCE_TOOLS].sort(),
       );
     } finally {
-      await schema.close();
-    }
-  });
-
-  it("lists only the read tools and the schema tools every credential gets at /mcp/schema to a credential that only reads", async () => {
-    const reader = await connectMcp(
-      apiUrl,
-      await keyWith("schema-reader", { "core.note": "read" }),
-      "2026-07-28",
-      "/mcp/schema",
-    );
-    try {
-      expect(await toolNames(reader)).toEqual(
-        [
-          ...READ_TOOLS,
-          ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
-          ...TRANSFER_READ_TOOLS,
-        ].sort(),
-      );
-    } finally {
-      await reader.close();
+      await items.close();
+      await admin.close();
     }
   });
 
@@ -1603,7 +1586,8 @@ describe("the schema and admin endpoints", () => {
     try {
       expect(await toolNames(admin)).toEqual(
         [
-          ...ALL_TOOLS,
+          ...WRITE_TOOLS,
+          ...SOURCE_TOOLS,
           ...adminToolsFor(["audit.read", "keys.mint", "webhooks.manage"]),
         ].sort(),
       );
@@ -1617,7 +1601,9 @@ describe("the schema and admin endpoints", () => {
       "/mcp/admin",
     );
     try {
-      expect(await toolNames(reader)).toEqual(READ_TOOLS);
+      expect(await toolNames(reader)).toEqual(
+        [...READ_TOOLS, ...SOURCE_TOOLS].sort(),
+      );
     } finally {
       await reader.close();
     }
@@ -1633,7 +1619,14 @@ describe("the schema and admin endpoints", () => {
       "/mcp/admin",
     );
     try {
-      expect(await toolNames(admin)).toEqual(ADMIN_TOOLS);
+      expect(await toolNames(admin)).toEqual(
+        [
+          ...ADMIN_TOOLS,
+          ...SOURCE_TOOLS,
+          "marfa_save_type",
+          "marfa_transfer",
+        ].sort(),
+      );
       const health = toolResult(await callTool(admin, "marfa_health", {}));
       expect(health.health).toMatchObject({ status: expect.any(String) });
       const { tools } = await admin.client.listTools();
@@ -1669,7 +1662,7 @@ describe("the schema and admin endpoints", () => {
     }
   });
 
-  it("lists each schema tool at /mcp/schema to a credential that holds only the one thing it needs", async () => {
+  it("lists each tool at /mcp to a credential that holds only the one thing it needs", async () => {
     const reads = { "core.note": "read" } as const;
     const cases: {
       name: string;
@@ -1677,83 +1670,42 @@ describe("the schema and admin endpoints", () => {
       reach: Parameters<typeof keyWith>[2];
       tools: string[];
     }[] = [
-      {
-        name: "read only",
-        type_map: reads,
-        reach: {},
-        tools: [
-          ...READ_TOOLS,
-          ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
-          ...TRANSFER_READ_TOOLS,
-        ],
-      },
+      { name: "read only", type_map: reads, reach: {}, tools: READ_TOOLS },
       {
         name: "schema.write alone",
         type_map: reads,
         reach: { permissions: ["schema.write"] },
-        tools: [
-          ...READ_TOOLS,
-          ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
-          ...TRANSFER_READ_TOOLS,
-          "marfa_save_type",
-        ],
+        tools: [...READ_TOOLS, "marfa_save_type"],
       },
       {
         name: "metadata.types alone",
         type_map: reads,
         reach: { metadata_permissions: { types: "write" } },
-        tools: [
-          ...READ_TOOLS,
-          ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
-          ...TRANSFER_READ_TOOLS,
-          "marfa_save_type",
-        ],
+        tools: [...READ_TOOLS, "marfa_save_type"],
       },
       {
         name: "write on system.view alone",
         type_map: { "system.view": "write" },
         reach: {},
-        tools: [
-          ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
-          "marfa_save_view",
-          "marfa_move_items",
-          "marfa_bulk_save",
-          "marfa_import",
-          ...TRANSFER_READ_TOOLS,
-          "marfa_create",
-          "marfa_delete",
-          "marfa_find",
-          "marfa_get",
-          "marfa_overview",
-          "marfa_read_rows",
-          "marfa_update",
-          "marfa_write_rows",
-        ],
+        tools: [...WRITE_TOOLS, "marfa_save_view"],
+      },
+      {
+        name: "write on every type",
+        type_map: { "*": "write" },
+        reach: {},
+        tools: [...WRITE_TOOLS, "marfa_save_view"],
       },
       {
         name: "write on one other type alone",
         type_map: { "core.note": "write" },
         reach: {},
-        tools: [
-          ...ALL_TOOLS,
-          ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
-          "marfa_move_items",
-          "marfa_bulk_save",
-          "marfa_import",
-          ...TRANSFER_READ_TOOLS,
-        ],
+        tools: WRITE_TOOLS,
       },
     ];
     for (const { name, type_map, reach, tools } of cases) {
       const connection = await connectMcp(
         apiUrl,
-        await keyWith(
-          `schema-one-${name.replace(/\W+/g, "-")}`,
-          type_map,
-          reach,
-        ),
-        "2026-07-28",
-        "/mcp/schema",
+        await keyWith(`one-${name.replace(/\W+/g, "-")}`, type_map, reach),
       );
       try {
         expect(await toolNames(connection), name).toEqual([...tools].sort());
@@ -1787,7 +1739,11 @@ describe("the schema and admin endpoints", () => {
       );
       try {
         expect(await toolNames(connection), permission).toEqual(
-          [...tools].sort(),
+          [
+            ...tools,
+            ...SOURCE_TOOLS,
+            ...(permission === "instance.maintain" ? ["marfa_transfer"] : []),
+          ].sort(),
         );
       } finally {
         await connection.close();
@@ -1828,12 +1784,6 @@ describe("the schema and admin endpoints", () => {
       "2026-07-28",
       "/mcp/admin",
     );
-    const schema = await connectMcp(
-      apiUrl,
-      await schemaKey("open-world-schema"),
-      "2026-07-28",
-      "/mcp/schema",
-    );
     const outward = [
       "marfa_change_settings",
       "marfa_create",
@@ -1846,7 +1796,7 @@ describe("the schema and admin endpoints", () => {
     ];
     try {
       const seen = new Set<string>();
-      for (const connection of [admin, everyAdmin, schema]) {
+      for (const connection of [admin, everyAdmin]) {
         const { tools } = await connection.client.listTools();
         for (const tool of tools) {
           seen.add(tool.name);
@@ -1862,12 +1812,11 @@ describe("the schema and admin endpoints", () => {
     } finally {
       await admin.close();
       await everyAdmin.close();
-      await schema.close();
     }
   });
 });
 
-type Path = "/mcp" | "/mcp/schema" | "/mcp/admin";
+type Path = "/mcp" | "/mcp/admin";
 
 async function everyEndpoint(
   label: string,
@@ -1895,7 +1844,6 @@ async function everyEndpoint(
     connectMcp(apiUrl, key, "2026-07-28", path);
   return {
     "/mcp": [await at(writer, "/mcp")],
-    "/mcp/schema": [await at(writer, "/mcp/schema")],
     "/mcp/admin": [
       await at(writer, "/mcp/admin"),
       await at(minted.data.key, "/mcp/admin"),
@@ -1922,7 +1870,6 @@ describe("what a client is told about the tools", () => {
     "marfa_keys",
     "marfa_overview",
     "marfa_read_rows",
-    "marfa_search_docs",
     "marfa_settings",
     "marfa_sign_ins",
     "marfa_sources",
@@ -2011,7 +1958,7 @@ describe("what a client is told about the tools", () => {
     }
   });
 
-  it("gives each endpoint instructions of at most 512 characters that name only tools it lists", async () => {
+  it("gives each endpoint instructions of at most 512 characters that name the docs site and only tools it lists", async () => {
     const endpoints = await everyEndpoint("instructions");
     try {
       const seen = new Set<string>();
@@ -2030,12 +1977,19 @@ describe("what a client is told about the tools", () => {
         for (const name of named) {
           expect(listed, `${path} names ${name}`).toContain(name);
         }
+        expect(instructions, path).toContain("https://docs.marfa.so");
+        if (path === "/mcp") {
+          expect(instructions).toMatch(/no type fits.*marfa_save_type/);
+          expect(instructions).toMatch(
+            /marfa_save_type.*isn't listed.*sign in to this connection again/,
+          );
+        }
         if (path === "/mcp/admin") {
           expect(instructions).toMatch(/preview first/);
           expect(instructions).toMatch(/only once they agree/);
         }
       }
-      expect(seen.size).toBe(3);
+      expect(seen.size).toBe(2);
     } finally {
       await closeAll(endpoints);
     }
@@ -2512,7 +2466,7 @@ describe("marfa_manage_webhook", () => {
 });
 
 describe("marfa_move_items", () => {
-  let schema: McpConnection;
+  let mover: McpConnection;
   let key: string;
   let from: string;
   let to: string;
@@ -2527,13 +2481,13 @@ describe("marfa_move_items", () => {
         metadata_permissions: { "*": "write" },
       },
     );
-    schema = await connectMcp(apiUrl, key, "2026-07-28", "/mcp/schema");
+    mover = await connectMcp(apiUrl, key);
     const owner = new MarfaClient({ baseUrl: apiUrl, apiKey: key });
     from = `user.mcp-lead-${ctx.runId}`;
     to = `user.mcp-contact-${ctx.runId}`;
     for (const id of [to, from]) {
       toolResult(
-        await callTool(schema, "marfa_save_type", {
+        await callTool(mover, "marfa_save_type", {
           action: "register",
           id,
           fields: { title: { type: "string" } },
@@ -2544,7 +2498,7 @@ describe("marfa_move_items", () => {
   });
 
   afterAll(async () => {
-    await schema?.close();
+    await mover.close();
   });
 
   async function lead(title: string): Promise<string> {
@@ -2564,14 +2518,14 @@ describe("marfa_move_items", () => {
   }) => {
     const first = await lead("Ada");
     const preview = toolResult(
-      await callTool(schema, "marfa_move_items", { from, to }),
+      await callTool(mover, "marfa_move_items", { from, to }),
     );
     expect(preview).toMatchObject({ matched: 1, ids: [first] });
     expect(await typeOf(first)).toBe(from);
 
     const second = await lead("Grace");
     const error = toolError(
-      await callTool(schema, "marfa_move_items", {
+      await callTool(mover, "marfa_move_items", {
         from,
         to,
         confirm: preview.confirm,
@@ -2583,7 +2537,7 @@ describe("marfa_move_items", () => {
 
     // The witness: the confirmation the new preview gave moves both.
     const started = toolResult(
-      await callTool(schema, "marfa_move_items", {
+      await callTool(mover, "marfa_move_items", {
         from,
         to,
         confirm: error.confirm,
@@ -2594,7 +2548,7 @@ describe("marfa_move_items", () => {
       "the move's job to end",
       async () => {
         const progress = toolResult(
-          await callTool(schema, "marfa_move_items", { job_id: job.id }),
+          await callTool(mover, "marfa_move_items", { job_id: job.id }),
         );
         const now = (progress.job as { status: string }).status;
         return now === "completed" || now === "failed" ? now : undefined;
@@ -2609,7 +2563,7 @@ describe("marfa_move_items", () => {
   it("refuses a move confirmation once a setting names the type after the preview", async () => {
     const left = await lead("Hedy");
     const preview = toolResult(
-      await callTool(schema, "marfa_move_items", { from, to }),
+      await callTool(mover, "marfa_move_items", { from, to }),
     );
     expect(preview.settings).toEqual([]);
 
@@ -2634,7 +2588,7 @@ describe("marfa_move_items", () => {
     );
 
     const error = toolError(
-      await callTool(schema, "marfa_move_items", {
+      await callTool(mover, "marfa_move_items", {
         from,
         to,
         confirm: preview.confirm,
@@ -2704,7 +2658,7 @@ describe("a tool call keeps the rules of the API operation it makes", () => {
     }
   });
 
-  it("refuses a change that needs schema.write at /mcp/schema, as PUT /types/{id} does", async () => {
+  it("refuses a change that needs schema.write, as PUT /types/{id} does", async () => {
     const id = `user.mcp-rules-${ctx.runId}`;
     const owner = await keyWith(
       "schema-owner",
@@ -2724,7 +2678,7 @@ describe("a tool call keeps the rules of the API operation it makes", () => {
       { "*": "write" },
       { metadata_permissions: { "*": "write" } },
     );
-    const tools = await connectMcp(apiUrl, key, "2026-07-28", "/mcp/schema");
+    const tools = await connectMcp(apiUrl, key);
     try {
       expect(await toolNames(tools)).toContain("marfa_save_type");
       const { data: held } = await new MarfaClient({

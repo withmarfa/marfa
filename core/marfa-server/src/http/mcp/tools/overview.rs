@@ -14,7 +14,7 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "Overview of this Marfa",
-        description: "Call first. Without arguments, returns what this Marfa holds and what you may do. With `type`, one id or up to 20, returns those types and their guidance. Read a type here before saving an item of it, and choose the type whose guidance fits.",
+        description: "Call first. Without arguments, returns what this Marfa holds and what you may do. With `type`, one id or up to 20, returns those types and their guidance. Read a type here before saving an item of it, and choose the type whose description or guidance fits.",
         input: json!({
             "type": "object",
             "properties": {

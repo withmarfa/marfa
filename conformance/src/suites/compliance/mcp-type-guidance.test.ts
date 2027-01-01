@@ -61,7 +61,7 @@ beforeAll(async () => {
   });
   expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
   trackKey(ctx, minted.data.id);
-  mcp = await connectMcp(apiUrl, minted.data.key, "2026-07-28", "/mcp/schema");
+  mcp = await connectMcp(apiUrl, minted.data.key);
 });
 
 afterAll(async () => {
@@ -318,6 +318,14 @@ describe("marfa_save_type guidance", () => {
     expect(typeOf(at).guidance).toBe(guidance);
   });
 
+  it("tells an agent to leave guidance out unless the person asks for it", async () => {
+    const { tools } = await mcp.client.listTools();
+    const saves = tools.find((tool) => tool.name === "marfa_save_type");
+    expect(saves?.description).toMatch(
+      /Leave guidance out unless the person asks for it/,
+    );
+  });
+
   it("refuses guidance from a key without schema.write, and the same key registers the type without it", async () => {
     const minted = await client.createKey({
       label: `${ctx.source}-noschema`,
@@ -328,12 +336,7 @@ describe("marfa_save_type guidance", () => {
     });
     expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
     trackKey(ctx, minted.data.id);
-    const limited = await connectMcp(
-      apiUrl,
-      minted.data.key,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const limited = await connectMcp(apiUrl, minted.data.key);
     try {
       const plain = `user.plain${unique()}`;
       const made = toolResult(
@@ -399,12 +402,7 @@ describe("marfa_overview and marfa_save_type on a server of their own", () => {
 
   beforeAll(async () => {
     server = await bootFreshServer("mcp-type-guidance");
-    owner = await connectMcp(
-      server.apiUrl,
-      await ownerKey(),
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    owner = await connectMcp(server.apiUrl, await ownerKey());
   }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -484,12 +482,7 @@ describe("marfa_overview and marfa_save_type on a server of their own", () => {
       owner_key: true,
     } as never);
     expect(minted.status, JSON.stringify(minted.error)).toBe(201);
-    const made = await connectMcp(
-      server!.apiUrl,
-      minted.data.key!,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const made = await connectMcp(server!.apiUrl, minted.data.key!);
     try {
       const guided = `${root}.guided`;
       const registered = await callTool(made, "marfa_save_type", {

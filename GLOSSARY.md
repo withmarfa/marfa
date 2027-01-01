@@ -117,6 +117,7 @@ Access is read the same way wherever a person sees it: on the pages where they a
 | `core.*`                | Built-in types                  |
 | `common.*`              | Shared types                    |
 | `app.*`                 | Every app’s own data            |
+| `system.view`           | Saved views                     |
 | `edge.*`                | Links between items             |
 | `profile`               | Your profile                    |
 | `profile.name`          | Name                            |

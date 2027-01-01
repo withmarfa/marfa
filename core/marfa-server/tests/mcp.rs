@@ -281,13 +281,9 @@ impl Instance {
 
 impl Instance {
     async fn raw(&self, token: &str, text: &str) -> Reply {
-        self.raw_at("/mcp", token, text).await
-    }
-
-    async fn raw_at(&self, path: &str, token: &str, text: &str) -> Reply {
         let request = Request::builder()
             .method(Method::POST)
-            .uri(path)
+            .uri("/mcp")
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::from(text.to_string()))
@@ -296,14 +292,10 @@ impl Instance {
     }
 
     async fn raw_tool(&self, token: &str, name: &str, arguments: &str) -> Tool {
-        self.raw_tool_at("/mcp", token, name, arguments).await
-    }
-
-    async fn raw_tool_at(&self, path: &str, token: &str, name: &str, arguments: &str) -> Tool {
         let text = format!(
             r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}"#
         );
-        let reply = self.raw_at(path, token, &text).await;
+        let reply = self.raw(token, &text).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
         let result = &reply.body["result"];
         assert!(result.is_object(), "{}", reply.body);
@@ -447,7 +439,7 @@ async fn a_body_that_is_not_one_json_message_is_answered_in_json_rpc_at_every_de
 }
 
 #[tokio::test]
-async fn a_credential_that_reaches_no_type_is_offered_no_tools_and_no_capability() {
+async fn a_credential_that_can_use_no_tool_is_offered_none_and_no_capability() {
     let instance = Instance::start(&[]).await;
     let none = instance
         .key(json!({ "permissions": ["webhooks.manage"], "type_permissions": {} }))
@@ -492,7 +484,9 @@ async fn a_credential_that_reaches_no_type_is_offered_no_tools_and_no_capability
             "marfa_overview",
             "marfa_find",
             "marfa_get",
-            "marfa_read_rows"
+            "marfa_read_rows",
+            "marfa_transfer",
+            "marfa_export"
         ]
     );
     let started = instance
@@ -612,7 +606,13 @@ async fn both_revisions_are_offered_the_same_tools_to_the_same_credential() {
             "marfa_create",
             "marfa_update",
             "marfa_write_rows",
-            "marfa_delete"
+            "marfa_delete",
+            "marfa_save_view",
+            "marfa_bulk_save",
+            "marfa_move_items",
+            "marfa_import",
+            "marfa_transfer",
+            "marfa_export"
         ]
     );
     assert_eq!(listed.body["result"]["resultType"], "complete");
@@ -1470,7 +1470,6 @@ async fn a_chat_file_is_fetched_under_the_same_rules_and_a_switched_off_instance
     assert_eq!(server.contacted(), 1);
 }
 
-const SCHEMA: &str = "/mcp/schema";
 const ADMIN: &str = "/mcp/admin";
 
 fn sorted(mut names: Vec<String>) -> Vec<String> {
@@ -1506,8 +1505,7 @@ async fn a_preview_withheld_from_its_credential_is_to_be_canceled_not_confirmed(
         }))
         .await;
     let started = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_import",
             json!({
@@ -1538,12 +1536,7 @@ async fn a_preview_withheld_from_its_credential_is_to_be_canceled_not_confirmed(
         .await;
     assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.body);
     let read = instance
-        .tool_at(
-            SCHEMA,
-            &token,
-            "marfa_transfer",
-            json!({ "id": transfer_id }),
-        )
+        .tool(&token, "marfa_transfer", json!({ "id": transfer_id }))
         .await;
     let answer = read.payload();
     assert_eq!(answer["transfer"]["withheld"], true, "{answer}");
@@ -1580,8 +1573,7 @@ async fn an_export_answers_the_count_of_records_it_wrote() {
     instance.note(&token, "one").await.payload();
     instance.note(&token, "two").await.payload();
     let exported = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_export",
             json!({ "format": "json", "type": "core.note" }),
@@ -1603,8 +1595,7 @@ async fn a_file_refused_to_a_holder_who_lost_read_is_its_own_error_with_the_tran
         .await;
     instance.note(&token, "one").await.payload();
     let exported = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_export",
             json!({ "format": "json", "type": "core.note" }),
@@ -1615,12 +1606,7 @@ async fn a_file_refused_to_a_holder_who_lost_read_is_its_own_error_with_the_tran
     let transfer_id = answer["transfer"]["id"].as_str().unwrap().to_string();
     // The witness: while the key may read the type, the file comes back whole.
     let before = instance
-        .tool_at(
-            SCHEMA,
-            &token,
-            "marfa_transfer",
-            json!({ "id": transfer_id }),
-        )
+        .tool(&token, "marfa_transfer", json!({ "id": transfer_id }))
         .await;
     assert!(
         before.payload()["file"]["content"].is_string(),
@@ -1636,12 +1622,7 @@ async fn a_file_refused_to_a_holder_who_lost_read_is_its_own_error_with_the_tran
         .await;
     assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.body);
     let read = instance
-        .tool_at(
-            SCHEMA,
-            &token,
-            "marfa_transfer",
-            json!({ "id": transfer_id }),
-        )
+        .tool(&token, "marfa_transfer", json!({ "id": transfer_id }))
         .await;
     assert!(read.failed, "{}", read.value);
     assert_eq!(read.code(), "transfer_file_not_found", "{}", read.value);
@@ -1657,8 +1638,7 @@ async fn an_import_that_fails_is_an_error_that_still_carries_the_transfer() {
     let instance = with_runner().await;
     let token = instance.writer().await;
     let failed = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_import",
             notes_import("repeated", "body,body\nx,y\n"),
@@ -1676,12 +1656,11 @@ async fn an_import_that_fails_is_an_error_that_still_carries_the_transfer() {
             .contains(id)
     );
     let read = instance
-        .tool_at(SCHEMA, &token, "marfa_transfer", json!({ "id": id }))
+        .tool(&token, "marfa_transfer", json!({ "id": id }))
         .await;
     assert_eq!(read.code(), "transfer_failed", "{}", read.value);
     let canceled = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_transfer",
             json!({ "id": id, "action": "cancel" }),
@@ -1696,23 +1675,13 @@ async fn a_cancel_says_what_the_transfer_saved_and_a_list_shows_what_is_open() {
     let instance = with_runner().await;
     let token = instance.writer().await;
     let none = instance
-        .tool_at(
-            SCHEMA,
-            &token,
-            "marfa_transfer",
-            json!({ "action": "list" }),
-        )
+        .tool(&token, "marfa_transfer", json!({ "action": "list" }))
         .await;
     assert_eq!(none.payload()["data"], json!([]));
     let mut ids = Vec::new();
     for name in ["first", "second"] {
         let started = instance
-            .tool_at(
-                SCHEMA,
-                &token,
-                "marfa_import",
-                notes_import(name, "body\nhello\n"),
-            )
+            .tool(&token, "marfa_import", notes_import(name, "body\nhello\n"))
             .await;
         ids.push(
             started.payload()["transfer"]["id"]
@@ -1722,19 +1691,13 @@ async fn a_cancel_says_what_the_transfer_saved_and_a_list_shows_what_is_open() {
         );
     }
     let listed = instance
-        .tool_at(
-            SCHEMA,
-            &token,
-            "marfa_transfer",
-            json!({ "action": "list" }),
-        )
+        .tool(&token, "marfa_transfer", json!({ "action": "list" }))
         .await;
     let data = listed.payload()["data"].as_array().unwrap();
     assert_eq!(data.len(), 2, "{data:?}");
     assert!(data.iter().all(|entry| entry["phase"] == "previewed"));
     let canceled = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_transfer",
             json!({ "id": ids[0], "action": "cancel" }),
@@ -1750,8 +1713,7 @@ async fn a_cancel_says_what_the_transfer_saved_and_a_list_shows_what_is_open() {
         "{answer}"
     );
     let again = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_transfer",
             json!({ "id": ids[0], "action": "cancel" }),
@@ -1764,19 +1726,13 @@ async fn a_cancel_says_what_the_transfer_saved_and_a_list_shows_what_is_open() {
             .contains("is canceled")
     );
     let left = instance
-        .tool_at(
-            SCHEMA,
-            &token,
-            "marfa_transfer",
-            json!({ "action": "list" }),
-        )
+        .tool(&token, "marfa_transfer", json!({ "action": "list" }))
         .await;
     let data = left.payload()["data"].as_array().unwrap();
     assert_eq!(data.len(), 1, "{data:?}");
     assert_eq!(data[0]["id"], ids[1].as_str());
     let with_id = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_transfer",
             json!({ "action": "list", "id": ids[1] }),
@@ -1784,12 +1740,7 @@ async fn a_cancel_says_what_the_transfer_saved_and_a_list_shows_what_is_open() {
         .await;
     assert_eq!(with_id.code(), "validation_error");
     let nameless = instance
-        .tool_at(
-            SCHEMA,
-            &token,
-            "marfa_transfer",
-            json!({ "action": "cancel" }),
-        )
+        .tool(&token, "marfa_transfer", json!({ "action": "cancel" }))
         .await;
     assert_eq!(nameless.code(), "validation_error");
 }
@@ -1801,7 +1752,7 @@ async fn a_maintainer_that_reaches_no_type_may_list_and_cancel_but_not_read_or_c
     let maintainer = instance
         .key(json!({ "type_permissions": {}, "permissions": ["instance.maintain"] }))
         .await;
-    let offered = instance.names_at(SCHEMA, &maintainer).await;
+    let offered = instance.names(&maintainer).await;
     assert!(
         offered.contains(&"marfa_transfer".to_string()),
         "{offered:?}"
@@ -1819,13 +1770,12 @@ async fn a_maintainer_that_reaches_no_type_may_list_and_cancel_but_not_read_or_c
         .await;
     assert!(
         !instance
-            .names_at(SCHEMA, &bystander)
+            .names(&bystander)
             .await
             .contains(&"marfa_transfer".to_string())
     );
     let started = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_import",
             notes_import("maintained", "body\nhello\n"),
@@ -1836,20 +1786,14 @@ async fn a_maintainer_that_reaches_no_type_may_list_and_cancel_but_not_read_or_c
         .unwrap()
         .to_string();
     let listed = instance
-        .tool_at(
-            SCHEMA,
-            &maintainer,
-            "marfa_transfer",
-            json!({ "action": "list" }),
-        )
+        .tool(&maintainer, "marfa_transfer", json!({ "action": "list" }))
         .await;
     let data = listed.payload()["data"].as_array().unwrap();
     assert_eq!(data.len(), 1, "{data:?}");
     assert_eq!(data[0]["yours"], false);
     for action in ["read", "confirm"] {
         let refused = instance
-            .tool_at(
-                SCHEMA,
+            .tool(
                 &maintainer,
                 "marfa_transfer",
                 json!({ "id": id, "action": action }),
@@ -1860,8 +1804,7 @@ async fn a_maintainer_that_reaches_no_type_may_list_and_cancel_but_not_read_or_c
         assert!(hint.contains("may cancel any"), "{hint}");
     }
     let canceled = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &maintainer,
             "marfa_transfer",
             json!({ "id": id, "action": "cancel" }),
@@ -1885,9 +1828,7 @@ async fn an_import_that_sends_content_with_an_encoding_or_names_a_format_it_cann
     let token = instance.writer().await;
     let mut both = notes_import("both", "body\nhello\n");
     both["encoding"] = "windows-1252".into();
-    let refused = instance
-        .tool_at(SCHEMA, &token, "marfa_import", both.clone())
-        .await;
+    let refused = instance.tool(&token, "marfa_import", both.clone()).await;
     assert_eq!(refused.code(), "validation_error", "{}", refused.value);
     let message = refused.value["error"]["message"].as_str().unwrap();
     assert!(
@@ -1967,29 +1908,20 @@ async fn the_overview_is_offered_to_a_credential_that_reaches_a_type_and_tells_w
 }
 
 #[tokio::test]
-async fn the_schema_endpoint_offers_each_tool_only_to_a_credential_that_may_use_it() {
+async fn the_default_endpoint_offers_each_tool_only_to_a_credential_that_may_use_it() {
     let instance = Instance::start(&[]).await;
-    let every = ["marfa_name_source", "marfa_search_docs", "marfa_sources"];
-    let with = |extra: &[&str], base: &[&str]| {
-        let mut names: Vec<String> = base.iter().chain(extra).map(|n| n.to_string()).collect();
-        names.sort();
-        names
-    };
     let reads = [
-        "marfa_overview",
+        "marfa_export",
         "marfa_find",
         "marfa_get",
+        "marfa_overview",
         "marfa_read_rows",
-        "marfa_export",
         "marfa_transfer",
     ];
     let reader = instance
         .key(json!({ "type_permissions": { "core.note": "read" } }))
         .await;
-    assert_eq!(
-        sorted(instance.names_at(SCHEMA, &reader).await),
-        with(&every, &reads)
-    );
+    assert_eq!(sorted(instance.names(&reader).await), reads);
     let schema_writer = instance
         .key(json!({
             "type_permissions": { "core.note": "read" },
@@ -1997,14 +1929,16 @@ async fn the_schema_endpoint_offers_each_tool_only_to_a_credential_that_may_use_
         }))
         .await;
     assert_eq!(
-        sorted(instance.names_at(SCHEMA, &schema_writer).await),
-        with(
-            &["marfa_save_type"],
-            &with(&every, &reads)
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-        )
+        sorted(instance.names(&schema_writer).await),
+        [
+            "marfa_export",
+            "marfa_find",
+            "marfa_get",
+            "marfa_overview",
+            "marfa_read_rows",
+            "marfa_save_type",
+            "marfa_transfer",
+        ]
     );
     let registrar = instance
         .key(json!({
@@ -2014,47 +1948,33 @@ async fn the_schema_endpoint_offers_each_tool_only_to_a_credential_that_may_use_
         .await;
     assert!(
         instance
-            .names_at(SCHEMA, &registrar)
+            .names(&registrar)
             .await
             .contains(&"marfa_save_type".to_string())
     );
     let views = instance
         .key(json!({ "type_permissions": { "system.view": "write" } }))
         .await;
-    let listed = instance.names_at(SCHEMA, &views).await;
+    let listed = instance.names(&views).await;
     assert!(
         listed.contains(&"marfa_save_view".to_string()),
         "{listed:?}"
     );
     assert!(!listed.contains(&"marfa_save_type".to_string()));
-    assert!(
-        !instance
-            .names(&schema_writer)
-            .await
-            .contains(&"marfa_save_type".to_string())
-    );
     unoffered(
         &instance,
-        SCHEMA,
+        "/mcp",
         &reader,
         "marfa_save_type",
         json!({ "action": "register", "id": "user.recipe", "fields": {} }),
-    )
-    .await;
-    unoffered(
-        &instance,
-        SCHEMA,
-        &reader,
-        "marfa_save_view",
-        json!({ "title": "Mine" }),
     )
     .await;
     unoffered(
         &instance,
         "/mcp",
-        &schema_writer,
-        "marfa_save_type",
-        json!({ "action": "register", "id": "user.recipe", "fields": {} }),
+        &reader,
+        "marfa_save_view",
+        json!({ "title": "Mine" }),
     )
     .await;
 }
@@ -2077,9 +1997,7 @@ async fn a_type_is_registered_by_a_credential_that_may_register_and_changed_only
             "metadata_permissions": { "types": "write" },
         }))
         .await;
-    let made = instance
-        .tool_at(SCHEMA, &registrar, "marfa_save_type", recipe())
-        .await;
+    let made = instance.tool(&registrar, "marfa_save_type", recipe()).await;
     assert_eq!(
         made.payload()["type"]["id"],
         "user.recipe",
@@ -2087,8 +2005,7 @@ async fn a_type_is_registered_by_a_credential_that_may_register_and_changed_only
         made.value
     );
     let refused = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &registrar,
             "marfa_save_type",
             json!({
@@ -2107,8 +2024,7 @@ async fn a_type_is_registered_by_a_credential_that_may_register_and_changed_only
         }))
         .await;
     let changed = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &writer,
             "marfa_save_type",
             json!({
@@ -2143,9 +2059,7 @@ async fn a_type_saved_through_the_tool_carries_tables_that_a_change_adds_replace
         }))
         .await;
     let made = instance
-        .tool_at(
-            SCHEMA,
-            &writer,
+        .tool(&writer,
             "marfa_save_type",
             json!({
                 "action": "register",
@@ -2161,9 +2075,7 @@ async fn a_type_saved_through_the_tool_carries_tables_that_a_change_adds_replace
         json!({ "type": "number", "adds_up": "sum", "required": true })
     );
     let refused = instance
-        .tool_at(
-            SCHEMA,
-            &writer,
+        .tool(&writer,
             "marfa_save_type",
             json!({
                 "action": "register",
@@ -2175,9 +2087,7 @@ async fn a_type_saved_through_the_tool_carries_tables_that_a_change_adds_replace
         .await;
     assert!(refused.failed, "{}", refused.value);
     let nulled = instance
-        .tool_at(
-            SCHEMA,
-            &writer,
+        .tool(&writer,
             "marfa_save_type",
             json!({ "action": "register", "id": "user.nulled", "fields": {}, "tables": { "lines": null } }),
         )
@@ -2185,8 +2095,7 @@ async fn a_type_saved_through_the_tool_carries_tables_that_a_change_adds_replace
     assert!(nulled.failed, "{}", nulled.value);
 
     let changed = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &writer,
             "marfa_save_type",
             json!({
@@ -2207,8 +2116,7 @@ async fn a_type_saved_through_the_tool_carries_tables_that_a_change_adds_replace
     );
     assert!(tables["notes"].is_object());
     let left = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &writer,
             "marfa_save_type",
             json!({ "action": "change", "id": "user.ledger", "label": "Ledger" }),
@@ -2221,9 +2129,7 @@ async fn a_type_saved_through_the_tool_carries_tables_that_a_change_adds_replace
         Some(2)
     );
     let removed = instance
-        .tool_at(
-            SCHEMA,
-            &writer,
+        .tool(&writer,
             "marfa_save_type",
             json!({ "action": "change", "id": "user.ledger", "tables": { "lines": null, "notes": null } }),
         )
@@ -2239,8 +2145,7 @@ async fn a_view_is_saved_and_changed_from_the_version_read() {
         .key(json!({ "type_permissions": { "system.view": "write", "core.note": "read" } }))
         .await;
     let made = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_save_view",
             json!({ "title": "Notes", "query": { "types": ["core.note"] } }),
@@ -2250,8 +2155,7 @@ async fn a_view_is_saved_and_changed_from_the_version_read() {
     assert_eq!(view["title"], "Notes", "{}", made.value);
     let (id, version) = (view["id"].as_str().unwrap(), view["version"].clone());
     let refused = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_save_view",
             json!({ "id": id, "title": "Other" }),
@@ -2259,8 +2163,7 @@ async fn a_view_is_saved_and_changed_from_the_version_read() {
         .await;
     assert!(refused.failed, "{}", refused.value);
     let changed = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_save_view",
             json!({ "id": id, "version": version, "title": "Other" }),
@@ -2285,8 +2188,7 @@ async fn a_view_saved_through_the_tool_takes_the_new_groupings_and_refuses_the_c
         json!({ "by": "source" }),
     ] {
         let saved = instance
-            .tool_at(
-                SCHEMA,
+            .tool(
                 &token,
                 "marfa_save_view",
                 json!({ "title": "Grouped", "group": group }),
@@ -2296,8 +2198,7 @@ async fn a_view_saved_through_the_tool_takes_the_new_groupings_and_refuses_the_c
         assert_eq!(saved.payload()["group"], group, "{}", saved.value);
     }
     let made = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_save_view",
             json!({ "title": "Whole", "group": { "by": "tags" } }),
@@ -2322,8 +2223,7 @@ async fn a_view_saved_through_the_tool_takes_the_new_groupings_and_refuses_the_c
         ),
     ] {
         let refused = instance
-            .tool_at(
-                SCHEMA,
+            .tool(
                 &token,
                 "marfa_save_view",
                 json!({ "id": id, "version": version, "group": group }),
@@ -2337,8 +2237,7 @@ async fn a_view_saved_through_the_tool_takes_the_new_groupings_and_refuses_the_c
         );
     }
     let unchanged = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_save_view",
             json!({ "id": id, "version": version, "title": "Still whole" }),
@@ -2356,7 +2255,7 @@ async fn sources_are_listed_and_named_through_the_tools() {
         .await;
     let named = instance
         .tool_at(
-            SCHEMA,
+            ADMIN,
             &token,
             "marfa_name_source",
             json!({ "source": "agent-own", "name": "My agent" }),
@@ -2365,7 +2264,7 @@ async fn sources_are_listed_and_named_through_the_tools() {
     assert!(!named.failed, "{}", named.value);
     let read = instance
         .tool_at(
-            SCHEMA,
+            ADMIN,
             &token,
             "marfa_sources",
             json!({ "source": "agent-own" }),
@@ -2374,7 +2273,7 @@ async fn sources_are_listed_and_named_through_the_tools() {
     assert_eq!(read.payload()["sources"][0]["name"], "My agent");
     let nothing = instance
         .tool_at(
-            SCHEMA,
+            ADMIN,
             &token,
             "marfa_name_source",
             json!({ "source": "agent-own" }),
@@ -2383,7 +2282,7 @@ async fn sources_are_listed_and_named_through_the_tools() {
     assert!(nothing.failed);
     let other = instance
         .tool_at(
-            SCHEMA,
+            ADMIN,
             &token,
             "marfa_name_source",
             json!({ "source": "someone-else", "name": "Mine now" }),
@@ -2391,29 +2290,6 @@ async fn sources_are_listed_and_named_through_the_tools() {
         .await;
     assert!(other.failed, "{}", other.value);
     assert_eq!(other.code(), "forbidden");
-}
-
-#[tokio::test]
-async fn the_documentation_search_names_where_to_search_and_reaches_nowhere() {
-    let instance = Instance::start(&[]).await;
-    let token = instance
-        .key(json!({ "type_permissions": { "core.note": "read" } }))
-        .await;
-    let found = instance
-        .tool_at(
-            SCHEMA,
-            &token,
-            "marfa_search_docs",
-            json!({ "query": "view filters" }),
-        )
-        .await;
-    assert_eq!(found.payload()["query"], "view filters");
-    assert!(
-        found.payload()["search_url"]
-            .as_str()
-            .unwrap()
-            .contains("q=view+filters")
-    );
 }
 
 #[tokio::test]
@@ -2485,7 +2361,12 @@ async fn each_admin_tool_is_offered_only_to_a_credential_that_holds_its_permissi
         let token = instance
             .key(json!({ "type_permissions": {}, "permissions": [permission] }))
             .await;
-        let expected: Vec<String> = sorted(tools.iter().map(|n| n.to_string()).collect());
+        let mut expected = vec!["marfa_name_source", "marfa_sources"];
+        expected.extend(tools);
+        if permission == "instance.maintain" {
+            expected.push("marfa_transfer");
+        }
+        expected.sort_unstable();
         assert_eq!(
             sorted(instance.names_at(ADMIN, &token).await),
             expected,
@@ -2501,7 +2382,11 @@ async fn each_admin_tool_is_offered_only_to_a_credential_that_holds_its_permissi
             "marfa_overview",
             "marfa_find",
             "marfa_get",
-            "marfa_read_rows"
+            "marfa_read_rows",
+            "marfa_transfer",
+            "marfa_export",
+            "marfa_sources",
+            "marfa_name_source"
         ]
     );
     for (name, arguments) in [
@@ -2997,7 +2882,7 @@ async fn no_tool_offers_a_withheld_owner_task() {
             ],
         }))
         .await;
-    for path in ["/mcp", SCHEMA, ADMIN] {
+    for path in ["/mcp", ADMIN] {
         let names = instance.names_at(path, &everything).await;
         for name in &names {
             // Restoring a backup by name is a tool; restoring an uploaded archive is not.
@@ -3034,7 +2919,7 @@ async fn many_items_are_saved_in_one_call_and_saving_them_again_skips_them() {
         .await;
     unoffered(
         &instance,
-        SCHEMA,
+        "/mcp",
         &reader,
         "marfa_bulk_save",
         json!({ "items": [{ "type": "core.note", "properties": { "body": "no" } }] }),
@@ -3042,7 +2927,7 @@ async fn many_items_are_saved_in_one_call_and_saving_them_again_skips_them() {
     .await;
     assert!(
         instance
-            .names_at(SCHEMA, &writer)
+            .names(&writer)
             .await
             .contains(&"marfa_bulk_save".to_string())
     );
@@ -3051,17 +2936,13 @@ async fn many_items_are_saved_in_one_call_and_saving_them_again_skips_them() {
         { "type": "core.note", "source_id": "b", "properties": { "body": "two" } },
     ] });
     let first = instance
-        .tool_at(SCHEMA, &writer, "marfa_bulk_save", page.clone())
+        .tool(&writer, "marfa_bulk_save", page.clone())
         .await;
     assert_eq!(first.payload()["counts"]["created"], 2, "{}", first.value);
-    let again = instance
-        .tool_at(SCHEMA, &writer, "marfa_bulk_save", page)
-        .await;
+    let again = instance.tool(&writer, "marfa_bulk_save", page).await;
     assert_eq!(again.payload()["counts"]["skipped"], 2, "{}", again.value);
     let refused = instance
-        .raw_tool_at(
-            SCHEMA,
-            &writer,
+        .raw_tool(&writer,
             "marfa_bulk_save",
             r#"{"items":[{"type":"core.note","properties":{"body":"x","n":18446744073709551617}}]}"#,
         )
@@ -3500,9 +3381,7 @@ async fn mover(instance: &Instance) -> String {
         .await;
     for id in [TO, FROM] {
         let made = instance
-            .tool_at(
-                SCHEMA,
-                &token,
+            .tool(&token,
                 "marfa_save_type",
                 json!({ "action": "register", "id": id, "fields": { "title": { "type": "string" } } }),
             )
@@ -3535,19 +3414,13 @@ async fn type_of(instance: &Instance, token: &str, id: &str) -> String {
 
 async fn move_preview(instance: &Instance, token: &str) -> Tool {
     instance
-        .tool_at(
-            SCHEMA,
-            token,
-            "marfa_move_items",
-            json!({ "from": FROM, "to": TO }),
-        )
+        .tool(token, "marfa_move_items", json!({ "from": FROM, "to": TO }))
         .await
 }
 
 async fn move_with(instance: &Instance, token: &str, confirm: &str) -> Tool {
     instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             token,
             "marfa_move_items",
             json!({ "from": FROM, "to": TO, "confirm": confirm }),
@@ -3559,7 +3432,7 @@ async fn finished(instance: &Instance, token: &str, started: &Tool) -> String {
     let id = started.payload()["job"]["id"].as_str().unwrap().to_string();
     for _ in 0..500 {
         let progress = instance
-            .tool_at(SCHEMA, token, "marfa_move_items", json!({ "job_id": id }))
+            .tool(token, "marfa_move_items", json!({ "job_id": id }))
             .await;
         let status = progress.payload()["job"]["status"]
             .as_str()
@@ -3759,12 +3632,11 @@ async fn the_move_tool_is_offered_only_to_a_credential_that_writes_a_type() {
         .key(json!({ "type_permissions": { "core.note": "write" } }))
         .await;
     let mover = "marfa_move_items".to_string();
-    assert!(!instance.names_at(SCHEMA, &reader).await.contains(&mover));
-    assert!(instance.names_at(SCHEMA, &one).await.contains(&mover));
-    assert!(!instance.names(&one).await.contains(&mover));
+    assert!(!instance.names(&reader).await.contains(&mover));
+    assert!(instance.names(&one).await.contains(&mover));
     unoffered(
         &instance,
-        SCHEMA,
+        "/mcp",
         &reader,
         "marfa_move_items",
         json!({ "from": FROM, "to": TO }),
@@ -3774,8 +3646,7 @@ async fn the_move_tool_is_offered_only_to_a_credential_that_writes_a_type() {
 
 async fn view_of_leads(instance: &Instance, token: &str) -> String {
     let made = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             token,
             "marfa_save_view",
             json!({ "title": "Leads", "query": { "types": [FROM] } }),
@@ -3787,8 +3658,7 @@ async fn view_of_leads(instance: &Instance, token: &str) -> String {
 
 async fn register_subtype(instance: &Instance, token: &str) {
     let made = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             token,
             "marfa_save_type",
             json!({
@@ -3873,8 +3743,7 @@ async fn a_move_confirmation_survives_properties_sent_in_another_order() {
     let token = mover(&instance).await;
     let id = lead(&instance, &token, "Ada").await;
     let shown = instance
-        .tool_at(
-            SCHEMA,
+        .tool(
             &token,
             "marfa_move_items",
             json!({ "from": FROM, "to": TO, "properties": { "title": "A", "notes": "B" } }),
@@ -3882,9 +3751,7 @@ async fn a_move_confirmation_survives_properties_sent_in_another_order() {
         .await;
     let confirm = shown.payload()["confirm"].as_str().unwrap();
     let started = instance
-        .tool_at(
-            SCHEMA,
-            &token,
+        .tool(&token,
             "marfa_move_items",
             json!({ "from": FROM, "to": TO, "properties": { "notes": "B", "title": "A" }, "confirm": confirm }),
         )
@@ -4296,11 +4163,7 @@ async fn a_request_past_the_limit_is_answered_in_json_rpc_naming_the_limit_and_b
     let named = |reply: &Reply| reply.body["error"]["message"].as_str().unwrap().to_string();
 
     let import = instance
-        .raw_at(
-            "/mcp/schema",
-            &token,
-            &padded_call("marfa_import", true, SMALL_LIMIT),
-        )
+        .raw(&token, &padded_call("marfa_import", true, SMALL_LIMIT))
         .await;
     assert_eq!(import.status, StatusCode::OK, "{}", import.body);
     assert_eq!(import.body["id"], 7);
@@ -4322,11 +4185,7 @@ async fn a_request_past_the_limit_is_answered_in_json_rpc_naming_the_limit_and_b
     assert!(text.contains("4096") && !text.contains("blob"), "{text}");
 
     let late = instance
-        .raw_at(
-            "/mcp/schema",
-            &token,
-            &padded_call("marfa_import", false, SMALL_LIMIT),
-        )
+        .raw(&token, &padded_call("marfa_import", false, SMALL_LIMIT))
         .await;
     assert_eq!(late.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", late.body);
     assert!(late.body["id"].is_null());
@@ -4334,8 +4193,7 @@ async fn a_request_past_the_limit_is_answered_in_json_rpc_naming_the_limit_and_b
     assert!(named(&late).contains("blob"));
 
     let batch = instance
-        .raw_at(
-            "/mcp/schema",
+        .raw(
             &token,
             &format!("[{}]", padded_call("marfa_import", true, SMALL_LIMIT)),
         )
@@ -4353,7 +4211,7 @@ async fn a_request_past_the_limit_is_answered_in_json_rpc_naming_the_limit_and_b
     let padding = SMALL_LIMIT - fits.len();
     let at = padded_call("marfa_import", true, padding);
     assert_eq!(at.len(), SMALL_LIMIT);
-    let read = instance.raw_at("/mcp/schema", &token, &at).await;
+    let read = instance.raw(&token, &at).await;
     assert_eq!(read.body["id"], 7);
     assert!(
         read.body["error"]["data"]["code"].is_null(),
@@ -4361,11 +4219,7 @@ async fn a_request_past_the_limit_is_answered_in_json_rpc_naming_the_limit_and_b
         read.body
     );
     let over = instance
-        .raw_at(
-            "/mcp/schema",
-            &token,
-            &padded_call("marfa_import", true, padding + 1),
-        )
+        .raw(&token, &padded_call("marfa_import", true, padding + 1))
         .await;
     assert_eq!(over.body["error"]["data"]["code"], "request_too_large");
 }

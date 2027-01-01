@@ -277,6 +277,7 @@ pub fn title(reach: Reach, pattern: &str, label: Option<&str>) -> String {
         (Reach::Type, "core.*") => Some("Built-in types"),
         (Reach::Type, "common.*") => Some("Shared types"),
         (Reach::Type, "app.*") => Some("Every app’s own data"),
+        (Reach::Type, "system.view") => Some("Saved views"),
         (Reach::Content, _) => Some("Your content"),
         (Reach::Edge, "edge.*") => Some("Links between items"),
         (Reach::Extension, "extension.*") => Some("Details apps keep on your items"),
@@ -452,6 +453,7 @@ pub fn gives(
             reads(level),
             match (reach, pattern) {
                 (Reach::Type, "*") => "all your items".to_string(),
+                (Reach::Type, "system.view") => lower_first(&own),
                 (Reach::Type, _) if pattern.contains('*') => lower_first(&own),
                 (Reach::Type, _) => format!("{own} items"),
                 (Reach::Content, _) => "your content".to_string(),
@@ -548,6 +550,20 @@ mod tests {
             assert_eq!(
                 gives(Reach::Extension, pattern, None, Level::Read),
                 ("Read", given.to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn the_view_type_is_named_as_saved_views() {
+        assert_eq!(
+            title(Reach::Type, "system.view", Some("View")),
+            "Saved views"
+        );
+        for (level, verb) in [(Level::Write, "Read and edit"), (Level::Read, "Read")] {
+            assert_eq!(
+                gives(Reach::Type, "system.view", None, level),
+                (verb, "saved views".to_string())
             );
         }
     }

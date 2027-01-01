@@ -31,7 +31,7 @@ beforeAll(async () => {
     "compliance",
     "mcp-item-edges",
   ));
-  mcp = await connectMcp(apiUrl, apiKey, "2026-07-28", "/mcp/schema");
+  mcp = await connectMcp(apiUrl, apiKey);
 });
 
 afterAll(async () => {
@@ -139,7 +139,7 @@ async function connectScoped(
   });
   expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
   trackKey(ctx, minted.data.id);
-  return connectMcp(apiUrl, minted.data.key, "2026-07-28", "/mcp/schema");
+  return connectMcp(apiUrl, minted.data.key);
 }
 
 async function reverseOf(

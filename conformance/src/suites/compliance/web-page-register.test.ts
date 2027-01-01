@@ -34,7 +34,6 @@ const DISCOVERY = [
   "/.well-known/oauth-authorization-server",
   "/.well-known/oauth-protected-resource",
   "/.well-known/oauth-protected-resource/mcp",
-  "/.well-known/oauth-protected-resource/mcp/schema",
   "/.well-known/oauth-protected-resource/mcp/admin",
 ];
 

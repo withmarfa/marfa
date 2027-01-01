@@ -19,11 +19,11 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
-  ALL_TOOLS,
   callTool,
   connectMcp,
   toolNames,
   toolResult,
+  WRITE_TOOLS,
 } from "../../utils/mcp.js";
 import {
   authorize,
@@ -2735,7 +2735,7 @@ describe("what the approval pages offer and grant an app that names no scope", (
     );
   });
 
-  it("serves an app that names no scope every tool at /mcp, and each works within its content", async () => {
+  it("serves an app that names no scope the tools at /mcp that work on its content, and neither marfa_save_type nor marfa_save_view", async () => {
     const app = await registerNamingNone();
     const { html, consent, proof } = await screenFor(app, undefined);
     const sent = await sentTo(
@@ -2746,7 +2746,14 @@ describe("what the approval pages offer and grant an app that names no scope", (
     expect(issued.status, JSON.stringify(issued.body)).toBe(200);
     const mcp = await connectMcp(server.apiUrl, issued.body.access_token!);
     try {
-      expect(await toolNames(mcp)).toEqual([...ALL_TOOLS].sort());
+      expect(await toolNames(mcp)).toEqual(WRITE_TOOLS);
+      await expect(
+        callTool(mcp, "marfa_save_type", {
+          action: "register",
+          id: "user.unasked",
+          fields: { title: { type: "string" } },
+        }),
+      ).rejects.toThrow(/Unknown tool: marfa_save_type/);
       const overview = toolResult(await callTool(mcp, "marfa_overview", {}));
       expect(overview.types).toEqual(
         expect.arrayContaining([expect.objectContaining({ id: "core.note" })]),

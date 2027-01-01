@@ -1520,27 +1520,35 @@ The server MUST serve `/.well-known/oauth-protected-resource` without a credenti
 
 ### `keys-and-oauth/protected-resource-mcp`
 
-The server MUST serve `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource/mcp/schema` and `/.well-known/oauth-protected-resource/mcp/admin` without a credential, each naming its MCP endpoint's URI, the server's origin followed by `/mcp`, `/mcp/schema` or `/mcp/admin`, as `resource` and its issuer as the only authorization server.
+The server MUST serve `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource/mcp/admin` without a credential, each naming its MCP endpoint's URI, the server's origin followed by `/mcp` or `/mcp/admin`, as `resource` and its issuer as the only authorization server.
 
 **Reason:** RFC 9728 places a resource's metadata at the well-known path followed by the resource's own path, which is where an MCP client looks for it.
 
 **Tests:** `compliance/oauth.test.ts › serves protected resource metadata for each MCP endpoint, naming the endpoint as the resource`.
 
-### `keys-and-oauth/protected-resource-mcp-scopes`
+### `keys-and-oauth/protected-resource-default`
 
-When the server serves the protected resource metadata of `/mcp/schema` or `/mcp/admin`, the server MUST name in its `scopes_supported` exactly the scopes the metadata of `/mcp` names and the scopes that endpoint's own tools need: `metadata.types:write`, `schema.write` and `system.view:write` for `/mcp/schema`, and for `/mcp/admin` every permission that opens a tool in `mcp/tools-for-admin`, which is `audit.read`, `backups.manage`, `blobs.manage`, `config.manage`, `connectors.manage`, `grants.manage`, `instance.maintain`, `instance.read`, `items.purge`, `keys.manage`, `keys.mint`, `sign_ins.manage` and `webhooks.manage`.
+When the server serves the protected resource metadata of its origin, the server MUST name in its `scopes_supported` exactly `content:read`, `content:write`, `edge.*:read`, `edge.*:write` and `offline_access`.
 
-**Reason:** an MCP client asks for the scopes the metadata names, and an endpoint lists a tool only to a credential that holds what opens it and answers a call to any other as an unknown tool (`mcp/unlisted-tool`), so a permission the metadata leaves out hides its tools from a client signed in the standard way, with nothing to tell it to ask for more.
+**Reason:** a client that is not told which scopes to ask for asks for every scope the metadata names, so the metadata names what `keys-and-oauth/register-default-scope` registers a client that names none for.
 
-**Tests:** `compliance/oauth.test.ts › advertises each MCP tool group's scopes in its endpoint's metadata, and not at /mcp`, `compliance/oauth-tokens.test.ts › lists every admin tool at /mcp/admin to an app that asks for exactly the scopes its metadata names and is given full access`.
+**Tests:** `compliance/oauth.test.ts › advertises the owner's content and links alone at the origin, as a client naming no scope is registered for, and each MCP endpoint's own scopes beside them`.
 
 ### `keys-and-oauth/protected-resource-mcp-default`
 
-When the server serves the protected resource metadata of its origin or of `/mcp`, the server MUST name in its `scopes_supported` exactly `content:read`, `content:write`, `edge.*:read`, `edge.*:write` and `offline_access`.
+When the server serves the protected resource metadata of `/mcp`, the server MUST name in its `scopes_supported` exactly the scopes the metadata of its origin names, `metadata.types:write` and `system.view:write`.
 
-**Reason:** An MCP client that is not told which scopes to ask for asks for every scope the metadata names, so the metadata names what `keys-and-oauth/register-default-scope` registers a client that names none for. A tool that needs more is answered with the scope it lacks (`keys-and-oauth/mcp-challenge-scope`).
+**Reason:** an MCP client asks for the scopes the metadata names, and an endpoint lists a tool only to a credential that holds what opens it and answers a call to any other as an unknown tool (`mcp/unlisted-tool`), so a scope the metadata leaves out hides its tools from a client signed in the standard way, with nothing to tell it to ask for more. `schema.write` is left out because it removes and replaces types, which an agent that uses an instance does not need.
 
-**Tests:** `compliance/oauth.test.ts › advertises at the origin and at /mcp the owner's content and links alone, as a client naming no scope is registered for`.
+**Tests:** `compliance/oauth.test.ts › advertises the owner's content and links alone at the origin, as a client naming no scope is registered for, and each MCP endpoint's own scopes beside them`, `compliance/oauth-tokens.test.ts › creates a new type and saves an item of it at /mcp for an agent that asks for exactly the scopes its metadata names and is given what the page offers`.
+
+### `keys-and-oauth/protected-resource-mcp-scopes`
+
+When the server serves the protected resource metadata of `/mcp/admin`, the server MUST name in its `scopes_supported` exactly the scopes the metadata of `/mcp` names, `schema.write` and every permission that opens a tool in `mcp/tools-for-admin`, which is `audit.read`, `backups.manage`, `blobs.manage`, `config.manage`, `connectors.manage`, `grants.manage`, `instance.maintain`, `instance.read`, `items.purge`, `keys.manage`, `keys.mint`, `sign_ins.manage` and `webhooks.manage`.
+
+**Reason:** the metadata is how a client learns what to ask for (`keys-and-oauth/protected-resource-mcp-default`).
+
+**Tests:** `compliance/oauth.test.ts › advertises the owner's content and links alone at the origin, as a client naming no scope is registered for, and each MCP endpoint's own scopes beside them`, `compliance/oauth-tokens.test.ts › lists every admin tool at /mcp/admin to an app that asks for exactly the scopes its metadata names and is given full access`.
 
 ### `keys-and-oauth/discovery-metadata-documents`
 
@@ -2824,7 +2832,7 @@ If an app exchanges a refresh token the server never issued, then the server MUS
 
 ## The resource parameter
 
-An app names as `resource` (RFC 8707) the server it will call: this server's origin, or one of its MCP endpoints, the origin followed by exactly `/mcp`, `/mcp/schema` or `/mcp/admin`.
+An app names as `resource` (RFC 8707) the server it will call: this server's origin, or one of its MCP endpoints, the origin followed by exactly `/mcp` or `/mcp/admin`.
 
 ### `keys-and-oauth/resource-this-server`
 
@@ -3676,7 +3684,7 @@ The server MUST NOT answer any request with `Access-Control-Allow-Credentials`.
 
 ### `keys-and-oauth/discovery-every-origin`
 
-When a request carries an `Origin`, the server MUST answer `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource` and the protected resource metadata of each MCP endpoint, `GET /.well-known/oauth-protected-resource/mcp`, `/mcp/schema` and `/mcp/admin`, with `Access-Control-Allow-Origin: *`.
+When a request carries an `Origin`, the server MUST answer `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource` and the protected resource metadata of each MCP endpoint, `GET /.well-known/oauth-protected-resource/mcp` and `/mcp/admin`, with `Access-Control-Allow-Origin: *`.
 
 **Reason:** A page that is not yet approved has to find the endpoints before it can ask for approval, and these documents take no credential and say nothing that belongs to the owner.
 

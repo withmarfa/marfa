@@ -8,7 +8,6 @@ mod connectors;
 mod create;
 mod delete;
 mod delete_connector;
-mod docs;
 mod end_sign_in;
 mod files;
 mod find;
@@ -52,7 +51,6 @@ use crate::app::refusal::Refusal;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Items,
-    Schema,
     Admin,
 }
 
@@ -60,7 +58,6 @@ impl Group {
     pub const fn path(self) -> &'static str {
         match self {
             Group::Items => "/mcp",
-            Group::Schema => "/mcp/schema",
             Group::Admin => "/mcp/admin",
         }
     }
@@ -69,13 +66,10 @@ impl Group {
     pub const fn instructions(self) -> &'static str {
         match self {
             Group::Items => {
-                "Marfa is the person's own data store. Call marfa_overview first. Find and read with marfa_find and marfa_get, save with marfa_create (text, or a file by web address), change with marfa_update and delete with marfa_delete. Read table rows with marfa_read_rows and change them with marfa_write_rows. Read an item before changing it and send the version you read. marfa_delete only previews first: show the person what would go and ask before you confirm. To point the person at an item, give its web_url."
-            }
-            Group::Schema => {
-                "Marfa is the person's own data store. Call marfa_overview first. Here you also shape it: marfa_save_type and marfa_save_view define types and views, marfa_bulk_save writes many items, marfa_move_items moves items, marfa_import and marfa_export move spreadsheets, and marfa_sources lists sources. Ask marfa_search_docs how Marfa works. marfa_delete, marfa_move_items and marfa_import only preview first: show the person and ask before you confirm. To point the person at an item, give its web_url."
+                "Marfa is the person's own data store. Call marfa_overview first. When no type fits what the person wants to track, make one with marfa_save_type; if that tool isn't listed, the person needs to sign in to this connection again. Read an item before you change it and send the version you read. marfa_delete, marfa_move_items and marfa_import preview first: show the person and ask before you confirm. To point the person at an item, give its web_url. Docs: https://docs.marfa.so"
             }
             Group::Admin => {
-                "Marfa is the person's own data store, and here you run it. Call marfa_health first. Tools that remove, end, replace, restore or restart something preview first, such as marfa_purge, marfa_restore_backup and marfa_update_server: show the person exactly what would happen, and confirm only once they agree. A change refused for want of a recent sign-in needs the person to sign in to this app's connection again (re-authenticate it, not only reconnect). To point the person at an item, give its web_url."
+                "Marfa is the person's own data store, and here you run it. Call marfa_health first. Tools that remove, end, replace, restore or restart something preview first, such as marfa_purge and marfa_restore_backup: show the person exactly what would happen, and confirm only once they agree. A change refused for want of a recent sign-in needs the person to sign in to this app's connection again (re-authenticate it, not only reconnect). To point at an item, give its web_url. Docs: https://docs.marfa.so"
             }
         }
     }
@@ -103,7 +97,7 @@ fn reads() -> Value {
 #[derive(Clone, Copy)]
 enum Home {
     Items,
-    Schema,
+    Sources,
     Admin(AdminTask),
 }
 
@@ -118,16 +112,15 @@ fn definitions() -> Vec<(Home, Definition)> {
         (Home::Items, update::definition()),
         (Home::Items, rows::write_definition()),
         (Home::Items, delete::definition()),
-        (Home::Schema, types::definition()),
-        (Home::Schema, views::definition()),
-        (Home::Schema, bulk::definition()),
-        (Home::Schema, moving::definition()),
-        (Home::Schema, transfers::import_definition()),
-        (Home::Schema, transfers::transfer_definition()),
-        (Home::Schema, transfers::export_definition()),
-        (Home::Schema, docs::definition()),
-        (Home::Schema, sources::list_definition()),
-        (Home::Schema, sources::name_definition()),
+        (Home::Items, types::definition()),
+        (Home::Items, views::definition()),
+        (Home::Items, bulk::definition()),
+        (Home::Items, moving::definition()),
+        (Home::Items, transfers::import_definition()),
+        (Home::Items, transfers::transfer_definition()),
+        (Home::Items, transfers::export_definition()),
+        (Home::Sources, sources::list_definition()),
+        (Home::Sources, sources::name_definition()),
         (Home::Admin(Task::Health), health::definition()),
         (Home::Admin(Task::Audit), audit::definition()),
         (Home::Admin(Task::Keys), keys::list_definition()),
@@ -188,8 +181,10 @@ fn works_on_items(name: &str) -> bool {
 }
 
 fn offered(caller: &Caller, home: Home, name: &str) -> bool {
-    if let Home::Admin(task) = home {
-        return caller.may_do(task);
+    match home {
+        Home::Items => {}
+        Home::Sources => return true,
+        Home::Admin(task) => return caller.may_do(task),
     }
     if works_on_items(name) && !caller.reaches_a_type() {
         return false;
@@ -207,7 +202,6 @@ fn offered(caller: &Caller, home: Home, name: &str) -> bool {
         transfers::EXPORT_NAME => caller.reaches_a_type(),
         types::NAME => caller.may_save_types(),
         views::NAME => caller.writes_views(),
-        docs::NAME | sources::LIST_NAME | sources::NAME_NAME => true,
         _ => false,
     }
 }
@@ -215,8 +209,7 @@ fn offered(caller: &Caller, home: Home, name: &str) -> bool {
 fn served(group: Group, home: Home) -> bool {
     match home {
         Home::Items => true,
-        Home::Schema => group == Group::Schema,
-        Home::Admin(_) => group == Group::Admin,
+        Home::Sources | Home::Admin(_) => group == Group::Admin,
     }
 }
 
@@ -316,7 +309,6 @@ async fn run(
         transfers::EXPORT_NAME => transfers::export(app, caller, arguments).await,
         types::NAME => types::run(app, caller, arguments).await,
         views::NAME => views::run(app, caller, arguments).await,
-        docs::NAME => docs::run(arguments),
         sources::LIST_NAME => sources::list(app, caller, arguments).await,
         sources::NAME_NAME => sources::name(app, caller, arguments).await,
         health::NAME => health::run(app, caller, arguments).await,
@@ -389,7 +381,7 @@ fn parsed(text: &str) -> Result<Value, Stop> {
 mod tests {
     use super::*;
 
-    const GROUPS: [Group; 3] = [Group::Items, Group::Schema, Group::Admin];
+    const GROUPS: [Group; 2] = [Group::Items, Group::Admin];
 
     #[test]
     fn each_endpoint_s_instructions_fit_the_limit_a_client_may_hold_them_to() {

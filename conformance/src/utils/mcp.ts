@@ -84,44 +84,33 @@ export function toolResult(answer: ToolAnswer): Record<string, unknown> {
   return answer.body;
 }
 
-export const ALL_TOOLS = [
-  "marfa_create",
-  "marfa_delete",
-  "marfa_find",
-  "marfa_get",
-  "marfa_overview",
-  "marfa_read_rows",
-  "marfa_update",
-  "marfa_write_rows",
-];
-
 export const READ_TOOLS = [
+  "marfa_export",
   "marfa_find",
   "marfa_get",
   "marfa_overview",
   "marfa_read_rows",
-];
-
-export const SCHEMA_TOOLS = [
-  "marfa_bulk_save",
-  "marfa_export",
-  "marfa_import",
-  "marfa_move_items",
-  "marfa_name_source",
-  "marfa_save_type",
-  "marfa_save_view",
-  "marfa_search_docs",
-  "marfa_sources",
   "marfa_transfer",
 ];
 
-export const TRANSFER_READ_TOOLS = ["marfa_export", "marfa_transfer"];
+export const WRITE_TOOLS = [
+  ...READ_TOOLS,
+  "marfa_bulk_save",
+  "marfa_create",
+  "marfa_delete",
+  "marfa_import",
+  "marfa_move_items",
+  "marfa_update",
+  "marfa_write_rows",
+].sort();
 
-export const EVERY_CREDENTIAL_SCHEMA_TOOLS = [
-  "marfa_name_source",
-  "marfa_search_docs",
-  "marfa_sources",
-];
+export const DEFAULT_TOOLS = [
+  ...WRITE_TOOLS,
+  "marfa_save_type",
+  "marfa_save_view",
+].sort();
+
+export const SOURCE_TOOLS = ["marfa_name_source", "marfa_sources"];
 
 const KEY_TOOLS = ["marfa_keys", "marfa_manage_key", "marfa_revoke_key"];
 

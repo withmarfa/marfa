@@ -623,22 +623,16 @@ describe("renewing the sign-in the settings tool asked for", () => {
 
 describe("guidance through marfa_save_type", () => {
   const TYPES = "user.*:write metadata.types:write schema.write offline_access";
-  const SCHEMA = () => `${origin}/mcp/schema`;
 
-  async function schemaToken(app: App, cookie: string): Promise<string> {
-    return (await connectTokens(app, cookie, SCHEMA(), TYPES)).access;
+  async function typesToken(app: App, cookie: string): Promise<string> {
+    return (await connectTokens(app, cookie, `${origin}/mcp`, TYPES)).access;
   }
 
   async function saveType(
     access: string,
     args: Record<string, unknown>,
   ): Promise<ToolAnswer> {
-    const connection = await connectMcp(
-      server.apiUrl,
-      access,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const connection = await connectMcp(server.apiUrl, access);
     try {
       return await callTool(connection, "marfa_save_type", args);
     } finally {
@@ -657,7 +651,7 @@ describe("guidance through marfa_save_type", () => {
   }
 
   it("saves guidance through marfa_save_type for an app whose owner signed in within the recent sign-in window", async () => {
-    const access = await schemaToken(
+    const access = await typesToken(
       await registerApp(server, TYPES),
       await signIn(),
     );
@@ -678,7 +672,7 @@ describe("guidance through marfa_save_type", () => {
   });
 
   it("refuses guidance through marfa_save_type to an app whose owner signed in longer ago than the recent sign-in window with insufficient_user_authentication and max_age, and keeps the type", async () => {
-    const access = await schemaToken(
+    const access = await typesToken(
       await registerApp(server, TYPES),
       await signIn(),
     );
@@ -720,11 +714,11 @@ describe("guidance through marfa_save_type", () => {
   it("sends the browser to sign in again when an app refused guidance reconnects, and the token it then gets saves the guidance", async () => {
     const app = await registerApp(server, TYPES);
     const stale = await signIn();
-    const access = await schemaToken(app, stale);
+    const access = await typesToken(app, stale);
     await server.advanceClock(PAST_RECENT);
     // The witness: before the refusal, the older browser gets a code at once.
     expectCodeAtOnce(
-      (await authorizing(app, stale, SCHEMA(), TYPES)).landed,
+      (await authorizing(app, stale, `${origin}/mcp`, TYPES)).landed,
       "before",
     );
     const id = newType();
@@ -736,7 +730,12 @@ describe("guidance through marfa_save_type", () => {
         fields: { title: { type: "string" } },
       }),
     );
-    const { landed, verifier } = await authorizing(app, stale, SCHEMA(), TYPES);
+    const { landed, verifier } = await authorizing(
+      app,
+      stale,
+      `${origin}/mcp`,
+      TYPES,
+    );
     const back = expectSignInAsked(landed, "after the refusal");
     const signedIn = await sentTo(
       server,
@@ -765,10 +764,10 @@ describe("guidance through marfa_save_type", () => {
     const app = await registerApp(server, TYPES);
     const other = await registerApp(server, TYPES);
     const stale = await signIn();
-    const access = await schemaToken(app, stale);
-    await schemaToken(other, stale);
+    const access = await typesToken(app, stale);
+    await typesToken(other, stale);
     await server.advanceClock(PAST_RECENT);
-    const resource = SCHEMA();
+    const resource = `${origin}/mcp`;
     expectCodeAtOnce(
       (await authorizing(app, stale, resource, TYPES)).landed,
       "before",
@@ -823,7 +822,7 @@ describe("guidance through marfa_save_type", () => {
   it("keeps the renewal where it was when marfa_save_type refuses a token from the older sign-in again after the person signed in again", async () => {
     const app = await registerApp(server, TYPES);
     const stale = await signIn();
-    const old = await schemaToken(app, stale);
+    const old = await typesToken(app, stale);
     await server.advanceClock(PAST_RECENT);
     const id = newType();
     const body = {
@@ -835,13 +834,13 @@ describe("guidance through marfa_save_type", () => {
     expectRenewalAsked(await saveType(old, body));
 
     const fresh = await signIn();
-    const renewed = await schemaToken(app, fresh);
+    const renewed = await typesToken(app, fresh);
     await server.advanceClock(1000);
     expectRenewalAsked(await saveType(old, body));
     toolResult(await saveType(renewed, body));
     expect(await guidanceOf(id)).toBe("Kept.");
 
-    const resource = SCHEMA();
+    const resource = `${origin}/mcp`;
     expectSignInAsked(
       (await authorizing(app, stale, resource, TYPES)).landed,
       "the older browser",
@@ -856,10 +855,10 @@ describe("guidance through marfa_save_type", () => {
     const app = await registerApp(server, TYPES);
     const other = await registerApp(server, TYPES);
     const stale = await signIn();
-    const access = await schemaToken(app, stale);
-    await schemaToken(other, stale);
+    const access = await typesToken(app, stale);
+    await typesToken(other, stale);
     await server.advanceClock(PAST_RECENT);
-    const resource = SCHEMA();
+    const resource = `${origin}/mcp`;
     expectCodeAtOnce(
       (await authorizing(other, stale, resource, TYPES)).landed,
       "before",

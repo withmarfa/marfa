@@ -108,20 +108,20 @@ describe("marfa_sources", () => {
         baseUrl: own.apiUrl,
         apiKey: own.managementKey,
       });
-      const schema = await connectMcp(
+      const admin = await connectMcp(
         own.apiUrl,
         own.managementKey,
         "2026-07-28",
-        "/mcp/schema",
+        "/mcp/admin",
       );
       try {
-        const few = toolResult(await callTool(schema, "marfa_sources", {}));
+        const few = toolResult(await callTool(admin, "marfa_sources", {}));
         expect(few).not.toHaveProperty("left_out");
 
         const total = 200;
         for (let n = 0; n < total; n++) {
           toolResult(
-            await callTool(schema, "marfa_name_source", {
+            await callTool(admin, "marfa_name_source", {
               source: code(n),
               name: `Source ${String(n)}`,
             }),
@@ -133,18 +133,18 @@ describe("marfa_sources", () => {
         expect(held).toBeGreaterThanOrEqual(total);
 
         const answer = toolResult(
-          await callTool(schema, "marfa_sources", {}),
+          await callTool(admin, "marfa_sources", {}),
         ) as { sources: unknown[]; left_out: number };
         expect(answer.left_out).toBeGreaterThan(0);
         expect(answer.sources.length + answer.left_out).toBe(held);
         const one = toolResult(
-          await callTool(schema, "marfa_sources", { source: code(total - 1) }),
+          await callTool(admin, "marfa_sources", { source: code(total - 1) }),
         ) as { sources: { source: string }[] };
         expect(one.sources.map((entry) => entry.source)).toEqual([
           code(total - 1),
         ]);
       } finally {
-        await schema.close();
+        await admin.close();
         await own.stop();
       }
     },

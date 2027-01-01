@@ -107,7 +107,7 @@ describe("OAuth provider", () => {
       await fetch(`${apiUrl}/.well-known/oauth-authorization-server`)
     ).json()) as { issuer: string };
     const origin = new URL(metadata.issuer).origin;
-    for (const path of ["/mcp", "/mcp/schema", "/mcp/admin"]) {
+    for (const path of ["/mcp", "/mcp/admin"]) {
       const r = await fetch(
         `${apiUrl}/.well-known/oauth-protected-resource${path}`,
       );
@@ -119,41 +119,27 @@ describe("OAuth provider", () => {
     }
   });
 
-  it("advertises each MCP tool group's scopes in its endpoint's metadata, and not at /mcp", async () => {
-    const scopesAt = async (path: string): Promise<string[]> => {
-      const r = await fetch(
-        `${apiUrl}/.well-known/oauth-protected-resource${path}`,
-      );
-      expect(r.status, path).toBe(200);
-      return ((await r.json()) as { scopes_supported: string[] })
-        .scopes_supported;
-    };
-    const groups: Record<string, string[]> = {
-      "/mcp/schema": [
-        "metadata.types:write",
+  it("advertises the owner's content and links alone at the origin, as a client naming no scope is registered for, and each MCP endpoint's own scopes beside them", async () => {
+    const shaping = ["metadata.types:write", "system.view:write"];
+    const expected: Record<string, string[]> = {
+      "": DATA_ALONE,
+      "/mcp": [...DATA_ALONE, ...shaping],
+      "/mcp/admin": [
+        ...DATA_ALONE,
+        ...shaping,
         "schema.write",
-        "system.view:write",
+        ...Object.keys(ADMIN_TOOLS_BY_PERMISSION),
       ],
-      "/mcp/admin": Object.keys(ADMIN_TOOLS_BY_PERMISSION),
     };
-    const items = await scopesAt("/mcp");
-    for (const [path, scopes] of Object.entries(groups)) {
-      const advertised = await scopesAt(path);
-      expect([...advertised].sort(), path).toEqual(
-        [...items, ...scopes].sort(),
-      );
-      for (const scope of scopes) expect(items, scope).not.toContain(scope);
-    }
-  });
-
-  it("advertises at the origin and at /mcp the owner's content and links alone, as a client naming no scope is registered for", async () => {
-    for (const path of ["", "/mcp"]) {
+    for (const [path, scopes] of Object.entries(expected)) {
       const r = await fetch(
         `${apiUrl}/.well-known/oauth-protected-resource${path}`,
       );
       expect(r.status, path).toBe(200);
       const doc = (await r.json()) as { scopes_supported: string[] };
-      expect([...doc.scopes_supported].sort(), path).toEqual(DATA_ALONE);
+      expect([...doc.scopes_supported].sort(), path).toEqual(
+        [...scopes].sort(),
+      );
     }
   });
 
