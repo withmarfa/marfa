@@ -132,6 +132,39 @@ describe("a folder's refused edge line", () => {
 });
 
 describe("a refused body link", () => {
+  it("leaves its file in step once the copy takes its edge, made before the refusal, unless the file's frontmatter names the item too", async () => {
+    for (const [label, front, flag] of [
+      ["folder-refused-link-made", "", undefined],
+      [
+        "folder-refused-link-line-made",
+        '---\nreferences: "[[Target]]"\n---\n',
+        "refused",
+      ],
+    ] as const) {
+      const { made, edges, source, target } = await twoNotes(
+        label,
+        (edges) => head(edges) + 100,
+      );
+      put(made, "Source.md", `${front}see [[Target]]\n`);
+      expect((await made.folder.push()).ok).toBe(true);
+      expect(await flagOf(made, "Source.md"), `the witness: ${label}`).toBe(
+        "refused",
+      );
+
+      edges.placing = undefined;
+      edges.create({
+        id: "01a00000-0000-7000-8000-0000000e0104",
+        from_id: source,
+        to_id: target,
+        edge_type: "references",
+      });
+      expect((await made.folder.push()).ok).toBe(true);
+      expect(await flagOf(made, "Source.md"), label).toBe(flag);
+      await harness?.stop();
+      harness = undefined;
+    }
+  });
+
   it("answers its target once the copy takes its edge from an event after the refusal's log head", async () => {
     const { made, edges, target } = await twoNotes(
       "folder-refused-link-met",

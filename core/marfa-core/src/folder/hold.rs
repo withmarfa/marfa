@@ -97,6 +97,10 @@ impl Hold {
         )
     }
 
+    pub(super) fn links(&self) -> bool {
+        matches!(self, Hold::Edges(_) | Hold::EdgesWaiting(_))
+    }
+
     pub(super) fn local_refusal(&self) -> bool {
         matches!(self, Hold::RefusedLocally(_) | Hold::OverLimit(_))
     }

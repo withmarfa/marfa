@@ -147,7 +147,7 @@ impl Folder {
         }
     }
 
-    fn holds_edge(&self, item_id: &str, line: &state::Line) -> Result<bool> {
+    pub(super) fn holds_edge(&self, item_id: &str, line: &state::Line) -> Result<bool> {
         let (source, target) = match line.end {
             End::To => (line.other.as_str(), item_id),
             End::From => (item_id, line.other.as_str()),

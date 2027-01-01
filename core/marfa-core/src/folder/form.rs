@@ -318,7 +318,10 @@ impl Folder {
         } = *judging;
         let item = bound.item_id.as_str();
         let was_owed = owed.remove(item);
-        if bound.held.is_some() || bound.holds_refusal() || withheld.contains_key(item) {
+        if bound.holds_refusal()
+            || withheld.contains_key(item)
+            || super::lines::text_held(&*self.core.conn()?, bound)?
+        {
             return Ok(());
         }
         let Some(edge) = placements.get(item) else {

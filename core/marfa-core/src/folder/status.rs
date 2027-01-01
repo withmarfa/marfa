@@ -582,8 +582,27 @@ impl Folder {
             },
             _ => entry,
         };
-        if let Some(held) = &bound.held {
-            return Ok(over(entry.flagged(Flagged::of(&bound.path, held))));
+        let text = super::lines::held_text(&*self.core.conn()?, bound)?;
+        if let (Some(held), Some(text)) = (&bound.held, text) {
+            let mut flagged = Flagged::of(&bound.path, held);
+            if let super::lines::Held::Unlinked(id) = text {
+                let linked =
+                    crate::store::items_by_ids(&*self.core.conn()?, std::slice::from_ref(&id))?
+                        .pop();
+                let binned = (linked.as_ref()).is_some_and(|item| item.state == ItemState::Trashed);
+                let title = linked
+                    .and_then(|item| {
+                        let field = catalog.title_field(&item.r#type);
+                        marfa_rules::display::title_name(&item.properties, field)
+                    })
+                    .unwrap_or(id);
+                flagged.reason.push_str(&if binned {
+                    format!("; “{title}”, which it links to, is in the bin, so restore that item, or take out each link that names no item")
+                } else {
+                    format!("; the link to “{title}” was taken out, and Marfa removes it once every link in the file names an item or is taken out too")
+                });
+            }
+            return Ok(over(entry.flagged(flagged)));
         }
         if let Some(refused) = bound
             .writes
@@ -631,10 +650,12 @@ impl Folder {
                 }
             }
         }
-        if entry.flag.is_none()
-            && let Some(refused) = bound.writes.refused.last()
-        {
-            entry = entry.because(refused_flag(refused), refused.reason.clone());
+        if entry.flag.is_none() {
+            if let Some(held) = &bound.held {
+                entry = entry.flagged(Flagged::of(&bound.path, held));
+            } else if let Some(refused) = bound.writes.refused.last() {
+                entry = entry.because(refused_flag(refused), refused.reason.clone());
+            }
         }
         if !named.is_empty() {
             return Ok(waits(entry, named));

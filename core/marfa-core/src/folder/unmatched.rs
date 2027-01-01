@@ -189,7 +189,9 @@ impl Folder {
             }
             Some(_) => {}
         }
-        if let Some(why) = self.untaken_edit(row)? {
+        // As stored: `as_removable` takes the file's bytes for the folder's own.
+        let stored = state::bound_at(&*self.core.conn()?, &row.path)?;
+        if let Some(why) = self.untaken_edit(stored.as_ref().unwrap_or(row))? {
             return Ok(Some(why.into()));
         }
         if !row.writes.queued.is_empty()
@@ -263,13 +265,25 @@ mod tests {
         Folder,
         String,
     ) {
+        removable_with(path, "")
+    }
+
+    fn removable_with(
+        path: &str,
+        line: &str,
+    ) -> (
+        impl std::ops::Deref<Target = tempfile::TempDir>,
+        Folder,
+        String,
+    ) {
         let (dir, folder) = scanned_folder_with(
             serde_json::json!({ "query": { "state": ["active"] } }),
             None,
         );
         let file = dir.path().join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, "---\ntitle: new\nstate: archived\n---\nbody\n").unwrap();
+        let text = format!("---\ntitle: new\nstate: archived\n{line}---\nbody\n");
+        std::fs::write(&file, text).unwrap();
         #[cfg(target_os = "macos")]
         super::super::test_support::created_years_ago(&file);
         assert_eq!(folder.scan().unwrap().created, 1);
@@ -393,6 +407,20 @@ mod tests {
             "{done:?}"
         );
         assert!(Path::new(&dir.path().join("out.md")).is_file());
+    }
+
+    #[test]
+    fn removing_unmatched_keeps_a_file_with_an_edge_line_that_names_no_item() {
+        let (dir, folder, _) = removable_with("new.md", "child-of: \"[[Nobody]]\"\n");
+
+        let done = folder.remove_unmatched(&["new.md".into()]).unwrap();
+
+        assert!(done.removed.is_empty(), "{done:?}");
+        assert!(
+            kept_reasons(&done)[0].1.contains("held or refused"),
+            "{done:?}"
+        );
+        assert!(dir.path().join("new.md").is_file());
     }
 
     #[test]

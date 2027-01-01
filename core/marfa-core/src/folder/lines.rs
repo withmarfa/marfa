@@ -18,6 +18,8 @@ use marfa_rules::catalog::Catalog;
 use marfa_rules::catalog::{EdgeType, End, WrittenFrom};
 use marfa_rules::resolve::{Resolved, resolve_reference};
 
+const LOOKED_UP: &str = "is looked up once the server can be asked";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part {
     Whole,
@@ -277,7 +279,7 @@ fn settled(
         }
         Resolved::Waiting => {
             unresolved.waiting = true;
-            "is looked up once the server can be asked".to_string()
+            LOOKED_UP.to_string()
         }
         Resolved::Unanswered(why) => {
             format!("could not be looked up ({why}); name it by its id, [[<id>]]")
@@ -703,6 +705,7 @@ impl Folder {
         }
 
         let mut unattached: Vec<String> = Vec::new();
+        let mut had_links = work.had_links.clone();
         let mut lines: Vec<Line> = Vec::new();
         let mut kept: BTreeSet<Line> = BTreeSet::new();
         let mut unmade: BTreeSet<Line> = BTreeSet::new();
@@ -801,6 +804,11 @@ impl Folder {
             };
             let droppable =
                 |other: &String| may_remove && had.contains(other) && !wanted.contains(other);
+            // A line taken out stays known, so that its edge is removed once every link resolves.
+            if !may_remove {
+                let taken_out = |id: &&String| !shown.contains(id) && !unshown(id);
+                had_links.extend(recorded.iter().filter(taken_out).cloned());
+            }
             let mut removes: Vec<&Edge> = Vec::new();
             for edge in current.iter().copied() {
                 let other = other_of(edge);
@@ -971,7 +979,7 @@ impl Folder {
             }
             found
         };
-        let links = kept_too(named, &work.had_links);
+        let links = kept_too(named, &had_links);
         let embedded = kept_too(embedded, &work.had_embeds);
         let mut unsent = Vec::new();
         let removed = kept
@@ -1172,6 +1180,112 @@ impl Folder {
     }
 }
 
+pub(super) fn text_held(conn: &Connection, bound: &state::Bound) -> Result<bool> {
+    Ok(held_text(conn, bound)?.is_some())
+}
+
+pub(super) enum Held {
+    Text,
+    // The item whose link was taken out.
+    Unlinked(String),
+}
+
+// folder-documents/edges-flag-own-line
+pub(super) fn held_text(conn: &Connection, bound: &state::Bound) -> Result<Option<Held>> {
+    let Some(held) = &bound.held else {
+        return Ok(None);
+    };
+    let (true, Some(shown)) = (held.links(), &bound.presentation) else {
+        return Ok(Some(Held::Text));
+    };
+    // The folder wrote these bytes, whatever has become of a name in them since.
+    if bound.written_hash.as_ref() == Some(&bound.content_hash) {
+        return Ok(None);
+    }
+    let types = EdgeTypes::load(conn)?;
+    let catalog = crate::catalog::load(conn)?;
+    for (key, value) in shown.front() {
+        let Some((def, end)) = types.named(key) else {
+            continue;
+        };
+        let Ok(names) = edge_types::typed(value) else {
+            return Ok(Some(Held::Text));
+        };
+        for typed in names {
+            let mut made = false;
+            for line in &bound.lines {
+                made |= line.edge_type == def.id
+                    && line.end == end
+                    && resolve::answers_to(conn, &catalog, &BoundFiles, &typed.name, &line.other)?;
+            }
+            if !made {
+                return Ok(Some(Held::Text));
+            }
+        }
+    }
+    // An item in the bin too, whose file goes with it.
+    let host = crate::store::items_by_ids(conn, std::slice::from_ref(&bound.item_id))?.pop();
+    let Some(host) = host else {
+        return Ok(None);
+    };
+    let embeds = embeds::shown_in(conn, &host, &bound.path, shown.body(), &catalog)?;
+    for id in references_of(conn, &host.id)? {
+        let mut stands = !(bound.links.contains(&id) || bound.embeds.contains(&id))
+            || embeds.iter().any(|embed| embed.item.as_ref() == Some(&id))
+            || bound.lines.iter().any(|line| {
+                line.edge_type == LINK_EDGE && line.end == End::From && line.other == id
+            });
+        for raw in text::links(shown.body()) {
+            stands = stands || names(conn, &catalog, &host.id, &raw, &id)?;
+        }
+        if !stands {
+            return Ok(Some(Held::Unlinked(id)));
+        }
+    }
+    Ok(None)
+}
+
+fn references_of(conn: &Connection, item_id: &str) -> Result<Vec<String>> {
+    Ok(crate::store::edges_from(conn, item_id)?
+        .into_iter()
+        .filter(|edge| edge.edge_type == LINK_EDGE)
+        .map(|edge| edge.to_id)
+        .collect())
+}
+
+fn names(conn: &Connection, catalog: &Catalog, host: &str, raw: &str, id: &str) -> Result<bool> {
+    let name = Typed::new(raw).name;
+    Ok(recorded_link(conn, host, raw, &[id.to_string()])?.is_some()
+        || resolve::answers_to(conn, catalog, &BoundFiles, &name, id)?)
+}
+
+// folder-documents/edges-flag-new-text
+pub(super) fn links_waiting(
+    conn: &Connection,
+    bound: Option<&state::Bound>,
+    (item, catalog): (&Item, &Catalog),
+) -> Result<Option<super::Hold>> {
+    if !bound.is_some_and(|bound| bound.held.as_ref().is_some_and(super::Hold::links)) {
+        return Ok(None);
+    }
+    let mut standing = references_of(conn, &item.id)?;
+    standing.push(item.id.clone());
+    let body = item
+        .properties
+        .get(fields::body_field(catalog, &item.r#type));
+    let mut reasons = Vec::new();
+    for raw in text::links(body.and_then(Value::as_str).unwrap_or_default()) {
+        let mut made = false;
+        for id in &standing {
+            made = made || names(conn, catalog, &item.id, &raw, id)?;
+        }
+        if !made {
+            reasons.push(format!("[[{raw}]] in its body {LOOKED_UP}"));
+        }
+    }
+    Ok((!reasons.is_empty()).then(|| super::Hold::EdgesWaiting(reasons.join("; "))))
+}
+
 /// Rendering is also used to detect unsaved edits, so it must resolve
 /// names from the copy alone, without a network-dependent answer.
 pub(super) fn body_links(
@@ -1182,11 +1296,7 @@ pub(super) fn body_links(
     names: &Names,
 ) -> Result<Vec<String>> {
     crate::store::refuse_unless_usable(conn)?;
-    let references: Vec<String> = crate::store::edges_from(conn, &item.id)?
-        .into_iter()
-        .filter(|edge| edge.edge_type == LINK_EDGE)
-        .map(|edge| edge.to_id)
-        .collect();
+    let references = references_of(conn, &item.id)?;
     let mut found = Vec::new();
     for raw in text::links(body) {
         if let Some(id) = recorded_link(conn, &item.id, &raw, &references)? {

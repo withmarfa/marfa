@@ -254,6 +254,10 @@ fn local_snapshot(status: &StatusReport) -> Snapshot {
         {
             continue;
         }
+        // The server has the text of a file flagged for its links alone.
+        if file.flag == Some("edges") && file.status != "held" {
+            continue;
+        }
         if let Some(code) = file.flag.and_then(problem_of) {
             *problems.entry(code).or_insert(0) += 1;
         }

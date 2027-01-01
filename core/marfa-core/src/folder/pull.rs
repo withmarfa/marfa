@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use super::bases::{self, Bases, Generation, Since};
 use super::basing;
+use super::lines;
 use super::selective::{Pick, Selection};
 use super::shown;
 use super::{
@@ -634,6 +635,7 @@ impl Folder {
         // A run can have ended at an answer it did not record. After the landings: one can bring back a record from before the answer.
         self.settle_answers()?;
         if planning.is_none() {
+            self.settle_links_met()?;
             // While the files still show the text a conflicted copy took.
             report.linked |= self.link_copies(&mut report.flagged)?;
         }
@@ -889,8 +891,11 @@ impl Folder {
                 let conn = self.core.conn()?;
                 state::bound_to_item(&conn, &item.id)?
             };
+            let text_held = bound.as_ref().map_or(Ok(false), |bound| {
+                lines::text_held(&*self.core.conn()?, bound)
+            })?;
             if let Some(bound) = bound.as_ref().filter(|bound| {
-                (bound.held.is_some()
+                (text_held
                     || bound.holds_refusal()
                     // A rename a scan has yet to send.
                     || bound.writes.renamed_from.is_some()
@@ -1462,12 +1467,15 @@ impl Folder {
                         return Ok(PlacementWrite::Refused);
                     }
                 };
+                let held =
+                    lines::links_waiting(&*self.core.conn()?, bound.as_ref(), (item, catalog))?;
                 (
                     text.into_bytes(),
                     (
                         rendered.links,
                         rendered.embeds,
                         rendering.awaited(&*self.core.conn()?, &want, rendered.unanswered)?,
+                        held,
                     ),
                     rendered.lines,
                 )
@@ -1676,12 +1684,15 @@ impl Folder {
             if leaving.is_some_and(|leaving| leaving.contains(&marfa_rules::names::folded(&want))) {
                 return Ok(PlacementWrite::Waiting);
             }
-            let reason = if state::bound_held_or_refused(&*self.core.conn()?)?
-                .iter()
-                .any(|held| {
-                    marfa_rules::names::same(&held.path, &want)
-                        && (held.held.is_some() || held.holds_refusal())
-                }) {
+            let mut withheld = false;
+            {
+                let conn = self.core.conn()?;
+                for held in state::bound_held_or_refused(&conn)? {
+                    withheld |= marfa_rules::names::same(&held.path, &want)
+                        && (held.holds_refusal() || lines::text_held(&conn, &held)?);
+                }
+            }
+            let reason = if withheld {
                 "a held file is at the path, so the note waits until that file is no longer held, as its own status says"
             } else if bound_to_another()? {
                 BOUND_THERE
@@ -1870,7 +1881,7 @@ impl Folder {
             embeds: wrote.1.clone(),
             lines: lines.clone(),
             edit_line,
-            held: None,
+            held: wrote.3.clone(),
             writes: state::Writes {
                 landing: None,
                 ..writes.clone()
@@ -2496,13 +2507,13 @@ impl Folder {
     // A pull renders an unsent edit into the file it writes, so a file with the folder's own bytes can hold text the server never took.
     pub(super) fn untaken_edit(&self, row: &state::Bound) -> Result<Option<&'static str>> {
         const MENDING: &str = "an edit of it was held or refused, and mending that is the person's";
-        if row.held.is_some() || row.holds_refusal() {
+        let conn = self.core.conn()?;
+        if row.holds_refusal() || lines::text_held(&conn, row)? {
             return Ok(Some(MENDING));
         }
         if row.untaken() {
             return Ok(Some(EDIT_WAITS));
         }
-        let conn = self.core.conn()?;
         for queued in row.writes.queued.iter().filter(|queued| !queued.default) {
             let verdict = crate::store::queued_write(&conn, &queued.id)?.map(|row| row.verdict);
             match verdict {
@@ -3144,8 +3155,8 @@ impl Folder {
     ) -> Result<Option<state::Bound>> {
         let document = carries_frontmatter(Path::new(&bound.path));
         if bound.written_hash.as_deref() == Some(bound.content_hash.as_str())
-            || bound.held.is_some()
             || !bound.writes.queued.is_empty()
+            || lines::text_held(&*self.core.conn()?, bound)?
         {
             return Ok(None);
         }
@@ -3277,7 +3288,7 @@ impl Folder {
         };
         let conn = self.core.conn()?;
         let print = bases::print_at(&conn, &item.id, item.version)?;
-        if bound.held.is_some()
+        if lines::text_held(&conn, bound)?
             || bound.bases.last_known().is_some_and(|known| {
                 known.version == item.version && known.fingerprint == print && known.line == line
             })
