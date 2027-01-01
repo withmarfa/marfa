@@ -2582,7 +2582,7 @@ When `marfa connectors agreements list` or `lookup` prints without `--json`, the
 
 ## Setting up the connector host on this computer
 
-The connector host's program is `marfa-connector-host`, which withmarfa/plugins releases with its installer, `install-host.sh`. The program is installed here when `.local/bin/marfa-connector-host` is in the home folder, and `marfa-connector-host status --json` says which host it is linked as. The CLI reads the release as `cli/plugins-install-name` and `cli/plugins-install-tag` say.
+The connector host's program is `marfa-connector-host`, which withmarfa/plugins releases with its installer, `install-host.sh`. The program is installed here when `.local/bin/marfa-connector-host` is in the home folder, and `marfa-connector-host status --json` says which host it is linked as, at which address and in which folder. That folder's `host.key` holds the host's key. A host that moved to another computer leaves its ID behind with a key that ended, so the link works only when `GET /connector-hosts/self` at the link's address answers that key with the host, and the instance there is the one of the command. The CLI reads the release as `cli/plugins-install-name` and `cli/plugins-install-tag` say.
 
 ### `cli/hosts-install`
 
@@ -2636,11 +2636,31 @@ The CLI MUST NOT print the one-time link or its code from `marfa hosts install`,
 
 ### `cli/hosts-install-linked`
 
-While this computer's program is linked as a host that the Marfa of the command holds, the CLI MUST answer `marfa hosts install` without `--replace` with exit 0, that host and the outcome `unchanged`, making no host and running no installer.
+While this computer's program is linked as a host that the Marfa of the command holds and its link works, the CLI MUST answer `marfa hosts install` without `--replace` with exit 0, that host and the outcome `unchanged`, making no host and running no installer.
 
 **Reason:** a person or an agent can run the command again safely.
 
 **Tests:** `cli/host-install.test.ts › names the host this computer already has and changes nothing, with a key too`.
+
+### `cli/hosts-install-moved`
+
+If `marfa hosts install` runs without `--replace` and Marfa refuses the key of the host this computer's program is linked as, while another key of that host is live, then the CLI MUST exit 1 with `connector_host`, saying that the host moved to another computer and naming `--replace`, and change nothing.
+
+**Tests:** `cli/host-install.test.ts › says that another computer has the host once it moved, and names the host --replace replaces only while this computer has it`.
+
+### `cli/hosts-install-link-unknown`
+
+If `marfa hosts install` runs without `--replace` and cannot learn whether this computer's link to a host that Marfa holds works, then the CLI MUST exit 1 with `connector_host`, saying so and naming `--replace`, and change nothing.
+
+**Tests:** `cli/host-install.test.ts › says that it cannot tell whether the link here works, and changes nothing`.
+
+### `cli/hosts-install-replaced`
+
+When `marfa hosts install --replace` replaces a link, the CLI MUST name the replaced host as `replaced` only if that link worked.
+
+**Reason:** the answer tells the owner to remove the replaced host, which would stop a host that runs on another computer.
+
+**Tests:** `cli/host-install.test.ts › says that another computer has the host once it moved, and names the host --replace replaces only while this computer has it`.
 
 ### `cli/hosts-install-elsewhere`
 
@@ -2760,7 +2780,7 @@ Where `marfa hosts install` is given `--no-service`, the CLI MUST pass it to `in
 
 ### `cli/hosts-remove-program`
 
-When `marfa hosts remove` is given `--uninstall` and the host this computer's program is linked as, the CLI MUST remove the host and then run `marfa-connector-host uninstall --yes`.
+When `marfa hosts remove` is given `--uninstall` and the host this computer's program is linked as, and that link works, the CLI MUST remove the host and then run `marfa-connector-host uninstall --yes`.
 
 **Tests:** `cli/host-install.test.ts › removes this computer's program too with --uninstall, and says under --json whether it did`.
 
@@ -2772,11 +2792,25 @@ If `marfa hosts remove` is given `--uninstall` and any other host, then the CLI 
 
 **Tests:** `cli/host-install.test.ts › removes this computer's program too with --uninstall, and says under --json whether it did`.
 
+### `cli/hosts-remove-program-moved`
+
+If `marfa hosts remove` is given `--uninstall` and the host this computer's program is linked as, and that link does not work or the CLI cannot learn whether it does, then the CLI MUST refuse with code `invalid`, naming the reason and `marfa-connector-host uninstall`, and remove nothing.
+
+**Reason:** removing a host that moved ends its key on the other computer and stops its connectors.
+
+**Tests:** `cli/host-install.test.ts › refuses --uninstall once the host moved to another computer, and asks nothing at a terminal`, `› says that it cannot tell whether the link here works, and changes nothing`.
+
 ### `cli/hosts-remove-program-asks`
 
-When `marfa hosts remove` is given the host this computer's program is linked as, at a terminal and without `--json` or `--uninstall`, the CLI MUST ask whether to remove the program too before it removes the host.
+When `marfa hosts remove` is given the host this computer's program is linked as by a link that works, at a terminal and without `--json` or `--uninstall`, the CLI MUST ask whether to remove the program too before it removes the host.
 
 **Tests:** `cli/host-install.test.ts › asks at a terminal before it removes this computer's program, and for no other host`.
+
+### `cli/hosts-remove-program-left`
+
+When `marfa hosts remove` without `--json` or `--uninstall` removes the host this computer's program is linked as by a link that does not work, or that the CLI cannot learn about, the CLI MUST say so and name `marfa-connector-host uninstall`, asking nothing.
+
+**Tests:** `cli/host-install.test.ts › refuses --uninstall once the host moved to another computer, and asks nothing at a terminal`.
 
 ### `cli/hosts-remove-program-said`
 

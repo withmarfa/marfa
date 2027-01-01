@@ -209,6 +209,15 @@ async function hosts(): Promise<{ id: string; name: string }[]> {
 
 const INSTALLING = ["hosts", "install", "Studio"];
 
+/** Links the host to another computer, as an owner does to move it. */
+async function moveAway(id: string): Promise<void> {
+  const fresh = await owner.linkConnectorHost(id);
+  const redeemed = await owner.redeemConnectorLink({
+    code: fresh.data.code,
+  });
+  expect(redeemed.status, JSON.stringify(redeemed.error)).toBe(201);
+}
+
 beforeAll(async () => {
   server = await bootFreshServer("cli-host-install");
   owner = new MarfaClient({
@@ -312,6 +321,59 @@ describe("marfa hosts install", () => {
       .json<Answered>([...INSTALLING, "--replace"]);
     expect(replaced.outcome).toBe("installed");
     expect(here.read("host/given").split("\n")[2]).toBe("--replace");
+  });
+
+  it("says that another computer has the host once it moved, and names the host --replace replaces only while this computer has it", async () => {
+    const here = new Computer();
+    const first = await here.onSocket().json<Answered>(INSTALLING);
+    await moveAway(first.host.id);
+    const held = here.read("host/status.json");
+    const refused = await here.onSocket().refused(INSTALLING);
+    expect(refused.code).toBe(1);
+    expect(refused.envelope.error.code).toBe("connector_host");
+    expect(refused.envelope.error.message).toContain("another computer");
+    expect(refused.envelope.error.message).toContain("--replace");
+    expect(here.read("host/status.json")).toBe(held);
+    expect(await hosts()).toHaveLength(1);
+
+    const second = await here
+      .onSocket()
+      .json<Answered>([...INSTALLING, "--replace"]);
+    expect(second.replaced).toBeNull();
+    const third = await here
+      .onSocket()
+      .json<Answered>([...INSTALLING, "--replace"]);
+    expect(third.replaced).toMatchObject({ id: second.host.id });
+    expect(await hosts()).toHaveLength(3);
+  });
+
+  it("says that it cannot tell whether the link here works, and changes nothing", async () => {
+    const here = new Computer();
+    await here.onSocket().json(INSTALLING);
+    const held = here.read("host/status.json");
+    const unreached = held.replace(
+      /"origin":"[^"]*"/,
+      '"origin":"http://127.0.0.1:9"',
+    );
+    const key = here.read("host/host.key");
+    for (const [status, kept] of [
+      [unreached, key],
+      [held, ""],
+    ] as const) {
+      here.write("host/status.json", status);
+      here.write("host/host.key", kept);
+      for (const args of [
+        INSTALLING,
+        ["hosts", "remove", "Studio", "--uninstall"],
+      ]) {
+        const refused = await here.onSocket().refused(args);
+        expect(refused.code).not.toBe(0);
+        expect(refused.envelope.error.message).toContain("isn't known");
+        expect(refused.envelope.error.message).not.toContain(key.trim());
+      }
+      expect(await hosts()).toHaveLength(1);
+      expect(here.installed).toBe(true);
+    }
   });
 
   it("passes --replace on where the program's command is missing, and names it when the installer finds a link", async () => {
@@ -533,6 +595,31 @@ describe("marfa hosts remove", () => {
       .runAtTerminal(["hosts", "remove", "Elsewhere"], "n");
     expect(other.code, other.stdout).toBe(0);
     expect(other.stdout).not.toContain("[y/N]");
+  });
+
+  it("refuses --uninstall once the host moved to another computer, and asks nothing at a terminal", async () => {
+    const here = new Computer();
+    const made = await here.onSocket().json<Answered>(INSTALLING);
+    await moveAway(made.host.id);
+    const refused = await here
+      .onSocket()
+      .refused(["hosts", "remove", "Studio", "--uninstall"]);
+    expect(refused.envelope.error.code).toBe("invalid");
+    expect(refused.envelope.error.message).toContain("another computer");
+    expect(refused.envelope.error.message).toContain(
+      "marfa-connector-host uninstall",
+    );
+    expect(here.installed).toBe(true);
+    expect((await owner.getConnectorHost(made.host.id)).data.linked).toBe(true);
+
+    const removed = await here
+      .onSocket()
+      .runAtTerminal(["hosts", "remove", "Studio"], "y");
+    expect(removed.code, removed.stdout).toBe(0);
+    expect(removed.stdout).not.toContain("[y/N]");
+    expect(removed.stdout).toContain("another computer");
+    expect(here.installed).toBe(true);
+    expect(await hosts()).toHaveLength(0);
   });
 
   it("says the program is still here when it cannot be removed", async () => {

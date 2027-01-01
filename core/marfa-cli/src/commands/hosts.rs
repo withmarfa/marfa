@@ -201,13 +201,26 @@ pub fn run(
 fn remove(remote: &Remote, host: &str, uninstall: bool, out: &Printer) -> Result<(), CliError> {
     let id = resolve(remote, host)?;
     let here = connector_host::linked();
-    let on_this_computer = matches!(&here, Ok(Some(linked)) if linked.id == id);
-    if uninstall && !on_this_computer {
+    let linked_here = match &here {
+        Ok(Some(linked)) if linked.id == id => Some(linked),
+        _ => None,
+    };
+    if uninstall && linked_here.is_none() {
         here?;
         return Err(CliError::Invalid(format!(
             "--uninstall removes this computer's program, which is not linked as the host {host}. Nothing was removed."
         )));
     }
+    let doubt = match linked_here {
+        Some(linked) => linked.doubt(remote, &connector_host::read_host(remote, &id)?),
+        None => None,
+    };
+    if uninstall && let Some(doubt) = &doubt {
+        return Err(CliError::Invalid(format!(
+            "{doubt}. Nothing was removed. To remove the program left on this computer, run: marfa-connector-host uninstall"
+        )));
+    }
+    let on_this_computer = linked_here.is_some() && doubt.is_none();
     let asking = on_this_computer && !out.json && crate::output::stderr_is_terminal();
     let uninstall = uninstall
         || (asking
@@ -230,6 +243,10 @@ fn remove(remote: &Remote, host: &str, uninstall: bool, out: &Printer) -> Result
         } else if on_this_computer {
             format!(
                 "{said}\nits program is still on this computer; to remove it, run: marfa-connector-host uninstall"
+            )
+        } else if let Some(doubt) = &doubt {
+            format!(
+                "{said}\n{doubt}; to remove the program left on this computer, run: marfa-connector-host uninstall"
             )
         } else {
             said

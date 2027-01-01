@@ -74,6 +74,7 @@ struct Status {
     name: Option<String>,
     origin: Option<String>,
     running: bool,
+    files: PathBuf,
 }
 
 /// The host this computer's program is linked as.
@@ -82,6 +83,7 @@ pub struct Linked {
     name: String,
     origin: String,
     running: bool,
+    files: PathBuf,
 }
 
 enum Standing {
@@ -107,9 +109,63 @@ impl Linked {
             Err(error) => Err(error),
         }
     }
+
+    /// Why this computer may not have `host`, which `remote` holds under the linked ID, or `None` once Marfa has taken the host's key kept here. A host that moved leaves its ID behind with a key that ended.
+    pub fn doubt(&self, remote: &Remote, host: &Value) -> Option<String> {
+        let why = match self.own_host(remote) {
+            Ok(own) if own["id"] == self.id.as_str() => return None,
+            Err(CliError::Refused {
+                status: 401, code, ..
+            }) if code == "unauthorized" => {
+                let now = if host["linked"] == true {
+                    "the host moved to another computer"
+                } else {
+                    "no computer has the host"
+                };
+                format!("that link has ended: {now}")
+            }
+            Ok(_) => "whether that link still works isn't known: its key is another host's".into(),
+            Err(error) => {
+                let error = error.to_string();
+                format!(
+                    "whether that link still works isn't known: {}",
+                    error.trim_end_matches('.')
+                )
+            }
+        };
+        Some(self.but(&why))
+    }
+
+    // The key goes only to the address it was made for, and its refusal there counts only from the Marfa that holds the host.
+    fn own_host(&self, remote: &Remote) -> Result<Value, CliError> {
+        let file = self.files.join("host.key");
+        let key = std::fs::read_to_string(&file).unwrap_or_default();
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(CliError::ConnectorHost(format!(
+                "{} holds no key that can be read",
+                file.display()
+            )));
+        }
+        let at_link = Remote::keyed(&self.origin, key)?;
+        if at_link.root()?["instance_id"] != remote.root()?["instance_id"] {
+            return Err(CliError::ConnectorHost(format!(
+                "another Marfa answers at {}",
+                self.origin
+            )));
+        }
+        at_link.json(&Request::get(&["connector-hosts", "self"]))
+    }
+
+    fn but(&self, why: &str) -> String {
+        format!(
+            "this computer's connector host is linked as \"{}\" to {}, but {why}",
+            self.name, self.origin
+        )
+    }
 }
 
-fn read_host(remote: &Remote, id: &str) -> Result<Value, CliError> {
+pub fn read_host(remote: &Remote, id: &str) -> Result<Value, CliError> {
     remote.json(&Request::get(&["connector-hosts", id]))
 }
 
@@ -175,11 +231,13 @@ pub fn linked() -> Result<Option<Linked>, CliError> {
             name,
             origin: Some(origin),
             running,
+            files,
         } => Ok(Some(Linked {
             id,
             name: name.unwrap_or_default(),
             origin,
             running,
+            files,
         })),
         _ => Ok(None),
     }
@@ -199,7 +257,11 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
     if wanted.replace {
         if let Ok(Some(linked)) = &linked {
             match read_host(&remote, &linked.id) {
-                Ok(host) => replaced = json!({ "id": host["id"], "name": host["name"] }),
+                Ok(host) => {
+                    if linked.doubt(&remote, &host).is_none() {
+                        replaced = json!({ "id": host["id"], "name": host["name"] });
+                    }
+                }
                 Err(error) if is_absent(&error) => {}
                 Err(error) => return Err(error),
             }
@@ -207,6 +269,9 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
     } else if let Some(linked) = &linked? {
         return match linked.standing(&remote)? {
             Standing::Here(host) => {
+                if let Some(doubt) = linked.doubt(&remote, &host) {
+                    return Err(taken(&doubt));
+                }
                 mark(&mut marks, |ids| ids.retain(|id| *id != linked.id))?;
                 Ok(json!({
                     "outcome": "unchanged",
@@ -216,8 +281,8 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
                     "replaced": null,
                 }))
             }
-            Standing::Forgotten => Err(taken(linked, "which no longer has that host")),
-            Standing::Elsewhere => Err(taken(linked, "which is another Marfa")),
+            Standing::Forgotten => Err(taken(&linked.but("that Marfa no longer has that host"))),
+            Standing::Elsewhere => Err(taken(&linked.but("that is another Marfa"))),
         };
     }
     let name = match wanted.name {
@@ -263,10 +328,9 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
     }
 }
 
-fn taken(linked: &Linked, why: &str) -> CliError {
+fn taken(why: &str) -> CliError {
     CliError::ConnectorHost(format!(
-        "this computer's connector host is linked as \"{}\" to {}, {why}. Nothing was changed.\nTo set up a new host in its place, run this command again with --replace. That deletes every connector's key and code on this computer.",
-        linked.name, linked.origin
+        "{why}. Nothing was changed.\nTo set up a new host in its place, run this command again with --replace. That deletes every connector's key and code on this computer."
     ))
 }
 
