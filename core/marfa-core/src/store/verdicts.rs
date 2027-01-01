@@ -106,6 +106,13 @@ pub fn mark_unsent(conn: &Connection, id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+fn took(verdict: Verdict) -> bool {
+    matches!(
+        verdict,
+        Verdict::Accepted | Verdict::Merged | Verdict::Conflicted
+    )
+}
+
 pub fn record_verdict(
     conn: &Connection,
     id: &str,
@@ -120,7 +127,7 @@ fn record_verdict_inner(
     answered: &Answered<'_>,
 ) -> Result<(), CoreError> {
     let row = queued_write(conn, id)?;
-    let already_accepted = (row.as_ref()).is_some_and(|row| row.verdict == Some(Verdict::Accepted));
+    let already_taken = (row.as_ref()).is_some_and(|row| row.verdict.is_some_and(took));
     if !matches!(answered.verdict, Verdict::Blocked | Verdict::Dead)
         && let Some(row) = &row
     {
@@ -182,13 +189,11 @@ fn record_verdict_inner(
     {
         removal_accepted(conn, Subject::Edge, &edge)?;
     }
-    if answered.verdict == Verdict::Accepted && !already_accepted {
+    if took(answered.verdict) && !already_taken {
         learn_covered_effects(conn, &queued_write(conn, id)?.expect("answered row exists"))?;
     }
-    if matches!(
-        answered.verdict,
-        Verdict::Accepted | Verdict::Merged | Verdict::Conflicted
-    ) && let Some(row) = queued_write(conn, id)?
+    if took(answered.verdict)
+        && let Some(row) = queued_write(conn, id)?
     {
         super::restored::keep_receipt(conn, &row, answered.answer)?;
         super::restored::state_taken(conn, &row)?;

@@ -198,15 +198,15 @@ pub(super) fn cover_undone_bins(conn: &Connection, refused: &QueuedWrite) -> Res
 
 pub(super) fn learn_covered_effects(
     conn: &Connection,
-    accepted: &QueuedWrite,
+    taken: &QueuedWrite,
 ) -> Result<(), CoreError> {
-    for (earlier, mut effect) in set_aside_before(conn, accepted)? {
-        if same_tag_subject(&earlier, accepted) {
-            if accepted.kind == WriteKind::ReplaceTags {
+    for (earlier, mut effect) in set_aside_before(conn, taken)? {
+        if same_tag_subject(&earlier, taken) {
+            if taken.kind == WriteKind::ReplaceTags {
                 effect.whole = true;
             } else {
                 let original = tag_targets(&earlier);
-                let covered = tag_targets(accepted);
+                let covered = tag_targets(taken);
                 effect.fields.extend(
                     covered
                         .iter()
@@ -217,27 +217,27 @@ pub(super) fn learn_covered_effects(
                 );
                 if original.is_empty()
                     && earlier.kind != WriteKind::ReplaceTags
-                    && earlier.kind == accepted.kind
-                    && earlier.body == accepted.body
+                    && earlier.kind == taken.kind
+                    && earlier.body == taken.body
                 {
                     effect.whole = true;
                 }
             }
         } else if matches!(earlier.kind, WriteKind::UpdateItem | WriteKind::UpdateEdge)
-            && earlier.kind == accepted.kind
+            && earlier.kind == taken.kind
             && match earlier.kind {
                 WriteKind::UpdateItem => {
-                    earlier.item_id.is_some() && earlier.item_id == accepted.item_id
+                    earlier.item_id.is_some() && earlier.item_id == taken.item_id
                 }
-                _ => earlier.edge_id.is_some() && earlier.edge_id == accepted.edge_id,
+                _ => earlier.edge_id.is_some() && earlier.edge_id == taken.edge_id,
             }
         {
             let original = edit_fields(conn, &earlier)?;
-            let covered = edit_fields(conn, accepted)?;
-            let whole = replaces_properties(&accepted.body);
+            let covered = edit_fields(conn, taken)?;
+            let whole = replaces_properties(&taken.body);
             // A whole edit made over text that waits to become a conflicted copy carries the server's value where its person changed nothing.
             let read: Option<Value> = if super::restored::waits_as_copy(conn, &earlier.id)? {
-                read_of(conn, &accepted.id)?
+                read_of(conn, &taken.id)?
                     .map(|read| serde_json::from_str(&read))
                     .transpose()?
             } else {
@@ -246,7 +246,7 @@ pub(super) fn learn_covered_effects(
             let changed = |(property, name): &EditField| {
                 !property
                     || read.as_ref().is_none_or(|read| {
-                        accepted.body["properties"].get(name) != read["properties"].get(name)
+                        taken.body["properties"].get(name) != read["properties"].get(name)
                     })
             };
             effect.fields.extend(
@@ -256,10 +256,10 @@ pub(super) fn learn_covered_effects(
                     .filter(|field| changed(field))
                     .cloned(),
             );
-            if original.is_empty() && earlier.body == accepted.body {
+            if original.is_empty() && earlier.body == taken.body {
                 effect.whole = true;
             }
-        } else if supersedes(accepted, &earlier) {
+        } else if supersedes(taken, &earlier) {
             effect.whole = true;
         }
         if effect.whole || !effect.fields.is_empty() {

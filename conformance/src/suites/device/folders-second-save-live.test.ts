@@ -1527,3 +1527,39 @@ describe("a file in conflict that no copy can settle", () => {
     TIMEOUT,
   );
 });
+
+it.each([
+  ["body, kept in a conflicted copy", "body", "theirs\n", ["newest\n"]],
+  ["extra, merged into the item", "extra", "newest", []],
+] as const)(
+  "shows a later save over an older dead one once the server takes it: %s",
+  async (_, field, item, copies) => {
+    const f = await followed("over-dead", { extraBy: "last_writer_wins" });
+    const line = (text: string): string =>
+      field === "body" ? `---\n${text}\n` : `extra: ${text}\n`;
+    await f.theirs({ [field]: field === "body" ? "as read\n" : "as read" });
+    await f.push(false);
+    w.answerInstead((method, path) =>
+      method === "PATCH" && path.startsWith("/items/")
+        ? { status: 200, body: "unreadable" }
+        : undefined,
+    );
+    f.save([line("as read"), line("older")]);
+    for (let pass = 0; pass < 5; pass += 1) await f.push(false);
+    w.answerInstead(() => undefined);
+    await f.theirs({ [field]: field === "body" ? "theirs\n" : "theirs" });
+    await f.push(false);
+    const verdicts = async (): Promise<unknown[]> =>
+      (await edits(f)).map(([verdict]) => verdict);
+    expect(await verdicts()).toEqual(["dead"]);
+    expect(f.text()).toContain(line("older"));
+
+    f.save([line("older"), line("newest")]);
+    await f.push(false);
+    expect(f.text()).toContain(line(item.trimEnd()));
+    expect((await f.item())[field]).toBe(item);
+    expect((await f.copies()).map(([body]) => body)).toEqual(copies);
+    expect(await verdicts()).toContain("dead");
+  },
+  TIMEOUT,
+);
