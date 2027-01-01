@@ -315,6 +315,13 @@ describe("folders on one Mac", () => {
     return { a, b };
   }
 
+  // No command ends this memory, as `folders remove` would.
+  const rememberingUnlisted: typeof rememberingGone = async (...of) => {
+    const made = await remembering(...of);
+    unlist(made.b);
+    return made;
+  };
+
   async function remembering(
     label: string,
     ids: [string, string],
@@ -494,9 +501,9 @@ describe("folders on one Mac", () => {
   async function heldForGone(
     label: string,
     ids: [string, string],
-    before?: (server: ScriptedServer) => void,
+    remembered = rememberingGone,
   ): Promise<{ a: FolderHarness; there: string }> {
-    const { a, b } = await rememberingGone(label, ids, before);
+    const { a, b } = await remembered(label, ids);
     const there = realpathSync(b.dir);
     rmSync(b.dir, { recursive: true });
     await deletedByHand(a);
@@ -1097,10 +1104,11 @@ describe("folders on one Mac", () => {
 
   it("keeps through the binding a hold made after the record it was given was read, and releases none from it", async () => {
     const held = "01a00000-0000-7000-8000-0000000035f0";
-    const { a, there } = await heldForGone("forget-stale", [
-      "01a00000-0000-7000-8000-0000000035ef",
-      held,
-    ]);
+    const { a, there } = await heldForGone(
+      "forget-stale",
+      ["01a00000-0000-7000-8000-0000000035ef", held],
+      rememberingUnlisted,
+    );
     const self = realpathSync(a.dir);
     const bound = await openBindingFolder(a);
     try {

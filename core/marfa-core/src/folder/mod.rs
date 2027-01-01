@@ -2066,6 +2066,8 @@ mod removal_hold_tests;
 #[cfg(test)]
 mod removal_wait_tests;
 #[cfg(test)]
+mod removed_tests;
+#[cfg(test)]
 mod respelled_tests;
 #[cfg(test)]
 mod same_name_tests;

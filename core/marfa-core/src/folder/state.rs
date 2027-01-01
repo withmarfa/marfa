@@ -2189,7 +2189,7 @@ pub fn unanswered(conn: &Connection, removal: Removal) -> Result<Vec<String>, Co
     list(conn, removal.key())
 }
 
-fn list(conn: &Connection, key: &str) -> Result<Vec<String>, CoreError> {
+pub fn list(conn: &Connection, key: &str) -> Result<Vec<String>, CoreError> {
     Ok(crate::store::meta_get(conn, key)?
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default())
@@ -2225,6 +2225,8 @@ pub fn add_removal_wait(conn: &Connection, path: &str) -> Result<(), CoreError> 
     }
     Ok(())
 }
+
+pub const REMOVED_FOLDERS: &str = "folder_others_removed";
 
 const HELD_OUTSIDE: &str = "folder_held_outside";
 
@@ -2426,7 +2428,7 @@ pub fn set_undecided(
 }
 
 /// Written only where it changed, since a watch sets it on every pass.
-fn set_list(conn: &Connection, key: &str, list: &[String]) -> Result<(), CoreError> {
+pub fn set_list(conn: &Connection, key: &str, list: &[String]) -> Result<(), CoreError> {
     if self::list(conn, key)? == list {
         return Ok(());
     }

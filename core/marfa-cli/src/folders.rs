@@ -94,6 +94,10 @@ pub enum FoldersCommand {
     /// `folders list` shows. Where that path is gone, passes through a link,
     /// or holds state the registry does not show to be the directory's own, the
     /// directory is only taken off the list and nothing is deleted.
+    ///
+    /// Each other folder here waits for the directory until its next full sync
+    /// ends, then holds every file that is missing. Run the command again for
+    /// a folder that it says may still wait, or for a directory removed earlier.
     Remove {
         /// The directory.
         dir: PathBuf,
@@ -403,8 +407,8 @@ pub enum FoldersCommand {
     ///
     /// It matches the path as spelled, made absolute, without following
     /// symbolic links: name it as `folders held` or `folders status` shows
-    /// it. A trailing slash makes no difference. It reports remembered paths
-    /// that differ only in case.
+    /// it. A trailing slash makes no difference. It reports such paths that
+    /// differ only in case.
     ///
     /// It refuses a path where anything but an empty directory stands, such
     /// as a directory that holds files or cannot be read, since that may
@@ -428,12 +432,12 @@ pub enum FoldersCommand {
     /// (each with `dir`, `folder` and `held`, each held file with `path`,
     /// `item`, `missing_since`, `reason` and `still_waits_on`, the other
     /// directories that keep it held, empty where the forget releases it),
-    /// `not_read`, `alike` (remembered directories that differ only in case),
-    /// `declined`, `forgotten` (each with `dir`, `folder`, `released`,
-    /// `still_held`, each with `path` and `still_waits_on`, and
-    /// `not_released`, held files shown as staying held that wait on nothing
-    /// else by now, which stay held for another `folders forget` or
-    /// `folders held`) and `not_changed`.
+    /// `not_read`, `alike` (directories remembered, or waited on by a held
+    /// file, that differ only in case), `declined`, `forgotten` (each with
+    /// `dir`, `folder`, `released`, `still_held`, each with `path` and
+    /// `still_waits_on`, and `not_released`, held files shown as staying held
+    /// that wait on nothing else by now, which stay held for another `folders
+    /// forget` or `folders held`) and `not_changed`.
     Forget {
         /// The directory the folders remember.
         dir: PathBuf,
@@ -682,7 +686,9 @@ fn run_command(
                 Err(error) => (None, Some(error.to_string())),
             };
             let (server, renew) = Session::split(session);
-            match Folder::remove_at_asking(&dir, server, renew).map_err(asked(&dir))? {
+            let (removal, counting) =
+                Folder::remove_at_asking(&dir, server, renew).map_err(asked(&dir))?;
+            match removal {
                 Removal::Deleted {
                     dir,
                     folder,
@@ -714,6 +720,8 @@ fn run_command(
                                 CopyReport::Kept { .. } => "kept",
                             },
                             "report_kept": report.kept_because(),
+                            "folders": counting.folders,
+                            "not_changed": counting.not_read,
                         }),
                         json,
                         || {
@@ -726,7 +734,7 @@ fn run_command(
                                     printable(copy)
                                 ));
                             }
-                            said
+                            said + &counting_said(&counting)
                         },
                     )
                 }
@@ -742,6 +750,8 @@ fn run_command(
                         "reason": reason,
                         "folder": folder,
                         "copy": copy,
+                        "folders": counting.folders,
+                        "not_changed": counting.not_read,
                     }),
                     json,
                     || {
@@ -750,14 +760,14 @@ fn run_command(
                             dir.display(),
                             printable(&reason)
                         );
-                        if let Some(copy) = &copy {
+                        if let (Some(folder), Some(copy)) = (&folder, &copy) {
                             said.push_str(&format!(
                                 "\nIf the copy it held is gone, its status report may still count in the folder's health. To withdraw it, run `marfa folders withdraw {} {}` with a credential for the folder's server.",
-                                printable(&folder),
+                                printable(folder),
                                 printable(copy)
                             ));
                         }
-                        said
+                        said + &counting_said(&counting)
                     },
                 ),
             }
@@ -2005,7 +2015,7 @@ fn describe_remembered(shown: &marfa_core::Remembered, listed: bool) -> Vec<Stri
     }));
     lines.extend(shown.alike.iter().map(|dir| {
         format!(
-            "{} is remembered too, and differs only in case: it is another path, which this leaves alone",
+            "{} differs only in case, and a folder remembers it or has a deletion on hold for it: it is another path, which this leaves alone",
             shown_path(dir)
         )
     }));
@@ -2822,6 +2832,28 @@ struct FolderStatus<'a> {
     watch_stopped: Option<&'a str>,
     watch_usage: Option<&'a new_build::WatchUsage>,
     watch_access: Option<&'a macos_access::Kept>,
+}
+
+fn counting_said(counting: &marfa_core::Remembered) -> String {
+    let word = |path: &Path| crate::hint::shell_word(&shown_path(path));
+    let (removed, mut said) = (shown_path(&counting.dir), String::new());
+    for folder in &counting.folders {
+        said.push_str(&format!(
+            "\nFrom its next full sync on, {} no longer waits for {removed}. {} held file(s) in it wait for you, and so will any other file missing by then. A file that you moved into {removed} can be among them: run `marfa folders held {}`.",
+            shown_path(&folder.dir),
+            folder.held.len(),
+            word(&folder.dir)
+        ));
+    }
+    for left in &counting.not_read {
+        said.push_str(&format!(
+            "\n{} may still wait for {removed}: {}. Once that is settled, run `marfa folders remove {2}` again, or `marfa folders forget {2}` if it is gone for good.",
+            shown_path(&left.dir),
+            printable(&left.reason),
+            word(&counting.dir)
+        ));
+    }
+    said
 }
 
 fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentChanges) -> String {

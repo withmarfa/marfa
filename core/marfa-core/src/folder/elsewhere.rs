@@ -388,6 +388,8 @@ impl Peer {
                     "the folder {} cannot be read until its next push, pull, scan or watch upgrades its saved state to this build's shape",
                     self.root.display()
                 ))
+            } else if self.remembered && super::forget::left_by_removal(&self.root) {
+                Some(removed_reason(&self.root))
             } else if self.remembered {
                 Some(format!(
                     "the folder {} cannot be reached, and the registry no longer lists it; if its volume is not mounted, mount it, and if it is gone, `folders forget` it",
@@ -726,6 +728,40 @@ impl<'a> Peers<'a> {
             )),
             None => Ok(()),
         }
+    }
+
+    // folder-files/removed-folder-dropped. One transaction: after a stop between the holds and the drop, the next pass would bin a missing file.
+    pub(super) fn drop_removed(&self, said: &mut Vec<super::Unsure>) -> Result<()> {
+        let gone = state::list(&*self.of.core.conn()?, state::REMOVED_FOLDERS)?;
+        if gone.is_empty() || self.doubt.is_some() || self.unreadable().is_some() {
+            return Ok(());
+        }
+        let counted = self.all().iter().filter(|peer| peer.remembered);
+        let counted: Vec<&Peer> = counted
+            .filter(|peer| gone.contains(&peer.root.display().to_string()))
+            .collect();
+        let reason = counted.first().map(|peer| {
+            let seen = peer.walked().hidden.clone();
+            seen.filter(|_| !peer.unanswered)
+                .unwrap_or_else(|| removed_reason(&peer.root))
+        });
+        let conn = self.of.core.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        if let Some(reason) = reason {
+            let on: Vec<PathBuf> = counted.iter().map(|peer| peer.root.clone()).collect();
+            super::forget::drop_remembered(&tx, &on)?;
+            let kept = state::Kept::Unsure(state::Unsure::on(&reason, on));
+            let mut rows = state::journaled(&tx)?;
+            rows.retain(|row| !row.held() || row.looked_for());
+            for row in rows {
+                state::journal_keep(&tx, &row.path, &row.item_id, Some(&kept))?;
+                if !row.held() {
+                    said.push(super::Unsure::why(&row.path, &reason));
+                }
+            }
+        }
+        state::set_list(&tx, state::REMOVED_FOLDERS, &[])?;
+        Ok(tx.commit()?)
     }
 
     pub(super) fn withheld(&self) -> Option<state::Unsure> {
@@ -1304,6 +1340,14 @@ impl<'a> Peers<'a> {
             ),
         }
     }
+}
+
+fn removed_reason(dir: &Path) -> String {
+    let shown = dir.display().to_string();
+    format!(
+        "the folder {shown} no longer syncs, and the file may have moved there; look there, then settle this file with `folders held`. If files that go missing later wait for it too, run `marfa folders remove {}`",
+        super::watch::shell_word(&shown)
+    )
 }
 
 // Of two records of one file, the later one has the greater.

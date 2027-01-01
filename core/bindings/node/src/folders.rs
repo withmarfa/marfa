@@ -1529,7 +1529,7 @@ impl Task for RemoveFolder {
     }
     fn compute(&mut self) -> Result<Self::Output> {
         marfa_core::Folder::remove_at_asking(&self.dir, self.server.take(), None)
-            .map(folder_removal)
+            .map(|(removal, _)| folder_removal(removal))
             .map_err(|error| record(&mut self.failed, error))
     }
     fn resolve(&mut self, _: Env, report: Self::Output) -> Result<Self::JsValue> {
@@ -1578,7 +1578,7 @@ fn folder_removal(removal: marfa_core::Removal) -> FolderRemoval {
             dir: dir.display().to_string(),
             removed: false,
             reason: Some(reason),
-            folder: Some(folder),
+            folder,
             unsent: 0,
             files: Vec::new(),
             report_kept: copy
