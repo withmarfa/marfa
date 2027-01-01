@@ -2512,7 +2512,7 @@ When a drain sends a write the server last answered `409 instance_changed`, a de
 
 ## Writes laid over the copy
 
-A write waits until it is answered, and a `blocked` or `dead` write remains available for release. The local projection retains unresolved effects; a later write that is accepted, or that takes an item out of the bin, can supersede effects of a `blocked` or `dead` write without removing its recoverable body.
+A write waits until it is answered, and a `blocked` or `dead` write remains available for release. The local projection retains unresolved effects; a later write that is answered `accepted`, `merged` or `conflicted`, or that takes an item out of the bin, can supersede effects of a `blocked` or `dead` write without removing its recoverable body.
 
 ### `queue-and-verdicts/waiting-over-answer`
 
