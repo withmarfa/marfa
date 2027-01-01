@@ -2463,7 +2463,7 @@ describe("marfa_manage_webhook", () => {
 });
 
 describe("marfa_move_items", () => {
-  let schema: McpConnection;
+  let mover: McpConnection;
   let key: string;
   let from: string;
   let to: string;
@@ -2478,13 +2478,13 @@ describe("marfa_move_items", () => {
         metadata_permissions: { "*": "write" },
       },
     );
-    schema = await connectMcp(apiUrl, key);
+    mover = await connectMcp(apiUrl, key);
     const owner = new MarfaClient({ baseUrl: apiUrl, apiKey: key });
     from = `user.mcp-lead-${ctx.runId}`;
     to = `user.mcp-contact-${ctx.runId}`;
     for (const id of [to, from]) {
       toolResult(
-        await callTool(schema, "marfa_save_type", {
+        await callTool(mover, "marfa_save_type", {
           action: "register",
           id,
           fields: { title: { type: "string" } },
@@ -2495,7 +2495,7 @@ describe("marfa_move_items", () => {
   });
 
   afterAll(async () => {
-    await schema?.close();
+    await mover.close();
   });
 
   async function lead(title: string): Promise<string> {
@@ -2515,14 +2515,14 @@ describe("marfa_move_items", () => {
   }) => {
     const first = await lead("Ada");
     const preview = toolResult(
-      await callTool(schema, "marfa_move_items", { from, to }),
+      await callTool(mover, "marfa_move_items", { from, to }),
     );
     expect(preview).toMatchObject({ matched: 1, ids: [first] });
     expect(await typeOf(first)).toBe(from);
 
     const second = await lead("Grace");
     const error = toolError(
-      await callTool(schema, "marfa_move_items", {
+      await callTool(mover, "marfa_move_items", {
         from,
         to,
         confirm: preview.confirm,
@@ -2534,7 +2534,7 @@ describe("marfa_move_items", () => {
 
     // The witness: the confirmation the new preview gave moves both.
     const started = toolResult(
-      await callTool(schema, "marfa_move_items", {
+      await callTool(mover, "marfa_move_items", {
         from,
         to,
         confirm: error.confirm,
@@ -2545,7 +2545,7 @@ describe("marfa_move_items", () => {
       "the move's job to end",
       async () => {
         const progress = toolResult(
-          await callTool(schema, "marfa_move_items", { job_id: job.id }),
+          await callTool(mover, "marfa_move_items", { job_id: job.id }),
         );
         const now = (progress.job as { status: string }).status;
         return now === "completed" || now === "failed" ? now : undefined;
@@ -2560,7 +2560,7 @@ describe("marfa_move_items", () => {
   it("refuses a move confirmation once a setting names the type after the preview", async () => {
     const left = await lead("Hedy");
     const preview = toolResult(
-      await callTool(schema, "marfa_move_items", { from, to }),
+      await callTool(mover, "marfa_move_items", { from, to }),
     );
     expect(preview.settings).toEqual([]);
 
@@ -2585,7 +2585,7 @@ describe("marfa_move_items", () => {
     );
 
     const error = toolError(
-      await callTool(schema, "marfa_move_items", {
+      await callTool(mover, "marfa_move_items", {
         from,
         to,
         confirm: preview.confirm,

@@ -554,17 +554,17 @@ describe("a type move that names the dry run it was agreed from", () => {
   const named = (settings: TypeSetting[] | undefined): string[] =>
     (settings ?? []).map((one) => `${String(one.id)} ${one.field}`).sort();
 
-  function mcpMoves(schema: Awaited<ReturnType<typeof connectMcp>>) {
+  function mcpMoves(mcp: Awaited<ReturnType<typeof connectMcp>>) {
     return {
       previewOf: async (from: string, to: string) =>
-        toolResult(await callTool(schema, "marfa_move_items", { from, to })),
+        toolResult(await callTool(mcp, "marfa_move_items", { from, to })),
       startedBy: async (
         from: string,
         to: string,
         confirm: unknown,
       ): Promise<string> => {
         const started = toolResult(
-          await callTool(schema, "marfa_move_items", { from, to, confirm }),
+          await callTool(mcp, "marfa_move_items", { from, to, confirm }),
         );
         const id = (started.job as { id: string }).id;
         queued.push(id);
@@ -650,9 +650,9 @@ describe("a type move that names the dry run it was agreed from", () => {
   it("rewrites only the settings a marfa_move_items preview listed, and answers each one made while it ran", async ({
     signal,
   }) => {
-    const schema = await connectMcp(server.apiUrl, server.workingKey);
+    const mcp = await connectMcp(server.apiUrl, server.workingKey);
     try {
-      const { previewOf, startedBy } = mcpMoves(schema);
+      const { previewOf, startedBy } = mcpMoves(mcp);
 
       const types = await oneDeal();
       const shown = await setting("view", { types: [types.deal] });
@@ -680,7 +680,7 @@ describe("a type move that names the dry run it was agreed from", () => {
         settings_rewritten: true,
       });
       const told = toolResult(
-        await callTool(schema, "marfa_move_items", { job_id: id }),
+        await callTool(mcp, "marfa_move_items", { job_id: id }),
       );
       const result = (told.job as { result: Record<string, unknown> }).result;
       expect(named(result.settings as TypeSetting[])).toEqual(
@@ -724,7 +724,7 @@ describe("a type move that names the dry run it was agreed from", () => {
         types: [calm.contract],
       });
     } finally {
-      await schema.close();
+      await mcp.close();
     }
   });
 
@@ -800,9 +800,9 @@ describe("a type move that names the dry run it was agreed from", () => {
   it("leaves a listed folder a marfa_move_items move can't rewrite, says why, and rewrites the other listed settings", async ({
     signal,
   }) => {
-    const schema = await connectMcp(server.apiUrl, server.workingKey);
+    const mcp = await connectMcp(server.apiUrl, server.workingKey);
     try {
-      const { previewOf, startedBy } = mcpMoves(schema);
+      const { previewOf, startedBy } = mcpMoves(mcp);
       // The folder gains a default of the old type, before the preview or
       // while the move is held. The folder refuses it beside a query naming
       // only the new type, unless the preview listed the default too.
@@ -829,7 +829,7 @@ describe("a type move that names the dry run it was agreed from", () => {
         const ended = await working.pollBulkActionToTerminal(id, signal);
         expect(ended.status, ended.error).toBe("completed");
         const told = toolResult(
-          await callTool(schema, "marfa_move_items", { job_id: id }),
+          await callTool(mcp, "marfa_move_items", { job_id: id }),
         );
         const result = (told.job as { result: Record<string, unknown> }).result;
         return { types, view, folder, hook, result };
@@ -875,7 +875,7 @@ describe("a type move that names the dry run it was agreed from", () => {
         defaults: { type: listed.types.contract },
       });
     } finally {
-      await schema.close();
+      await mcp.close();
     }
   });
 
@@ -928,9 +928,9 @@ describe("a type move that names the dry run it was agreed from", () => {
   it("leaves a listed view a marfa_move_items move can no longer rewrite, and rewrites the other listed settings", async ({
     signal,
   }) => {
-    const schema = await connectMcp(server.apiUrl, server.workingKey);
+    const mcp = await connectMcp(server.apiUrl, server.workingKey);
     try {
-      const { previewOf, startedBy } = mcpMoves(schema);
+      const { previewOf, startedBy } = mcpMoves(mcp);
       const types = await oneDeal();
       const shown = await setting("view", { types: [types.deal] });
       const changed = await setting("view", {
@@ -953,7 +953,7 @@ describe("a type move that names the dry run it was agreed from", () => {
       const ended = await working.pollBulkActionToTerminal(id, signal);
       expect(ended.status, ended.error).toBe("completed");
       const told = toolResult(
-        await callTool(schema, "marfa_move_items", { job_id: id }),
+        await callTool(mcp, "marfa_move_items", { job_id: id }),
       );
       const result = (told.job as { result: Record<string, unknown> }).result;
       expect(result).toMatchObject({ remaining: 0, settings_rewritten: true });
@@ -976,7 +976,7 @@ describe("a type move that names the dry run it was agreed from", () => {
       });
       expect((await settingsOf(changed)).query).toEqual({ filter });
     } finally {
-      await schema.close();
+      await mcp.close();
     }
   });
 

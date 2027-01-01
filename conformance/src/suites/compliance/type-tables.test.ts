@@ -731,10 +731,10 @@ describe("a key evolves a type's tables", () => {
 });
 
 describe("tables reach the other doors", () => {
-  async function withSchemaTool(
+  async function withTypeWriter(
     label: string,
     run: (
-      schema: Awaited<ReturnType<typeof connectMcp>>,
+      mcp: Awaited<ReturnType<typeof connectMcp>>,
       owner: MarfaClient,
     ) => Promise<void>,
   ) {
@@ -748,19 +748,19 @@ describe("tables reach the other doors", () => {
     expect(made.ok, JSON.stringify(made.error)).toBe(true);
     trackKey(ctx, made.data.id);
     const owner = new MarfaClient({ baseUrl: apiUrl, apiKey: made.data.key });
-    const schema = await connectMcp(apiUrl, made.data.key);
+    const mcp = await connectMcp(apiUrl, made.data.key);
     try {
-      await run(schema, owner);
+      await run(mcp, owner);
     } finally {
-      await schema.close();
+      await mcp.close();
     }
   }
 
   it("registers a type with tables through marfa_save_type, and refuses a table the server refuses", async () => {
-    await withSchemaTool("type-tables-mcp-register", async (schema, owner) => {
+    await withTypeWriter("type-tables-mcp-register", async (mcp, owner) => {
       const id = typeId("mcp");
       const registered = toolResult(
-        await callTool(schema, "marfa_save_type", {
+        await callTool(mcp, "marfa_save_type", {
           action: "register",
           id,
           fields: { title: { type: "string" } },
@@ -776,7 +776,7 @@ describe("tables reach the other doors", () => {
       expect(own.data.tables?.lines.columns.amount.type).toBe("number");
       ctx.trackedTypes.push({ id, createdBy: owner });
 
-      const refusedAnswer = await callTool(schema, "marfa_save_type", {
+      const refusedAnswer = await callTool(mcp, "marfa_save_type", {
         action: "register",
         id: typeId("mcp-refused"),
         fields: { title: { type: "string" } },
@@ -789,7 +789,7 @@ describe("tables reach the other doors", () => {
   });
 
   it("changes a type's tables through marfa_save_type, replacing a table by name, removing one with null and leaving the rest", async () => {
-    await withSchemaTool("type-tables-mcp-change", async (schema, owner) => {
+    await withTypeWriter("type-tables-mcp-change", async (mcp, owner) => {
       const id = typeId("mcp-change");
       const registered = await owner.registerType(
         declared(id, {
@@ -800,7 +800,7 @@ describe("tables reach the other doors", () => {
       ctx.trackedTypes.push({ id, createdBy: owner });
 
       const changed = toolResult(
-        await callTool(schema, "marfa_save_type", {
+        await callTool(mcp, "marfa_save_type", {
           action: "change",
           id,
           tables: {
@@ -818,7 +818,7 @@ describe("tables reach the other doors", () => {
       expect(tables.notes).toBeDefined();
 
       const kept = toolResult(
-        await callTool(schema, "marfa_save_type", {
+        await callTool(mcp, "marfa_save_type", {
           action: "change",
           id,
           label: "Ledger",
@@ -829,7 +829,7 @@ describe("tables reach the other doors", () => {
       ).toHaveLength(2);
 
       const removed = toolResult(
-        await callTool(schema, "marfa_save_type", {
+        await callTool(mcp, "marfa_save_type", {
           action: "change",
           id,
           tables: { lines: null, notes: null },
@@ -840,7 +840,7 @@ describe("tables reach the other doors", () => {
   });
 
   it("keeps the order of the fields and tables that remain when marfa_save_type removes one", async () => {
-    await withSchemaTool("type-tables-mcp-order", async (schema, owner) => {
+    await withTypeWriter("type-tables-mcp-order", async (mcp, owner) => {
       const id = typeId("mcp-order");
       const table = { columns: { amount: { type: "number" } } };
       const registered = await owner.registerType(
@@ -861,7 +861,7 @@ describe("tables reach the other doors", () => {
       ctx.trackedTypes.push({ id, createdBy: owner });
 
       toolResult(
-        await callTool(schema, "marfa_save_type", {
+        await callTool(mcp, "marfa_save_type", {
           action: "change",
           id,
           fields: { a: null },
