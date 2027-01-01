@@ -67,7 +67,9 @@ pub struct WebhookCreateArgs {
     /// An event name from the vocabulary, repeatable; `*` is refused.
     #[arg(long = "event", value_name = "EVENT", required = true)]
     pub events: Vec<String>,
-    /// Only events for items of this type.
+    /// Only events for items of this type or pattern. Without it, items of
+    /// hidden types (`system.*` and `app.*`) are left out: to hear them, name
+    /// the type, or a pattern under `app.`.
     #[arg(long = "type-filter", value_name = "TYPE")]
     pub type_filter: Option<String>,
     /// The secret deliveries are signed with. Omitted, the server mints one.

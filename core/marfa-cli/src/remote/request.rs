@@ -101,6 +101,22 @@ impl Request {
         }
     }
 
+    /// Adds `display` to what an item list names in `include`, in its body or its query.
+    pub fn displaying(mut self) -> Request {
+        if let Body::Json(body) = &mut self.body {
+            match body.get_mut("include").and_then(Value::as_array_mut) {
+                Some(list) => list.push("display".into()),
+                None => body["include"] = serde_json::json!(["display"]),
+            }
+        } else {
+            match self.query.iter_mut().find(|(key, _)| key == "include") {
+                Some((_, list)) => list.push_str(",display"),
+                None => return self.query("include", "display"),
+            }
+        }
+        self
+    }
+
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Request {
         self.headers.push((name.to_string(), value.into()));
         self

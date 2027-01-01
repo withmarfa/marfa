@@ -226,6 +226,24 @@ it("lists an app's data and deletes it in pages until none is left, and refuses 
   expect(after).toMatchObject({ types: [], data: [] });
 });
 
+it("deletes all of an app's data when nothing reads what it prints", async () => {
+  // More than one page, so a line is due between two of them.
+  const { vendor } = await appHolding(BIG);
+  const deleted = await local.run(
+    ["apps", "vendors", "data", "delete", vendor, "--confirm", "PURGE"],
+    { unread: { after: 0 } },
+  );
+  expect(deleted.code, deleted.stderr).toBe(0);
+  const after = await local.json<Listed>([
+    "apps",
+    "vendors",
+    "data",
+    "list",
+    vendor,
+  ]);
+  expect(after).toMatchObject({ types: [], data: [] });
+});
+
 it("lists and deletes another app's data with a sign-in approved for every app's own data, and says which access one without it lacks", async () => {
   const { vendor } = await appHolding(3);
   const list = ["apps", "vendors", "data", "list", vendor];

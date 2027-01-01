@@ -234,7 +234,11 @@ pub fn run(command: ViewsCommand, remote: &Remote, out: &Printer) -> Result<(), 
         ViewsCommand::Groups { id, time_zone } => groups_request(id, time_zone.as_deref())?,
     };
     let all = matches!(&command, ViewsCommand::Items { page, .. } if page.all);
-    let answer = remote.pages(&request, all)?;
+    let answer = if matches!(command, ViewsCommand::Items { .. }) {
+        super::displayed(remote, &request, all, out)?
+    } else {
+        remote.pages(&request, all)?
+    };
     if let ViewsCommand::Get { id } = &command
         && answer.pointer("/item/type").and_then(Value::as_str) != Some("system.view")
     {

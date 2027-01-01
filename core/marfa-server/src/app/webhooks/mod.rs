@@ -24,6 +24,7 @@ use super::events::fanout;
 use super::housekeeping::{self, DAY_MS};
 use super::items::Reader;
 use super::outbound::{self, Asker, Reach};
+use super::query::keeps_type;
 use super::refusal::{Code, Refusal, Result};
 use super::types::missing_field;
 use super::unit::Unit;
@@ -84,13 +85,15 @@ const SECRET_BYTES: usize = 32;
 const CURSOR_SCOPE: &str = "webhook-deliveries";
 
 fn selects(subscription: &Subscription, rules: &Rules, event_type: &str, type_id: &str) -> bool {
+    let named = subscription.type_filter.as_slice();
+    // A webhook has no `include`, so a pattern under `app.` asks for hidden types by itself.
+    let hidden = named
+        .iter()
+        .any(|filter| filter.starts_with("app.") && filter.ends_with(".*"));
     subscription.events.iter().any(|name| name == event_type)
         && (event_type.starts_with("edge.")
             || event_type == crate::app::attention::RAISED
-            || subscription
-                .type_filter
-                .as_deref()
-                .is_none_or(|filter| rules.matches(filter, type_id)))
+            || keeps_type(rules, named, hidden, type_id))
 }
 
 /// Log expiry cannot pass this position; `None` prevents expiry.

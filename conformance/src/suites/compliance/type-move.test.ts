@@ -515,12 +515,15 @@ describe("moving a type's items", () => {
     await item(deal, { name: "moved" });
     const folderId = await folder({ query: { types: [deal] } });
     const viewId = await view({ types: [deal] });
-    const hook = await client.createWebhook({
-      url: receiver.hookUrl("move-settings"),
-      events: ["item.updated"],
-    });
-    expect(hook.status, JSON.stringify(hook.error)).toBe(201);
-    trackWebhook(ctx, hook.data.id, client);
+    for (const type_filter of ["system.folder", "system.view"]) {
+      const hook = await client.createWebhook({
+        url: receiver.hookUrl("move-settings"),
+        events: ["item.updated"],
+        type_filter,
+      });
+      expect(hook.status, JSON.stringify(hook.error)).toBe(201);
+      trackWebhook(ctx, hook.data.id, client);
+    }
 
     const result = await move(deal, { to: contract }, signal);
     expect(result.settings_rewritten).toBe(true);

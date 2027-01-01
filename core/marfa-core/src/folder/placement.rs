@@ -252,7 +252,9 @@ impl Folder {
         let mut withheld = self.refused_placements()?;
         let due = state::bound_placement_due(&*self.core.conn()?)?;
         for bound in due {
-            if bound.held.is_some() || withheld.contains_key(&bound.item_id) {
+            if withheld.contains_key(&bound.item_id)
+                || super::lines::text_held(&*self.core.conn()?, &bound)?
+            {
                 continue;
             }
             let landed = self.landed(&bound.item_id)?;
@@ -283,7 +285,9 @@ impl Folder {
         let refused = self.refused_placements()?;
         let mut queued = false;
         for bound in due {
-            if bound.held.is_some() || !self.landed(&bound.item_id)? {
+            if super::lines::text_held(&*self.core.conn()?, &bound)?
+                || !self.landed(&bound.item_id)?
+            {
                 continue;
             }
             if self.settle_placement_due(&bound.item_id)? {

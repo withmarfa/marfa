@@ -572,6 +572,24 @@ describe("cloud link", () => {
   );
 });
 
+describe("cloud link with nothing reading it", () => {
+  it(
+    "starts the link and follows it to the end though nothing reads the notice before it",
+    async ({ signal }) => {
+      const r = await rig("cli-cloud-unread");
+      const linking = r.key.run(["cloud", "link", "--keep-sign-in-address"], {
+        unread: { after: 0 },
+      });
+      await r.cloud.waitFor("/link/start", signal);
+      r.cloud.approve();
+      const linked = await linking;
+      expect(linked.code, linked.stderr).toBe(0);
+      expect((await r.status()).state).toBe("linked");
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+});
+
 describe("cloud unlink", () => {
   it(
     "unlinks, says whether Marfa Cloud was told, cancels a link waiting for approval and answers when nothing is linked",

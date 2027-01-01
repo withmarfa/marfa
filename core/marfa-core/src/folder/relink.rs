@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::PullReport;
 use super::lines::BoundFiles;
-use super::{Folder, bytes_of, fields, state};
+use super::{Folder, bytes_of, fields, lines, state};
 use crate::body::resolve::{self, Names};
 use crate::body::rule;
 use crate::error::CoreError;
@@ -111,7 +111,7 @@ impl Folder {
         let Some(bound) = state::bound_to_item(&conn, host)? else {
             return Ok(None);
         };
-        if bound.held.is_some()
+        if lines::text_held(&conn, &bound)?
             || !bound.writes.queued.is_empty()
             || !bound.writes.refused.is_empty()
             || bound.writes.landing.is_some()

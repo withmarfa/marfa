@@ -796,6 +796,22 @@ When `POST /types` or `PUT /types/{id}` gives a field, or a member of `version_p
 
 **Tests:** `compliance/type-write-back.test.ts › lets its plugin's newer version install after a label changed`, `› stores no inherited field or policy member, and reads the same`, `› stores an inherited field that differs, and follows the parent again once it is sent as inherited`, `› stores only the policy members that differ`, `› compares with the nearest type above that gives the field`.
 
+### `types/inherited-order-kept`
+
+When `POST /types` or `PUT /types/{id}` leaves a field out of the stored type under `types/inherited-not-stored`, the server MUST keep the type's other fields in the order the write gave them.
+
+**Reason:** a new item answers its properties in the order of its type's fields (`items/property-order-create`), so that order is what a person sees.
+
+**Tests:** `compliance/type-write-back.test.ts › keeps the order of a type's own fields when it leaves an inherited one out`.
+
+### `types/save-type-removal-order`
+
+When the MCP tool `marfa_save_type` removes a field or a table from a type, the server MUST keep the type's other fields and tables in their order.
+
+**Reason:** a new item answers its properties in the order of its type's fields (`items/property-order-create`), so that order is what a person sees.
+
+**Tests:** `compliance/type-tables.test.ts › keeps the order of the fields and tables that remain when marfa_save_type removes one`.
+
 ### `types/inherited-by-meaning`
 
 When the server decides whether a definition gives a field exactly as the type inherits it, the server MUST treat as the same a member left out and its default, a `label` left out and the one the field reads as, a status field's `description` or `status_values` left out and the inherited one, and members given in another order.

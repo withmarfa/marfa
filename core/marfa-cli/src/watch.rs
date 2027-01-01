@@ -478,7 +478,7 @@ struct Say<'a> {
 impl Say<'_> {
     fn report(&self, value: Value, human: impl FnOnce() -> String) -> Result<(), CliError> {
         match self.dir {
-            None => output::report(&value, self.json, human),
+            None => output::stream_report(&value, self.json, human),
             Some(_) => self.line(value, human),
         }
     }

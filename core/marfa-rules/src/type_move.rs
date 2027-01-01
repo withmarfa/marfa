@@ -96,7 +96,7 @@ pub fn settings(
             field: "first_placement",
             reason: apart.then_some(Reason::PlacementConflict),
         });
-        placement.remove(from);
+        placement.shift_remove(from);
         placement.entry(to.to_string()).or_insert(directory);
     }
     moved
@@ -324,6 +324,21 @@ mod tests {
                 "defaults": { "type": "a.contract", "tags": ["kept"] },
                 "first_placement": { "core.note": "Notes", "a.contract": "Deals" },
             })
+        );
+    }
+
+    #[test]
+    fn keeps_the_other_placements_in_their_order() {
+        let done = moved(
+            Holder::Folder,
+            json!({ "first_placement": { "a.deal": "Deals", "core.note": "Notes", "core.task": "Tasks" } }),
+            false,
+        );
+        let placement = done.settings["first_placement"].as_object().unwrap();
+        assert!(
+            placement
+                .keys()
+                .eq(["core.note", "core.task", "a.contract"])
         );
     }
 

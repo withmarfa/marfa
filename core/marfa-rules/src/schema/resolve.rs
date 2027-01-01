@@ -337,7 +337,7 @@ pub fn read_back_free(
                 kept.insert(key.into(), value.clone());
             }
         }
-        out.remove("display_hints");
+        out.shift_remove("display_hints");
         if !kept.is_empty() {
             out.insert("display_hints".into(), Value::Object(kept));
         }

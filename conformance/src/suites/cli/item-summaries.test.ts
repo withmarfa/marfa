@@ -292,6 +292,53 @@ it("prints how many items have been deleted so far after each batch that has ano
   ]);
 });
 
+const binListed = () =>
+  cli
+    .viaSocket(server.controlSocket)
+    .json<{ data: unknown[] }>(["items", "bin", "list"]);
+
+it("empties the whole bin when its reader goes away after the first line", async () => {
+  // Three batches, so one still has a line to print after the reader has gone.
+  await fillBinThroughClient(430);
+  const emptied = await cli
+    .viaSocket(server.controlSocket)
+    .run(["items", "bin", "empty", "--confirm", "PURGE"], {
+      unread: { after: 1 },
+    });
+  expect(emptied.stdout).toContain("200 items deleted so far\n");
+  expect(emptied.code, emptied.stderr).toBe(0);
+  expect((await binListed()).data).toEqual([]);
+});
+
+it("empties the whole bin and exits 0 with standard output and standard error both closed", async () => {
+  await fillBinThroughClient(230);
+  const emptied = await cli
+    .viaSocket(server.controlSocket)
+    .run(["items", "bin", "empty", "--confirm", "PURGE"], {
+      unread: { after: 0, stderr: true },
+    });
+  expect(emptied.code).toBe(0);
+  expect((await binListed()).data).toEqual([]);
+});
+
+it("exits with the code an emptying earned when nothing reads what it prints", async () => {
+  await fillBinThroughClient(2);
+  const local = cli.viaSocket(server.controlSocket);
+  const empty = ["items", "bin", "empty", "--confirm", "PURGE"];
+  await server.setFault("fail:commit=item.purge");
+  try {
+    const read = await local.run(empty);
+    expect(read.code).not.toBe(0);
+    for (const stderr of [false, true]) {
+      await server.setFault("fail:commit=item.purge");
+      const unread = await local.run(empty, { unread: { after: 0, stderr } });
+      expect(unread.code).toBe(read.code);
+    }
+  } finally {
+    await server.clearFault();
+  }
+});
+
 it("exits 0 when no deletion was left unconfirmed", async () => {
   await fillBinThroughClient(3);
   const emptied = await emptyBin();

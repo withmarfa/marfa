@@ -330,7 +330,8 @@ describe("announcing rows", () => {
     const hidden = await itemOf(hiddenType);
     const type = await tableType({ about: { type: "item" } });
     const item = await itemOf(type);
-    const narrow = await tapStream(apiUrl, await keyFor({ [type]: "read" }));
+    const narrowKey = await keyFor({ [type]: "read" });
+    const narrow = await tapStream(apiUrl, narrowKey);
     const full = await tapStream(apiUrl, apiKey);
     try {
       await narrow.until(
@@ -341,8 +342,11 @@ describe("announcing rows", () => {
         (seen) => seen.some((e) => e.event === "stream_live"),
         "the full stream going live",
       );
+      // The withheld column is sent first, so losing it shows in the order of the rest.
       const written = await client.writeRows(item, "steps", {
-        operations: [{ op: "put", values: { count: 1, about: hidden } }],
+        operations: [
+          { op: "put", values: { about: hidden, count: 1, note: "n" } },
+        ],
       });
       expect(written.status, JSON.stringify(written.error)).toBe(200);
       const shown = (
@@ -355,11 +359,20 @@ describe("announcing rows", () => {
         values: { count: 1 },
         withheld: ["about"],
       });
-      expect(shown.rows[0]?.values).not.toHaveProperty("about");
+      expect(Object.keys(shown.rows[0]!.values!)).toEqual(["count", "note"]);
+      const read = await new MarfaClient({
+        baseUrl: apiUrl,
+        apiKey: narrowKey,
+      }).getRow(item, "steps", written.data.results[0]!.id);
+      expect(Object.keys(read.data.values)).toEqual(["count", "note"]);
       const whole = (
         await full.until((seen) => seen.some(rowsFor(item)), "the full frame")
       ).find(rowsFor(item))!.data as RowsFrame;
-      expect(whole.rows[0]?.values).toEqual({ count: 1, about: hidden });
+      expect(whole.rows[0]?.values).toEqual({
+        count: 1,
+        note: "n",
+        about: hidden,
+      });
       expect(whole.rows[0]).not.toHaveProperty("withheld");
       expect(JSON.stringify(whole)).not.toContain("item_types");
 

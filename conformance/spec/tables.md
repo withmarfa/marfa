@@ -636,6 +636,12 @@ When a `patch` sends `null` for a column, the server MUST remove the row's value
 
 **Tests:** `compliance/table-rows.test.ts › patches only the columns it names`.
 
+### `tables/rows-values-order`
+
+When the server answers a row without the value of a column that a `patch` cleared, or that it withholds from the credential, the server MUST keep the row's other values in their order.
+
+**Tests:** `compliance/table-rows.test.ts › keeps the order of a row's other values when a patch clears one`, `compliance/table-rows-events.test.ts › withholds an item column's id from a stream that may not read the item`.
+
 ### `tables/rows-patch-missing`
 
 If a `patch` names a row the table does not hold, then the server MUST answer `404 row_not_found`.

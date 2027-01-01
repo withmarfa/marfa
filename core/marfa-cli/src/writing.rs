@@ -16,6 +16,7 @@ pub fn chosen(origin: &str, name: &str) {
 }
 
 pub fn announce(origin: &str) {
+    crate::output::changing();
     #[cfg(test)]
     ANNOUNCED.with(|announced| announced.borrow_mut().push(origin.to_string()));
     let mut said = SAID

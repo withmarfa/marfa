@@ -55,7 +55,7 @@ pub fn manage_definition() -> Definition {
                 "events": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 },
                     "description": "The events to send, such as item.created. Required to make one." },
                 "type_filter": { "type": ["string", "null"],
-                    "description": "Send item events only for this type or pattern, such as `app.*`; null sends every type." },
+                    "description": "Send item events only for this type or pattern, such as `app.*`; null sends every type but the hidden ones under `system.` and `app.`." },
                 "active": { "type": "boolean", "description": "`false` pauses it. Only to change one." },
                 "confirm": { "type": "string", "minLength": 1,
                     "description": "The confirm token from the preview. Leave out to preview." },

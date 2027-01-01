@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::lines::{self, BoundFiles};
 use super::state::{self, Change, Line};
-use super::{ATTACHMENT_EDGE, LINK_EDGE, Settings, fields, render, settings_file};
+use super::{ATTACHMENT_EDGE, Folder, LINK_EDGE, Settings, fields, render, settings_file};
 use crate::Result;
 use crate::body::resolve::Names;
 use crate::wire::WireEdge;
@@ -50,6 +50,37 @@ pub(crate) fn refusals_met(
         }
     }
     Ok(())
+}
+
+impl Folder {
+    /// folder-sync/refused-link-edge-met: read at a pull, as the edge can reach the copy before the refusal does.
+    pub(super) fn settle_links_met(&self) -> Result<()> {
+        let records = state::records_refused(&*self.core.conn()?)?;
+        for mut record in records {
+            let catalog = crate::catalog::load(&*self.core.conn()?)?;
+            let path = record.written_at().to_string();
+            let bound = &mut record.bound;
+            let before = bound.writes.refused.len();
+            for refused in std::mem::take(&mut bound.writes.refused) {
+                let met = matches!(&refused.change, Change::Edge { line, shown: true }
+                    if !bound.lines.contains(line)
+                        && self.holds_edge(&bound.item_id, line)?
+                        && left_out_by_pull(
+                            &*self.core.conn()?,
+                            &catalog,
+                            (&bound.item_id, &path),
+                            line,
+                        )?);
+                if !met {
+                    bound.writes.refused.push(refused);
+                }
+            }
+            if bound.writes.refused.len() < before {
+                record.keep_writes(&*self.core.conn()?)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 // Whether a pull now leaves the line out because the body shows it (`folder-documents/body-edge-not-repeated`),

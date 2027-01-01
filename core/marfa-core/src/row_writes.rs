@@ -245,7 +245,7 @@ fn judge_rows(
                 Some(held) if row.exists == Some(true) => {
                     for (column, value) in values {
                         if value.is_null() {
-                            held.remove(column);
+                            held.shift_remove(column);
                         } else {
                             held.insert(column.clone(), value.clone());
                         }
@@ -629,7 +629,7 @@ fn apply(row: Option<Held>, ops: &[Op], id: &str, at: &str) -> Option<Held> {
             (Op::Patch { values, .. }, Some(mut before)) => {
                 for (column, value) in values {
                     if value.is_null() {
-                        before.values.remove(column);
+                        before.values.shift_remove(column);
                     } else {
                         before.values.insert(column.clone(), value.clone());
                     }
@@ -1164,7 +1164,7 @@ pub(crate) fn take_server_row(
         let row = row.map(|row| {
             let mut values = row.values.clone();
             for column in row.withheld {
-                values.remove(column);
+                values.shift_remove(column);
             }
             Held {
                 values,
@@ -1793,6 +1793,23 @@ mod tests {
         assert_eq!(put.values, values(json!({ "count": 3, "note": "a" })));
         assert_eq!(put.withheld, vec!["ref".to_string()]);
         assert_eq!(put.updated_at, "now");
+    }
+
+    #[test]
+    fn a_patch_that_clears_a_value_keeps_the_others_in_their_order() {
+        let id = "01a1b75e-2d9d-775a-930a-6b3d1207edae";
+        let held = Held {
+            values: values(json!({ "a": 1, "b": 2, "c": 3 })),
+            withheld: Vec::new(),
+            updated_at: "then".into(),
+            version: Some(1),
+        };
+        let patch = Op::Patch {
+            id: id.into(),
+            values: values(json!({ "a": null })),
+        };
+        let patched = apply(Some(held), &[patch], id, "now").unwrap();
+        assert!(patched.values.keys().eq(["b", "c"]));
     }
 
     #[test]

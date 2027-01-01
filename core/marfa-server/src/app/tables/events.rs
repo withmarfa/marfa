@@ -157,7 +157,7 @@ pub fn judged(
                     (None, _) => caller.may_read_every_type(),
                 };
                 if !sees {
-                    values.remove(&column);
+                    values.shift_remove(&column);
                     withheld.push(Value::String(column));
                 }
             }

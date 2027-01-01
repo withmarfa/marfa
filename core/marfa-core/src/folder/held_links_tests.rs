@@ -1,4 +1,7 @@
-use super::test_support::{ScannedDir, commits_during, scanned_folder_with};
+use super::test_support::{
+    ScannedDir, changed_elsewhere, commits_during, landed, queued_edge_writes, scanned_folder_with,
+    trashed_elsewhere,
+};
 use super::*;
 use crate::scripted::{Scripted, refusal};
 
@@ -410,5 +413,201 @@ fn a_scan_that_holds_a_file_outside_the_query_ends_copy_expired_where_its_link_f
         item_asked(&server, SECOND),
         0,
         "an id reached the other instance"
+    );
+}
+
+#[test]
+fn a_change_elsewhere_reaches_a_file_only_a_body_link_flags() {
+    for (text, arrives) in [
+        ("See [[Nobody]].\n", true),
+        ("---\nchild-of: \"[[Real]]\"\n---\nSee [[Nobody]].\n", true),
+        ("---\nchild-of: \"[[Nobody]]\"\n---\nSee this.\n", false),
+        (
+            "---\nchild-of: [\"[[Real]]\", \"[[Nobody]]\"]\n---\nSee [[Nobody]].\n",
+            false,
+        ),
+    ] {
+        let (dir, folder, _server) = online_folder(nothing_found());
+        std::fs::write(dir.path().join("Real.md"), "real\n").unwrap();
+        std::fs::write(dir.path().join("A.md"), text).unwrap();
+        folder.scan().unwrap();
+        let item = landed(&folder, "A.md");
+        landed(&folder, "Real.md");
+        let status = || {
+            let status = folder.status().unwrap();
+            let file = status.files.into_iter().find(|file| file.path == "A.md");
+            let file = file.unwrap();
+            (file.status, file.flag, file.reason.unwrap_or_default())
+        };
+        folder
+            .core
+            .conn()
+            .unwrap()
+            .execute("DELETE FROM queue", [])
+            .unwrap();
+        let said = if arrives { "in_step" } else { "held" };
+        let (before, flag, reason) = status();
+        assert_eq!((before, flag), (said, Some("edges")), "{text}");
+        assert!(reason.contains("[[Nobody]]"), "{text}: {reason}");
+
+        changed_elsewhere(&folder, &item, "Changed, see [[Nobody]].\n");
+        folder.pull().unwrap();
+        let found = std::fs::read_to_string(dir.path().join("A.md")).unwrap();
+        assert_eq!(found.contains("Changed"), arrives, "{text}: {found}");
+        assert_eq!(found.contains("child-of"), text.contains("child-of"));
+
+        for _ in 0..2 {
+            let (after, flag, reason) = status();
+            assert_eq!((after, flag), (said, Some("edges")), "{text}");
+            assert!(reason.contains("[[Nobody]]"), "{text}: {reason}");
+            folder.scan().unwrap();
+        }
+        if arrives {
+            let known = || {
+                let bound = state::bound_at(&folder.core.conn().unwrap(), "A.md");
+                let bases = bound.unwrap().unwrap().bases;
+                bases.last_known().unwrap().version
+            };
+            assert_eq!(known(), 2, "{text}");
+            changed_elsewhere(&folder, &item, "Changed, see [[Nobody]].\n");
+            folder.pull().unwrap();
+            assert_eq!(known(), 3, "{text}");
+
+            changed_elsewhere(&folder, &item, "No link.\n");
+            folder.pull().unwrap();
+            assert_eq!(status(), ("in_step", None, String::new()), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_link_or_line_taken_out_holds_its_note_until_every_link_names_an_item() {
+    for (text, shown) in [
+        ("See [[Real]] and [[Nobody]].\n", "[[Real]] and "),
+        (
+            "---\nreferences: \"[[Real]]\"\n---\nSee [[Nobody]].\n",
+            "references: \"[[Real]]\"\n",
+        ),
+    ] {
+        let (dir, folder, _server) = online_folder(nothing_found());
+        std::fs::write(dir.path().join("Real.md"), "real\n").unwrap();
+        std::fs::write(dir.path().join("A.md"), text).unwrap();
+        folder.scan().unwrap();
+        let item = landed(&folder, "A.md");
+        landed(&folder, "Real.md");
+        let edge = folder.core.edges_from(&item).unwrap();
+        let edge = edge.into_iter().find(|edge| edge.edge_type == LINK_EDGE);
+        let edge = edge.unwrap().id;
+        let answered = || {
+            let conn = folder.core.conn().unwrap();
+            conn.execute("DELETE FROM queue", []).unwrap();
+            let mut bound = state::bound_at(&conn, "A.md").unwrap().unwrap();
+            bound.writes.queued.clear();
+            state::bind(&conn, &bound).unwrap();
+        };
+        answered();
+        folder.pull().unwrap();
+        let written = std::fs::read_to_string(dir.path().join("A.md")).unwrap();
+        assert!(written.contains("marfa_version: 1"), "{written}");
+        let own = written.replace(shown, "");
+        std::fs::write(dir.path().join("A.md"), &own).unwrap();
+        folder.scan().unwrap();
+        landed(&folder, "A.md");
+        answered();
+
+        changed_elsewhere(&folder, &item, "See [[Nobody]]. More.\n");
+        for _ in 0..2 {
+            folder.pull().unwrap();
+            let found = std::fs::read_to_string(dir.path().join("A.md")).unwrap();
+            assert_eq!(found, own, "{text}");
+            assert_eq!(queued_edge_writes(&folder), [], "{text}");
+            let status = folder.status().unwrap();
+            let file = status.files.into_iter().find(|file| file.path == "A.md");
+            let file = file.unwrap();
+            assert_eq!((file.status, file.flag), ("held", Some("edges")), "{text}");
+            let reason = file.reason.unwrap();
+            assert!(
+                reason.contains("[[Nobody]]") && reason.contains("“Real” was taken out"),
+                "{text}: {reason}"
+            );
+            folder.scan().unwrap();
+        }
+
+        std::fs::write(dir.path().join("Nobody.md"), "somebody\n").unwrap();
+        folder.scan().unwrap();
+        let writes = queued_edge_writes(&folder);
+        assert!(
+            writes
+                .iter()
+                .any(|write| write.0 == "delete" && write.1 == edge),
+            "{text}: {writes:?}"
+        );
+    }
+}
+
+// A.md, flagged for its link to no item, and Real.md, both as a pull wrote them.
+fn pulled_beside_a_flagged_link() -> (ScannedDir, Folder, Scripted, [String; 2]) {
+    let (dir, folder, server) = online_folder(nothing_found());
+    std::fs::write(dir.path().join("Real.md"), "real\n").unwrap();
+    std::fs::write(dir.path().join("A.md"), "See [[Real]] and [[Nobody]].\n").unwrap();
+    folder.scan().unwrap();
+    let items = ["A.md", "Real.md"].map(|path| landed(&folder, path));
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM queue", [])
+        .unwrap();
+    changed_elsewhere(&folder, &items[0], "Now [[Real]] and [[Nobody]].\n");
+    changed_elsewhere(&folder, &items[1], "Now real.\n");
+    folder.pull().unwrap();
+    for path in ["A.md", "Real.md"] {
+        let written = std::fs::read_to_string(dir.path().join(path)).unwrap();
+        assert!(written.contains("Now "), "the witness: {written}");
+    }
+    assert!(held(&folder, "A.md").is_some(), "the witness: no flag");
+    (dir, folder, server, items)
+}
+
+#[test]
+fn a_flagged_file_goes_with_its_item_to_the_bin_unless_an_edit_of_it_is_unsent() {
+    for (edited, scanned) in [(false, false), (true, false), (true, true)] {
+        let (dir, folder, _server, [item, _]) = pulled_beside_a_flagged_link();
+        let file = dir.path().join("A.md");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        if edited {
+            text.push_str("mine\n");
+            std::fs::write(&file, &text).unwrap();
+        }
+        if scanned {
+            folder.scan().unwrap();
+        }
+        trashed_elsewhere(&folder, &item);
+        folder.pull().unwrap();
+        let left = std::fs::read_to_string(&file).ok();
+        assert_eq!(left, edited.then_some(text), "{edited} {scanned}");
+    }
+}
+
+#[test]
+fn a_held_files_status_says_that_an_item_it_links_to_is_in_the_bin() {
+    let (dir, folder, _server, [_, real]) = pulled_beside_a_flagged_link();
+    let file = dir.path().join("A.md");
+    let text = std::fs::read_to_string(&file).unwrap() + "mine\n";
+    std::fs::write(&file, &text).unwrap();
+    folder.scan().unwrap();
+    trashed_elsewhere(&folder, &real);
+    folder.pull().unwrap();
+    assert!(!dir.path().join("Real.md").exists(), "the witness");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    let status = folder.status().unwrap();
+    let file = status.files.into_iter().find(|file| file.path == "A.md");
+    let file = file.unwrap();
+    assert_eq!((file.status, file.flag), ("held", Some("edges")));
+    let reason = file.reason.unwrap();
+    assert!(
+        reason.contains("“Real”, which it links to, is in the bin")
+            && !reason.contains("was taken out"),
+        "{reason}"
     );
 }

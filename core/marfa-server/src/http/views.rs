@@ -50,10 +50,10 @@ pub(super) fn updating(id: String, sent: Map<String, Value>) -> Result<ViewChang
     }
     let version = version_of(&settings)?.unwrap_or_default();
     let fingerprint = fingerprint_of(&settings, "fingerprint", "version")?;
-    settings.remove("version");
-    settings.remove("fingerprint");
+    settings.shift_remove("version");
+    settings.shift_remove("fingerprint");
     let clear = if settings.get("group").is_some_and(Value::is_null) {
-        settings.remove("group");
+        settings.shift_remove("group");
         vec!["group".to_string()]
     } else {
         Vec::new()

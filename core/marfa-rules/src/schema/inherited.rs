@@ -102,7 +102,7 @@ fn insert(definition: &mut Obj, path: &[&str], name: &str, value: Value) {
 fn remove(definition: &mut Obj, path: &[&str], name: &str) {
     match path.split_first() {
         None => {
-            definition.remove(name);
+            definition.shift_remove(name);
         }
         Some((first, rest)) => {
             if let Some(Value::Object(held)) = definition.get_mut(*first) {
