@@ -5660,7 +5660,7 @@ If a device refuses a store `wrong_schema`, then a device MUST leave the store f
 
 When a device opens as a writer a store that records an earlier schema version than the one this build makes, and no earlier than the first version this build upgrades, a device MUST upgrade the store in place to this build's version before it reads it.
 
-**Reason:** from 0.1, a build opens every store an earlier build of 0.1 or later made, so an app that updates itself never strands the writes its store holds. A store an earlier build made before that version is refused (`device/wrong-schema`), and replaced or removed.
+**Reason:** an app that updates itself never strands the writes its store holds. The first version this build upgrades is schema version 11, which release 0.0.89 wrote. A store of a version before that, or later than this build's, is refused (`device/wrong-schema`), and replaced or removed.
 
 **Tests:** `device/store-upgrade.test.ts › upgrades in place the store release %s wrote, before it reads it`.
 

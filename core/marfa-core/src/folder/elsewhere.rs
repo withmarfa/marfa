@@ -274,7 +274,7 @@ impl Peer {
         self.bindings().is_some() && self.walked().partial.is_none()
     }
 
-    // The binding of a file that left with a refused change comes as `left_refused` gives it.
+    // The binding of a file that left with an unsent change comes as `left_unsent` gives it.
     fn records(
         &self,
         rows: impl FnOnce(&rusqlite::Connection) -> Result<Vec<state::Bound>>,
@@ -285,8 +285,10 @@ impl Peer {
             let read = conn.unchecked_transaction().ok()?;
             let mut found = rows(&read).ok()?;
             for bound in found.iter_mut().filter(|bound| !self.present(&bound.path)) {
-                if let Ok(Some(refused)) = super::drain::left_refused(&read, bound) {
-                    *bound = refused;
+                if let Ok(Some(mut unsent)) = super::drain::left_unsent(&read, bound)
+                    && self.finds_bytes(&mut unsent).is_some()
+                {
+                    *bound = unsent;
                 }
             }
             Some(found)
@@ -294,11 +296,19 @@ impl Peer {
         read().unwrap_or_default()
     }
 
+    fn finds_bytes(&self, unsent: &mut state::Bound) -> Option<()> {
+        let uploads = unsent.writes.repeats.iter_mut();
+        for (hash, at) in uploads.filter_map(|repeat| repeat.upload.as_mut()) {
+            *at = Some(self.folder.as_ref()?.core.cache().ok()?.held(hash).ok()??);
+        }
+        Some(())
+    }
+
     fn awaits(&self, file: &OnDisk, lost: &Lost<'_>, file_item: bool) -> bool {
         let bound = self.bound();
         let known_by_binding = match file.id.as_deref() {
             None => file_item || !carries_frontmatter(&file.path),
-            Some(id) => lost.refused && id == lost.item_id,
+            Some(id) => lost.unsent && id == lost.item_id,
         };
         known_by_binding
             && !bound.contains_key(&file.key)
@@ -552,8 +562,8 @@ pub(super) struct Lost<'a> {
     pub item_id: &'a str,
     pub identity: Option<&'a str>,
     pub content_hash: Option<&'a str>,
-    // Whether its binding has a change the server refused: `folder-files/moved-binding-kept`.
-    pub refused: bool,
+    // Whether its binding has a change the item may lack: `folder-files/moved-binding-kept`.
+    pub unsent: bool,
 }
 
 impl<'a> From<&'a state::Journaled> for Lost<'a> {
@@ -563,7 +573,7 @@ impl<'a> From<&'a state::Journaled> for Lost<'a> {
             item_id: &row.item_id,
             identity: row.identity.as_deref(),
             content_hash: row.content_hash.as_deref(),
-            refused: false,
+            unsent: false,
         }
     }
 }
@@ -575,7 +585,7 @@ impl<'a> From<&'a state::Bound> for Lost<'a> {
             item_id: &bound.item_id,
             identity: bound.identity.as_deref(),
             content_hash: Some(&bound.content_hash),
-            refused: false,
+            unsent: false,
         }
     }
 }
@@ -913,7 +923,7 @@ impl<'a> Peers<'a> {
             .max_by_key(|(_, bound)| known_to(bound))
     }
 
-    /// The record another directory on this machine holds of `item_id`: for the file at `mark`, which has left that directory, for one with the bytes `hash` that has left it with a refused change, or for a file of it with the bytes `hash` in a directory that follows `same`, the folder this one follows.
+    /// The record another directory on this machine holds of `item_id`: for the file at `mark`, which has left that directory, for one with the bytes `hash` that has left it with an unsent change, or for a file of it with the bytes `hash` in a directory that follows `same`, the folder this one follows.
     pub(super) fn record_of(
         &self,
         (mark, hash): (Option<&str>, &str),
@@ -945,8 +955,7 @@ impl<'a> Peers<'a> {
                 .find(|(peer, bound)| {
                     !bound.unproven()
                         && (!peer.follows_another(same)
-                            || bound.content_hash == state::UNTAKEN
-                                && Some(known_to(bound)) == last)
+                            || bound.carries_unsent() && Some(known_to(bound)) == last)
                 })
                 .map(|(_, bound)| bound)
         })

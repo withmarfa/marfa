@@ -21,7 +21,7 @@ use super::{
     captured_identities, carries_frontmatter, copy_refused, document, embeds, executable, fields,
     held_by_removal, held_until_reread, id_named, identity, is_document, landing, line_of, lines,
     local_admission_refusal, named_by_its_file, near_limit, one_per_name, placement, removal_holds,
-    stat_metadata, state, suited, swap_root, text_of, typed_title,
+    shown, stat_metadata, state, suited, swap_root, text_of, typed_title,
 };
 
 /// The files a removal's hold keeps waiting in one scan.
@@ -1745,14 +1745,15 @@ impl Folder {
                         if let Some(other) = self.replaced_at(&file.key, &item_id)? {
                             self.give_file_beside(&other, &file.key)?;
                         }
+                        let writes = self.take_over(&theirs);
+                        let Some(writes) = removal_waits.of(writes, &file.key, report)? else {
+                            continue;
+                        };
                         // Written bytes and own lines are judged against this folder's render, not the other's.
                         let bound = state::Bound {
                             path: file.key.clone(),
                             identity: file.recorded_mark(),
-                            writes: state::Writes {
-                                misread: theirs.writes.misread,
-                                ..state::Writes::default()
-                            },
+                            writes,
                             written_hash: None,
                             ..theirs
                         };
@@ -3360,6 +3361,13 @@ impl Folder {
                     waiting.insert(at, reason);
                 }
                 None if self.core.get(&theirs.item_id)?.is_some() => {
+                    let writes = match self.take_over(&theirs) {
+                        Err(error) if removal_holds(&error) => {
+                            waiting.insert(at, error.to_string());
+                            continue;
+                        }
+                        writes => writes?,
+                    };
                     taken.insert(theirs.item_id.clone());
                     claims[at] = Some(Claim {
                         left: None,
@@ -3367,10 +3375,7 @@ impl Folder {
                         bound: Some(state::Bound {
                             edit_line: None,
                             held: theirs.held.clone().filter(|_| theirs.unproven()),
-                            writes: state::Writes {
-                                misread: theirs.writes.misread,
-                                ..state::Writes::default()
-                            },
+                            writes,
                             ..theirs
                         }),
                     });
@@ -3404,6 +3409,56 @@ impl Folder {
             }
         }
         Ok((claims, waiting, replaced))
+    }
+
+    // folder-files/moved-unsent-change: queues the requests that wait where the file was, and gives what its binding here keeps.
+    fn take_over(&self, theirs: &state::Bound) -> Result<state::Writes> {
+        let left = &theirs.writes;
+        let held = match left.repeats.as_slice() {
+            [] => HashSet::new(),
+            repeats => {
+                let cache = self.core.cache()?;
+                // Until the uploads are queued, only this keeps their bytes from a trim.
+                let _held = cache.hold();
+                let uploads = repeats.iter().filter_map(|repeat| repeat.upload.as_ref());
+                let opened: std::io::Result<Vec<_>> = uploads
+                    .filter_map(|(_, at)| at.as_ref())
+                    .map(|at| Ok((at, std::fs::File::open(at)?)))
+                    .collect();
+                // Let go of there since: the change stays with that folder.
+                match opened {
+                    Err(_) => HashSet::new(),
+                    Ok(opened) => {
+                        for (at, bytes) in opened {
+                            cache.took(&cache.take_reader(at, bytes)?, true);
+                        }
+                        self.core.queueing(|tx| {
+                            let record = shown::shown(tx, &theirs.item_id)?.unwrap_or_default();
+                            if left.tags.is_some() && record.tags.is_none() {
+                                let tags = left.tags.clone();
+                                shown::keep(tx, &theirs.item_id, &shown::Shown { tags, ..record })?;
+                            }
+                            crate::store::queue_repeats(tx, repeats)
+                        })?
+                    }
+                }
+            }
+        };
+        let mut writes = state::Writes {
+            save: left.save,
+            queued: left.queued.clone(),
+            linked: left.linked.clone(),
+            misread: left.misread,
+            ..state::Writes::default()
+        };
+        if theirs.content_hash == state::UNTAKEN {
+            let edits = left.refused.iter();
+            let edits = edits.filter(|refused| refused.change == state::Change::Edit);
+            writes.refused = edits.cloned().collect();
+        }
+        writes.queued.retain(|write| held.contains(&write.id));
+        writes.linked.retain(|id| held.contains(id));
+        Ok(writes)
     }
 
     // With its carrying file gone, a file that names no item where a carried item was bound is that item's, saved anew.
@@ -4154,9 +4209,11 @@ impl Folder {
             journaled.into_iter().partition(state::Journaled::held);
         // folder-guards/removal-pause-stands, folder-guards/removal-pause-joins
         let paused = {
+            // folder-guards/removal-found-elsewhere
+            let goes = |row: &&state::Journaled| !left(row) && !row.arriving();
             let missing: BTreeSet<&str> = journaled
                 .iter()
-                .filter(|row| !left(row))
+                .filter(goes)
                 .map(|row| row.path.as_str())
                 .collect();
             let mut paths: BTreeSet<&str> = standing
@@ -4166,7 +4223,8 @@ impl Folder {
                 .collect();
             let removed = journaled
                 .iter()
-                .filter(|row| !waits(row) && !left(row))
+                .filter(goes)
+                .filter(|row| !waits(row))
                 .count();
             if !paths.is_empty() || settings.removal_threshold.exceeded(removed, of) {
                 paths.extend(missing);
@@ -4221,7 +4279,7 @@ impl Folder {
             if waits(&row)
                 || paused && !left(&row)
                 || !elapsed_past(&row.missing_since, now, RENAME_GRACE)
-                || matches!(row.kept, Some(state::Kept::Arriving)) && !look
+                || row.arriving() && !look
             {
                 continue;
             }
@@ -4421,13 +4479,13 @@ impl Folder {
             let holds = self.holds(item_id, settings, &sweep.members);
             let catalog = crate::catalog::load(&*self.core.conn()?)?;
             let file_item = bytes_of(&item, &catalog).is_some();
-            let refused = match &bound {
-                Some(bound) => super::drain::left_refused(&*self.core.conn()?, bound)?.is_some(),
+            let unsent = match &bound {
+                Some(bound) => super::drain::left_unsent(&*self.core.conn()?, bound)?.is_some(),
                 None => false,
             };
             let lost = match (&bound, &journaled) {
                 (Some(bound), _) => Lost {
-                    refused,
+                    unsent,
                     ..Lost::from(bound)
                 },
                 (None, Some(row)) => Lost::from(row),
@@ -4436,13 +4494,12 @@ impl Folder {
                     item_id,
                     identity: None,
                     content_hash: None,
-                    refused: false,
+                    unsent: false,
                 },
             };
             let among = if trash { Among::Readable } else { Among::Every };
             // Found where that folder had no file of the item, so the file it binds to the item since is this one.
-            let arrived =
-                matches!(&journaled, Some(row) if row.kept == Some(state::Kept::Arriving));
+            let arrived = journaled.as_ref().is_some_and(state::Journaled::arriving);
             let held_here = holds && !arrived;
             let look = match (peers.moved_to(&lost, held_here, file_item, among), away) {
                 (Look::Moved, _) => Look::Moved,
@@ -4465,6 +4522,11 @@ impl Folder {
                     return Ok(Missing::Arriving);
                 }
                 Look::Unsure(unsure) => return self.hold_missing(path, item_id, unsure),
+                // It counts toward a large removal from now on.
+                Look::Nowhere if arrived && matches!(letting, Letting::Sweep | Letting::Quick) => {
+                    state::journal_restart(&*self.core.conn()?, path, item_id)?;
+                    return Ok(Missing::Changed("the folder it moved to has it no more"));
+                }
                 Look::Nowhere if bound.as_ref().is_some_and(state::Bound::unproven) => {
                     if !trash {
                         state::journal_keep(&*self.core.conn()?, path, item_id, None)?;

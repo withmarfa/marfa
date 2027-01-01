@@ -1,6 +1,6 @@
 use crate::Result;
 use crate::error::CoreError;
-use crate::model::{Draft, EdgeDraft, WriteKind};
+use crate::model::{Draft, WriteKind};
 use crate::store;
 use marfa_rules::catalog::Catalog;
 
@@ -51,17 +51,7 @@ pub(crate) fn lay_queue_over(
                     }
                 }
             }
-            WriteKind::CreateEdge => {
-                let (id, draft) = EdgeDraft::from_payload(&store::payload_of(conn, &row.id)?)?;
-                if store::edge_ends(conn, &id)?.is_none()
-                    && store::takes_edge(conn, &draft.from_id, &draft.edge_type, whole)?
-                {
-                    let mut wire = draft.wire(&id);
-                    wire.created_at.clone_from(&row.queued_at);
-                    wire.updated_at.clone_from(&row.queued_at);
-                    store::upsert_edge(conn, &wire)?;
-                }
-            }
+            WriteKind::CreateEdge => store::lay_edge_create(conn, row, whole)?,
             _ => {}
         }
         if let Some(id) = row.edge_id.as_deref() {

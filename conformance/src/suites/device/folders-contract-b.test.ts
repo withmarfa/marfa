@@ -1136,6 +1136,31 @@ it("trashes no item whose file moved to a name the folder does not send", async 
   ).toEqual([row(1).item.id]);
 });
 
+it("trashes a note saved by replacing its file and then renamed to a name the folder does not send", async () => {
+  harness = await folderHarness("contract-b-replaced-skipped", {
+    items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
+    settings: unsent,
+  });
+  expect((await harness.folder.pull()).ok).toBe(true);
+  const { dir } = harness;
+  const at = (name: string) => join(dir, name);
+  // The witness: a file renamed without the save keeps its item.
+  renameSync(at("Note 1.md"), at("Note 1.bin"));
+  writeFileSync(
+    at("Note 0.new"),
+    `${readFileSync(at("Note 0.md"), "utf8")}more\n`,
+  );
+  renameSync(at("Note 0.new"), at("Note 0.md"));
+  renameSync(at("Note 0.md"), at("Note 0.bin"));
+  expect((await harness.folder.scan()).ok).toBe(true);
+  await pastTheGrace();
+  const swept = await harness.folder.scan();
+  expect(swept.ok && [swept.value.trashed, swept.value.carried]).toEqual([
+    ["Note 0.md"],
+    1,
+  ]);
+});
+
 it("flags a pull's item with the file that carries it, as no download", async () => {
   harness = await folderHarness("contract-b-pull-carried", {
     items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },

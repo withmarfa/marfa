@@ -6,7 +6,7 @@ use super::edge_types::EdgeTypes;
 use super::judge::Judging;
 use super::{
     Catalog, Folder, HashSet, Hold, Result, Serialize, Value, WriteKind, default_edges,
-    local_admission_refusal, over_limit_held, removal_holds, state, waited_on,
+    local_admission_refusal, over_limit_held, removal_holds, shown, state, waited_on,
 };
 use crate::drain::Cut;
 use crate::wire::WireWriteAnswer;
@@ -473,8 +473,8 @@ fn settle(
     take_off_answered(conn, bound, rows)
 }
 
-// folder-files/moved-refused-change: the record to send the file's change from, where the server refused it and the queue sends nothing of the file. A push cut off after the answer can leave the record unsettled.
-pub(super) fn left_refused(
+// folder-files/moved-unsent-change, folder-files/moved-refused-change: the record the file's next folder takes over, where the item may lack a change of the file. A push cut off after the answer can leave the record unsettled.
+pub(super) fn left_unsent(
     conn: &rusqlite::Connection,
     bound: &state::Bound,
 ) -> Result<Option<state::Bound>> {
@@ -488,14 +488,43 @@ pub(super) fn left_refused(
     }
     let shows = |bound: &state::Bound| bound.writes.refused.iter().any(|it| it.change.shown());
     let refused = shows(bound) || rows.iter().any(|row| row.verdict == Some(Verdict::Refused));
-    if !refused || bound.unproven() || rows.iter().any(state::unsent) {
+    if bound.unproven() || !refused && !rows.iter().any(state::unsent) {
         return Ok(None);
     }
+    let Some(repeats) = crate::store::repeats_of(conn, &rows)? else {
+        return Ok(None);
+    };
     let mut settled = bound.clone();
     let types = (&crate::catalog::load(conn)?, &EdgeTypes::load(conn)?);
     settle(conn, &mut settled, &rows, types)?;
-    settled.content_hash = state::UNTAKEN.into();
-    Ok(shows(&settled).then_some(settled))
+    settled.writes.repeats = repeats;
+    use state::Change::{AddTag, RemoveTag, State};
+    let mut refused = settled.writes.refused.iter().map(|it| &it.change);
+    let edit_waits = rows.iter().any(|row| {
+        row.kind == WriteKind::UpdateItem
+            && row.item_id.as_ref() == Some(&bound.item_id)
+            && state::unsent(row)
+    });
+    // The record counts a refused tag or state as sent, so with it the next folder would drop that line unsaid. Without an edit the file may not be written again, and the record would keep it when its item leaves.
+    if edit_waits && !refused.any(|change| matches!(change, AddTag(_) | RemoveTag(_) | State(_))) {
+        settled.writes.tags = shown::shown(conn, &bound.item_id)?.and_then(|shown| shown.tags);
+    }
+    // An edit that waits sends again what it carries of a refused one.
+    for queued in settled.writes.queued.clone() {
+        if let Some(row) = rows.iter().find(|row| row.id == queued.id)
+            && row.kind == WriteKind::UpdateItem
+            && row.item_id.as_ref() == Some(&bound.item_id)
+        {
+            let writes = &mut settled.writes;
+            writes.replace_refused(&state::Change::Edit, queued.save - 1, |field| {
+                basing::carries(&row.body, field)
+            });
+        }
+    }
+    if shows(&settled) {
+        settled.content_hash = state::UNTAKEN.into();
+    }
+    Ok(settled.carries_unsent().then_some(settled))
 }
 
 // The upload whose refusal refused `row` unsent: the server's reason is its answer.
