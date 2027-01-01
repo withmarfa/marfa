@@ -128,7 +128,7 @@ describe("scripts/prepare-cloudflared-move.sh", () => {
       };
     };
     const pushed = () => git("ls-remote", "origin");
-    return { git, run, pushed, origin };
+    return { git, run, pushed };
   }
 
   it.each([

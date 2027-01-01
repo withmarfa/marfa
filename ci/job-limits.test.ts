@@ -75,8 +75,7 @@ const LIMITS: Record<string, number> = {
   // The seed alone takes 15 to 45 minutes; each step has a budget of its own, and the test below holds the job to their sum.
   "benchmarks.yml:scale": 180,
   "benchmarks.yml:report-failure": 5,
-  // Downloads a release from outside, then the Go modules built into it.
-  "cloudflared-upkeep.yml:prepare": 10,
+  "cloudflared-upkeep.yml:prepare": 5,
   "cloudflared-upkeep.yml:report-failure": 5,
   "advisories.yml:advisories": 10,
   "advisories.yml:report-failure": 5,

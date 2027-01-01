@@ -27,7 +27,7 @@ jobs:
   prepare:
     name: Prepare a cloudflared move
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: write
       issues: write
