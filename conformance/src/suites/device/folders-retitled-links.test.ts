@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { refusal } from "../../device/marfa-answers.js";
 import type { FolderDoor } from "../../device/folder-door.js";
 import type { RecordedRequest } from "../../device/scripted-server.js";
 import type { DoorItem } from "../../device/folder-door.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
 import {
   KEY,
   folderHarness,
@@ -96,15 +97,14 @@ async function linked(
   expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
   const old = idIn(harness, "Old.md")!;
   const host = idIn(harness, "Host.md")!;
+  const body = text.slice(text.indexOf("---\n", 4) + 4);
   expect(heldEdges(edges)).toEqual(
-    (text === HOST
-      ? [`${host} about ${old}`, `${host} references ${old}`]
-      : [`${host} references ${old}`]
-    ).sort(),
+    [
+      ...(text.includes('about: "[[Old]]"') ? [`${host} about ${old}`] : []),
+      ...(body.includes("[[Old") ? [`${host} references ${old}`] : []),
+    ].sort(),
   );
-  expect(bodyOf(harness, "Host.md")).toBe(
-    text.slice(text.indexOf("---\n", 4) + 4),
-  );
+  expect(bodyOf(harness, "Host.md")).toBe(body);
   return { door: door!, edges, held, old, host };
 }
 
@@ -551,5 +551,33 @@ describe("a body link to a retitled item", () => {
       "the device's own rewrite stayed in the queue for a person to settle",
     ).toEqual([]);
     await settled(harness!);
+  });
+});
+
+describe("an edge line to a retitled item", () => {
+  it("stays deleted where its file was deleted before the item its edge line names got a new title", async () => {
+    const made = await linked(
+      "retitled-line-deleted",
+      undefined,
+      undefined,
+      '---\nabout: "[[Old]]"\n---\nWords.\n',
+    );
+    rmSync(join(harness!.dir, "Host.md"));
+    const journaled = await harness!.folder.scan();
+    expect(journaled.ok && journaled.value.missing).toBe(1);
+    retitleElsewhere(made, made.old, "New");
+    const pulled = await caughtUp(harness!);
+    expect(pulled.ok && pulled.value.revived).toBe(0);
+    expect(existsSync(join(harness!.dir, "New.md"))).toBe(true);
+    await pastTheGrace();
+    expect((await harness!.folder.scan()).ok).toBe(true);
+    const queued = await harness!.folder.device().queue();
+    expect(
+      queued.ok &&
+        queued.value
+          .filter((row) => row.kind === "delete_item")
+          .map((row) => row.item_id),
+    ).toEqual([made.host]);
+    expect(existsSync(join(harness!.dir, "Host.md"))).toBe(false);
   });
 });

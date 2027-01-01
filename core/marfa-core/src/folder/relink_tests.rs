@@ -1,8 +1,9 @@
 //! folder-documents/body-link-retitled
 
-use super::test_support::{ScannedDir, scanned_folder};
+use super::test_support::{ScannedDir, deletes_queued, past_the_grace, scanned_folder};
 use super::*;
 use crate::store::{self, testing};
+use serde_json::json;
 
 const TARGET: &str = "01a00000-0000-7000-8000-000000024371";
 const HOST: &str = "01a00000-0000-7000-8000-000000024372";
@@ -293,4 +294,179 @@ fn a_refusal_is_forgotten_once_a_rewrite_lands_or_the_document_leaves_the_copy()
         None,
         "the refusal outlived the rewrite that landed"
     );
+}
+
+const OTHER: &str = "01a00000-0000-7000-8000-000000024374";
+const PARENT: &str = "parent-of";
+
+enum Heard<'a> {
+    Renamed,
+    Pulled,
+    LinksUnread,
+    Added(&'a str, &'a str),
+    Ended(&'a str, &'a str),
+    Noted,
+    Tagged,
+    Body(&'a str),
+}
+
+fn comes_back(body: &str, edges: &[(&str, &str)], heard: &[Heard<'_>]) -> bool {
+    let (dir, folder) = linked_folder_with(&[(HOST, "Host.md", body)]);
+    let conn = || folder.core.conn().unwrap();
+    let put = |id: &str, version: i64, fields: Value, tags: &[String]| {
+        let conn = conn();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        let mut item = testing::note(id, "", "", "2026-01-01T00:00:00Z");
+        item.version = version;
+        item.properties = fields.as_object().unwrap().clone();
+        testing::put_event_item(&conn, &item, Some(tags), &catalog).unwrap();
+    };
+    let add = |kind: &str, other: &str| {
+        let (from, to) = if kind == PARENT {
+            (other, HOST)
+        } else {
+            (HOST, other)
+        };
+        let edge = testing::wire_edge(&format!("{kind}-{other}"), from, to, kind);
+        store::put_server_edge(&conn(), &edge).unwrap();
+    };
+    store::delete_edge(&conn(), &format!("references-{HOST}")).unwrap();
+    put(OTHER, 1, json!({ "title": "Other" }), &[]);
+    for (kind, other) in edges {
+        add(kind, other);
+    }
+    let mut host = json!({ "title": "Host", "body": body });
+    put(HOST, 2, host.clone(), &[]);
+    folder.pull().unwrap();
+    std::fs::remove_file(dir.path().join("Host.md")).unwrap();
+    folder.scan().unwrap();
+    for (version, heard) in (3..).zip(heard) {
+        let mut tags = Vec::new();
+        match heard {
+            Heard::Renamed => put(TARGET, 2, json!({ "title": "New" }), &[]),
+            Heard::Pulled => {
+                folder.pull().unwrap();
+            }
+            Heard::LinksUnread => {
+                let unread = "UPDATE body_names SET state = 'pending' WHERE item_id = ?1";
+                assert!(conn().execute(unread, [HOST]).unwrap() > 0);
+                continue;
+            }
+            Heard::Added(kind, other) => add(kind, other),
+            Heard::Ended(kind, other) => {
+                store::delete_edge(&conn(), &format!("{kind}-{other}")).unwrap();
+            }
+            Heard::Noted => host["notes"] = "Read it.".into(),
+            Heard::Tagged => tags.push("read".to_string()),
+            Heard::Body(body) => host["body"] = (*body).into(),
+        }
+        put(HOST, version, host.clone(), &tags);
+    }
+    folder.pull().unwrap();
+    let back = dir.path().join("Host.md").exists();
+    if !back {
+        past_the_grace(&folder, "Host.md");
+        folder.scan().unwrap();
+        assert_eq!(deletes_queued(&folder).len(), 1, "{body}");
+    }
+    back
+}
+
+/// folder-files/delete-unshown-change
+#[test]
+fn a_deleted_note_stays_deleted_when_an_item_its_edge_lines_name_was_renamed() {
+    use Heard::{LinksUnread, Pulled, Renamed};
+    for (body, edges, heard) in [
+        ("Words.\n", &[(PARENT, TARGET)][..], &[Renamed][..]),
+        (
+            "Words.\n",
+            &[("about", TARGET), ("about", OTHER)],
+            &[Renamed],
+        ),
+        (
+            "See [[Old]].\n",
+            &[(LINK_EDGE, TARGET)],
+            &[Renamed, Pulled, LinksUnread],
+        ),
+    ] {
+        assert!(!comes_back(body, edges, heard), "{body}{edges:?}");
+    }
+}
+
+/// folder-files/delete-remote-revives
+#[test]
+fn a_deleted_note_comes_back_when_more_than_a_name_in_its_edge_lines_changed() {
+    use Heard::{Added, Body, Ended, Noted, Renamed, Tagged};
+    let about = &[("about", TARGET)][..];
+    let linked = &[(LINK_EDGE, TARGET)][..];
+    for (case, body, edges, heard) in [
+        (
+            "added to a line",
+            "Words.\n",
+            about,
+            &[Renamed, Added("about", OTHER)][..],
+        ),
+        (
+            "added as a line",
+            "Words.\n",
+            about,
+            &[Renamed, Added("derived-from", OTHER)],
+        ),
+        (
+            "taken out of a line",
+            "Words.\n",
+            &[("about", TARGET), ("about", OTHER)],
+            &[Renamed, Ended("about", OTHER)],
+        ),
+        (
+            "the whole line gone",
+            "Words.\n",
+            about,
+            &[Renamed, Ended("about", TARGET)],
+        ),
+        (
+            "to another item, both linked in the body",
+            "See [[Old]] and [[Other]].\n",
+            &[("about", TARGET), (LINK_EDGE, TARGET), (LINK_EDGE, OTHER)],
+            &[Ended("about", TARGET), Added("about", OTHER)],
+        ),
+        (
+            "two lines exchanged",
+            "Words.\n",
+            &[("about", TARGET), ("derived-from", OTHER)],
+            &[
+                Ended("about", TARGET),
+                Ended("derived-from", OTHER),
+                Added("about", OTHER),
+                Added("derived-from", TARGET),
+            ],
+        ),
+        (
+            "to another type",
+            "Words.\n",
+            about,
+            &[
+                Renamed,
+                Ended("about", TARGET),
+                Added("derived-from", TARGET),
+            ],
+        ),
+        (
+            "a reference added beside a body link",
+            "See [[Old]].\n",
+            linked,
+            &[Renamed, Added(LINK_EDGE, OTHER)],
+        ),
+        ("a property", "Words.\n", about, &[Renamed, Noted]),
+        ("a tag", "Words.\n", about, &[Renamed, Tagged]),
+        ("the body", "Words.\n", about, &[Renamed, Body("More.\n")]),
+        (
+            "a rewritten link",
+            "See [[Old]].\n",
+            linked,
+            &[Renamed, Body("See [[New]].\n")],
+        ),
+    ] {
+        assert!(comes_back(body, edges, heard), "{case}");
+    }
 }

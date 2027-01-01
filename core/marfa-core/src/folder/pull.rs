@@ -80,6 +80,35 @@ fn only_its_line_differs(
     }
 }
 
+/// folder-files/delete-unshown-change
+fn renamed_lines_set_aside(
+    mut agreed: document::Presentation,
+    presented: &document::Presentation,
+    bound: &state::Bound,
+    (links, lines): (&[String], &[state::Line]),
+    edge_types: &EdgeTypes,
+) -> document::Presentation {
+    for (field, value) in presented.front() {
+        if !edge_types.is_name(field) {
+            continue;
+        }
+        let in_field = |line: &&state::Line| {
+            let edge = edge_types.get(&line.edge_type);
+            edge.and_then(|edge| edge.name_at(line.end)) == Some(field)
+        };
+        // A body link whose name answers to nothing yet is rendered as a line of its edge.
+        let items = |links: &[String], lines: &[state::Line]| -> HashSet<String> {
+            let linked = links.iter().filter(|_| field == super::LINK_EDGE);
+            let lines = lines.iter().filter(in_field).map(|line| &line.other);
+            lines.chain(linked).cloned().collect()
+        };
+        if items(&bound.links, &bound.lines) == items(links, lines) {
+            agreed = agreed.with(field, Some(value.clone()));
+        }
+    }
+    agreed
+}
+
 fn journaled_for(conn: &rusqlite::Connection, path: &str, item_id: &str) -> Result<bool> {
     Ok(state::journaled_at(conn, path, item_id)?.is_some())
 }
@@ -3025,6 +3054,8 @@ impl Folder {
             presented.with(field, None)
         });
         let agreed = self.untaken_set_aside(agreed, &presented, item, bound, line, edge_types)?;
+        let shown = (&rendered.links[..], &rendered.lines[..]);
+        let agreed = renamed_lines_set_aside(agreed, &presented, bound, shown, edge_types);
         Ok(agreed.agrees(&presented, edge_types))
     }
 
