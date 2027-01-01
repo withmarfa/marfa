@@ -8,9 +8,15 @@ import {
   tempFolder,
   unlockAndRemove,
 } from "./temp-folder.js";
-import { sweepRunFolders, sweepSocketRoot } from "./stale-folders.js";
+import {
+  sweepRunFolders,
+  sweepSocketRoot,
+  sweepStaleImages,
+} from "./stale-folders.js";
 
 export default function listRunFolders(): () => void {
+  // Before the folders: a folder removed with its image attached leaves the disk behind.
+  sweepStaleImages();
   sweepRunFolders();
   sweepSocketRoot();
   joinRunList(() => {
