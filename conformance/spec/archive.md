@@ -1740,7 +1740,7 @@ If an archive records an item in a state that its type's lifecycle cannot produc
 
 ### `archive/archived-before-trash`
 
-When an archive carries an item that was `archived` when another item's trash took it to the bin, the server MUST write `archived_before_trash: true` on the item's line, beside `item`.
+When an archive carries an item that was `archived` when a release that keeps that state moved it to the bin with another item, the server MUST write `archived_before_trash: true` on the item's line, beside `item`.
 
 **Reason:** the instance that reads the archive then brings the item back `archived` (`items/restore-archive-marks-state`). No operation's answer and no event carries the field.
 

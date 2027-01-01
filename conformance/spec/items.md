@@ -2448,7 +2448,7 @@ When a restore, or a transition out of the bin on its own operation or in a bulk
 
 ### `items/restore-state`
 
-When a restore, or a transition out of the bin on its own operation or in a bulk action, moves an item and brings back another with it, the server MUST move the other item to the state, `active` or `archived`, that it had when it went to the bin.
+When a restore, or a transition out of the bin on its own operation or in a bulk action, moves an item and brings back another with it, the server MUST move the other item to the state, `active` or `archived`, that it had when it went to the bin, unless `items/restore-state-unkept` applies to it.
 
 **Reason:** a person who trashed a project by mistake does not archive again by hand what they had archived beneath it, and a connector does not take an item it archived for one the owner wants back.
 
