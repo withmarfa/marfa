@@ -1471,11 +1471,7 @@ async fn beating_write(
 #[tokio::test]
 async fn a_write_behind_a_job_that_keeps_beating_waits_until_it_ends() {
     let folder = folder();
-    let db = Arc::new(open_waiting(
-        &folder.file,
-        Arc::default(),
-        UNDER_THE_WATCH,
-    ));
+    let db = Arc::new(open_waiting(&folder.file, Arc::default(), UNDER_THE_WATCH));
     let (write, release) = beating_write(&db).await;
     let mut behind = tokio::spawn({
         let db = db.clone();
@@ -1509,11 +1505,7 @@ async fn a_write_behind_a_job_that_stopped_beating_meets_its_budget() {
 #[tokio::test]
 async fn a_write_behind_a_held_job_waits_without_a_beat_until_the_hold_is_dropped() {
     let folder = folder();
-    let db = Arc::new(open_waiting(
-        &folder.file,
-        Arc::default(),
-        UNDER_THE_WATCH,
-    ));
+    let db = Arc::new(open_waiting(&folder.file, Arc::default(), UNDER_THE_WATCH));
     let (holding, held) = tokio::sync::oneshot::channel();
     let (release, released) = mpsc::channel::<()>();
     let pulse = db.pulse();
