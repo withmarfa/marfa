@@ -381,16 +381,14 @@ impl Editor<'_> {
                 } else {
                     String::new()
                 };
-                pieces.push((rendered, tail));
+                pieces.push((rendered, tail, Some(i)));
             } else {
-                pieces.push(if flow {
-                    (json(desired), String::new())
+                let piece = if flow {
+                    json(desired)
                 } else {
-                    (
-                        format!("- {}{}", json(desired), self.newline),
-                        String::new(),
-                    )
-                });
+                    format!("- {}{}", json(desired), self.newline)
+                };
+                pieces.push((piece, String::new(), None));
             }
         }
         let (span, text) = if flow {
@@ -404,7 +402,13 @@ impl Editor<'_> {
                         .last()
                         .is_some_and(|last| n.start_byte() >= last.end_byte())
             });
-            for (i, (piece, tail)) in pieces.iter().enumerate() {
+            for (i, (piece, tail, from)) in pieces.iter().enumerate() {
+                // Two values that sat side by side keep what the person put between them.
+                if text.ends_with(',')
+                    && (from.is_none() || *from != pieces[i - 1].2.map(|before| before + 1))
+                {
+                    text.push(' ');
+                }
                 text.push_str(piece);
                 if i + 1 < pieces.len() || trailing {
                     text.push(',');
@@ -418,7 +422,7 @@ impl Editor<'_> {
                 node.start_byte()..end,
                 pieces
                     .into_iter()
-                    .map(|(piece, _)| piece)
+                    .map(|(piece, ..)| piece)
                     .collect::<Vec<_>>()
                     .join(&indent),
             )
@@ -667,4 +671,34 @@ fn apply(source: &str, mut edits: Vec<Edit>) -> Result<String> {
     }
     result.push_str(&source[end..]);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_value_new_to_an_inline_list_is_written_after_a_comma_and_a_space() {
+        for (list, old, new, written) in [
+            ("[a, b]", &["a", "b"][..], &["a", "b", "c"][..], "[a, b, c]"),
+            ("[a,b]", &["a", "b"], &["a", "b", "c"], "[a,b, c]"),
+            ("[]", &[], &["a", "c"], "[a, c]"),
+            ("[a]", &["a"], &["c", "a"], "[c, a]"),
+            ("[a,b]", &["a", "b"], &["b", "c"], "[b, c]"),
+            ("[a, b,]", &["a", "b"], &["a", "b", "c"], "[a, b, c,]"),
+            ("[a,b]", &["a", "b"], &["d", "b"], "[d,b]"),
+        ] {
+            assert_eq!(
+                super::write(
+                    &format!("tags: {list}\n"),
+                    &json!({ "tags": old }),
+                    &json!({ "tags": new }),
+                    "\n",
+                )
+                .unwrap(),
+                format!("tags: {written}\n"),
+                "{list} to {new:?}"
+            );
+        }
+    }
 }
