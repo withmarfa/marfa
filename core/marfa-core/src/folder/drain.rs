@@ -788,7 +788,14 @@ impl Folder {
         }
         let settled = (|| {
             self.make_edges_gone_before_their_move()?;
-            let (gave_way, mut withdrawn) = self.settle_placements(&mut report, watched)?;
+            let (mut gave_way, mut withdrawn, moved) =
+                self.settle_placements(&mut report, watched)?;
+            if moved {
+                self.drain_remaking(&one, &mut report)?;
+                let (later, left, _) = self.settle_placements(&mut report, watched)?;
+                gave_way += later;
+                withdrawn.extend(left);
+            }
             // After the refusals and give-ways that settle a copy's placement, before the pull.
             self.place_landed_copies()?;
             self.keep_wait(&report)?;
