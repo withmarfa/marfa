@@ -157,12 +157,20 @@ fn open_with(file: &Path, faults: Arc<Faults>) -> Db {
 const PATIENCE: Duration = Duration::from_secs(10);
 
 fn open_patiently(file: &Path, faults: Arc<Faults>) -> Db {
-    let patient = Options {
-        write_wait: PATIENCE,
+    open_waiting(file, faults, PATIENCE)
+}
+
+fn open_waiting(file: &Path, faults: Arc<Faults>, write_wait: Duration) -> Db {
+    let waiting = Options {
+        write_wait,
         ..options(file, ONE)
     };
-    db_open(&patient, faults).map_err(|f| f.message).unwrap()
+    db_open(&waiting, faults).map_err(|f| f.message).unwrap()
 }
+
+// Shorter than the time the beating and held tests watch a queued write, so that only the beat
+// or the hold keeps it waiting, and long enough for a loaded machine to keep beating within it.
+const UNDER_THE_WATCH: Duration = Duration::from_secs(1);
 
 fn refused(file: &Path, migrations: &'static [Migration]) -> Failure {
     match db_open(&options(file, migrations), Arc::default()) {
@@ -1434,7 +1442,6 @@ async fn long_write(db: &Arc<Db>, naps: u32) -> tokio::task::JoinHandle<Result<(
     write
 }
 
-/// The job ticks until `release` is dropped, with no sleep between beats.
 async fn beating_write(
     db: &Arc<Db>,
 ) -> (
@@ -1449,14 +1456,9 @@ async fn beating_write(
         writing
             .write(WRITE, move |_| {
                 let _ = holding.send(());
-                loop {
+                let beat = Duration::from_millis(10);
+                while released.recv_timeout(beat) == Err(mpsc::RecvTimeoutError::Timeout) {
                     pulse.tick();
-                    if !matches!(
-                        released.try_recv(),
-                        Err(std::sync::mpsc::TryRecvError::Empty)
-                    ) {
-                        break;
-                    }
                 }
                 Ok(())
             })
@@ -1469,7 +1471,11 @@ async fn beating_write(
 #[tokio::test]
 async fn a_write_behind_a_job_that_keeps_beating_waits_until_it_ends() {
     let folder = folder();
-    let db = Arc::new(open(&folder.file));
+    let db = Arc::new(open_waiting(
+        &folder.file,
+        Arc::default(),
+        UNDER_THE_WATCH,
+    ));
     let (write, release) = beating_write(&db).await;
     let mut behind = tokio::spawn({
         let db = db.clone();
@@ -1481,6 +1487,8 @@ async fn a_write_behind_a_job_that_keeps_beating_waits_until_it_ends() {
         held.is_err(),
         "a write behind a beating job was refused or finished early: {held:?}"
     );
+    // Nothing beats during the commit that follows the release, however slow the disk.
+    let _over_the_commit = db.pulse().hold();
     drop(release);
     behind.await.unwrap().unwrap();
     write.await.unwrap().unwrap();
@@ -1501,7 +1509,11 @@ async fn a_write_behind_a_job_that_stopped_beating_meets_its_budget() {
 #[tokio::test]
 async fn a_write_behind_a_held_job_waits_without_a_beat_until_the_hold_is_dropped() {
     let folder = folder();
-    let db = Arc::new(open(&folder.file));
+    let db = Arc::new(open_waiting(
+        &folder.file,
+        Arc::default(),
+        UNDER_THE_WATCH,
+    ));
     let (holding, held) = tokio::sync::oneshot::channel();
     let (release, released) = mpsc::channel::<()>();
     let pulse = db.pulse();
@@ -1525,6 +1537,8 @@ async fn a_write_behind_a_held_job_waits_without_a_beat_until_the_hold_is_droppe
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     assert!(!behind.is_finished());
 
+    // The job's hold ends before its commit, which nothing else covers.
+    let _over_the_commit = db.pulse().hold();
     release.send(()).unwrap();
     write.await.unwrap().unwrap();
     behind.await.unwrap().unwrap();
