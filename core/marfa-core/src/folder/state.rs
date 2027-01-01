@@ -541,7 +541,7 @@ pub fn unpin_if_unheld(conn: &Connection, item_id: &str) -> Result<(), CoreError
 
 const EDGE_END: &str = "folder_edge_end:";
 const MADE: &str = "made";
-/// The server answered that it does not hold the item or will not show it, which stands until it gives the item. The folder has no pin on it.
+// The server answered that it does not hold the item or will not show it, which stands until it gives the item. The folder has no pin on it.
 const ABSENT: &str = "absent";
 
 /// A key range rather than `LIKE`, so the key's index answers it; `prefix` must end in `:`, the byte just below `;`.
