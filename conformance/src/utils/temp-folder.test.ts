@@ -169,10 +169,11 @@ describe("removing what a run made", () => {
     () => {
       const root = tempFolder("marfa-temp-folder-stale-");
       const dead = spawnSync(process.execPath, ["-e", ""]).pid;
-      const left = attachImage(join(root, `marfa-r-${String(dead)}-abc123`));
       const live = attachImage(
         join(root, `marfa-r-${String(process.pid)}-abc123`),
       );
+      // Last, since the setup of any other run on this machine sweeps it too.
+      const left = attachImage(join(root, `marfa-r-${String(dead)}-abc123`));
       detachImageAtCleanup(left.mount);
       detachImageAtCleanup(live.mount);
       // As a run's temporary folder removed from outside leaves it: the file is gone and the disk is not.
