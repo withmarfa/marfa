@@ -149,6 +149,46 @@ it("refuses a queued undo to active once another device has restored and archive
   expect(await shown(a, id)).toBe("archived");
 });
 
+it.each([
+  ["restored the item's parent", false],
+  ["restored and archived the item", true],
+])(
+  "goes on showing the item archived after a refused undo to active, where the device had heard that another one %s",
+  async (_, byName) => {
+    const parent = await note("heard parent");
+    const id = await note("heard child");
+    const edge = await client.createEdge({
+      from_id: parent,
+      to_id: id,
+      edge_type: "parent-of",
+    });
+    expect(edge.ok, JSON.stringify(edge.error)).toBe(true);
+    expect((await client.transitionItem(id, "archived")).ok).toBe(true);
+    const a = await device("heard");
+    expect((await client.deleteItem(parent)).ok).toBe(true);
+    value(await a.catchUp());
+    expect(await shown(a, id)).toBe("trashed");
+
+    const undo = value(await a.transitionItem(id, "active"));
+    expect(undo.body).toEqual({ state: "active", from: "trashed" });
+    expect((await client.restoreItem(byName ? id : parent)).ok).toBe(true);
+    if (byName)
+      expect((await client.transitionItem(id, "archived")).ok).toBe(true);
+    value(await a.catchUp());
+    expect(await shown(a, id)).toBe("archived");
+
+    const report = value(await a.drain());
+    expect(
+      report.verdicts.find((row) => row.id === undo.id),
+      JSON.stringify(report),
+    ).toMatchObject({ verdict: "refused", reason: "state_conflict" });
+    expect(await serverState(id)).toBe("archived");
+    expect(await shown(a, id)).toBe("archived");
+    value(await a.catchUp());
+    expect(await shown(a, id)).toBe("archived");
+  },
+);
+
 it("shows the server's state beneath a waiting transition whose from the item has left", async () => {
   const id = await note("laid transition");
   const a = await device("laid", [id]);

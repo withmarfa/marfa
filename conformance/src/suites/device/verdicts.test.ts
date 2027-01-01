@@ -979,6 +979,69 @@ describe("the server did not take the write", () => {
     ).toBe(2);
   });
 
+  it("refused: shows a transition out of the bin as it was asked until a read-back succeeds, and then the archived item the server holds, older than the copy's", async () => {
+    const properties = { title: "held", body: "held" };
+    harness = await hydratedHarness("verdicts-state-conflict-older", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              ...HELD,
+              state: "trashed",
+              trashed_at: "2026-01-03T00:00:00.000Z",
+              updated_at: "2026-01-03T00:00:00.000Z",
+              properties,
+            },
+          },
+        ],
+      },
+    });
+    const moved = await harness.device.transitionItem(HELD.id, "active");
+    expect(moved.ok, JSON.stringify(moved)).toBe(true);
+    harness.server.answer(
+      "POST",
+      /^\/items\/[^/]+\/transition$/,
+      refusal(409, "state_conflict", "The item is archived, not trashed.", {
+        expected: "trashed",
+        actual: "archived",
+      }),
+    );
+    scriptWrites(harness.server, {
+      read: [
+        refusal(503, "write_contention", "the write lock is busy"),
+        answers.updated(
+          wireItem({
+            ...HELD,
+            state: "archived",
+            updated_at: "2026-01-02T00:00:00.000Z",
+            properties,
+          }),
+        ),
+      ],
+    });
+    const shown = async (): Promise<string | undefined> => {
+      const rows = await harness!.device.list({
+        allStates: true,
+        filter: `id eq "${HELD.id}"`,
+      });
+      expect(rows.ok, JSON.stringify(rows)).toBe(true);
+      return rows.ok ? rows.value[0]?.state : undefined;
+    };
+
+    const drained = await harness.device.drain();
+    expect(drained.ok, JSON.stringify(drained)).toBe(true);
+    if (!drained.ok) return;
+    expect(drained.value.verdicts[0]).toMatchObject({
+      verdict: "refused",
+      reason: "state_conflict",
+    });
+    expect(await shown()).toBe("active");
+
+    const again = await harness.device.drain();
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    expect(await shown()).toBe("archived");
+  });
+
   it("refused: takes a read-back answered 400 invalid_id as the server holding no such item", async () => {
     harness = await hydratedHarness("verdicts-refused-invalid-id", {
       items: held(),

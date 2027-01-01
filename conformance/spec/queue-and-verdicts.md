@@ -760,7 +760,7 @@ When the server answers a transition `409 state_conflict`, other than a write `d
 
 **Reason:** the copy showed the move while the write waited, and a copy that kept showing it would offer the person an item the server holds elsewhere, such as one in the bin. A refusal produces no event, so only a read-back tells the copy the server's state. Until one succeeds, the copy keeps the state it showed (`queue-and-verdicts/refused-read-fails`), and a later drain reads the item again.
 
-**Tests:** `device/transition-from-live.test.ts › refuses a queued unarchive once another device has trashed the item, and leaves it and what its trash took in the bin`, `› refuses a queued undo to active once another device has restored and archived the item, which stays archived`, `device/verdicts.test.ts › refused: keeps the copy's state after a transition refused state_conflict until a read-back succeeds`.
+**Tests:** `device/transition-from-live.test.ts › refuses a queued unarchive once another device has trashed the item, and leaves it and what its trash took in the bin`, `› refuses a queued undo to active once another device has restored and archived the item, which stays archived`, `› goes on showing the item archived after a refused undo to active, where the device had heard that another one %s`, `device/verdicts.test.ts › refused: keeps the copy's state after a transition refused state_conflict until a read-back succeeds`, `› refused: shows a transition out of the bin as it was asked until a read-back succeeds, and then the archived item the server holds, older than the copy's`.
 
 ### `queue-and-verdicts/write-in-bin-refused`
 
@@ -1390,7 +1390,7 @@ If the read after a refusal meets an environmental failure, then a device MUST k
 
 **Reason:** the refusal is recorded before the read, so a read that fails never sends the write again, and the copy changes only on a read the server answered (`device/read-back-keeps-verdict`).
 
-**Tests:** `device/verdicts.test.ts › refused: preserves the local item until a fresh read succeeds at the next drain`, `› refused: keeps the copy's state after a transition refused state_conflict until a read-back succeeds`.
+**Tests:** `device/verdicts.test.ts › refused: preserves the local item until a fresh read succeeds at the next drain`, `› refused: keeps the copy's state after a transition refused state_conflict until a read-back succeeds`, `› refused: shows a transition out of the bin as it was asked until a read-back succeeds, and then the archived item the server holds, older than the copy's`.
 
 ### `queue-and-verdicts/refused-item-absent`
 
