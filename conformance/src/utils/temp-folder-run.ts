@@ -15,7 +15,7 @@ import {
 } from "./stale-folders.js";
 
 export default function listRunFolders(): () => void {
-  // Before the folders: a folder removed with its image attached leaves the disk behind.
+  // Before the folders: one with a volume still mounted in it cannot be removed.
   sweepStaleImages();
   sweepRunFolders();
   sweepSocketRoot();
