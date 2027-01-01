@@ -1732,6 +1732,18 @@ impl Folder {
                 .map(|bound| bound.writes.unattached.clone())
                 .unwrap_or_default(),
             had_lines,
+            held: bound
+                .and_then(|bound| bound.held.as_ref())
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            ask_again: bound
+                .into_iter()
+                .flat_map(|bound| &bound.writes.refused)
+                .filter_map(|refused| match &refused.change {
+                    state::Change::Edge { line, shown: true } => Some(line.clone()),
+                    _ => None,
+                })
+                .collect(),
             shown,
             names_original,
             embeds: Vec::new(),
@@ -2052,6 +2064,8 @@ mod item_record_tests;
 mod judge_tests;
 #[cfg(test)]
 mod judged_in_watch_tests;
+#[cfg(test)]
+mod kept_lines_tests;
 #[cfg(test)]
 mod late_embed_tests;
 

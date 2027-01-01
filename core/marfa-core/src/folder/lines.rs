@@ -45,6 +45,9 @@ pub(super) struct EdgeWork {
     pub had_embeds: Vec<String>,
     pub had_unattached: Vec<String>,
     pub had_lines: Vec<Line>,
+    pub held: String,
+    // Asked for again though the record has them: what was refused, or never asked for.
+    pub ask_again: BTreeSet<Line>,
     pub shown: Shown,
     pub names_original: bool,
     pub embeds: Vec<OnDisk>,
@@ -601,6 +604,7 @@ impl Folder {
             .filter(|edge| edge.edge_type == LINK_EDGE && edge.from_id == item_id)
             .collect();
         let mut named: Vec<String> = Vec::new();
+        let mut awaiting: BTreeSet<String> = BTreeSet::new();
         let mut links_resolved = true;
         let links = if removals.is_some() {
             &[][..]
@@ -626,8 +630,15 @@ impl Folder {
             };
             match settled(resolved, raw, "body", &mut reasons, &mut unresolved) {
                 Some((id, _)) if id == item_id => {}
-                Some((id, _)) if !named.contains(&id) => named.push(id),
-                Some(_) => {}
+                Some((id, _)) => {
+                    // A pull records a link that names an item before any edge of it.
+                    if work.held.contains(&format!("[[{raw}]] in its body")) {
+                        awaiting.insert(id.clone());
+                    }
+                    if !named.contains(&id) {
+                        named.push(id);
+                    }
+                }
                 None => links_resolved = false,
             }
         }
@@ -795,9 +806,16 @@ impl Folder {
                 }
             }
             let held: Vec<String> = current.iter().map(|edge| other_of(edge)).collect();
+            // folder-documents/edge-removed-stays
+            let gone = |id: &String| {
+                work.unchanged
+                    && had.contains(id)
+                    && !awaiting.contains(id)
+                    && !work.ask_again.contains(&line_of(edge_type, end, id))
+            };
             let adds: Vec<&String> = wanted
                 .iter()
-                .filter(|id| !held.contains(id))
+                .filter(|id| !held.contains(id) && !gone(id))
                 .filter(|id| {
                     let line = line_of(edge_type, end, id);
                     let taken_out =

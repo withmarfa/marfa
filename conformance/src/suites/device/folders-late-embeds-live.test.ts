@@ -277,3 +277,15 @@ it.each([
     expect(existsSync(join(there.dir, "Note.md"))).toBe(true);
   },
 );
+
+it("makes the edges of a note's link and edge line in the push after one that stopped once it took in the note", async () => {
+  const { here, save, joined } = await twoCopies();
+  save("Real.md", "real\n");
+  value(await here.push());
+  save("Note.md", '---\nabout: "[[Real]]"\n---\n[[Real]]\n');
+  await expect(
+    withFault("crash-after-item-made=Note.md", () => here.push()),
+  ).rejects.toThrow(/could not be run/);
+  value(await here.push());
+  expect(types(await joined("Real.md"))).toEqual(["about", "references"]);
+});

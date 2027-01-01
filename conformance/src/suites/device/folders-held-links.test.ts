@@ -352,6 +352,37 @@ describe("links held until their target exists", () => {
     );
   });
 
+  it("leaves a link removed elsewhere removed while another link of the note names no item", async () => {
+    const { edgeElsewhere, door } = await seed();
+    put("Real.md", "Real.\n");
+    put("Ticket.md", '---\nabout: "[[Real]]"\n---\nSee [[Plan]].\n');
+    await push();
+    await push();
+    expect(edges()).toEqual([
+      `create ${created("Ticket")} about ${created("Real")}`,
+    ]);
+
+    const removed = [...door.edges.values()].find(
+      (edge) => edge.edge_type === "about",
+    );
+    expect(removed, "the witness").toBeDefined();
+    edgeElsewhere("edge.deleted", removed!);
+    // A watch hears of the removal before the scan that reads the file, as here.
+    const heard = await folder!.folder.device().catchUp();
+    expect(heard.ok, JSON.stringify(heard)).toBe(true);
+    await push();
+    expect(text("Ticket.md")).not.toContain("about:");
+
+    put("Plan.md", "The plan.\n");
+    await push();
+    await push();
+    expect(edges()).toEqual([
+      `create ${created("Ticket")} about ${created("Real")}`,
+      `create ${created("Ticket")} references ${created("Plan")}`,
+    ]);
+    expect((await fileAt("Ticket.md")).flag).toBeUndefined();
+  });
+
   it("resolves a link once its target, created on another device, is pulled in", async () => {
     const { elsewhere } = await seed();
     put("Ticket.md", '---\nabout: "[[Remote]]"\n---\nbody\n');

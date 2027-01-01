@@ -1846,6 +1846,15 @@ impl Folder {
                         let unchanged = || -> Result<EdgeWork> {
                             let mut pending = self.edge_work(file, &item_id, Some(&bound))?;
                             pending.unchanged = true;
+                            // folder-documents/embed-rederived
+                            if reread {
+                                let embeds = pending.had_embeds.iter().map(|id| state::Line {
+                                    edge_type: super::LINK_EDGE.into(),
+                                    end: marfa_rules::catalog::End::From,
+                                    other: id.clone(),
+                                });
+                                pending.ask_again.extend(embeds);
+                            }
                             pending.refused_lookups = bound.writes.refused_lookups.clone();
                             Ok(pending)
                         };
