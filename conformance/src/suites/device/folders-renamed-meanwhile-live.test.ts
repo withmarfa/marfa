@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -213,5 +219,83 @@ it.for([
       });
     }
     expect(await notes()).toHaveLength(names.length);
+  },
+);
+
+const MOVES = [
+  ["renamed", "![](image.png)", "Trips/bridge.png"],
+  ["moved to another directory", "![](image.png)", "Pictures/image.png"],
+  ["moved and renamed", "![](image.png)", "Pictures/bridge.png"],
+  ["renamed and embedded by name", "![[image.png]]", "Trips/bridge.png"],
+] as const;
+
+it.for(MOVES)(
+  "keeps a picture %s where a person put it, on each directory",
+  async ([, embed, to]) => {
+    const folder = await notesFolder();
+    const mine = await directory(folder, {
+      "Trips/Lisbon.md": `${embed}\n`,
+      "Trips/image.png": "the bridge",
+    });
+    const theirs = await directory(folder);
+    const placements = async () =>
+      (await client.listItemBackrefs(folder, { edge_type: "in-folder" })).data
+        .data;
+    const first = await placements();
+    const [note, picture] = ["Trips/Lisbon.md", "Trips/image.png"].map((path) =>
+      first.find((edge) => edge.properties?.path === path),
+    );
+    for (const edge of [note!, picture!]) trackItem(ctx, edge.from_id);
+    const pictures = ({ dir }: CliFolder) =>
+      readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((path) =>
+        path.endsWith(".png"),
+      );
+    expect(pictures(theirs)).toEqual(["Trips/image.png"]);
+
+    mkdirSync(dirname(join(mine.dir, to)), { recursive: true });
+    renameSync(join(mine.dir, "Trips/image.png"), join(mine.dir, to));
+    value(await mine.push());
+    for (const at of [theirs, mine, theirs, mine]) {
+      const { pull } = value(await at.push());
+      expect(pictures(at)).toEqual([to]);
+      expect(pull?.embeds).toEqual([
+        expect.objectContaining({ path: "Trips/Lisbon.md", flag: "embed" }),
+      ]);
+    }
+    const stays = async (directories: CliFolder[]) => {
+      for (const at of directories) {
+        value(await at.push());
+        expect(pictures(at)).toEqual([to]);
+      }
+      // Version 2 is the move itself: a path written back and then put right would raise it.
+      expect(await placements()).toContainEqual(
+        expect.objectContaining({
+          from_id: picture!.from_id,
+          version: 2,
+          properties: expect.objectContaining({ path: to }) as unknown,
+        }),
+      );
+    };
+    await stays([theirs, mine]);
+
+    const path = join(theirs.dir, "Trips/Lisbon.md");
+    const again = await directory(folder, {
+      "Trips/Lisbon.md": readFileSync(path, "utf8"),
+      [to]: "the bridge",
+    });
+    await stays([again, mine]);
+
+    expect((await client.deleteItem(note!.from_id)).ok).toBe(true);
+    value(await mine.push());
+    expect(pictures(mine)).toEqual([]);
+    expect((await client.restoreItem(note!.from_id)).ok).toBe(true);
+    await stays([mine, theirs, mine]);
+
+    writeFileSync(path, `${readFileSync(path, "utf8")}More words.\n`);
+    await stays([theirs, mine]);
+    const { data } = (
+      await client.listItemEdges(note!.from_id, { edge_type: "references" })
+    ).data;
+    expect(data.map((edge) => edge.to_id)).toEqual([picture!.from_id]);
   },
 );

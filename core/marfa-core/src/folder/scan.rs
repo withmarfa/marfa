@@ -1453,6 +1453,18 @@ impl Folder {
         let judged_names = OnceCell::new();
         let peers = OnceCell::new();
 
+        let lists = settings.lists()?;
+        let follow = |bound: &state::Bound, file: &Scanned| {
+            let embeds = shown.get(&file.key).map_or(&[][..], Vec::as_slice);
+            self.place_by_text(
+                bound,
+                (file, embeds),
+                &scan.snapshot,
+                &lists,
+                catalog,
+                &withheld,
+            )
+        };
         for (at, (file, claim)) in files.iter().zip(claims).enumerate() {
             if let Some(gone) = self.root_gone() {
                 report.root_gone = Some(gone);
@@ -1878,6 +1890,10 @@ impl Folder {
                         }
                         continue;
                     }
+                    let followed = follow(&bound, file);
+                    if removal_waits.of(followed, &file.key, report)?.is_none() {
+                        continue;
+                    }
                     let updated = self.queue_update(
                         &item_id,
                         Some(&bound),
@@ -1977,6 +1993,10 @@ impl Folder {
                         unsettled.insert(file.key.clone());
                     }
                     let file = rewritten.as_ref().unwrap_or(file);
+                    let followed = follow(&bound, file);
+                    if removal_waits.of(followed, &file.key, report)?.is_none() {
+                        continue;
+                    }
                     let updated = self.queue_update(
                         &item_id,
                         Some(&bound),
