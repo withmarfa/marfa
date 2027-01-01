@@ -127,7 +127,7 @@ export interface paths {
         put?: never;
         /**
          * Restore an item
-         * @description Restores a trashed item to `active`, along with every item its trash took through a cascading edge such as `parent-of`. Items that were already in the trash before then stay there.
+         * @description Restores a trashed item to `active`, along with every item its trash took through a cascading edge such as `parent-of`, each `active` or `archived` as it was. Items that were already in the trash before then stay there.
          */
         post: operations["restoreItem"];
         delete?: never;

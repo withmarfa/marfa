@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { archiveLines, editLineFile, ndjson } from "../../utils/archive.js";
+import { instanceIdOf } from "../../utils/backups.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { tempFolder } from "../../utils/temp-folder.js";
 
 let origin: FreshServer;
 let destination: FreshServer;
@@ -288,6 +290,172 @@ describe("a restore of an archive that names an item it does not hold", () => {
     expect((await target.restoreItem(held.parent)).ok).toBe(true);
     expect((await stateOf(target, held.child)).state).toBe("trashed");
   });
+});
+
+async function archivedBin(client: MarfaClient) {
+  const parent = await note(client, "parent");
+  const kept = await note(client, "archived child");
+  const plain = await note(client, "active child");
+  const alone = await note(client, "archived, trashed alone");
+  for (const to_id of [kept, plain]) {
+    const made = await client.createEdge({
+      from_id: parent,
+      to_id,
+      edge_type: "parent-of",
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+  }
+  for (const id of [kept, alone]) {
+    expect((await client.transitionItem(id, "archived")).ok).toBe(true);
+  }
+  expect((await client.deleteItem(alone)).ok).toBe(true);
+  expect((await client.deleteItem(parent)).ok).toBe(true);
+  return { parent, kept, plain, alone };
+}
+
+const recorded = (archive: Uint8Array, id: string) =>
+  archiveLines<{ item: { id: string }; archived_before_trash?: unknown }>(
+    archive,
+    "items",
+  ).find((line) => line.item.id === id);
+
+function withArchivedBefore(
+  archive: Uint8Array,
+  id: string,
+  edit: (line: Record<string, unknown>) => void,
+): Uint8Array {
+  return editLineFile(archive, "items", (text) =>
+    ndjson(
+      text
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => {
+          const parsed = JSON.parse(line) as { item: { id: string } };
+          if (parsed.item.id === id) edit(parsed);
+          return parsed;
+        }),
+    ),
+  );
+}
+
+describe("an archive of an item that was archived when a cascade trashed it", () => {
+  it("records archived_before_trash on its line and on no other, and brings it back archived after a restore into a fresh server", async () => {
+    const source = working(origin);
+    const held = await archivedBin(source);
+    const archive = await archiveOf(source);
+    expect(recorded(archive, held.kept)?.archived_before_trash).toBe(true);
+    for (const id of [held.parent, held.plain, held.alone]) {
+      expect(recorded(archive, id), id).toBeDefined();
+      expect(recorded(archive, id), id).not.toHaveProperty(
+        "archived_before_trash",
+      );
+    }
+    expect(await stateOf(source, held.kept)).not.toHaveProperty(
+      "archived_before_trash",
+    );
+
+    const restored = await owner(destination).restoreArchive(archive);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    const target = working(destination);
+    expect(
+      recorded(await archiveOf(target), held.kept)?.archived_before_trash,
+    ).toBe(true);
+    expect((await target.restoreItem(held.parent)).ok).toBe(true);
+    expect((await target.restoreItem(held.alone)).ok).toBe(true);
+    expect((await stateOf(target, held.kept)).state).toBe("archived");
+    for (const id of [held.parent, held.plain, held.alone]) {
+      expect((await stateOf(target, id)).state, id).toBe("active");
+    }
+    expect(recorded(await archiveOf(target), held.kept)).not.toHaveProperty(
+      "archived_before_trash",
+    );
+  });
+
+  it("brings the item back active where its line records no archived_before_trash", async () => {
+    const source = working(origin);
+    const held = await archivedBin(source);
+    const plain = withArchivedBefore(
+      await archiveOf(source),
+      held.kept,
+      (line) => {
+        expect(line.archived_before_trash).toBe(true);
+        delete line.archived_before_trash;
+      },
+    );
+    const restored = await owner(destination).restoreArchive(plain);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    const target = working(destination);
+    expect((await target.restoreItem(held.parent)).ok).toBe(true);
+    expect((await stateOf(target, held.kept)).state).toBe("active");
+  });
+
+  it.each([
+    ["false", false, "kept"],
+    ["null", null, "kept"],
+    ["text", "true", "kept"],
+    ["true on an item trashed on its own", true, "alone"],
+  ] as const)(
+    "refuses a line that records archived_before_trash as %s, naming the line and the field, and writes nothing",
+    async (_what, value, on) => {
+      const source = working(origin);
+      const held = await archivedBin(source);
+      const archive = await archiveOf(source);
+      const refused = await owner(destination).restoreArchive(
+        withArchivedBefore(archive, held[on], (line) => {
+          line.archived_before_trash = value;
+        }),
+      );
+      expect(refused.status, JSON.stringify(refused.error)).toBe(400);
+      expect(refused.error?.error.code).toBe("validation_error");
+      expect(refused.error?.error.details).toMatchObject({
+        field: "archived_before_trash",
+        item_id: held[on],
+        line: expect.any(Number),
+      });
+      expect(
+        (await working(destination).getItem(held.parent, "any")).status,
+      ).toBe(404);
+
+      // The witness: the archive as exported restores.
+      const whole = await owner(destination).restoreArchive(archive);
+      expect(whole.status, JSON.stringify(whole.error)).toBe(200);
+      expect(whole.data.imported).toBe(4);
+    },
+  );
+});
+
+describe("a backup of an item that was archived when a cascade trashed it", () => {
+  it(
+    "brings the item back archived after a restore of the backup into a fresh server",
+    async () => {
+      const folder = tempFolder("marfa-archived-backup-");
+      const store = {
+        MARFA_OBJECT_STORE_BUCKET: "",
+        MARFA_BACKUP_PATH: folder,
+        MARFA_BACKUP_INTERVAL_SECONDS: "0",
+      };
+      const saved = await bootFreshServer("archived-backup-origin", store);
+      const fresh = await bootFreshServer("archived-backup-fresh", store);
+      try {
+        const held = await archivedBin(working(saved));
+        const run = await owner(saved).runBackup();
+        expect(run.status, JSON.stringify(run.error)).toBe(200);
+        const restored = await owner(fresh).restoreBackup(
+          await instanceIdOf(saved),
+          run.data.backup.name,
+        );
+        expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+        const target = working(fresh);
+        expect((await stateOf(target, held.kept)).state).toBe("trashed");
+        expect((await target.restoreItem(held.parent)).ok).toBe(true);
+        expect((await stateOf(target, held.kept)).state).toBe("archived");
+        expect((await stateOf(target, held.plain)).state).toBe("active");
+      } finally {
+        await Promise.all([saved.stop(), fresh.stop()]);
+      }
+    },
+    3 * FRESH_SERVER_TIMEOUT_MS,
+  );
 });
 
 describe("a restore of a part a with-hosts edge took into the bin", () => {

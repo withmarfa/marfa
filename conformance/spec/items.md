@@ -2404,15 +2404,25 @@ When the server purges an item in the bin, the server MUST carry on its `item.pu
 
 ### `items/restore`
 
-When `POST /items/{id}/restore` names an item in the bin, the server MUST move it to `active`.
+When `POST /items/{id}/restore` names an item in the bin, the server MUST move it to `active`, whatever state it had before the bin.
 
-**Tests:** `correctness/trash.test.ts › deleted item can be restored`.
+**Reason:** naming an item is a choice to make it active. What comes back with it comes back as it was (`items/restore-state`).
+
+**Tests:** `correctness/trash.test.ts › deleted item can be restored`, `compliance/restore-state.test.ts › is active for an archived item trashed on its own and restored by its ID`, `› is active for an archived child restored by its ID while its parent stays in the bin, and as it was for what lies beneath it`.
 
 ### `items/restore-announced`
 
-When a restore or a transition out of the bin moves an item to `active`, the server MUST announce `item.restored` for it.
+When a restore or a transition out of the bin moves an item out of the bin, the server MUST announce `item.restored` for it.
 
 **Tests:** `compliance/events-contract.test.ts › announces item.restored when a trashed item comes back`, `› announces item.restored for an item a transition out of the bin brings back, at any depth`, `› announces item.restored for the item a transition out of the bin names`, `compliance/cascade-marks.test.ts › names the item moved on each item a transition out of the bin brings back, only to a key that may read its type`, `› names the item moved on each item a bulk transition out of the bin brings back, only to a key that may read its type`.
+
+### `items/restore-announced-state`
+
+When the server announces `item.restored`, the server MUST carry on the event's item the `state` the item came back to.
+
+**Reason:** the event is how a client learns that an item came back `archived`. The server announces no `item.state_changed` for it.
+
+**Tests:** `compliance/restore-state.test.ts › is the one it had when its parent or host took it, at every depth, by %s, on the item and on its item.restored`.
 
 ### `items/restore-live`
 
@@ -2432,9 +2442,37 @@ If `POST /items/{id}/restore` names a `version` the item no longer holds, then t
 
 When a restore, or a transition out of the bin on its own operation or in a bulk action, moves an item, the server MUST bring back every item that item's trash took through a cascading edge at every depth, and no item already in the bin when that trash ran.
 
-**Reason:** a person who trashed a project by mistake gets it back whole, and nothing they had trashed before comes back with it. The parts that come back with a host are `edges/parts-restore`.
+**Reason:** a person who trashed a project by mistake gets it back whole, and nothing they had trashed before comes back with it. The state each item comes back to is `items/restore-state`, and the parts that come back with a host are `edges/parts-restore`.
 
 **Tests:** `correctness/edges/edges-cascade.test.ts › restoring a parent brings back what its trash took, at every depth, and nothing trashed on its own`, `› does not restore with a parent a child that left the bin and was trashed on its own since`, `› a transition out of the bin brings back what the trash took, as a restore does`, `compliance/events-contract.test.ts › announces item.restored for an item the restore of its parent brings back`, `› announces item.restored for an item a transition out of the bin brings back, at any depth`, `compliance/bulk.test.ts › restores an item and what its trash took in one transition, counting each item once`.
+
+### `items/restore-state`
+
+When a restore, or a transition out of the bin on its own operation or in a bulk action, moves an item and brings back another with it, the server MUST move the other item to the state, `active` or `archived`, that it had when it went to the bin, unless `items/restore-state-unkept` applies to it.
+
+**Reason:** a person who trashed a project by mistake does not archive again by hand what they had archived beneath it, and a connector does not take an item it archived for one the owner wants back.
+
+**Tests:** `compliance/restore-state.test.ts › is the one it had when its parent or host took it, at every depth, by %s, on the item and on its item.restored`, `› is active for an archived child restored by its ID while its parent stays in the bin, and as it was for what lies beneath it`, `› is as it was for what lies beneath an item restored after the item whose trash took both is purged`, `› is the one a late part had when an edge took it to its host in the bin`, `› is the one it had for a key that may not read the type of the item whose trash took it`, `compliance/restore-cascade-marks.test.ts › brings the item back archived after a restore of the backup into a fresh server`.
+
+### `items/restore-state-unkept`
+
+When a restore or a transition out of the bin brings back an item it did not name, and a release that kept no earlier state put that item in the bin, the server MUST move the item to `active`.
+
+**Tests:** `compliance/upgrade-from-release.test.ts › brings back active an item that v0.0.90 left in the bin with its parent, and as it was one a later trash takes`.
+
+### `items/restore-audited`
+
+When `POST /items/{id}/restore` or `POST /items/{id}/transition` brings back an item it did not name, the server MUST record an audit entry for that item whose `details` hold `from_state` `trashed` and, as `to_state`, the state the item came back to.
+
+**Tests:** `compliance/restore-state.test.ts › is in the audit entry of each item a restore or a transition brings back`.
+
+### `items/restore-bulk-order`
+
+When a bulk transition out of the bin matches an item and the item whose trash took it, the server MUST bring the first back with the second, and not as an item the action names.
+
+**Reason:** the bin lists the newest first, so a job that kept that order would name most children before their parent and make them `active` (`items/restore`). Where the action does not match the item whose trash took two others, because the filter leaves it out or it is purged, the job's order decides between those two: one named before the item above it comes back `active`.
+
+**Tests:** `compliance/restore-state.test.ts › brings each back as it was where the children are matched before their parent and fill more than one page of the job`, `› is the one it had when its parent or host took it, at every depth, by %s, on the item and on its item.restored`.
 
 ### `items/restore-counted-once`
 
@@ -2445,6 +2483,8 @@ When a bulk transition out of the bin brings back an item both because the filte
 ### `items/restore-child`
 
 When a restore moves an item that a trash above it took, the server MUST bring back what that trash took beneath the item, and none of the item's siblings.
+
+**Reason:** the state each comes back to is `items/restore-state`.
 
 **Tests:** `correctness/edges/edges-cascade.test.ts › restoring an item the trash above took brings back what that trash took beneath it, and not its siblings`, `› restoring a child alone brings back only that child`.
 
@@ -2473,6 +2513,14 @@ When an archive restore writes an item into the bin whose line records `trashed_
 **Reason:** a restore that dropped the marks would leave each item a cascade trashed in the bin when its parent comes back, which the instance that was backed up would not.
 
 **Tests:** `compliance/restore-cascade-marks.test.ts › brings the children back with their parent after a restore into a fresh server, as on the instance that was backed up`, `› skips an item the instance already holds and leaves it as it is`, `› marks a child with a parent the instance holds and the archive leaves out`.
+
+### `items/restore-archive-marks-state`
+
+When an archive restore keeps the cascade marks of an item whose line records `archived_before_trash`, the server MUST move the item to `archived` when a later restore from the bin brings it back with another item.
+
+**Reason:** an archive from a release that writes no such field records none, and its items come back `active`.
+
+**Tests:** `compliance/restore-cascade-marks.test.ts › records archived_before_trash on its line and on no other, and brings it back archived after a restore into a fresh server`, `› brings the item back active where its line records no archived_before_trash`.
 
 ### `items/restore-archive-marks-unheld`
 

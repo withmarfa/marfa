@@ -141,6 +141,7 @@ pub struct Item {
     fingerprint: Option<Digest>,
     only_source_wrote: bool,
     read_only_reason: Option<String>,
+    archived_before_trash: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -837,6 +838,10 @@ pub struct Selected {
 
 pub fn selected(tx: &Transaction<'_>, ids: &[String]) -> Result<Vec<Selected>> {
     rows::selected(tx, ids)
+}
+
+pub fn takers_first(tx: &Transaction<'_>, ids: Vec<String>) -> Result<Vec<String>> {
+    rows::takers_first(tx, ids)
 }
 
 pub fn types_of(tx: &Transaction<'_>, ids: &[String]) -> Result<Vec<String>> {

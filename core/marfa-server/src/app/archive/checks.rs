@@ -393,7 +393,7 @@ pub fn item(catalog: &Catalog, cap: usize, line: &Value, row: usize) -> Result<(
             return Err(at.invalid("trashed_at", "null outside the bin and the revoked state"));
         }
     }
-    cascade_marks(&at, item, id)?;
+    cascade_marks(&at, line, item, id)?;
     if item
         .get("tier")
         .is_some_and(|tier| !tier.as_str().is_some_and(|tier| TIERS.contains(&tier)))
@@ -454,6 +454,7 @@ pub fn item(catalog: &Catalog, cap: usize, line: &Value, row: usize) -> Result<(
 
 fn cascade_marks(
     at: &At<'_>,
+    line: &Value,
     item: &Map<String, Value>,
     id: Option<&str>,
 ) -> Result<(), Box<Refused>> {
@@ -467,6 +468,17 @@ fn cascade_marks(
             return Err(at.invalid(
                 "trashed_by_cascade",
                 "left out of an item that is not in the bin",
+            ));
+        }
+    }
+    if let Some(archived) = line.get("archived_before_trash") {
+        if *archived != Value::Bool(true) {
+            return Err(at.invalid("archived_before_trash", "true, or left out"));
+        }
+        if cascade.is_none() {
+            return Err(at.invalid(
+                "archived_before_trash",
+                "left out where trashed_by_cascade is",
             ));
         }
     }

@@ -1332,7 +1332,7 @@ When an event carries the version and the `updated_at` of the item the copy hold
 
 **Reason:** every transition, delete, restore and tag write carries the version the copy holds, and a device that skipped them would never learn an item had been archived, deleted or restored.
 
-**Tests:** `device/catch-up.test.ts › applies a transition, a delete and a restore, none of which move the version`, `› applies a tag write that leaves the version where it was`.
+**Tests:** `device/catch-up.test.ts › applies a transition, a delete and a restore, none of which move the version`, `› applies a tag write that leaves the version where it was`, `device/restored-archived-live.test.ts › holds an archived child as archived once another writer restores its parent, and leaves it out of a copy of active items alone`.
 
 ### `device/catch-up-own-conflict`
 
@@ -2750,7 +2750,7 @@ If the server answers `400 invalid_transition` to a restore sent under `device/r
 
 If the server answers `400 invalid_transition` to a restore sent under `device/restored-restore-guarded`, and a read of the item after the answer finds it out of the bin in a state other than `active`, and no archive `device/restored-archive-from-bin` queued waits on the restore, then a device MUST keep the restore as a transition to `active` naming as `from` the state the read found.
 
-**Reason:** another writer brought the item out of the bin and then moved it on, so the person's copy, which holds the item `active`, is not what the server holds, and the person decides on the item as it now stands (`device/restored-lifecycle-changed`). A restore of an item out of the bin is refused on every send (`items/restore-live`), so the person's intent is kept as the write that would carry it out on that item, and a release of it is judged by the server on the state, version and fingerprint the read found (`device/restored-lifecycle-changed-base`).
+**Reason:** another writer brought the item out of the bin and then moved it on, or brought it back `archived` with another item (`items/restore-state`), so the person's copy, which holds the item `active`, is not what the server holds, and the person decides on the item as it now stands (`device/restored-lifecycle-changed`). A restore of an item out of the bin is refused on every send (`items/restore-live`), so the person's intent is kept as the write that would carry it out on that item, and a release of it is judged by the server on the state, version and fingerprint the read found (`device/restored-lifecycle-changed-base`).
 
 **Tests:** `device/server-restored-fingerprints-live.test.ts › keeps a lone restore another client met and then archived as a move to active from archived, and sends the tag that waited on it`.
 

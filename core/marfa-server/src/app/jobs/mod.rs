@@ -99,6 +99,10 @@ impl Action {
         }
     }
 
+    fn restores(&self) -> bool {
+        matches!(self, Action::Transition { state } if state == "active")
+    }
+
     pub fn purges(&self) -> bool {
         matches!(self, Action::Purge)
     }
@@ -275,6 +279,7 @@ pub async fn queue(
         fanout,
     } = asked;
     let purge = action.purges();
+    let takers_first = action.restores() && !dry_run;
     let (selected, form, types) = super::items::reading(app, caller, move |read| {
         read.caller.require_reach()?;
         if purge {
@@ -284,6 +289,12 @@ pub async fn queue(
         if ids.len() as i64 > cap {
             return Err(over_cap(cap));
         }
+        // A taker's restore brings back what it took as it was; one named by the job comes back active.
+        let ids = if takers_first {
+            super::items::takers_first(read.tx, ids)?
+        } else {
+            ids
+        };
         let types = super::items::types_of(read.tx, &ids)?;
         let selected = super::items::selected(read.tx, &ids)?;
         Ok((selected, read.caller.levers()?.source_filter_form(), types))

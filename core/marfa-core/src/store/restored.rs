@@ -1619,36 +1619,45 @@ fn takes_back(row: &QueuedWrite, to: Option<&str>) -> bool {
 /// Whether the refusal of a change of state shows the item in the state it asked for, out of the bin it was to leave, or lost by the server.
 fn state_met(row: &QueuedWrite) -> Option<bool> {
     let asked = state_asked(row)?;
-    let answer: serde_json::Value = serde_json::from_str(row.answer.as_deref()?).ok()?;
-    let details = answer.get("error")?.get("details");
-    let detail = |name: &str| details.and_then(|details| details.get(name));
     let binned = ItemState::Trashed.as_str();
     Some(match row.reason.as_deref()? {
         "invalid_transition" => row.kind == WriteKind::RestoreItem,
         "state_conflict" => {
-            let actual = detail("actual")?.as_str()?;
+            let actual = state_named(row)?;
             let left = row.body.get("from").and_then(serde_json::Value::as_str) == Some(binned);
             actual == asked || left && actual != binned
         }
         "item_not_found" => {
-            let trashed = detail("trashed").and_then(serde_json::Value::as_bool) == Some(true);
+            let trashed = refusal_detail(row, "trashed") == Some(true.into());
             trashed == (asked == binned)
         }
         _ => false,
     })
 }
 
-/// Lets go of each change of the item's state that a restore lost and `refused` takes back, judged or not, and has the copy hold the item as asked.
+fn refusal_detail(row: &QueuedWrite, name: &str) -> Option<serde_json::Value> {
+    let mut answer: serde_json::Value = serde_json::from_str(row.answer.as_deref()?).ok()?;
+    let detail = answer.get_mut("error")?.get_mut("details")?.get_mut(name)?;
+    Some(detail.take())
+}
+
+fn state_named(row: &QueuedWrite) -> Option<String> {
+    Some(refusal_detail(row, "actual")?.as_str()?.to_owned())
+}
+
+/// Lets go of each change of the item's state that a restore lost and `refused` takes back, judged or not, and has the copy hold the item in the state the refusal names, or else as asked.
 fn state_stands(conn: &Connection, refused: &QueuedWrite) -> Result<(), CoreError> {
     let restore = refused.kind == WriteKind::RestoreItem;
-    let asked = params![refused.item_id, state_asked(refused), restore];
+    let asked = state_asked(refused);
+    let named = state_named(refused);
+    let held = named.as_deref().or(asked);
     let forgotten = conn.execute_cached(
         "DELETE FROM answer_receipts
           WHERE subject = 'item' AND id = ?1
             AND iif(?3 OR removal = 1, removal = 1 AND ?2 <> 'trashed',
                     kind IN ('restore_item', 'transition_item')
                     AND coalesce(body ->> 'state', 'active') <> ?2)",
-        asked,
+        params![refused.item_id, asked, restore],
     )?;
     // Later than the change taken back, which is what `trash_back` compares, and no later than any the server makes since.
     let moved = conn.execute_cached(
@@ -1656,10 +1665,11 @@ fn state_stands(conn: &Connection, refused: &QueuedWrite) -> Result<(), CoreErro
                 strftime('%Y-%m-%dT%H:%M:%fZ', row ->> 'updated_at', '+0.001 seconds'))
           WHERE subject = 'item' AND id = ?1 AND json_valid(row)
             AND iif(?3, row ->> 'state' = 'trashed', row ->> 'state' <> ?2)",
-        asked,
+        params![refused.item_id, held, restore],
     )?;
     let let_go = let_go_of_kept_states(conn, refused, i64::MAX)?;
-    if forgotten + moved + let_go == 0 {
+    // `queue-and-verdicts/refused-read-fails`: another state than the one asked shows once the read-back lands.
+    if held != asked || forgotten + moved + let_go == 0 {
         return Ok(());
     }
     super::laying::put_back(conn, refused)

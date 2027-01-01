@@ -1738,6 +1738,26 @@ If an archive records an item in a state that its type's lifecycle cannot produc
 
 **Tests:** `compliance/restore-archive.test.ts › refuses an archive recording a state the type's lifecycle cannot produce, and writes nothing`.
 
+### `archive/archived-before-trash`
+
+When an archive carries an item that was `archived` when a release that keeps that state moved it to the bin with another item, the server MUST write `archived_before_trash: true` on the item's line, beside `item`.
+
+**Reason:** the instance that reads the archive then brings the item back `archived` (`items/restore-archive-marks-state`). No operation's answer and no event carries the field.
+
+**Tests:** `compliance/restore-cascade-marks.test.ts › records archived_before_trash on its line and on no other, and brings it back archived after a restore into a fresh server`.
+
+### `archive/archived-before-trash-none`
+
+The server MUST NOT write `archived_before_trash` on the line of an item that is out of the bin, that was trashed on its own, or that was `active` when another item's trash took it.
+
+**Tests:** `compliance/restore-cascade-marks.test.ts › records archived_before_trash on its line and on no other, and brings it back archived after a restore into a fresh server`.
+
+### `archive/restore-archived-before-trash`
+
+If an item line of an archive records `archived_before_trash` as other than `true`, or records it where the item records no `trashed_by_cascade`, then the server MUST answer `400 validation_error` naming the line in `details.line`, the item in `details.item_id` and the field in `details.field`, and write nothing.
+
+**Tests:** `compliance/restore-cascade-marks.test.ts › refuses a line that records archived_before_trash as %s, naming the line and the field, and writes nothing`.
+
 ### `archive/restore-cascade-marks`
 
 If an item line of an archive records `trashed_by_cascade` as other than `true`, records it on an item that is not in the bin, records `trashed_with` as other than the ID of another item, or records `trashed_with` without `trashed_by_cascade`, then the server MUST answer `400 validation_error` naming the line in `details.line`, the item in `details.item_id` and the field in `details.field`, and write nothing.
