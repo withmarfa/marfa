@@ -407,8 +407,8 @@ pub enum FoldersCommand {
     ///
     /// It matches the path as spelled, made absolute, without following
     /// symbolic links: name it as `folders held` or `folders status` shows
-    /// it. A trailing slash makes no difference. It reports remembered paths
-    /// that differ only in case.
+    /// it. A trailing slash makes no difference. It reports such paths that
+    /// differ only in case.
     ///
     /// It refuses a path where anything but an empty directory stands, such
     /// as a directory that holds files or cannot be read, since that may
@@ -432,12 +432,12 @@ pub enum FoldersCommand {
     /// (each with `dir`, `folder` and `held`, each held file with `path`,
     /// `item`, `missing_since`, `reason` and `still_waits_on`, the other
     /// directories that keep it held, empty where the forget releases it),
-    /// `not_read`, `alike` (remembered directories that differ only in case),
-    /// `declined`, `forgotten` (each with `dir`, `folder`, `released`,
-    /// `still_held`, each with `path` and `still_waits_on`, and
-    /// `not_released`, held files shown as staying held that wait on nothing
-    /// else by now, which stay held for another `folders forget` or
-    /// `folders held`) and `not_changed`.
+    /// `not_read`, `alike` (directories remembered, or waited on by a held
+    /// file, that differ only in case), `declined`, `forgotten` (each with
+    /// `dir`, `folder`, `released`, `still_held`, each with `path` and
+    /// `still_waits_on`, and `not_released`, held files shown as staying held
+    /// that wait on nothing else by now, which stay held for another `folders
+    /// forget` or `folders held`) and `not_changed`.
     Forget {
         /// The directory the folders remember.
         dir: PathBuf,
@@ -2015,7 +2015,7 @@ fn describe_remembered(shown: &marfa_core::Remembered, listed: bool) -> Vec<Stri
     }));
     lines.extend(shown.alike.iter().map(|dir| {
         format!(
-            "{} is remembered too, and differs only in case: it is another path, which this leaves alone",
+            "{} differs only in case, and a folder remembers it or has a deletion on hold for it: it is another path, which this leaves alone",
             shown_path(dir)
         )
     }));

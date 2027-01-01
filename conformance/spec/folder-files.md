@@ -3330,7 +3330,7 @@ When the person confirms `folders forget` for a directory, or passes what a bind
 
 When the person forgets a directory, a device MUST forget only a remembered directory whose path is the one named, made absolute, without following a symbolic link in it.
 
-**Reason:** a near spelling may be another folder's directory, and a link that now stands in a parent may lead to another remembered directory. `folders forget` names a remembered directory that differs only in case in `alike` and leaves it remembered.
+**Reason:** a near spelling may be another folder's directory, and a link that now stands in a parent may lead to another remembered directory. `folders forget` names in `alike` a directory that differs only in case and that a folder remembers or a held file waits on, and leaves it as it is.
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › holds a delete for a folder no longer listed whose directory is gone until the person forgets that exact directory, then sends it with no other folder on the Mac`.
 

@@ -5762,7 +5762,7 @@ Forget a directory that other folders on this computer remember.
 
 Confirm only when the directory is gone for good. If its volume is offline, mount it so Marfa can look for moved files. A held file whose hold also waits on other directories stays held, waiting on those. Forgetting the last directory a hold waits on lets the next sync decide the file again, which can send its item to the bin. The command leaves the folder registry unchanged. While the registry lists the directory, it changes nothing and exits 3: `folders remove` it first.
 
-It matches the path as spelled, made absolute, without following symbolic links: name it as `folders held` or `folders status` shows it. A trailing slash makes no difference. It reports remembered paths that differ only in case.
+It matches the path as spelled, made absolute, without following symbolic links: name it as `folders held` or `folders status` shows it. A trailing slash makes no difference. It reports such paths that differ only in case.
 
 It refuses a path where anything but an empty directory stands, such as a directory that holds files or cannot be read, since that may still be the folder. Files a computer leaves by itself, such as `.DS_Store`, do not count. Unmount the volume, or remove what is there or make it readable, first.
 
@@ -5770,7 +5770,7 @@ Without `--yes`, the command shows the affected folders and held files. It asks 
 
 A watch can hand a folder over while the command runs. If a folder cannot be read or claimed, is no longer listed at its path, or its store has changed or moved since the preview, or the registry listed the directory at the preview or lists it by then, or something stands there by then, the command names the folder in `not_changed` and exits 3. It releases only the held files the preview showed it would.
 
-With `--json`, the result has `dir`, `listed` (whether the registry lists the directory, read again as the folders are changed), `folders` (each with `dir`, `folder` and `held`, each held file with `path`, `item`, `missing_since`, `reason` and `still_waits_on`, the other directories that keep it held, empty where the forget releases it), `not_read`, `alike` (remembered directories that differ only in case), `declined`, `forgotten` (each with `dir`, `folder`, `released`, `still_held`, each with `path` and `still_waits_on`, and `not_released`, held files shown as staying held that wait on nothing else by now, which stay held for another `folders forget` or `folders held`) and `not_changed`.
+With `--json`, the result has `dir`, `listed` (whether the registry lists the directory, read again as the folders are changed), `folders` (each with `dir`, `folder` and `held`, each held file with `path`, `item`, `missing_since`, `reason` and `still_waits_on`, the other directories that keep it held, empty where the forget releases it), `not_read`, `alike` (directories remembered, or waited on by a held file, that differ only in case), `declined`, `forgotten` (each with `dir`, `folder`, `released`, `still_held`, each with `path` and `still_waits_on`, and `not_released`, held files shown as staying held that wait on nothing else by now, which stay held for another `folders forget` or `folders held`) and `not_changed`.
 
 ```text
 marfa folders forget [OPTIONS] <DIR>

@@ -550,7 +550,7 @@ pub struct Remembered {
     pub folders: Vec<RememberingFolder>,
     /// Listed folders whose memory could not be read, each with why.
     pub not_read: Vec<FolderLeft>,
-    /// Remembered directories that differ from `dir` only in case, which are not forgotten.
+    /// Directories remembered, or waited on by a held file, that differ from `dir` only in case. They are not forgotten.
     pub alike: Vec<String>,
 }
 
