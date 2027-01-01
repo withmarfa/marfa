@@ -321,12 +321,11 @@ mod tests {
 
     use super::*;
 
-    /// A folder whose own path has no symbolic link in it, as macOS's
-    /// temporary folder does.
+    // Under /tmp, since TMPDIR can push a socket path past its limit, and canonicalized,
+    // since /tmp is a symbolic link on macOS.
     fn private_root() -> (TempDir, PathBuf) {
-        let root = std::env::temp_dir().canonicalize().unwrap();
-        let dir = TempDir::new_in(root).unwrap();
-        let path = dir.path().to_path_buf();
+        let dir = TempDir::new_in("/tmp").unwrap();
+        let path = dir.path().canonicalize().unwrap();
         (dir, path)
     }
 
