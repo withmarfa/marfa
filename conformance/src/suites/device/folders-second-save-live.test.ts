@@ -1348,6 +1348,7 @@ describe("a file in conflict that no copy can settle", () => {
     "names the changes of a note deleted while it was in conflict, until they are %s",
     async (end) => {
       const f = await inConflict(`deleted-${end.replaceAll(" ", "-")}`);
+      await f.push(false);
       rmSync(join(f.folder.dir, "Note.md"));
       if (end !== "taken out at once") {
         await f.push(false);
