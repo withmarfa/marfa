@@ -730,20 +730,26 @@ impl<'a> Peers<'a> {
         }
     }
 
-    // folder-files/removed-folder-dropped. One step, so no stop leaves a file undecided that nothing counts the folder for.
+    // folder-files/removed-folder-dropped. One transaction: after a stop between the holds and the drop, the next pass would bin a missing file.
     pub(super) fn drop_removed(&self, said: &mut Vec<super::Unsure>) -> Result<()> {
-        let mut gone = state::list(&*self.of.core.conn()?, state::REMOVED_FOLDERS)?;
+        let gone = state::list(&*self.of.core.conn()?, state::REMOVED_FOLDERS)?;
         if gone.is_empty() || self.doubt.is_some() || self.unreadable().is_some() {
             return Ok(());
         }
-        let listed = self.all().iter().filter(|peer| !peer.remembered);
-        let listed: Vec<_> = listed.map(|peer| peer.root.display().to_string()).collect();
-        gone.retain(|dir| !listed.contains(dir));
+        let counted = self.all().iter().filter(|peer| peer.remembered);
+        let counted: Vec<&Peer> = counted
+            .filter(|peer| gone.contains(&peer.root.display().to_string()))
+            .collect();
+        let reason = counted.first().map(|peer| {
+            let seen = peer.walked().hidden.clone();
+            seen.filter(|_| !peer.unanswered)
+                .unwrap_or_else(|| removed_reason(&peer.root))
+        });
         let conn = self.of.core.conn()?;
         let tx = conn.unchecked_transaction()?;
-        if let Some(first) = gone.first() {
-            let reason = removed_reason(Path::new(first));
-            let on = gone.iter().map(PathBuf::from).collect();
+        if let Some(reason) = reason {
+            let on: Vec<PathBuf> = counted.iter().map(|peer| peer.root.clone()).collect();
+            super::forget::drop_remembered(&tx, &on)?;
             let kept = state::Kept::Unsure(state::Unsure::on(&reason, on));
             let mut rows = state::journaled(&tx)?;
             rows.retain(|row| !row.held() || row.looked_for());
@@ -753,7 +759,6 @@ impl<'a> Peers<'a> {
                     said.push(super::Unsure::why(&row.path, &reason));
                 }
             }
-            super::forget::drop_remembered(&tx, &gone)?;
         }
         state::set_list(&tx, state::REMOVED_FOLDERS, &[])?;
         Ok(tx.commit()?)
@@ -1337,11 +1342,11 @@ impl<'a> Peers<'a> {
     }
 }
 
-// Said while the folder counts and of a file held as it stops, so it is true of both.
 fn removed_reason(dir: &Path) -> String {
+    let shown = dir.display().to_string();
     format!(
-        "the folder {0} no longer syncs, and the file may have moved there; `marfa folders remove {0}` stops files that go missing later from waiting for it",
-        dir.display()
+        "the folder {shown} no longer syncs, and the file may have moved there; look there, then settle this file with `folders held`. If files that go missing later wait for it too, run `marfa folders remove {}`",
+        super::watch::shell_word(&shown)
     )
 }
 

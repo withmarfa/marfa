@@ -1993,7 +1993,7 @@ pub(crate) mod tests {
             crate::folder::Removal::Unlisted {
                 dir: sixth.clone(),
                 reason: "no store id can be read from the folder state there, so it cannot be shown to be its own".into(),
-                folder: "01a00000-0000-7000-8000-000000000006".into(),
+                folder: Some("01a00000-0000-7000-8000-000000000006".into()),
                 copy: Some("s6".into()),
             }
         );

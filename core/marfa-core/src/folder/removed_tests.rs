@@ -11,13 +11,14 @@ const A: &str = "01a00000-0000-7000-8000-000000466401";
 const B: &str = "01a00000-0000-7000-8000-000000466402";
 const C: &str = "01a00000-0000-7000-8000-000000466403";
 
-/// Folder `A` holds `names` and remembers folder `B`, which `folders remove` then takes away.
 fn beside_a_removed_folder(settings: Value, names: &[&str]) -> (TempDir, Folder, TempDir) {
     let (from, a) = folder_with(A, settings, None);
     let (other, b) = folder_with(B, json!({ "query": {} }), None);
     b.scan().unwrap();
     for name in names {
-        std::fs::write(from.path().join(name), format!("{name} words\n")).unwrap();
+        let path = from.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("{name} words\n")).unwrap();
     }
     assert_eq!(a.scan().unwrap().created, names.len());
     for name in names {
@@ -146,6 +147,42 @@ fn a_large_removal_that_waits_puts_the_end_off() {
         std::fs::rename(other.path().join(name), from.path().join(name)).unwrap();
     }
     assert_eq!(a.scan().unwrap().paused, 0);
+    assert!(remembered_dirs(&a).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_whose_volume_is_away_puts_the_end_off() {
+    let (_, _registry) = registry::tests::own_registry();
+    let names = ["Archive/moved.txt", "stays.txt"];
+    let (from, a, other) = beside_a_removed_folder(json!({ "query": {} }), &names);
+    let (archive, away) = (from.path().join("Archive"), other.path().join("away"));
+    let _volume = test_support::OnAnotherVolume::at(&archive, "disk");
+    a.scan().unwrap();
+    let a = stopped_counting(&from, a, &other);
+    std::fs::rename(&archive, &away).unwrap();
+    a.scan().unwrap();
+    assert_eq!(remembered_dirs(&a), [other.path()]);
+
+    std::fs::rename(away.join("moved.txt"), other.path().join("moved.txt")).unwrap();
+    std::fs::rename(&away, &archive).unwrap();
+    assert!(a.scan().unwrap().trashed.is_empty());
+    assert!(remembered_dirs(&a).is_empty());
+    assert_eq!(waits_on(&a, names[0]), Some(vec![other.path().into()]));
+}
+
+#[test]
+fn a_directory_gone_before_the_pass_is_named_for_a_forget() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (from, a, other) = beside_a_removed_folder(json!({ "query": {} }), &["one.txt"]);
+    let a = stopped_counting(&from, a, &other);
+    std::fs::remove_dir_all(other.path()).unwrap();
+    std::fs::remove_file(from.path().join("one.txt")).unwrap();
+    let first = a.scan().unwrap();
+    assert!(
+        first.unsure[0].reason.contains("`folders forget` it"),
+        "{first:?}"
+    );
     assert!(remembered_dirs(&a).is_empty());
 }
 

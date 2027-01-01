@@ -2835,19 +2835,22 @@ struct FolderStatus<'a> {
 }
 
 fn counting_said(counting: &marfa_core::Remembered) -> String {
+    let word = |path: &Path| crate::hint::shell_word(&shown_path(path));
     let (removed, mut said) = (shown_path(&counting.dir), String::new());
     for folder in &counting.folders {
         said.push_str(&format!(
-            "\n{0} stops waiting for {removed} once its next full sync ends. {1} held file(s) there wait for you, and so does any other file missing by then. Files that you moved into {removed} are among them: run `marfa folders held {0}`.",
+            "\nFrom its next full sync on, {} no longer waits for {removed}. {} held file(s) in it wait for you, and so will any other file missing by then. A file that you moved into {removed} can be among them: run `marfa folders held {}`.",
             shown_path(&folder.dir),
-            folder.held.len()
+            folder.held.len(),
+            word(&folder.dir)
         ));
     }
     for left in &counting.not_read {
         said.push_str(&format!(
-            "\n{} still waits for {removed}: {}. Once that is settled, run `marfa folders remove {removed}` again, or `marfa folders forget {removed}` if it is gone for good.",
+            "\n{} may still wait for {removed}: {}. Once that is settled, run `marfa folders remove {2}` again, or `marfa folders forget {2}` if it is gone for good.",
             shown_path(&left.dir),
-            printable(&left.reason)
+            printable(&left.reason),
+            word(&counting.dir)
         ));
     }
     said

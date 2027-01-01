@@ -484,7 +484,7 @@ impl Folder {
             {
                 Ok(Removal::Unlisted {
                     dir: root,
-                    reason: "it was removed before".into(),
+                    reason: NO_STATE.into(),
                     folder: None,
                     copy: None,
                 })
@@ -524,7 +524,7 @@ impl Folder {
         let reason = if let Some(link) = registry::first_link(&entry.dir) {
             format!("{} is now a symbolic link", link.display())
         } else if !held(&entry.dir) {
-            "no folder state is there".to_string()
+            NO_STATE.to_string()
         } else {
             let folder =
                 Folder::open_without_listing(entry.dir.clone(), server, wait)?.renewing(renew);
@@ -556,6 +556,8 @@ impl Folder {
         })
     }
 }
+
+const NO_STATE: &str = "no folder state is there";
 
 /// Why the folder's server may still hold the status report of a copy only taken off the registry.
 pub const UNLISTED_REPORT_KEPT: &str =

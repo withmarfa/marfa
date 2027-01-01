@@ -59,9 +59,18 @@ describe("a folder removed from a Mac that has another", () => {
     const [old, moved, late] = [1, 2, 3].map(
       (n) => `01a00000-0000-7000-8000-00000046640${String(n)}`,
     ) as [string, string, string];
-    const { a, b } = await onOneMac("removed-stops-counting", NOTES, BOOKMARKS, {
-      "core.note": [note(old, "Old"), note(moved, "Moved"), note(late, "Late")],
-    });
+    const { a, b } = await onOneMac(
+      "removed-stops-counting",
+      NOTES,
+      BOOKMARKS,
+      {
+        "core.note": [
+          note(old, "Old"),
+          note(moved, "Moved"),
+          note(late, "Late"),
+        ],
+      },
+    );
     expect((await a.folder.pull()).ok).toBe(true);
     // The witness: beside another folder a delete waits.
     expect((await deletedByHand(a, "Old.md")).trashed).toEqual([]);
@@ -69,7 +78,7 @@ describe("a folder removed from a Mac that has another", () => {
     const [here, there] = [realpathSync(a.dir), realpathSync(b.dir)];
     renameSync(join(a.dir, "Moved.md"), join(b.dir, "Moved.md"));
     const said = await removedByCommand(b);
-    expect(said).toContain(`${here} stops waiting for ${there}`);
+    expect(said).toContain(`${here} no longer waits for ${there}`);
     expect(said).toContain("1 held file(s)");
     expect(said).toContain(`marfa folders held ${here}`);
 
@@ -99,7 +108,13 @@ describe("a folder removed from a Mac that has another", () => {
       "removed-others-left",
       NOTES,
       BOOKMARKS,
-      { "core.note": [note(old, "Old"), note(moved, "Moved"), note(gone, "Gone")] },
+      {
+        "core.note": [
+          note(old, "Old"),
+          note(moved, "Moved"),
+          note(gone, "Gone"),
+        ],
+      },
       (server) => {
         more = scriptFolderItem(server, { query: { types: ["core.event"] } });
       },
@@ -145,7 +160,7 @@ describe("a folder removed from a Mac that has another", () => {
     chmodSync(a.dir, 0o000);
     try {
       const said = await removedByCommand(b);
-      expect(said).toContain(`${here} still waits for ${there}`);
+      expect(said).toContain(`${here} may still wait for ${there}`);
       expect(said).toContain(`marfa folders remove ${there}`);
     } finally {
       chmodSync(a.dir, 0o755);
@@ -154,7 +169,9 @@ describe("a folder removed from a Mac that has another", () => {
     // The witness: the folder that was away goes on counting the removed one.
     expect((await deletedByHand(a, "Kept.md")).trashed).toEqual([]);
 
-    expect(await removedByCommand(b)).toContain(`${here} stops waiting`);
+    expect(await removedByCommand(b)).toContain(
+      `${here} no longer waits for ${there}`,
+    );
     await pushed(a);
     expect((await deletedByHand(a, "Late.md")).trashed).toEqual(["Late.md"]);
     expect(deletesOf(a.server, late)).toBe(1);

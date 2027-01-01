@@ -147,31 +147,32 @@ impl Folder {
         shown
     }
 
-    // folder-files/removed-folder-dropped. Answers the folders marked, and in `not_read` those that go on counting it.
+    // folder-files/removed-folder-dropped
     pub(super) fn stop_counting(dir: &Path, wait: Duration) -> Remembered {
         let mut counting = Folder::remembered_by(dir.to_path_buf(), false, registry::listing());
         let (folders, left) = (&mut counting.folders, &mut counting.not_read);
+        let path = dir.display().to_string();
+        let mark = |tx: &Connection, _: &[Registered]| -> Result<std::result::Result<(), Left>> {
+            let mut removed = state::list(tx, state::REMOVED_FOLDERS)?;
+            if !removed.contains(&path) && remembered_in(tx)?.iter().any(|other| other.dir == dir) {
+                removed.push(path.clone());
+            }
+            Ok(Ok(state::set_list(tx, state::REMOVED_FOLDERS, &removed)?))
+        };
+        // Asked before any folder is claimed: a claim stops its watch.
+        let stands = left_by_removal(dir);
         folders.retain(|holder| {
-            let marked = change_in(holder, dir, wait, |tx, _| {
-                if !left_by_removal(dir) {
-                    return Ok(Err("no directory with files in it can be read there".into()));
-                }
-                let (mut removed, path) = (
-                    state::list(tx, state::REMOVED_FOLDERS)?,
-                    dir.display().to_string(),
-                );
-                if !removed.contains(&path)
-                    && remembered_in(tx)?.iter().any(|other| other.dir == dir)
-                {
-                    removed.push(path);
-                }
-                Ok(Ok(state::set_list(tx, state::REMOVED_FOLDERS, &removed)?))
-            });
-            left.extend(marked.err().map(|why| NotRead {
+            let marked = if stands {
+                change_in(holder, dir, wait, mark)
+            } else {
+                Err("no directory with files in it can be read there".into())
+            };
+            let Err(why) = marked else { return true };
+            left.push(NotRead {
                 dir: holder.dir.clone(),
                 reason: why.reason(dir),
-            }));
-            left.last().is_none_or(|left| left.dir != holder.dir)
+            });
+            false
         });
         counting
     }
@@ -254,7 +255,7 @@ fn occupied_reason(dir: &Path, what: &str) -> String {
     )
 }
 
-// A removal can leave an empty `.marfa`, which counts as something there.
+// A removal leaves an empty `.marfa`.
 pub(super) fn left_by_removal(dir: &Path) -> bool {
     Directory::open(dir).is_ok_and(|root| admitted_root(&root).is_ok())
         && !Folder::is_at(dir)
@@ -478,7 +479,7 @@ fn forget_in(
         if let Some(what) = occupied(target) {
             return Ok(Err(occupied_reason(target, &what).into()));
         }
-        drop_remembered(tx, &[target.display().to_string()])?;
+        drop_remembered(tx, &[target.to_path_buf()])?;
         let mut changed = Changed::default();
         for WaitingHold {
             file,
@@ -599,9 +600,9 @@ fn change_in<T>(
     .map_err(|error| Left::Because(because("it could not be changed")(&error)))?
 }
 
-pub(super) fn drop_remembered(conn: &Connection, gone: &[String]) -> Result<()> {
+pub(super) fn drop_remembered(conn: &Connection, gone: &[PathBuf]) -> Result<()> {
     let mut others = remembered_in(conn)?;
-    others.retain(|other| !gone.contains(&other.dir.display().to_string()));
+    others.retain(|other| !gone.contains(&other.dir));
     let json = serde_json::to_string(&others).map_err(|why| CoreError::Store(why.to_string()))?;
     store::meta_set(conn, META_OTHERS, &json)
 }
