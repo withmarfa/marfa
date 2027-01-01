@@ -748,12 +748,7 @@ describe("tables reach the other doors", () => {
     expect(made.ok, JSON.stringify(made.error)).toBe(true);
     trackKey(ctx, made.data.id);
     const owner = new MarfaClient({ baseUrl: apiUrl, apiKey: made.data.key });
-    const schema = await connectMcp(
-      apiUrl,
-      made.data.key,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const schema = await connectMcp(apiUrl, made.data.key);
     try {
       await run(schema, owner);
     } finally {

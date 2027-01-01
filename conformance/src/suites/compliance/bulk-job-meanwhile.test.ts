@@ -650,12 +650,7 @@ describe("a type move that names the dry run it was agreed from", () => {
   it("rewrites only the settings a marfa_move_items preview listed, and answers each one made while it ran", async ({
     signal,
   }) => {
-    const schema = await connectMcp(
-      server.apiUrl,
-      server.workingKey,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const schema = await connectMcp(server.apiUrl, server.workingKey);
     try {
       const { previewOf, startedBy } = mcpMoves(schema);
 
@@ -805,12 +800,7 @@ describe("a type move that names the dry run it was agreed from", () => {
   it("leaves a listed folder a marfa_move_items move can't rewrite, says why, and rewrites the other listed settings", async ({
     signal,
   }) => {
-    const schema = await connectMcp(
-      server.apiUrl,
-      server.workingKey,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const schema = await connectMcp(server.apiUrl, server.workingKey);
     try {
       const { previewOf, startedBy } = mcpMoves(schema);
       // The folder gains a default of the old type, before the preview or
@@ -938,12 +928,7 @@ describe("a type move that names the dry run it was agreed from", () => {
   it("leaves a listed view a marfa_move_items move can no longer rewrite, and rewrites the other listed settings", async ({
     signal,
   }) => {
-    const schema = await connectMcp(
-      server.apiUrl,
-      server.workingKey,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const schema = await connectMcp(server.apiUrl, server.workingKey);
     try {
       const { previewOf, startedBy } = mcpMoves(schema);
       const types = await oneDeal();

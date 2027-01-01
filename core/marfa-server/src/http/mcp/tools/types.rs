@@ -15,7 +15,7 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "Register or change a type",
-        description: "Use to add a type of item, or to change one's label, description, guidance, fields or tables. Guidance is Markdown for an agent choosing and filling the type. Changing merges what you send into the type's own definition: a field or table set to null is removed, and an empty guidance string removes it. Items keep their values for a removed field. A field or table the type inherits is changed or removed on the type it comes from.",
+        description: "Use to add a type of item, or to change one's label, description, guidance, fields or tables. Leave guidance out unless the person asks for it: it needs schema.write, which adding a type or an optional field does not. Removing a field or changing its type needs schema.write too. Changing merges what you send into the type's own definition: a field or table set to null is removed, and an empty guidance string removes it. Items keep their values for a removed field. A field or table the type inherits is changed or removed on the type it comes from.",
         input: json!({
             "type": "object",
             "properties": {

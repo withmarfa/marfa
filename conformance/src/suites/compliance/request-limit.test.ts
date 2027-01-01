@@ -58,7 +58,7 @@ function mcpCall(
 }
 
 async function postMcp(body: unknown): Promise<Response> {
-  return fetch(`${server!.apiUrl}/mcp/schema`, {
+  return fetch(`${server!.apiUrl}/mcp`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${server!.workingKey}`,

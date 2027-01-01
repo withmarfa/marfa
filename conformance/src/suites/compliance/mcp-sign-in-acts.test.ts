@@ -454,7 +454,7 @@ describe("marfa_end_sign_in ends an app", () => {
       expect(theirs.ends_this_connection).toBe(false);
       const own = await preview({ id: caller.grantId }, connection);
       expect(own.ends_this_connection).toBe(true);
-      expect(String(own.next)).toContain("/mcp/schema");
+      expect(String(own.next)).toContain("/mcp/admin");
       const done = await preview(
         { id: caller.grantId, confirm: own.confirm },
         connection,

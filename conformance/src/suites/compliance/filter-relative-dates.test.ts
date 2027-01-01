@@ -439,12 +439,7 @@ describe("the doors that read a relative date", () => {
     const filter = `tags contains "${tag}" AND properties.when eq today`;
     const view = await client.createView({ title: "Due", query: { filter } });
     expect(view.status, JSON.stringify(view.error)).toBe(201);
-    const schema = await connectMcp(
-      server.apiUrl,
-      server.workingKey,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const schema = await connectMcp(server.apiUrl, server.workingKey);
     try {
       for (const selection of [
         { type: "core.note", filter },

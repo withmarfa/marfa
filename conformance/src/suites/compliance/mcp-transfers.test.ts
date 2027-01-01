@@ -40,12 +40,7 @@ beforeAll(async () => {
   server = await bootFreshServer("mcp-transfers");
   owner = clientOf(server);
   book = await bookType(owner, "mcp-book");
-  schema = await connectMcp(
-    server.apiUrl,
-    server.workingKey,
-    "2026-07-28",
-    "/mcp/schema",
-  );
+  schema = await connectMcp(server.apiUrl, server.workingKey);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 afterEach(async () => {
@@ -235,12 +230,7 @@ describe("marfa_transfer", () => {
       type_permissions: { [book]: "write" },
     });
     expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
-    const other = await connectMcp(
-      server.apiUrl,
-      minted.data.key,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const other = await connectMcp(server.apiUrl, minted.data.key);
     try {
       for (const action of ["read", "confirm", "cancel"]) {
         const refused = toolError(
@@ -325,12 +315,7 @@ describe("marfa_transfer", () => {
       type_permissions: {},
     });
     expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
-    const maintainer = await connectMcp(
-      server.apiUrl,
-      minted.data.key,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const maintainer = await connectMcp(server.apiUrl, minted.data.key);
     try {
       expect(await toolNames(maintainer)).toContain("marfa_transfer");
       const listed = toolResult(
@@ -421,12 +406,7 @@ describe("marfa_transfer reading an export", () => {
       type_permissions: { [book]: "read", "core.bookmark": "read" },
     });
     expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
-    const own = await connectMcp(
-      server.apiUrl,
-      minted.data.key,
-      "2026-07-28",
-      "/mcp/schema",
-    );
+    const own = await connectMcp(server.apiUrl, minted.data.key);
     try {
       const made = toolResult(
         await callTool(own, "marfa_export", { format: "csv", type: book }),

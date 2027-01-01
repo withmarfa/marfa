@@ -1,6 +1,6 @@
 //! The `resource` parameter (RFC 8707): which audiences a token may name.
 
-pub const MCP_PATHS: [&str; 3] = ["/mcp", "/mcp/schema", "/mcp/admin"];
+pub const MCP_PATHS: [&str; 2] = ["/mcp", "/mcp/admin"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Refused {
@@ -69,7 +69,6 @@ mod tests {
             "https://marfa.example",
             "https://marfa.example/",
             "https://marfa.example/mcp",
-            "https://marfa.example/mcp/schema",
             "https://marfa.example/mcp/admin",
             "HTTPS://MARFA.example/mcp",
         ] {

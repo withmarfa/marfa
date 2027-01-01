@@ -29,9 +29,12 @@ import {
 } from "../../utils/signed-in.js";
 import {
   ADMIN_TOOLS,
-  ALL_TOOLS,
+  callTool,
   connectMcp,
+  DEFAULT_TOOLS,
+  SOURCE_TOOLS,
   toolNames,
+  toolResult,
 } from "../../utils/mcp.js";
 
 // A server of its own: a token needs a person's approval, and an instance has one owner.
@@ -40,7 +43,7 @@ let origin: string;
 let cookie: string;
 
 const NOTES = "core.note:read";
-const MCP_PATHS = ["/mcp", "/mcp/schema", "/mcp/admin"];
+const MCP_PATHS = ["/mcp", "/mcp/admin"];
 
 beforeAll(async () => {
   server = await bootFreshServer("oauth-tokens");
@@ -376,7 +379,7 @@ describe("the resource parameter", () => {
         ["code_verifier", verifier],
         ["client_id", app.clientId],
         ["resource", `${origin}/mcp`],
-        ["resource", `${origin}/mcp/schema`],
+        ["resource", `${origin}/mcp/admin`],
       ]),
     });
     expect(response.status).toBe(400);
@@ -528,18 +531,25 @@ describe("the MCP endpoint", () => {
     );
     try {
       expect(await toolNames(connection)).toEqual(
-        [...ALL_TOOLS, ...ADMIN_TOOLS].sort(),
+        [...DEFAULT_TOOLS, ...SOURCE_TOOLS, ...ADMIN_TOOLS].sort(),
       );
     } finally {
       await connection.close();
     }
+  });
 
-    const items = (
-      (await (
-        await fetch(`${server.apiUrl}/.well-known/oauth-protected-resource/mcp`)
-      ).json()) as { scopes_supported: string[] }
-    ).scopes_supported;
-    const unnamed = await fetch(`${server.apiUrl}/oauth/register`, {
+  it("creates a new type and saves an item of it at /mcp for an agent that asks for exactly the scopes its metadata names and is given what the page offers", async () => {
+    const challenge = await fetch(`${server.apiUrl}/mcp`, { method: "POST" });
+    expect(challenge.status).toBe(401);
+    await challenge.body?.cancel();
+    const named = /resource_metadata="([^"]+)"/.exec(
+      challenge.headers.get("www-authenticate") ?? "",
+    );
+    const metadata = (await (
+      await fetch(`${server.apiUrl}${new URL(named![1]!).pathname}`)
+    ).json()) as { resource: string; scopes_supported: string[] };
+    const scope = metadata.scopes_supported.join(" ");
+    const registered = await fetch(`${server.apiUrl}/oauth/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -550,10 +560,44 @@ describe("the MCP endpoint", () => {
         response_types: ["code"],
       }),
     });
-    expect(unnamed.status).toBe(201);
-    const registered = ((await unnamed.json()) as { scope: string }).scope;
-    expect(registered.split(" ").sort()).toEqual([...items].sort());
-    expect(advertised.length).toBeGreaterThan(items.length);
+    expect(registered.status).toBe(201);
+    const app = {
+      clientId: ((await registered.json()) as { client_id: string }).client_id,
+    };
+    const connection = await connectMcp(
+      server.apiUrl,
+      await tokenNaming(app, scope, metadata.resource),
+    );
+    try {
+      expect(await toolNames(connection)).toEqual(DEFAULT_TOOLS);
+      const id = `user.house-plant-${letters()}`;
+      toolResult(
+        await callTool(connection, "marfa_save_type", {
+          action: "register",
+          id,
+          label: "House plant",
+          fields: {
+            title: { type: "string" },
+            watered_on: { type: "date" },
+          },
+        }),
+      );
+      const plant = toolResult(
+        await callTool(connection, "marfa_create", {
+          type: id,
+          properties: { title: "Monstera", watered_on: "2026-01-01" },
+        }),
+      ) as { id: string };
+      const read = toolResult(
+        await callTool(connection, "marfa_get", { ids: [plant.id] }),
+      ) as { items: { type: string; properties: { title: string } }[] };
+      expect(read.items[0]).toMatchObject({
+        type: id,
+        properties: { title: "Monstera" },
+      });
+    } finally {
+      await connection.close();
+    }
   });
 
   it("answers a tool call naming a type nothing registered with the tool's error, not a challenge", async () => {
@@ -584,13 +628,13 @@ function letters(): string {
   ).join("");
 }
 
-describe("registering a type from /mcp/schema", () => {
-  const SCHEMA_APP = "metadata.types:write core.note:read";
+describe("registering a type from /mcp", () => {
+  const TYPES_APP = "metadata.types:write core.note:read";
 
-  async function schemaToken(scope: string, given?: App): Promise<string> {
+  async function typesToken(scope: string, given?: App): Promise<string> {
     const app = given ?? (await registerApp(server, scope));
     const proof = pkce();
-    const resource = `${origin}/mcp/schema`;
+    const resource = `${origin}/mcp`;
     const consent = await sentTo(
       server,
       await authorize(
@@ -619,7 +663,7 @@ describe("registering a type from /mcp/schema", () => {
   }
 
   function register(accessToken: string, id: string): Promise<Response> {
-    return fetch(`${server.apiUrl}/mcp/schema`, {
+    return fetch(`${server.apiUrl}/mcp`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${accessToken}`,
@@ -644,18 +688,18 @@ describe("registering a type from /mcp/schema", () => {
   }
 
   it("asks an app holding metadata.types:write alone for the namespace wildcard covering the new name, and registers it for an app holding both", async () => {
-    const narrow = await register(await schemaToken(SCHEMA_APP), "user.recipe");
+    const narrow = await register(await typesToken(TYPES_APP), "user.recipe");
     expect(narrow.status).toBe(403);
     const header = narrow.headers.get("www-authenticate") ?? "";
     expect(header).toContain('error="insufficient_scope"');
     expect(header).toContain('scope="user.*:write"');
     expect(header).toContain(
-      `resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp/schema"`,
+      `resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
     );
     await narrow.body?.cancel();
     // The witness: the namespace the challenge named registers the type.
     const granted = await register(
-      await schemaToken(`${SCHEMA_APP} user.*:write`),
+      await typesToken(`${TYPES_APP} user.*:write`),
       "user.recipe",
     );
     expect(granted.status).toBe(200);
@@ -666,15 +710,15 @@ describe("registering a type from /mcp/schema", () => {
     const tag = letters();
     const vendor = `app.held${tag}`;
     const fresh = `app.fresh${tag}`;
-    const app = await registerApp(server, SCHEMA_APP);
+    const app = await registerApp(server, TYPES_APP);
     const claimed = await register(
-      await schemaToken(`${SCHEMA_APP} ${vendor}.*:write`, app),
+      await typesToken(`${TYPES_APP} ${vendor}.*:write`, app),
       `${vendor}.widget`,
     );
     expect(claimed.status).toBe(200);
     expect(await claimed.text()).not.toContain('"isError":true');
     const challenged = async (id: string): Promise<string> => {
-      const answer = await register(await schemaToken(SCHEMA_APP, app), id);
+      const answer = await register(await typesToken(TYPES_APP, app), id);
       expect(answer.status, id).toBe(403);
       await answer.body?.cancel();
       return answer.headers.get("www-authenticate") ?? "";
@@ -686,7 +730,7 @@ describe("registering a type from /mcp/schema", () => {
       `scope="${fresh}.*:write"`,
     );
     const granted = await register(
-      await schemaToken(`${SCHEMA_APP} ${fresh}.*:write`, app),
+      await typesToken(`${TYPES_APP} ${fresh}.*:write`, app),
       `${fresh}.gizmo`,
     );
     expect(granted.status).toBe(200);
@@ -709,11 +753,8 @@ describe("registering a type from /mcp/schema", () => {
       }),
     });
     expect(registered.status).toBe(201);
-    for (const scope of [SCHEMA_APP, `${SCHEMA_APP} ${vendor}.*:write`]) {
-      const answer = await register(
-        await schemaToken(scope),
-        `${vendor}.gizmo`,
-      );
+    for (const scope of [TYPES_APP, `${TYPES_APP} ${vendor}.*:write`]) {
+      const answer = await register(await typesToken(scope), `${vendor}.gizmo`);
       expect(answer.status, scope).toBe(200);
       expect(answer.headers.get("www-authenticate"), scope).toBeNull();
       const text = await answer.text();
@@ -724,7 +765,7 @@ describe("registering a type from /mcp/schema", () => {
 
   it("answers a name in a namespace nothing grants with the tool's error, not a challenge", async () => {
     const answer = await register(
-      await schemaToken(SCHEMA_APP),
+      await typesToken(TYPES_APP),
       "unheard.recipe",
     );
     expect(answer.status).toBe(200);

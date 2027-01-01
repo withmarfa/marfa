@@ -36,7 +36,6 @@ export const SIGN_IN_ROUTE_STATUSES: Readonly<
   "GET /.well-known/oauth-authorization-server": [200],
   "GET /.well-known/oauth-protected-resource": [200],
   "GET /.well-known/oauth-protected-resource/mcp": [200],
-  "GET /.well-known/oauth-protected-resource/mcp/schema": [200],
   "GET /.well-known/oauth-protected-resource/mcp/admin": [200],
   "GET /auth/sign-in": [200, 400],
   "POST /auth/sign-in": [302, 400, 403, 413],

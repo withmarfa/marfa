@@ -232,7 +232,7 @@ mod tests {
             .chain(writes(&oauth::doors()))
             .chain(writes(&crate::http::sender_doors()))
             // Served only to answer 405, so the method is refused before any header.
-            .chain(["/mcp", "/mcp/schema", "/mcp/admin"].map(|path| format!("DELETE {path}")))
+            .chain(["/mcp", "/mcp/admin"].map(|path| format!("DELETE {path}")))
             .collect::<BTreeSet<_>>();
         assert!(groups.len() > 5, "the witness: {groups:?}");
         assert_eq!(exempt, groups);

@@ -19,8 +19,9 @@ import {
 } from "../../utils/fresh-server.js";
 import {
   ADMIN_TOOLS,
-  ALL_TOOLS,
   connectMcp,
+  DEFAULT_TOOLS,
+  SOURCE_TOOLS,
   toolNames,
 } from "../../utils/mcp.js";
 import {
@@ -424,7 +425,7 @@ describe("claiming in the sign-in page an app opens", () => {
         const token = ((await issued.json()) as { access_token: string })
           .access_token;
         expect(await adminToolsListed(instance, token)).toEqual(
-          [...ALL_TOOLS, ...ADMIN_TOOLS].sort(),
+          [...DEFAULT_TOOLS, ...SOURCE_TOOLS, ...ADMIN_TOOLS].sort(),
         );
       });
     },
@@ -470,7 +471,7 @@ describe("claiming in the sign-in page an app opens", () => {
         const polled = await pollDevice(discovery, flow);
         expect(polled.access_token, JSON.stringify(polled)).toBeDefined();
         expect(await adminToolsListed(instance, polled.access_token!)).toEqual(
-          [...ALL_TOOLS, ...ADMIN_TOOLS].sort(),
+          [...DEFAULT_TOOLS, ...SOURCE_TOOLS, ...ADMIN_TOOLS].sort(),
         );
       });
     },

@@ -2,7 +2,9 @@
 
 The MCP endpoint, `/mcp`, serves Marfa's tools to an agent over Streamable HTTP. A request carries an API key or an app's access token as a Bearer credential, and every tool call is a call to the API with that credential. The tools are `marfa_overview`, `marfa_find`, `marfa_get`, `marfa_read_rows`, `marfa_create`, `marfa_update`, `marfa_write_rows` and `marfa_delete`.
 
-Two more endpoints serve the same tools and a group of their own. `/mcp/schema` adds `marfa_save_type`, `marfa_save_view`, `marfa_move_items`, `marfa_bulk_save`, `marfa_import`, `marfa_export`, `marfa_transfer`, `marfa_search_docs`, `marfa_sources` and `marfa_name_source`, for shaping what the instance holds. `/mcp/admin` adds `marfa_health`, `marfa_audit`, the key and webhook tools, and the owner's tasks that `mcp/tools-for-admin` names, for running it. Unless a statement names an endpoint, it holds at all three.
+It also serves the tools that shape what the instance holds: `marfa_save_type`, `marfa_save_view`, `marfa_move_items`, `marfa_bulk_save`, `marfa_import`, `marfa_transfer` and `marfa_export`.
+
+A second endpoint, `/mcp/admin`, is for running the instance. It serves the tools of `/mcp`, `marfa_sources` and `marfa_name_source`, and adds `marfa_health`, `marfa_audit`, the key and webhook tools, and the owner's tasks that `mcp/tools-for-admin` names. Unless a statement names an endpoint, it holds at both.
 
 ## An item's addresses
 
@@ -60,41 +62,55 @@ When a client calls `subscriptions/listen` on `/mcp`, the server MUST answer in 
 
 ### `mcp/tools-for-writer`
 
-While a credential's type map grants `write` on at least one type, the server MUST list `marfa_overview`, `marfa_find`, `marfa_get`, `marfa_read_rows`, `marfa_create`, `marfa_update`, `marfa_write_rows` and `marfa_delete` to it.
+While a credential's type map grants `write` on at least one type, the server MUST list `marfa_overview`, `marfa_find`, `marfa_get`, `marfa_read_rows`, `marfa_export`, `marfa_transfer`, `marfa_create`, `marfa_update`, `marfa_write_rows`, `marfa_delete`, `marfa_bulk_save`, `marfa_move_items` and `marfa_import` to it.
 
-**Tests:** `compliance/mcp.test.ts › lists the eight tools to a credential that writes a type`.
+**Tests:** `compliance/mcp.test.ts › lists the tools that read and write items to a credential that writes a type`, `› lists each tool at /mcp to a credential that holds only the one thing it needs`.
 
 ### `mcp/tools-for-reader`
 
-While a credential's type map grants `read` on at least one type and `write` on none, the server MUST list only `marfa_overview`, `marfa_find`, `marfa_get` and `marfa_read_rows` to it.
+While a credential's type map grants `read` on at least one type and `write` on none, the server MUST list, of the tools `mcp/tools-for-writer` names, only `marfa_overview`, `marfa_find`, `marfa_get`, `marfa_read_rows`, `marfa_export` and `marfa_transfer` to it.
 
 **Reason:** a tool the credential can never use costs the agent's context and invites calls that fail.
 
-**Tests:** `compliance/mcp.test.ts › lists only marfa_overview, marfa_find, marfa_get and marfa_read_rows to a credential that only reads`.
+**Tests:** `compliance/mcp.test.ts › lists only the tools that read items, marfa_export and marfa_transfer to a credential that only reads`, `› lists each tool at /mcp to a credential that holds only the one thing it needs`.
+
+### `mcp/tools-for-type-saver`
+
+The server MUST list `marfa_save_type` to a credential if and only if the credential's metadata map grants `write` on `types` or it holds `schema.write`.
+
+**Reason:** registering a type and adding an optional field to one need only `metadata.types:write` (`types/evolve-free`), so an agent can start keeping something new without the power to remove what exists.
+
+**Tests:** `compliance/mcp.test.ts › lists each tool at /mcp to a credential that holds only the one thing it needs`, `compliance/approval-screens.test.ts › serves an app that names no scope the tools at /mcp that work on its content, and neither marfa_save_type nor marfa_save_view`.
+
+### `mcp/tools-for-view-writer`
+
+The server MUST list `marfa_save_view` to a credential if and only if the credential's type map grants `write` on `system.view`.
+
+**Tests:** `compliance/mcp.test.ts › lists each tool at /mcp to a credential that holds only the one thing it needs`, `compliance/approval-screens.test.ts › serves an app that names no scope the tools at /mcp that work on its content, and neither marfa_save_type nor marfa_save_view`.
+
+### `mcp/tools-for-maintainer`
+
+While a credential holds `instance.maintain`, the server MUST list `marfa_transfer` to it, whatever its type map reaches.
+
+**Reason:** it may list and cancel the transfers of other credentials (`mcp/transfer-maintainer-cancels`).
+
+**Tests:** `compliance/mcp-transfers.test.ts › lets a credential that maintains the instance and reaches no type list and cancel another's transfer, and read or confirm none`.
 
 ### `mcp/tools-for-no-type`
 
-While a credential's type map grants no type, the server MUST NOT declare the `tools` capability to it at `/mcp`.
+While a credential's type map grants no type, its metadata map does not grant `write` on `types`, and it holds neither `schema.write` nor `instance.maintain`, the server MUST NOT declare the `tools` capability to it at `/mcp`.
 
-**Reason:** every tool at `/mcp` reads or writes items, so a credential that reaches no type can use none of them. A group's tool may need only a permission, such as `webhooks.manage` for `marfa_webhooks`, so `/mcp/schema` and `/mcp/admin` offer what `mcp/tools-for-schema` and `mcp/tools-for-admin` say whatever the type map reaches.
+**Reason:** every tool at `/mcp` needs a type the credential reaches, except `marfa_save_type` (`mcp/tools-for-type-saver`) and `marfa_transfer` (`mcp/tools-for-maintainer`), so this credential can use none of them. `/mcp/admin` offers it what `mcp/tools-for-admin` says.
 
-**Tests:** `compliance/mcp.test.ts › offers no tools at /mcp to a credential whose type map reaches no type`.
-
-### `mcp/tools-for-schema`
-
-When a credential calls `/mcp/schema`, the server MUST list to it the tools `/mcp` lists it, `marfa_search_docs`, `marfa_sources` and `marfa_name_source`, with `marfa_save_type` while it may register types or holds `schema.write`, `marfa_save_view` while its type map grants `write` on `system.view`, `marfa_move_items`, `marfa_bulk_save` and `marfa_import` while its type map grants `write` on at least one type, `marfa_export` while its type map grants `read` or `write` on at least one type, and `marfa_transfer` while its type map grants `read` or `write` on at least one type or it holds `instance.maintain`.
-
-**Reason:** a tool the credential can never use costs the agent's context and invites calls that fail. A credential that holds `instance.maintain` may list and cancel the transfers of other credentials (`mcp/transfer-maintainer-cancels`) whatever its type map reaches.
-
-**Tests:** `compliance/mcp.test.ts › lists the eight tools and every schema tool at /mcp/schema to a credential that may use each`, `› lists only the read tools and the schema tools every credential gets at /mcp/schema to a credential that only reads`, `› lists each schema tool at /mcp/schema to a credential that holds only the one thing it needs`, `compliance/mcp-transfers.test.ts › lets a credential that maintains the instance and reaches no type list and cancel another's transfer, and read or confirm none`.
+**Tests:** `compliance/mcp.test.ts › offers no tools at /mcp to a credential that reaches no type and holds no permission a tool there needs`.
 
 ### `mcp/tools-for-admin`
 
-When a credential calls `/mcp/admin`, the server MUST list to it the tools `/mcp` lists it, with `marfa_health` while it holds `instance.read` or `connectors.manage`, `marfa_audit` while it holds `audit.read`, `marfa_keys`, `marfa_manage_key` and `marfa_revoke_key` while it holds `keys.mint` or `keys.manage`, `marfa_webhooks` and `marfa_manage_webhook` while it holds `webhooks.manage`, `marfa_settings` and `marfa_change_settings` while it holds `config.manage`, `marfa_trash` and `marfa_purge` while it holds `items.purge`, `marfa_apps`, `marfa_narrow_app` and `marfa_app_data` while it holds `grants.manage`, `marfa_end_sign_in` while it holds `sign_ins.manage` or `grants.manage`, `marfa_backups`, `marfa_take_backup`, `marfa_adopt_backup_folder` and `marfa_restore_backup` while it holds `backups.manage`, `marfa_maintain` and `marfa_update_server` while it holds `instance.maintain`, `marfa_connectors`, `marfa_make_endpoint`, `marfa_delete_connector` and `marfa_retire_endpoint` while it holds `connectors.manage`, `marfa_files` and `marfa_remove_file_copy` while it holds `blobs.manage`, and `marfa_sign_ins` and `marfa_rename_sign_in` while it holds `sign_ins.manage`.
+When a credential calls `/mcp/admin`, the server MUST list to it the tools `/mcp` lists it, `marfa_sources` and `marfa_name_source`, with `marfa_health` while it holds `instance.read` or `connectors.manage`, `marfa_audit` while it holds `audit.read`, `marfa_keys`, `marfa_manage_key` and `marfa_revoke_key` while it holds `keys.mint` or `keys.manage`, `marfa_webhooks` and `marfa_manage_webhook` while it holds `webhooks.manage`, `marfa_settings` and `marfa_change_settings` while it holds `config.manage`, `marfa_trash` and `marfa_purge` while it holds `items.purge`, `marfa_apps`, `marfa_narrow_app` and `marfa_app_data` while it holds `grants.manage`, `marfa_end_sign_in` while it holds `sign_ins.manage` or `grants.manage`, `marfa_backups`, `marfa_take_backup`, `marfa_adopt_backup_folder` and `marfa_restore_backup` while it holds `backups.manage`, `marfa_maintain` and `marfa_update_server` while it holds `instance.maintain`, `marfa_connectors`, `marfa_make_endpoint`, `marfa_delete_connector` and `marfa_retire_endpoint` while it holds `connectors.manage`, `marfa_files` and `marfa_remove_file_copy` while it holds `blobs.manage`, and `marfa_sign_ins` and `marfa_rename_sign_in` while it holds `sign_ins.manage`.
 
 **Reason:** a credential that holds a permission can do the owner task it opens through the API, so an agent holding it does the same from MCP, except for the tasks `mcp/tools-withheld` names.
 
-**Tests:** `compliance/mcp.test.ts › lists each admin tool at /mcp/admin only to a credential that holds its permission`, `› lists every admin tool at /mcp/admin to a credential that holds every permission and reaches no type`, `› lists each admin tool at /mcp/admin to a credential that holds only one of the permissions that opens it`.
+**Tests:** `compliance/mcp.test.ts › lists each admin tool at /mcp/admin only to a credential that holds its permission`, `› lists every admin tool at /mcp/admin to a credential that holds every permission and reaches no type`, `› lists each admin tool at /mcp/admin to a credential that holds only one of the permissions that opens it`, `› lists every tool at /mcp to a credential that may use each, and the same tools with the source tools at /mcp/admin`.
 
 ### `mcp/health-instance-read`
 
@@ -156,7 +172,7 @@ The server MUST NOT list at any MCP endpoint a tool that claims the instance, re
 
 **Reason:** `marfa_export` writes items or rows as a file and is not a tool that exports the instance. Claiming happens in the sign-in page an MCP client opens, and recovering a lost password starts where the server runs. A password chosen through a tool would pass through the model, so the owner chooses it on the server's page that `marfa_sign_ins` names, or with `marfa owner password`, which asks for it with no echo. Adding a passkey needs the browser's passkey sheet, on that same page. An archive does not fit in a tool's answer or its arguments: `marfa_take_backup` makes a copy from MCP and `marfa_restore_backup` restores one by name, while `marfa export` and `GET /export` stream an archive out and `POST /restore` takes one in.
 
-**Tests:** `compliance/mcp.test.ts › lists every admin tool at /mcp/admin to a credential that holds every permission and reaches no type`, `› lists the eight tools and every schema tool at /mcp/schema to a credential that may use each`.
+**Tests:** `compliance/mcp.test.ts › lists every admin tool at /mcp/admin to a credential that holds every permission and reaches no type`, `› lists every tool at /mcp to a credential that may use each, and the same tools with the source tools at /mcp/admin`.
 
 ### `mcp/sign-ins-owner-page`
 
@@ -270,7 +286,7 @@ When the server lists a tool, the server MUST annotate it with `readOnlyHint`, `
 
 ### `mcp/hints-read-only`
 
-When the server lists `marfa_overview`, `marfa_find`, `marfa_get`, `marfa_read_rows`, `marfa_search_docs`, `marfa_sources`, `marfa_health`, `marfa_audit`, `marfa_keys`, `marfa_webhooks`, `marfa_settings`, `marfa_trash`, `marfa_apps`, `marfa_backups`, `marfa_connectors`, `marfa_files` or `marfa_sign_ins`, the server MUST annotate it with `readOnlyHint` `true`, `destructiveHint` `false` and `idempotentHint` `true`.
+When the server lists `marfa_overview`, `marfa_find`, `marfa_get`, `marfa_read_rows`, `marfa_sources`, `marfa_health`, `marfa_audit`, `marfa_keys`, `marfa_webhooks`, `marfa_settings`, `marfa_trash`, `marfa_apps`, `marfa_backups`, `marfa_connectors`, `marfa_files` or `marfa_sign_ins`, the server MUST annotate it with `readOnlyHint` `true`, `destructiveHint` `false` and `idempotentHint` `true`.
 
 **Tests:** `compliance/mcp.test.ts › annotates every tool with the four hints its kind of tool gives it`.
 
@@ -308,17 +324,31 @@ When the server lists `marfa_change_settings`, the server MUST annotate it with 
 
 ### `mcp/instructions-per-endpoint`
 
-When a client starts a session at `/mcp`, `/mcp/schema` or `/mcp/admin`, the server MUST answer `instructions` of at most 512 characters that name only tools that endpoint serves.
+When a client starts a session at `/mcp` or `/mcp/admin`, the server MUST answer `instructions` of at most 512 characters that name only tools that endpoint serves.
 
 **Reason:** a client may cut longer instructions, and a tool named that the endpoint never lists sends the agent to call what does not exist there.
 
-**Tests:** `compliance/mcp.test.ts › gives each endpoint instructions of at most 512 characters that name only tools it lists`.
+**Tests:** `compliance/mcp.test.ts › gives each endpoint instructions of at most 512 characters that name the docs site and only tools it lists`.
+
+### `mcp/instructions-docs`
+
+When a client starts a session at `/mcp` or `/mcp/admin`, the server MUST answer `instructions` that name `https://docs.marfa.so`.
+
+**Reason:** an agent that needs to know how Marfa works reads it there, since no tool answers from the documentation.
+
+**Tests:** `compliance/mcp.test.ts › gives each endpoint instructions of at most 512 characters that name the docs site and only tools it lists`.
+
+### `mcp/instructions-new-type`
+
+When a client starts a session at `/mcp`, the server MUST answer `instructions` that say to make a type with `marfa_save_type` when no type fits what the person wants to track.
+
+**Tests:** `compliance/mcp.test.ts › gives each endpoint instructions of at most 512 characters that name the docs site and only tools it lists`.
 
 ### `mcp/instructions-admin-confirm`
 
 When a client starts a session at `/mcp/admin`, the server MUST answer `instructions` that say the tools that remove, end, replace, restore or restart something preview first and act only once the person agrees.
 
-**Tests:** `compliance/mcp.test.ts › gives each endpoint instructions of at most 512 characters that name only tools it lists`.
+**Tests:** `compliance/mcp.test.ts › gives each endpoint instructions of at most 512 characters that name the docs site and only tools it lists`.
 
 ## Reading a type before saving
 
@@ -398,6 +428,14 @@ When `marfa_save_type` is called with `guidance` set to text, on register or on 
 
 **Tests:** `compliance/mcp-type-guidance.test.ts › stores guidance on register and on change, removes it for an empty string, and leaves it when the call omits it`, `compliance/mcp-step-up.test.ts › saves guidance through marfa_save_type for an app whose owner signed in within the recent sign-in window`.
 
+### `mcp/save-type-guidance-unasked`
+
+When the server lists `marfa_save_type`, the server MUST answer a `description` that says to leave `guidance` out unless the person asks for it.
+
+**Reason:** guidance needs `schema.write` and, for an app, a recent sign-in, so an agent that adds it to an ordinary new type is refused.
+
+**Tests:** `compliance/mcp-type-guidance.test.ts › tells an agent to leave guidance out unless the person asks for it`.
+
 ### `mcp/save-type-guidance-clear`
 
 When `marfa_save_type` changes a type with `guidance` set to an empty string, the server MUST remove the type's guidance.
@@ -454,7 +492,7 @@ When a tool call reads or writes, the server MUST apply the permissions, refusal
 
 **Reason:** a tool is another door to what the API guards, so a credential the API refuses is refused by the tool with the same `code`, and no tool is a way round a rule the API holds. A tool the server does not list to a credential is not called at all (`mcp/unlisted-tool`).
 
-**Tests:** `compliance/mcp.test.ts › refuses marfa_create for a type the credential only reads, as POST /items does`, `› refuses a change that needs schema.write at /mcp/schema, as PUT /types/{id} does`, `› refuses marfa_revoke_key for a key beyond its credential's reach, as DELETE /keys/{id} does`, `compliance/owner-tasks.test.ts › refuses a setting that does not exist in the settings tool, as the API does`, `› lists only the bin's items of the types a credential reads in the trash tool, as the API does`, `› refuses a search longer than the API takes in the trash tool, with the API's code`, `› lists the items ids names in the trash tool and refuses a list the API refuses, with the API's code`, `› refuses an app task the API refuses, with the API's code`, `› refuses a sign-in or passkey task the API refuses, with the API's code`, `› lists a connector with its runs and makes an endpoint for it, refusing as the API does`, `› runs housekeeping and cancels a job through the maintenance tool, refusing as the API does`.
+**Tests:** `compliance/mcp.test.ts › refuses marfa_create for a type the credential only reads, as POST /items does`, `› refuses a change that needs schema.write, as PUT /types/{id} does`, `› refuses marfa_revoke_key for a key beyond its credential's reach, as DELETE /keys/{id} does`, `compliance/owner-tasks.test.ts › refuses a setting that does not exist in the settings tool, as the API does`, `› lists only the bin's items of the types a credential reads in the trash tool, as the API does`, `› refuses a search longer than the API takes in the trash tool, with the API's code`, `› lists the items ids names in the trash tool and refuses a list the API refuses, with the API's code`, `› refuses an app task the API refuses, with the API's code`, `› refuses a sign-in or passkey task the API refuses, with the API's code`, `› lists a connector with its runs and makes an endpoint for it, refusing as the API does`, `› runs housekeeping and cancels a job through the maintenance tool, refusing as the API does`.
 
 ### `mcp/unlisted-tool`
 
@@ -2016,7 +2054,7 @@ When `marfa_transfer` is called with `action` `cancel`, the server MUST say in `
 
 When a credential that holds `instance.maintain` calls `marfa_transfer` with `action` `cancel` for a transfer another credential started, the server MUST answer, as `transfer`, only its `id`, `kind`, `phase`, `holder`, `yours`, `created_at`, `updated_at` and `progress`, and the `code` of its `error` when it failed, as the phase it finds, after asking a `reading` or `writing` transfer to stop and waiting up to 15 seconds.
 
-**Reason:** the tool reaches what the API does (`transfers/maintainer-cancels`, `transfers/maintainer-cancel-status`), and a maintainer who reaches no type is offered the tool for it (`mcp/tools-for-schema`).
+**Reason:** the tool reaches what the API does (`transfers/maintainer-cancels`, `transfers/maintainer-cancel-status`), and a maintainer who reaches no type is offered the tool for it (`mcp/tools-for-maintainer`).
 
 **Tests:** `compliance/mcp-transfers.test.ts › lets a credential that maintains the instance and reaches no type list and cancel another's transfer, and read or confirm none`.
 
@@ -2216,7 +2254,7 @@ If an app's webhooks, keys or `webhooks_dropped` do not all fit the answer of a 
 
 When `marfa_end_sign_in` previews ending the app whose access token makes the call, or with `revoke_keys` the app whose key makes the call, the server MUST answer `ends_this_connection` as `true`.
 
-**Reason:** one grant serves `/mcp`, `/mcp/schema` and `/mcp/admin`, so ending the app ends the agent's own connection at all three, and the person agrees to that knowing it.
+**Reason:** one grant serves `/mcp` and `/mcp/admin`, so ending the app ends the agent's own connection at both, and the person agrees to that knowing it.
 
 **Tests:** `compliance/mcp-sign-in-acts.test.ts › says when ending the app ends the connection making the call, which then stops working`, `› says when revoking the app's keys ends the key making the call`.
 
