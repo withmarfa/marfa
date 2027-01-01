@@ -175,6 +175,8 @@ fn skipped(words: &[String]) -> bool {
         // folder commands use a working copy, driven by the device fixtures.
         || (first == Some("folders")
             && !matches!(words.get(1).map(String::as_str), Some("create" | "update" | "revoke" | "health" | "withdraw" | "inventory" | "directories")))
+        // Reads a release and runs its installer; the fixtures in `cli/` hold it.
+        || words == ["hosts", "install"]
         // A browser and the keychain.
         || matches!(first, Some("login" | "logout"))
         // Private transport is exercised independently of this HTTP walk.

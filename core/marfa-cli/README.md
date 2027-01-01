@@ -42,11 +42,21 @@ Run `marfa types check FOLDER` locally or in CI to validate item type definition
 - **Fingerprint:** a new install or update records the SHA-256 of the file, the downloaded release bundle, or the bundle built from the folder. Submitting the installed version returns the fingerprint from its original install or last update.
 - **`marfa plugins check`, `bundle` and `index`** need no server, key or keychain. `check` judges a source folder as installing would, with the roots a plugin may not use refused and `common.*` taken; `marfa types check` keeps judging a folder as `POST /types` does. A release builds each bundle with `bundle --version <tag>` and lists them with `index`.
 
+## The connector host on this computer
+
+`marfa hosts install` sets up `marfa-connector-host` on the computer it runs on, for the Marfa it is signed in to. The contract has the rules, in `conformance/spec/cli.md` under "Setting up the connector host on this computer".
+
+- **Order:** it reads the program's status, checks that this computer can run the host, and reads and proves the release before it makes anything. Then it makes the host, runs the release's `install-host.sh` and waits until the server hears from the host.
+- **The one-time link** reaches the installer as its first argument, which is the only way the installer takes it, so other programs on the computer can read it in the process list while the installer runs. It works once, and the installer uses it within that run.
+- **`connector-host-setup`,** beside `profiles.toml`, is the lock that keeps two set-ups apart. While one runs, it also holds the ID of the host that it made, so that the next run can remove a host that a killed run left.
+- **Your terminal** isn't the installer's: it runs in a process group of its own with no input, and Ctrl-C stops it and then removes the host.
+
 ## Limits and timings
 
 | What                                                                   | Limit                                                                                                                                                              |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | An answer to begin, and then to be read                                | 90 seconds each, which an operation that works before it answers needs                                                                                             |
+| The connector host's installer                                         | 15 minutes, and then 60 seconds for the server to hear from the host; `marfa-connector-host uninstall` has 3 minutes                                               |
 | An answer from a command that waits for the server to finish work      | No limit while the connection holds: `blobs upload` with a web address, and `backups run`, `backups restore` and `backups folder adopt`                            |
 | Renewing a kept sign-in | 90 seconds in all; Ctrl-C, `SIGTERM` or `SIGHUP` waits for it and says so, and a second one ends the command at once |
 | The system's check of a server's certificate, on a Mac | Given up after the connection's own limit, 10 seconds at most, as a server that can't be reached; while four given up still wait, a new connection fails at once |

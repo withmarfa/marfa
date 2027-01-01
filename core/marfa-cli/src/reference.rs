@@ -48,8 +48,9 @@ const OWNER_TASKS: &[(&str, &[&str])] = &[
     ("Install a plugin with a connector", &["plugins install"]),
     ("Remove a plugin with a connector", &["plugins remove"]),
     (
-        "Make, link and remove the machines that run connectors",
+        "Set up, link and remove the machines that run connectors",
         &[
+            "hosts install",
             "hosts add",
             "hosts list",
             "hosts get",

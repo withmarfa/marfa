@@ -520,7 +520,9 @@ fn refused(error: &CliError, json: bool) -> ExitCode {
 fn refusal_text(error: &CliError) -> String {
     let mut text = match error {
         CliError::Install(log) => output::printable_lines(log),
-        CliError::ServerRestored { .. } => output::printable_lines(&error.to_string()),
+        CliError::ServerRestored { .. } | CliError::Advised { .. } | CliError::ConnectorHost(_) => {
+            output::printable_lines(&error.to_string())
+        }
         _ => output::printable(&error.to_string()),
     };
     if let Some(id) = error.request_id() {
@@ -802,7 +804,13 @@ fn run(mut cli: Cli) -> Result<Exit, CliError> {
         Command::EdgeTypes { command } => edge_types::run(command, &remote()?, &out),
         Command::Transfers { command } => transfers::run(command, &remote()?, &out),
         Command::Types { command } => types::run(command, remote, &out),
-        Command::Hosts { command } => hosts::run(command, &remote()?, &out),
+        Command::Hosts { command } => hosts::run(
+            command,
+            remote()?,
+            &named,
+            &out,
+            &crate::autostart::resume_after_credential_kept,
+        ),
         Command::Plugins { command } => plugins::run(command, remote, &out),
         Command::Search(args) => search::run(args, &remote()?, &out),
         Command::Tags => tags::run(&remote()?, &out),

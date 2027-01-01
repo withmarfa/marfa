@@ -1,0 +1,636 @@
+//! The connector host program on this computer: setting it up for a Marfa, reading which host it is and removing it.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::login::{self, LoginArgs};
+use super::plugins::{self, HostInstaller};
+use crate::credentials::Kept;
+use crate::error::CliError;
+use crate::held_signals::HeldSignals;
+use crate::output::Printer;
+use crate::remote::request::Request;
+use crate::remote::{CredentialSource, Named, Remote};
+
+const STATUS_LIMIT: Duration = Duration::from_secs(30);
+const SCRIPT_LIMIT: Duration = Duration::from_secs(15 * 60);
+// The program itself waits up to 75 seconds for a running host to stop.
+const UNINSTALL_LIMIT: Duration = Duration::from_secs(3 * 60);
+const STOP_GRACE: Duration = Duration::from_secs(5);
+const REPORT_LIMIT: Duration = Duration::from_secs(60);
+const REPORT_STEP: Duration = Duration::from_secs(1);
+
+pub struct SetUp<'a> {
+    pub name: Option<&'a str>,
+    /// Replaces a link the program already holds.
+    pub replace: bool,
+    /// Without it, the person runs the host under a supervisor of their own.
+    pub service: bool,
+}
+
+/// How a command may ask the owner to confirm it's them.
+pub struct Owner<'a> {
+    pub named: &'a Named,
+    pub json: bool,
+    pub resume: &'a dyn Fn(&str),
+}
+
+impl Owner<'_> {
+    /// `None` where this command cannot ask: with `--json`, with a key, or where no browser can open.
+    fn confirm(&self, remote: &Remote) -> Result<Option<Remote>, CliError> {
+        let Some(Kept::Token { scope, .. }) = remote.kept() else {
+            return Ok(None);
+        };
+        if self.json || !browser_opens() {
+            return Ok(None);
+        }
+        crate::errln!("Making a connector host needs you to confirm it's you, in the browser.");
+        let args = LoginArgs {
+            scope,
+            no_browser: false,
+            print_token: false,
+            client_id: None,
+            name: None,
+            fresh_sign_in: true,
+        };
+        login::run(args, self.named, &Printer { json: false }, self.resume)?;
+        Remote::resolve(self.named).map(Some)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Status {
+    linked: bool,
+    id: Option<String>,
+    name: Option<String>,
+    origin: Option<String>,
+    running: bool,
+}
+
+/// The host this computer's program is linked as.
+pub struct Linked {
+    pub id: String,
+    name: String,
+    origin: String,
+    running: bool,
+}
+
+enum Standing {
+    Here(Value),
+    Forgotten,
+    Elsewhere,
+}
+
+impl Linked {
+    fn standing(&self, remote: &Remote) -> Result<Standing, CliError> {
+        match read_host(remote, &self.id) {
+            Ok(host) => Ok(Standing::Here(host)),
+            Err(error) if is_absent(&error) => {
+                // The link names the sign-in address, which need not be the address this command uses.
+                let same = self.origin == remote.origin()
+                    || Some(&self.origin) == sign_in_origin(remote)?.as_ref();
+                Ok(if same {
+                    Standing::Forgotten
+                } else {
+                    Standing::Elsewhere
+                })
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn read_host(remote: &Remote, id: &str) -> Result<Value, CliError> {
+    remote.json(&Request::get(&["connector-hosts", id]))
+}
+
+fn delete_host(remote: &Remote, id: &str) -> Result<(), CliError> {
+    match remote.json(&Request::delete(&["connector-hosts", id])) {
+        Ok(_) => Ok(()),
+        Err(error) if is_absent(&error) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn is_absent(error: &CliError) -> bool {
+    matches!(error, CliError::Refused { status: 404, code, .. } if code == "connector_host_not_found")
+}
+
+// The private socket serves no discovery document, and a key need not reach the settings.
+fn sign_in_origin(remote: &Remote) -> Result<Option<String>, CliError> {
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    if !remote.is_local() {
+        let discovery =
+            remote.json(&Request::get(&[".well-known", "oauth-authorization-server"]).public())?;
+        return Ok(text(&discovery["issuer"]));
+    }
+    let listing = remote.json(&Request::get(&["config", "settings"]))?;
+    let settings = listing["data"].as_array();
+    let address = settings.and_then(|all| all.iter().find(|one| one["key"] == "sign_in_address"));
+    Ok(address.and_then(|address| text(&address["value"])))
+}
+
+fn program() -> Option<PathBuf> {
+    // A unit test must never reach the host of the person who runs it.
+    if cfg!(test) {
+        return None;
+    }
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
+    let program = Path::new(&home).join(".local/bin/marfa-connector-host");
+    program.exists().then_some(program)
+}
+
+/// `None` where no program is installed, or the one installed holds no link.
+pub fn linked() -> Result<Option<Linked>, CliError> {
+    let Some(program) = program() else {
+        return Ok(None);
+    };
+    let mut command = Command::new(&program);
+    command.args(["status", "--json"]);
+    let unread = |why: String| {
+        CliError::ConnectorHost(format!(
+            "{} could not say which host this computer has: {why}",
+            program.display()
+        ))
+    };
+    let ran = run(command, STATUS_LIMIT)?;
+    if !ran.succeeded() {
+        return Err(unread(ran.reason(STATUS_LIMIT)));
+    }
+    let status: Status =
+        serde_json::from_str(&ran.out).map_err(|error| unread(error.to_string()))?;
+    match status {
+        Status {
+            linked: true,
+            id: Some(id),
+            name,
+            origin: Some(origin),
+            running,
+        } => Ok(Some(Linked {
+            id,
+            name: name.unwrap_or_default(),
+            origin,
+            running,
+        })),
+        _ => Ok(None),
+    }
+}
+
+/// Makes a host in the Marfa `remote` reaches, and installs, links and starts its program here. Nothing changes before the host is made, and a failure after that removes the host again.
+pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, CliError> {
+    let mut lock = fd_lock::RwLock::new(marks_file()?);
+    let mut marks = lock.try_write().map_err(|_| {
+        CliError::ConnectorHost(
+            "another `marfa` is setting up the connector host on this computer. Nothing was changed."
+                .into(),
+        )
+    })?;
+    let linked = linked();
+    let replace = wanted.replace && !matches!(linked, Ok(None));
+    let mut replaced = Value::Null;
+    if replace {
+        if let Ok(Some(linked)) = &linked {
+            match read_host(&remote, &linked.id) {
+                Ok(host) => replaced = json!({ "id": host["id"], "name": host["name"] }),
+                Err(error) if is_absent(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    } else if let Some(linked) = &linked? {
+        return match linked.standing(&remote)? {
+            Standing::Here(host) => {
+                mark(&mut marks, |ids| ids.retain(|id| *id != linked.id))?;
+                Ok(json!({
+                    "outcome": "unchanged",
+                    "host": host,
+                    "release": null,
+                    "running": linked.running,
+                    "replaced": null,
+                }))
+            }
+            Standing::Forgotten => Err(taken(linked, "which no longer has that host")),
+            Standing::Elsewhere => Err(taken(linked, "which is another Marfa")),
+        };
+    }
+    let name = match wanted.name {
+        Some(name) => name.to_string(),
+        None => crate::auth::machine_name().ok_or_else(|| {
+            CliError::Usage("this computer has no name to give the host: name it, as in `marfa hosts install \"Studio Mac\"`".into())
+        })?,
+    };
+    can_run(wanted.service)?;
+    let installer = plugins::host_installer()?;
+    let (remote, made, signals) = make(remote, &name, owner, &mut marks)?;
+    let host = &made["host"];
+    let id = host["id"].as_str().unwrap_or_default();
+    let done = clear_interrupted(&remote, id, &mut marks)
+        .and_then(|()| install(&installer, &made, wanted.service, replace))
+        .and_then(|()| {
+            if wanted.service {
+                heard_from(&remote, id, &signals)
+            } else {
+                read_host(&remote, id).map_err(|error| error.to_string())
+            }
+        });
+    match done {
+        Ok(host) => {
+            mark(&mut marks, Vec::clear)?;
+            Ok(json!({
+                "outcome": "installed",
+                "host": host,
+                "release": installer.version,
+                "running": wanted.service,
+                "replaced": replaced,
+            }))
+        }
+        Err(reason) => {
+            let failed = undo(&remote, host, &reason, &mut marks);
+            if signals.arrived() {
+                // Letting go of the signals ends this process with the one that came.
+                crate::errln!("marfa: {failed}");
+            }
+            drop(signals);
+            Err(failed)
+        }
+    }
+}
+
+fn taken(linked: &Linked, why: &str) -> CliError {
+    CliError::ConnectorHost(format!(
+        "this computer's connector host is linked as \"{}\" to {}, {why}. Nothing was changed.\nTo set up a new host in its place, run this command again with --replace. That deletes every connector's key and code on this computer.",
+        linked.name, linked.origin
+    ))
+}
+
+fn can_run(service: bool) -> Result<(), CliError> {
+    use std::env::consts::{ARCH, OS};
+    let refused = |why: String| {
+        Err(CliError::ConnectorHost(format!(
+            "the connector host can't run on this computer: {why} Nothing was changed."
+        )))
+    };
+    if !matches!(OS, "macos" | "linux") || !matches!(ARCH, "aarch64" | "x86_64") {
+        return refused(format!("it has no build for {OS} on {ARCH}."));
+    }
+    if !on_path("curl") {
+        return refused("its installer needs curl, which is not installed.".into());
+    }
+    if !service {
+        return Ok(());
+    }
+    let (manager, missing) = if cfg!(target_os = "macos") {
+        // SAFETY: `getuid` takes no arguments and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        let mut manager = Command::new("launchctl");
+        manager.args(["print", &format!("gui/{uid}")]);
+        (
+            manager,
+            "its service runs only for an account that is logged in on this Mac's screen, and this one is not. Log in to this Mac and run this command again",
+        )
+    } else {
+        let mut manager = Command::new("systemctl");
+        manager.args(["--user", "show-environment"]);
+        (
+            manager,
+            "its service needs a systemd user manager, and `systemctl --user` does not work for this account, as in a container. Run this command from an account where it does",
+        )
+    };
+    if run(manager, STATUS_LIMIT).is_ok_and(|ran| ran.succeeded()) {
+        return Ok(());
+    }
+    refused(format!(
+        "{missing}, or add --no-service and run `marfa-connector-host run` under a supervisor of your own."
+    ))
+}
+
+type Made = (Remote, Value, HeldSignals);
+
+/// The host and its one-time link. Signals are held from the request on, so a stop never leaves a host nobody notes.
+fn make(remote: Remote, name: &str, owner: &Owner, marks: &mut File) -> Result<Made, CliError> {
+    let ask = |remote: &Remote, marks: &mut File| {
+        let signals = HeldSignals::hold();
+        let made = remote.json(
+            &Request::post(&["connector-hosts"])
+                .json(json!({ "name": name }))
+                .minting(),
+        )?;
+        let id = made["host"]["id"].as_str().unwrap_or_default().to_string();
+        if let Err(error) = mark(marks, |ids| ids.push(id)) {
+            return Err(undo(remote, &made["host"], &error.to_string(), marks));
+        }
+        Ok((made, signals))
+    };
+    let (remote, asked) = match ask(&remote, marks) {
+        Err(error) if is_stale(&error) => {
+            let confirmed = owner
+                .confirm(&remote)
+                .map_err(|error| error.with("Nothing was changed."))?;
+            match confirmed {
+                Some(confirmed) => {
+                    let asked = ask(&confirmed, marks);
+                    (confirmed, asked)
+                }
+                None => (remote, Err(error)),
+            }
+        }
+        asked => (remote, asked),
+    };
+    match asked {
+        Ok((made, signals)) => Ok((remote, made, signals)),
+        Err(error) if is_stale(&error) => {
+            let steps = owner_steps(&remote);
+            Err(error.with(&format!(
+                "Nothing was changed. The owner confirms it's them first. On this computer, run:\n{steps}"
+            )))
+        }
+        Err(error) if needs_person(&error) => {
+            let steps = owner_steps(&remote);
+            Err(error.with(&format!(
+                "Nothing was changed. A key can't make a connector host, so the owner does it. In their own terminal on this computer, with MARFA_API_KEY and MARFA_NO_KEYCHAIN unset, they run:\n{steps}"
+            )))
+        }
+        // The request may have reached the server though its answer did not reach here.
+        Err(error) if error.exit() == crate::error::Exit::Environment => Err(error.with(&format!(
+            "Marfa may have made the host {}: `marfa hosts list` shows it, and `marfa hosts remove` removes it.",
+            crate::hint::shell_word(name)
+        ))),
+        Err(error) => Err(error),
+    }
+}
+
+fn is_stale(error: &CliError) -> bool {
+    matches!(error, CliError::Refused { status: 401, code, .. } if code == "insufficient_user_authentication")
+}
+
+fn needs_person(error: &CliError) -> bool {
+    matches!(error, CliError::Refused { status: 403, code, .. } if code == "app_sign_in_required")
+}
+
+fn owner_steps(remote: &Remote) -> String {
+    let args: Vec<_> = std::env::args_os().collect();
+    let mut server = crate::hint::server_words(args.iter().cloned());
+    if server.is_empty() && remote.credential() != Some(CredentialSource::Keychain) {
+        server = format!(" --url {}", crate::hint::shell_word(remote.url()));
+    }
+    let again = crate::hint::same_command(&args);
+    format!("  marfa{server} login --fresh-sign-in\n  marfa{server} {again}")
+}
+
+/// Runs the release's script with the link. The script offers no way but an argument to take it.
+fn install(
+    installer: &HostInstaller,
+    made: &Value,
+    service: bool,
+    replace: bool,
+) -> Result<(), String> {
+    let link = made["link"]
+        .as_str()
+        .ok_or("the server answered a host with no link")?;
+    let folder = tempfile::Builder::new()
+        .prefix("marfa-connector-host-")
+        .tempdir()
+        .map_err(|error| format!("no folder could be made for its installer: {error}"))?;
+    let script = folder.path().join("install.sh");
+    std::fs::write(&script, &installer.script)
+        .map_err(|error| format!("its installer could not be saved: {error}"))?;
+    crate::errln!("installing the connector host {}", installer.version);
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg(&script)
+        .arg(link)
+        .args((!service).then_some("--no-service"))
+        .args(replace.then_some("--replace"))
+        .env("MARFA_CONNECTOR_HOST_VERSION", &installer.version)
+        .env(
+            "MARFA_CONNECTOR_HOST_CHECKSUMS_SHA256",
+            &installer.checksums_sha256,
+        )
+        .env_remove("MARFA_API_KEY");
+    let ran = run(command, SCRIPT_LIMIT).map_err(|error| error.to_string())?;
+    let hidden = |text: &str| {
+        let text = text.trim_end().replace(link, "<link>");
+        match made["code"].as_str().filter(|code| !code.is_empty()) {
+            Some(code) => text.replace(code, "<code>"),
+            None => text,
+        }
+    };
+    if !ran.succeeded() {
+        return Err(hidden(&ran.reason(SCRIPT_LIMIT)));
+    }
+    // On Linux this names the command that keeps the host running once the person logs out.
+    crate::errln!("{}", hidden(&ran.out));
+    Ok(())
+}
+
+fn heard_from(remote: &Remote, id: &str, signals: &HeldSignals) -> Result<Value, String> {
+    let limit = crate::test_hooks::host_report(REPORT_LIMIT);
+    let started = Instant::now();
+    loop {
+        if signals.arrived() {
+            return Err("it was stopped while it waited to hear from the host".into());
+        }
+        let read = read_host(remote, id);
+        match read {
+            Ok(host) if host["last_seen_at"].is_string() => return Ok(host),
+            read if started.elapsed() >= limit => {
+                return Err(match read {
+                    Err(error) => {
+                        format!("Marfa could not say whether it heard from the host: {error}")
+                    }
+                    Ok(_) => format!(
+                        "the host was installed, but Marfa did not hear from it within {} seconds. `marfa-connector-host logs` shows what it did",
+                        limit.as_secs()
+                    ),
+                });
+            }
+            _ => std::thread::sleep(REPORT_STEP.min(limit)),
+        }
+    }
+}
+
+fn undo(remote: &Remote, host: &Value, reason: &str, marks: &mut File) -> CliError {
+    let id = host["id"].as_str().unwrap_or_default();
+    let name = host["name"].as_str().unwrap_or_default();
+    let mut said = format!("the connector host was not set up: {}", reason.trim_end());
+    if !said.ends_with(['.', ')']) {
+        said.push('.');
+    }
+    match delete_host(remote, id) {
+        Ok(()) => {
+            let _ = mark(marks, |ids| ids.retain(|held| held != id));
+            said.push_str(&format!("\nThe host \"{name}\" was removed from Marfa again."));
+        }
+        Err(error) => said.push_str(&format!(
+            "\nThe host \"{name}\" is still listed in Marfa, because removing it failed: {error}\nTo remove it, run: marfa{} hosts remove {id}",
+            crate::hint::server_words(std::env::args_os())
+        )),
+    }
+    if linked().is_ok_and(|linked| linked.is_some_and(|linked| linked.id == id)) {
+        said.push_str(
+            "\nThe program on this computer still holds its link, so to try again, run this command with --replace.",
+        );
+    }
+    CliError::ConnectorHost(said)
+}
+
+fn marks_file() -> Result<File, CliError> {
+    let profiles = crate::profiles::path().map_err(CliError::Invalid)?;
+    let path = profiles.with_file_name("connector-host-setup");
+    let open = || {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+    };
+    open().map_err(|error| {
+        CliError::ConnectorHost(format!(
+            "{} could not be opened: {error}. Nothing was changed.",
+            path.display()
+        ))
+    })
+}
+
+/// Changes the list of hosts made here whose set-up has not ended, which a run that was killed leaves for the next.
+fn mark(marks: &mut File, change: impl FnOnce(&mut Vec<String>)) -> std::io::Result<()> {
+    let mut ids = marked(marks)?;
+    change(&mut ids);
+    marks.set_len(0)?;
+    marks.seek(SeekFrom::Start(0))?;
+    for id in ids {
+        writeln!(marks, "{id}")?;
+    }
+    marks.sync_all()
+}
+
+fn marked(marks: &mut File) -> std::io::Result<Vec<String>> {
+    let mut text = String::new();
+    marks.seek(SeekFrom::Start(0))?;
+    marks.read_to_string(&mut text)?;
+    Ok(text.lines().map(str::to_string).collect())
+}
+
+fn clear_interrupted(remote: &Remote, made: &str, marks: &mut File) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("its set-up record could not be read: {error}");
+    for id in marked(marks).map_err(failed)? {
+        if id == made || marfa_rules::validation::id("host", &id).is_err() {
+            continue;
+        }
+        delete_host(remote, &id).map_err(|error| {
+            format!("a host that an interrupted set-up left, {id}, could not be removed: {error}")
+        })?;
+        mark(marks, |ids| ids.retain(|held| *held != id)).map_err(failed)?;
+    }
+    Ok(())
+}
+
+pub fn uninstall() -> Result<(), String> {
+    let program = program().ok_or("it is no longer installed")?;
+    let mut command = Command::new(program);
+    command.args(["uninstall", "--yes"]);
+    let ran = run(command, UNINSTALL_LIMIT).map_err(|error| error.to_string())?;
+    if ran.succeeded() {
+        Ok(())
+    } else {
+        Err(ran.reason(UNINSTALL_LIMIT))
+    }
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
+    })
+}
+
+fn browser_opens() -> bool {
+    if cfg!(target_os = "macos") {
+        return on_path("open");
+    }
+    on_path("xdg-open")
+        && ["DISPLAY", "WAYLAND_DISPLAY"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+struct Ran {
+    /// `None` when it was ended here, for a signal or its time limit.
+    status: Option<ExitStatus>,
+    stopped: bool,
+    out: String,
+    err: String,
+}
+
+impl Ran {
+    fn succeeded(&self) -> bool {
+        self.status.is_some_and(|status| status.success())
+    }
+
+    fn reason(&self, limit: Duration) -> String {
+        let said = self.err.trim();
+        let said = said.strip_prefix("marfa-connector-host: ").unwrap_or(said);
+        match self.status {
+            _ if self.stopped => "it was stopped".into(),
+            None => format!("it did not end within {} seconds", limit.as_secs()),
+            Some(_) if !said.is_empty() => said.to_string(),
+            Some(status) => format!("it ended with {status} and gave no reason"),
+        }
+    }
+}
+
+// Its output goes to files: a service it starts can hold a pipe open after it ends.
+fn run(mut command: Command, limit: Duration) -> Result<Ran, CliError> {
+    let signals = HeldSignals::hold();
+    let mut out = tempfile::tempfile()?;
+    let mut err = tempfile::tempfile()?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(err.try_clone()?)
+        .process_group(0)
+        .spawn()?;
+    let group = child.id() as libc::pid_t;
+    let started = Instant::now();
+    let mut asked: Option<Instant> = None;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        match asked {
+            None if signals.arrived() || started.elapsed() >= limit => {
+                // SAFETY: the group is the child's own, and the child is not yet reaped.
+                unsafe { libc::killpg(group, libc::SIGTERM) };
+                asked = Some(Instant::now());
+            }
+            Some(since) if since.elapsed() >= STOP_GRACE => {
+                // SAFETY: as above.
+                unsafe { libc::killpg(group, libc::SIGKILL) };
+                break child.wait()?;
+            }
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let read = |file: &mut File| -> std::io::Result<String> {
+        let mut bytes = Vec::new();
+        file.seek(SeekFrom::Start(0))?;
+        file.read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    Ok(Ran {
+        status: asked.is_none().then_some(status),
+        stopped: asked.is_some() && signals.arrived(),
+        out: read(&mut out)?,
+        err: read(&mut err)?,
+    })
+}

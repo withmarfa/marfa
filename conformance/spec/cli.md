@@ -2580,6 +2580,206 @@ When `marfa connectors agreements list` or `lookup` prints without `--json`, the
 
 **Tests:** `cli/connectors.test.ts › holds its registration, keeps its state and agreements, and the operator clears them`.
 
+## Setting up the connector host on this computer
+
+The connector host's program is `marfa-connector-host`, which withmarfa/plugins releases with its installer, `install-host.sh`. The program is installed here when `.local/bin/marfa-connector-host` is in the home folder, and `marfa-connector-host status --json` says which host it is linked as. The CLI reads the release as `cli/plugins-install-name` and `cli/plugins-install-tag` say.
+
+### `cli/hosts-install`
+
+When `marfa hosts install` runs on a computer whose program is not linked, the CLI MUST make a host with `POST /connector-hosts`, run the release's `install-host.sh` with the host's one-time link, and exit 0 once the host's `last_seen_at` is set.
+
+**Reason:** the person copies no link, and a success means that the host works.
+
+**Tests:** `cli/host-install.test.ts › makes the host, runs the release's installer with its link and waits until Marfa hears from it, printing no link`.
+
+### `cli/hosts-install-name`
+
+Where `marfa hosts install` is given no name, the CLI MUST name the host after the computer's host name without its domain.
+
+**Tests:** `cli/host-install.test.ts › names the host after this computer when it is given no name`.
+
+### `cli/hosts-install-proof`
+
+If `marfa hosts install` runs and the release's `attestation.sigstore.json`, checked as `cli/plugins-install-proof` says, does not prove that the plugins repository's release workflow made the `checksums.txt` and the `install-host.sh` the CLI read, then the CLI MUST exit 1 with `plugins_unproven`, run nothing and send no `POST /connector-hosts`.
+
+**Reason:** the installer runs as the person, so it runs only once it is known who made it.
+
+**Tests:** `cli/host-install.test.ts › makes no host and runs nothing when the release cannot be read or its proof does not hold`.
+
+### `cli/hosts-install-proof-outdated`
+
+If `marfa hosts install` cannot check the release's proof for a cause `cli/plugins-install-proof-outdated` lists, then the CLI MUST say to update `marfa`.
+
+**Tests:** `cli/host-install.test.ts › makes no host and runs nothing when the release cannot be read or its proof does not hold`.
+
+### `cli/hosts-install-unreachable`
+
+If `marfa hosts install` cannot read a file of the release, then the CLI MUST exit 3 with `plugins_unreachable`, naming the file, and send no `POST /connector-hosts`.
+
+**Tests:** `cli/host-install.test.ts › makes no host and runs nothing when the release cannot be read or its proof does not hold`.
+
+### `cli/hosts-install-vouches`
+
+When `marfa hosts install` runs `install-host.sh`, the CLI MUST set `MARFA_CONNECTOR_HOST_VERSION` to the release's version and `MARFA_CONNECTOR_HOST_CHECKSUMS_SHA256` to the SHA-256 of the `checksums.txt` it proved.
+
+**Reason:** the installer then checks the program against those checksums and needs neither the GitHub CLI nor `cosign`.
+
+**Tests:** `cli/host-install.test.ts › makes the host, runs the release's installer with its link and waits until Marfa hears from it, printing no link`.
+
+### `cli/hosts-install-link-hidden`
+
+The CLI MUST NOT print the one-time link or its code from `marfa hosts install`, on standard output or standard error, in the installer's own words or under `--json`.
+
+**Reason:** whoever holds the link can take the host's place.
+
+**Tests:** `cli/host-install.test.ts › makes the host, runs the release's installer with its link and waits until Marfa hears from it, printing no link`, `› removes the host it made when the installer fails or Marfa never hears from it, giving the installer's reason with no link`.
+
+### `cli/hosts-install-linked`
+
+While this computer's program is linked as a host that the Marfa of the command holds, the CLI MUST answer `marfa hosts install` without `--replace` with exit 0, that host and the outcome `unchanged`, making no host and running no installer.
+
+**Reason:** a person or an agent can run the command again safely.
+
+**Tests:** `cli/host-install.test.ts › names the host this computer already has and changes nothing, with a key too`.
+
+### `cli/hosts-install-elsewhere`
+
+If `marfa hosts install` runs without `--replace` and this computer's program is linked to an address that is neither the address of the command nor the sign-in address of its Marfa, as a host that Marfa does not hold, then the CLI MUST exit 1 with `connector_host`, naming that address and `--replace`, and change nothing.
+
+**Reason:** replacing the link deletes every connector's key and code on the computer.
+
+**Tests:** `cli/host-install.test.ts › refuses a computer linked to another Marfa or to a host its Marfa forgot until --replace is given`.
+
+### `cli/hosts-install-forgotten`
+
+If `marfa hosts install` runs without `--replace` and this computer's program is linked to the Marfa of the command as a host that Marfa no longer holds, then the CLI MUST exit 1 with `connector_host`, saying so and naming `--replace`, and change nothing.
+
+**Tests:** `cli/host-install.test.ts › refuses a computer linked to another Marfa or to a host its Marfa forgot until --replace is given`.
+
+### `cli/hosts-install-replace`
+
+Where `marfa hosts install` is given `--replace` on a computer whose program is linked, the CLI MUST pass `--replace` to `install-host.sh`.
+
+**Tests:** `cli/host-install.test.ts › refuses a computer linked to another Marfa or to a host its Marfa forgot until --replace is given`.
+
+### `cli/hosts-install-confirm`
+
+When the server answers `marfa hosts install` with `401 insufficient_user_authentication` for a sign-in kept in the keychain, without `--json` and where a browser can open, the CLI MUST open the approval page as `marfa login --fresh-sign-in` does and make the host once the owner approves.
+
+**Reason:** making a host takes a recent sign-in (`plugins/host-step-up-challenge`).
+
+**Tests:** `cli/host-install.test.ts › makes nothing when the owner refuses in the browser, and carries on once they confirm`.
+
+### `cli/hosts-install-confirm-refused`
+
+If the owner refuses the sign-in that `marfa hosts install` asks for, then the CLI MUST exit with a failure and make no host.
+
+**Tests:** `cli/host-install.test.ts › makes nothing when the owner refuses in the browser, and carries on once they confirm`.
+
+### `cli/hosts-install-confirm-unavailable`
+
+If the server answers `marfa hosts install` with `401 insufficient_user_authentication` under `--json` or where no browser can open, then the CLI MUST exit 5, naming `marfa login --fresh-sign-in` and the command to run after it, and open no browser.
+
+**Reason:** a program that reads `--json` cannot answer a browser.
+
+**Tests:** `cli/host-install.test.ts › opens no browser with --json or where none can open, naming the commands to run`.
+
+### `cli/hosts-install-key`
+
+If the server answers `marfa hosts install` with `403 app_sign_in_required`, then the CLI MUST exit 1, naming `marfa login --fresh-sign-in` and the command to run after it with the server's address and without the key, and run no installer.
+
+**Reason:** a key cannot make a host (`plugins/host-step-up-key`), and an agent needs the exact words to give the owner.
+
+**Tests:** `cli/host-install.test.ts › tells a key which commands the owner runs on this computer, and makes nothing`.
+
+### `cli/hosts-install-undone`
+
+If `marfa hosts install` fails after it made the host, then the CLI MUST remove the host with `DELETE /connector-hosts/{id}` and exit 1 with `connector_host`, giving the installer's reason.
+
+**Reason:** a failed set-up leaves no host that never runs.
+
+**Tests:** `cli/host-install.test.ts › removes the host it made when the installer fails or Marfa never hears from it, giving the installer's reason with no link`.
+
+### `cli/hosts-install-unheard`
+
+If a host that `marfa hosts install` set up with a service has no `last_seen_at` 60 seconds after its installer ended, then the CLI MUST treat the set-up as failed (`cli/hosts-install-undone`).
+
+**Tests:** `cli/host-install.test.ts › removes the host it made when the installer fails or Marfa never hears from it, giving the installer's reason with no link`.
+
+### `cli/hosts-install-undo-failed`
+
+If `marfa hosts install` cannot remove the host it made, then the CLI MUST name the `marfa hosts remove` command that removes it by its ID.
+
+**Tests:** `cli/host-install.test.ts › names the command that removes the host when Marfa cannot be reached to remove it`.
+
+### `cli/hosts-install-stopped`
+
+When `marfa hosts install` is sent `SIGINT` after it made the host and before the set-up ends, the CLI MUST remove the host before it ends.
+
+**Tests:** `cli/host-install.test.ts › refuses a second set-up at once, and removes the host a stopped or killed one made`.
+
+### `cli/hosts-install-interrupted`
+
+When `marfa hosts install` makes a host after an earlier run on the same computer ended without removing the host it made, the CLI MUST remove that earlier host.
+
+**Reason:** a run that is killed cannot clear up after itself.
+
+**Tests:** `cli/host-install.test.ts › refuses a second set-up at once, and removes the host a stopped or killed one made`.
+
+### `cli/hosts-install-at-once`
+
+If `marfa hosts install` runs while another one for the same home folder does, then the CLI MUST exit 1 with `connector_host` and make no host.
+
+**Reason:** each would replace the other's link.
+
+**Tests:** `cli/host-install.test.ts › refuses a second set-up at once, and removes the host a stopped or killed one made`.
+
+### `cli/hosts-install-unsupported`
+
+If `marfa hosts install` runs and this computer is not a Mac or a Linux machine on `aarch64` or `x86_64`, has no `curl`, or has no login session for `launchd` or no systemd user manager to run the service, then the CLI MUST exit 1 with `connector_host`, naming what is missing, and make no host.
+
+**Tests:** `cli/host-install.test.ts › names what is missing where no service can run the host, and installs none with --no-service`.
+
+### `cli/hosts-install-no-service`
+
+Where `marfa hosts install` is given `--no-service`, the CLI MUST pass it to `install-host.sh`, need no service manager and exit 0 without waiting for the host's `last_seen_at`.
+
+**Reason:** the person starts the host under a supervisor of their own.
+
+**Tests:** `cli/host-install.test.ts › names what is missing where no service can run the host, and installs none with --no-service`.
+
+### `cli/hosts-remove-program`
+
+When `marfa hosts remove` is given `--uninstall` and the host this computer's program is linked as, the CLI MUST remove the host and then run `marfa-connector-host uninstall --yes`.
+
+**Tests:** `cli/host-install.test.ts › removes this computer's program too with --uninstall, and says under --json whether it did`.
+
+### `cli/hosts-remove-program-other`
+
+If `marfa hosts remove` is given `--uninstall` and any other host, then the CLI MUST refuse with code `invalid` and remove nothing.
+
+**Reason:** the flag names this computer's program, which another host does not run on.
+
+**Tests:** `cli/host-install.test.ts › removes this computer's program too with --uninstall, and says under --json whether it did`.
+
+### `cli/hosts-remove-program-asks`
+
+When `marfa hosts remove` is given the host this computer's program is linked as, at a terminal and without `--json` or `--uninstall`, the CLI MUST ask whether to remove the program too before it removes the host.
+
+**Tests:** `cli/host-install.test.ts › asks at a terminal before it removes this computer's program, and for no other host`.
+
+### `cli/hosts-remove-program-said`
+
+When `marfa hosts remove` prints its answer under `--json`, the CLI MUST add `program_removed`, saying whether it removed the program from this computer.
+
+**Tests:** `cli/host-install.test.ts › removes this computer's program too with --uninstall, and says under --json whether it did`.
+
+### `cli/hosts-remove-program-failed`
+
+If the program cannot be removed after `marfa hosts remove` removed its host, then the CLI MUST exit 1 with `connector_host`, saying that the host is removed and naming `marfa-connector-host uninstall --yes`.
+
+**Tests:** `cli/host-install.test.ts › says the program is still here when it cannot be removed`.
+
 ## Pausing, running and previewing a connector
 
 ### `cli/plugins-control`
