@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -166,19 +167,24 @@ describe("removing what a run made", () => {
   it(
     "detaches the disk image an ended run left, its file gone too, and keeps a live run's",
     ON_MACOS,
-    () => {
+    async () => {
       const root = tempFolder("marfa-temp-folder-stale-");
-      const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+      const ending = spawn("sleep", ["300"], { stdio: "ignore" });
+      stopChildAtCleanup(ending);
+      const left = attachImage(
+        join(root, `marfa-r-${String(ending.pid)}-abc123`),
+      );
+      detachImageAtCleanup(left.mount);
       const live = attachImage(
         join(root, `marfa-r-${String(process.pid)}-abc123`),
       );
-      // Last, since the setup of any other run on this machine sweeps it too.
-      const left = attachImage(join(root, `marfa-r-${String(dead)}-abc123`));
-      detachImageAtCleanup(left.mount);
       detachImageAtCleanup(live.mount);
       // As a run's temporary folder removed from outside leaves it: the file is gone and the disk is not.
       rmSync(left.image);
       expect(left.attached()).toBe(true);
+      // Only now, since the setup of any other run on this machine sweeps an ended run's image too.
+      ending.kill("SIGKILL");
+      await once(ending, "exit");
       sweepStaleImages();
       expect(left.attached()).toBe(false);
       expect(live.attached()).toBe(true);
