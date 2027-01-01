@@ -397,6 +397,10 @@ describe("marfa hosts install", () => {
         : "systemctl --user start so.marfa.connector-host",
     );
     expect(await hosts()).toMatchObject([{ id: kept!.id }]);
+    const said = await here.onSocket().run(INSTALLING);
+    expect(said.stderr).toContain(
+      "\nTo see its log, run: marfa-connector-host logs\nTo start it, run: ",
+    );
 
     // With no service file to start, the program's own command is what is left.
     const held = here.read("host/status.json");

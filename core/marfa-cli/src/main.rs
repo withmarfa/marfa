@@ -520,9 +520,10 @@ fn refused(error: &CliError, json: bool) -> ExitCode {
 fn refusal_text(error: &CliError) -> String {
     let mut text = match error {
         CliError::Install(log) => output::printable_lines(log),
-        CliError::ServerRestored { .. } | CliError::Advised { .. } | CliError::ConnectorHost(_) => {
-            output::printable_lines(&error.to_string())
-        }
+        CliError::ServerRestored { .. }
+        | CliError::Advised { .. }
+        | CliError::ConnectorHost(_)
+        | CliError::ConnectorHostStopped(_) => output::printable_lines(&error.to_string()),
         _ => output::printable(&error.to_string()),
     };
     if let Some(id) = error.request_id() {
