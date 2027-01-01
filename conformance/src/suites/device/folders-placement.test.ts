@@ -1520,6 +1520,39 @@ describe("where a file sits", () => {
     ).toEqual([]);
   });
 
+  it("keeps a new note in the directory it was saved in while it cannot read the placement another Mac made first", async () => {
+    const edges = await placedMeanwhile("placement-saved-unread");
+    const [id] = edges.placements(harness!.settings.id).keys();
+    edges.listing = () => refusal(503, "unavailable", "Try again");
+    expect((await harness!.folder.push()).ok).toBe(true);
+    const refused = await harness!.folder.device().queue();
+    expect(
+      refused.ok &&
+        refused.value
+          .filter((row) => row.kind === "create_edge")
+          .map((row) => row.verdict),
+      "the placement was not refused, or the read after it was answered",
+    ).toEqual(["refused"]);
+    expect((await harness!.folder.device().catchUp()).ok).toBe(true);
+    expect((await harness!.folder.pull()).ok).toBe(true);
+    expect(
+      idIn(harness!, "Work/Plan.md"),
+      "a pull moved the file before this Mac read the server's placement",
+    ).toBe(id);
+
+    edges.listing = undefined;
+    expect((await harness!.folder.push()).ok).toBe(true);
+    expect((await second!.folder.push()).ok).toBe(true);
+    for (const mac of [harness!, second!]) {
+      expect(idIn(mac, "Work/Plan.md")).toBe(id);
+      expect(existsSync(join(mac.dir, "Plan.md"))).toBe(false);
+    }
+    const queued = await harness!.folder.device().queue();
+    expect(
+      queued.ok && queued.value.filter((row) => row.verdict === "refused"),
+    ).toEqual([]);
+  });
+
   it("follows the directory a person moved a new note to on another Mac before this Mac's placement landed", async () => {
     const edges = await placedMeanwhile("placement-saved-moved");
     const [id] = edges.placements(harness!.settings.id).keys();

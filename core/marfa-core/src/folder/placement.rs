@@ -45,6 +45,8 @@ enum Hold {
     Copy {
         landed: bool,
     },
+    // folder-files/placement-saved-unanswered
+    Saved,
 }
 
 impl Held {
@@ -279,6 +281,20 @@ impl Folder {
                     hold: Hold::Copy { landed },
                 },
             );
+        }
+        let conn = self.core.conn()?;
+        for row in give_way_candidates(&conn, &self.folder)? {
+            if made_with_its_item(&row)
+                && let Some(item) = row.item_id
+                && let Some(bound) = state::bound_to_item(&conn, &item)?
+            {
+                withheld.entry(item).or_insert(Held {
+                    path: bound.path,
+                    at: None,
+                    from: None,
+                    hold: Hold::Saved,
+                });
+            }
         }
         Ok(withheld)
     }
@@ -582,12 +598,9 @@ impl Folder {
     }
 
     fn give_way(&self, watched: bool) -> Result<(usize, HashSet<String>, bool)> {
-        let queue = give_way_candidates(&*self.core.conn()?)?;
+        let queue = give_way_candidates(&*self.core.conn()?, &self.folder)?;
         let mut latest: Vec<QueuedWrite> = Vec::new();
         for row in queue {
-            if !gives_way(&row) || !places_by(&*self.core.conn()?, &self.folder, &row)? {
-                continue;
-            }
             match latest.iter_mut().find(|held| held.edge_id == row.edge_id) {
                 Some(held) => *held = row,
                 None => latest.push(row),
@@ -822,8 +835,8 @@ impl Folder {
     }
 }
 
-fn give_way_candidates(conn: &rusqlite::Connection) -> Result<Vec<QueuedWrite>> {
-    store::read_writes(
+fn give_way_candidates(conn: &rusqlite::Connection, folder: &str) -> Result<Vec<QueuedWrite>> {
+    let answered = store::read_writes(
         conn,
         "WHERE (kind = ?1 AND verdict = ?2) OR (verdict = ?3 AND reason = ?4)",
         [
@@ -832,7 +845,14 @@ fn give_way_candidates(conn: &rusqlite::Connection) -> Result<Vec<QueuedWrite>> 
             Verdict::Blocked.as_str(),
             BlockedReason::ConflictUnresolved.as_str(),
         ],
-    )
+    )?;
+    let mut placing = Vec::new();
+    for row in answered {
+        if gives_way(&row) && places_by(conn, folder, &row)? {
+            placing.push(row);
+        }
+    }
+    Ok(placing)
 }
 
 fn places_by(conn: &rusqlite::Connection, folder: &str, row: &QueuedWrite) -> Result<bool> {

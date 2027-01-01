@@ -774,11 +774,11 @@ If the server refuses as a duplicate the placement a device queued with the item
 
 ### `folder-files/placement-saved-unanswered`
 
-While the server has not taken the placement a device queued with the item it made from a person's new file, a device MUST keep the file where that placement says, whatever other placement of the item the device hears of.
+While the server has not accepted or refused the placement a device queued with the item it made from a person's new file, or has refused it as a duplicate and the device has not read the placement the server holds, a device MUST keep the file where the person put it, whatever other placement of the item the device hears of.
 
-**Reason:** the server's answer decides which placement stands. To follow the other one first would move a new file out of the directory it was saved in and back again.
+**Reason:** the server's answer, and after a duplicate the version of the placement it holds, decides which placement stands. To follow the other one first would move a new file out of the directory it was saved in, and the device would then take that place for the person's.
 
-**Tests:** `device/folders-placement.test.ts › keeps a new note in the directory it was saved in when another Mac placed it before this Mac's placement landed`.
+**Tests:** `device/folders-placement.test.ts › keeps a new note in the directory it was saved in when another Mac placed it before this Mac's placement landed`, `› keeps a new note in the directory it was saved in while it cannot read the placement another Mac made first`.
 
 ### `folder-files/placement-give-way-stale`
 
@@ -800,7 +800,7 @@ When a device gives way to another device's placement, a device MUST remove its 
 
 ### `folder-files/placement-give-way-later`
 
-When a folder drains while its queue holds one of its placement writes that the server answered as stale or refused as a duplicate, a device MUST give way to the server's placement in that drain, whichever drain the answer came in, unless that drain found the server unable to answer or was stopped by a refused credential, an earlier give-way read in that drain met an environmental failure, or a watch waits to read for that write again (`folder-files/placement-give-way-watch-throttled`).
+When a folder drains while its queue holds one of its placement writes that the server answered as stale or refused as a duplicate, a device MUST give way to the server's placement in that drain, or move it where `folder-files/placement-saved-wins` says so, whichever drain the answer came in, unless that drain found the server unable to answer or was stopped by a refused credential, an earlier give-way read in that drain met an environmental failure, or a watch waits to read for that write again (`folder-files/placement-give-way-watch-throttled`).
 
 **Reason:** a give-way whose read failed is finished by a later drain that can read the server, so the copy does not keep showing a move the server answered as stale. Against a server that is failing, each further read would wait out its own timeout.
 
