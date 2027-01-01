@@ -273,7 +273,7 @@ describe("which tools a credential is offered", () => {
     const hints = Object.fromEntries(
       tools.map((tool) => [tool.name, tool.annotations?.openWorldHint]),
     );
-    expect(Object.keys(hints)).toEqual(expect.arrayContaining(WRITE_TOOLS));
+    expect(Object.keys(hints).sort()).toEqual(DEFAULT_TOOLS);
     for (const name of Object.keys(hints)) {
       expect(hints[name], name).toBe(name === "marfa_create");
     }
