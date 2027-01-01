@@ -1,10 +1,14 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use marfa_rules::number::same_value;
 use serde::Serialize;
 use serde_json::Value;
 
 use super::conflicts::{ConflictSettled, ConflictsSettled, stands_off};
+use super::edge_types::EdgeTypes;
+use super::push::new_document;
+use super::settings::Settings;
 use super::{
     Catalog, CoreError, Folder, Scanned, document, fields, held, joined, landing, placement, state,
     watch,
@@ -238,16 +242,34 @@ impl Folder {
         Ok(kept)
     }
 
-    // Takes a refused create out of the queue where its file, which goes as a new item, still shows its text or bytes.
-    pub(super) fn end_create(&self, item: &str, file: &Scanned, catalog: &Catalog) -> Result<()> {
+    // Takes a refused create out of the queue where the create of its file's new item sets the same bytes, or all it set but the link. Tags and `tier` aren't compared.
+    pub(super) fn end_create(
+        &self,
+        item: &str,
+        file: &Scanned,
+        types: (&Settings, &Catalog, &EdgeTypes),
+    ) -> Result<()> {
         let mut rows = self.refused_creates(item, 0)?;
         rows.extend(self.refused_creates(item, 1)?);
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let made = new_document(&file.key, &file.document(), types).ok();
+        let made = made.map(|made| made.draft.properties);
         for row in rows {
             let sent = &row.body["properties"];
-            let field = fields::body_field(catalog, row.body["type"].as_str().unwrap_or_default());
             let shown = match (sent["blob_ref"].as_str(), &file.source) {
                 (Some(blob), bytes) => bytes.iter().any(|now| blob == crate::blob::name_of(now)),
-                _ => sent[field].as_str().unwrap_or_default() == file.document().body,
+                _ => {
+                    let r#type = row.body["type"].as_str().unwrap_or_default();
+                    let link = crate::store::link_field(&*self.core.conn()?, r#type)?;
+                    made.as_ref().is_some_and(|made| {
+                        sent.as_object().into_iter().flatten().all(|(name, value)| {
+                            link.as_ref() == Some(name)
+                                || made.get(name).is_some_and(|now| same_value(now, value))
+                        })
+                    })
+                }
             };
             if shown {
                 self.core.discard(&row.id)?;

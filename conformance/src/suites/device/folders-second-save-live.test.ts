@@ -1381,14 +1381,16 @@ describe("a file in conflict that no copy can settle", () => {
     TIMEOUT,
   );
 
-  it.each(["corrected", "rewritten"])(
-    "keeps a new note's refused save only where the person changed its text: %s",
+  it.each(["link", "text", "notes", "title"])(
+    "keeps a new note's refused save only where more than its link changed: %s",
     async (end) => {
       // A title no other item has, so that the link below is one.
       const name = `${fresh(end)}.md`;
       const { folder, id } = await followed(`new-${end}`, {
         linked: true,
         name,
+        // The create sets it, and no file shows it.
+        defaults: { extra: "set by the folder" },
       });
       const client = w.client();
       const { type } = (await client.getItem(id)).data.item;
@@ -1396,23 +1398,32 @@ describe("a file in conflict that no copy can settle", () => {
       await client.createItem({ type, properties: { url } });
       const path = join(folder.dir, "Shop.md");
       const text = `my words [[${name.replace(".md", "")}]]`;
-      writeFileSync(path, `---\nurl: ${url}\n---\n${text}\n`);
+      const title = end === "title" ? "title: mine\n" : "";
+      const front = `url: ${url}\n${title}notes: mine`;
+      writeFileSync(path, `---\n${front}\n---\n${text}\n`);
       value(await folder.pushSendOnly());
       const shop = async () =>
         value(await folder.status()).files.find((f) => f.path === "Shop.md");
       const refused = (await shop())?.item_id;
       expect((await shop())?.reason, "the witness").toContain("was refused");
 
-      const mine = readFileSync(path, "utf8").replace(url, `${url}/mine`);
-      const other = mine.replace("my words", "others");
-      writeFileSync(path, end === "corrected" ? mine : other);
+      let saved = readFileSync(path, "utf8").replace(url, `${url}/mine`);
+      if (end !== "link") {
+        const was = end === "text" ? "my words" : `${end}: mine`;
+        expect(saved).toContain(was);
+        saved = saved.replace(
+          was,
+          end === "text" ? "others" : `${end}: theirs`,
+        );
+      }
+      writeFileSync(path, saved);
       value(await folder.push());
       expect(await shop()).toMatchObject({ status: "in_step" });
       const { left } = value(await folder.status());
       expect(left.map(({ item }) => item)).toEqual(
-        end === "corrected" ? [] : [refused],
+        end === "link" ? [] : [refused],
       );
-      expect((await folder.remove()).ok).toBe(end === "corrected");
+      expect((await folder.remove()).ok).toBe(end === "link");
     },
     TIMEOUT,
   );

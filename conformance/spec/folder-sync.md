@@ -1240,7 +1240,7 @@ If the item changes elsewhere before the server takes the file's text a person c
 
 While a queued create or edit of an item is a _left change_, one that the server refused, or that waits blocked or dead for a person, where no file or record of a file in the directory is the item's, other than a file whose deletion is on hold, and no conflicted copy took it, a device MUST list it in `left`, in `folders status` and `folders conflicts`, with its item, the size of the text or file it holds, and a reason that says why the server didn't take it and gives the command that takes it out.
 
-**Reason:** the file was deleted, moved to another directory or became another item, so no file's entry can name the change, and a directory that says it is in step would hide it. A refused save that the person then rewrote or corrected is listed too once its file is gone, since the queue has the only copy of it, and so is one whose text a file kept when the person took the item's. One whose item gets a file here again, as when the item is restored, isn't listed, and removing the directory then drops its text.
+**Reason:** the file was deleted, moved to another directory or became another item, so no file's entry can name the change, and a directory that says it is in step would hide it. A refused save that the person then rewrote or corrected is listed too once its file is gone, since the queue has the only copy of it, and so is one whose text a file kept when the person took the item's. So is one whose text went to a conflicted copy. One whose item gets a file here again, as when the item is restored, isn't listed, and removing the directory then drops its text.
 
 **Tests:** `device/folders-refused-edit-live.test.ts › lists the change of a $what whose file became another item, and takes it out with a copy kept`, `device/folders-second-save-live.test.ts › names the changes of a note deleted while it was in conflict, until they are %s`, `› takes the change of a file in conflict that moved to another folder out of the one it left`.
 
@@ -1254,11 +1254,11 @@ When the server takes a later save of a file, if the item then holds every value
 
 ### `folder-sync/refused-create-replaced`
 
-When a file whose item's create was refused goes as a new item, and still shows the text or the bytes of that create, a device MUST take the create out of its queue.
+When a file whose item's create was refused goes as a new item, and the new item's create sets the same bytes, or the same text and every property that the refused create set other than its type's link, a device MUST take the refused create out of its queue.
 
-**Reason:** the person corrected what the server refused, as a link that another item has, and the file and its new item hold the rest.
+**Reason:** what the person corrected is the link, as one that another item has, and the file and its new item hold the rest. A refusal for another value than the link stays listed after it's corrected. Tags and `tier` aren't compared.
 
-**Tests:** `device/folders-second-save-live.test.ts › keeps a new note's refused save only where the person changed its text: %s`.
+**Tests:** `device/folders-second-save-live.test.ts › keeps a new note's refused save only where more than its link changed: %s`.
 
 ### `folder-sync/left-change-taken-out`
 
