@@ -217,3 +217,106 @@ fn a_scan_stopped_before_it_makes_the_edges_of_a_note_leaves_them_to_the_next_on
     assert_eq!(joined(&folder, &note, &second), [PARENT_OF, LINK_EDGE]);
     assert!(joined(&folder, &note, &first).is_empty());
 }
+
+#[test]
+fn a_line_whose_new_item_was_refused_stays_flagged_and_is_asked_for_again() {
+    let (dir, folder, _server) = online_folder(nothing_found());
+    save(&dir, "Top", "", "");
+    save(&dir, "Note", "child-of: \"[[Top]]\"\n", "");
+    save(&dir, "Kid", "child-of: \"[[Note]]\"\n", "");
+    at_rest(&folder, &["Top.md", "Note.md", "Kid.md"]);
+    let at = dir.path().join("Note.md");
+    std::fs::write(&at, text(&dir, "Note.md").replace("[[Top]]", "[[Kid]]")).unwrap();
+    for more in ["", "", "more\n"] {
+        std::fs::write(&at, text(&dir, "Note.md") + more).unwrap();
+        let report = folder.scan().unwrap();
+        let cycle = |flag: &Flagged| flag.reason.contains("edge_cycle");
+        assert!(report.flagged.iter().any(cycle), "{report:?}");
+        folder.pull().unwrap();
+        assert!(text(&dir, "Note.md").contains("[[Kid]]"));
+    }
+
+    let kid = text(&dir, "Kid.md").replace("[[Note]]", "[[Top]]");
+    std::fs::write(dir.path().join("Kid.md"), kid).unwrap();
+    folder.scan().unwrap();
+    let report = folder.scan().unwrap();
+    assert!(report.flagged.is_empty(), "{report:?}");
+    let [note, kid, top] = ["Note.md", "Kid.md", "Top.md"].map(|name| id_at(&folder, name));
+    assert_eq!(joined(&folder, &note, &kid), [PARENT_OF]);
+    assert!(joined(&folder, &note, &top).is_empty());
+}
+
+#[test]
+fn a_line_with_a_refused_item_keeps_its_other_item_once_that_has_a_new_title() {
+    const SHELVED: &str = "in-collection";
+    let (dir, folder, _server) = online_folder(nothing_found());
+    let held_as = |title: &str, r#type: &str, version: i64| {
+        let id = format!("01a00000-0000-7000-8000-0000000000{title}");
+        let fields = serde_json::json!({ "title": title });
+        let at = "2026-01-01T00:00:00Z";
+        let mut item = crate::store::testing::wire_item(&id, r#type, "active", at, fields);
+        item.version = version;
+        let conn = folder.core.conn().unwrap();
+        crate::store::upsert_item(&conn, &item, None, &Default::default()).unwrap();
+        id
+    };
+    let (shelf, refused) = (
+        held_as("c1", "core.collection", 1),
+        held_as("c2", "core.note", 1),
+    );
+    save(
+        &dir,
+        "Note",
+        "in-collection: [\"[[c1]]\", \"[[c2]]\"]\n",
+        "",
+    );
+    let report = folder.scan().unwrap();
+    assert!(
+        report.flagged[0]
+            .reason
+            .contains("edge_constraint_violation")
+    );
+    let note = id_at(&folder, "Note.md");
+    assert_eq!(joined(&folder, &note, &shelf), [SHELVED]);
+
+    retitled_elsewhere(&folder, &shelf, "Rack");
+    std::fs::write(dir.path().join("Note.md"), text(&dir, "Note.md") + "more\n").unwrap();
+    let report = folder.scan().unwrap();
+    assert_eq!(report.flagged.len(), 1, "{report:?}");
+    assert!(
+        report.flagged[0]
+            .reason
+            .contains("edge_constraint_violation")
+    );
+    assert_eq!(joined(&folder, &note, &shelf), [SHELVED]);
+
+    held_as("c2", "core.collection", 2);
+    let report = folder.scan().unwrap();
+    assert!(report.flagged.is_empty(), "{report:?}");
+    assert_eq!(joined(&folder, &note, &shelf), [SHELVED]);
+    assert_eq!(joined(&folder, &note, &refused), [SHELVED]);
+}
+
+// folder-documents/embed-rederived asks for the embeds of the note as `references` edges, as its line has.
+#[test]
+fn a_line_keeps_its_item_while_a_note_is_read_again_for_its_embeds() {
+    let (dir, folder, _server) = online_folder(nothing_found());
+    std::fs::write(dir.path().join("photo.png"), b"\x89PNG\r\n\x1a\nphoto").unwrap();
+    save(&dir, "Plan", "", "");
+    save(&dir, "Note", "references: \"[[Plan]]\"\n", "![](photo.png)");
+    at_rest(&folder, &["Plan.md", "Note.md"]);
+    let conn = folder.core.conn().unwrap();
+    let unread = conn
+        .execute("DELETE FROM meta WHERE key = ?1", [scan::EMBEDS_REREAD])
+        .unwrap();
+    assert_eq!(unread, 1);
+    drop(conn);
+    std::fs::rename(dir.path().join("Plan.md"), dir.path().join("Road.md")).unwrap();
+    let report = folder.scan().unwrap();
+    assert!(
+        report.renamed == 1 && report.flagged.is_empty(),
+        "{report:?}"
+    );
+    let (note, plan) = (id_at(&folder, "Note.md"), id_at(&folder, "Road.md"));
+    assert_eq!(joined(&folder, &note, &plan), [LINK_EDGE]);
+}

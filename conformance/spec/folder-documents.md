@@ -1910,7 +1910,7 @@ When another item takes the name of an existing edge's to item, a device MUST re
 
 While an edge line of a document is as the device last recorded it, and the device has an item recorded for each name of the line, a device MUST read the line as those items, whatever items its names match.
 
-**Reason:** once an item has a new title, a line that nobody changed can still have the old one, which matches nothing or another item, even one of another folder. A line that the file is flagged `edges` for has no item recorded for each of its names.
+**Reason:** once an item has a new title, a line that nobody changed can still have the old one, which matches nothing or another item, even one of another folder. A line that the file is flagged `edges` for, or whose move was refused, has no item recorded for each of its names.
 
 **Tests:** `device/folders-held-links.test.ts › keeps the edge of a line left as it was while its item is renamed and another note takes the name`, `device/folders-late-embeds-live.test.ts › keeps a note to its own picture, renamed twice, where another folder has a picture of the first new name`.
 

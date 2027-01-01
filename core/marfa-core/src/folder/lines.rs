@@ -48,7 +48,7 @@ pub(super) struct EdgeWork {
     // The frontmatter as the record has it, where its edges were worked out.
     pub had_front: Option<Map<String, Value>>,
     pub held: String,
-    // Asked for again though the record has them: what was refused, or never asked for.
+    // Asked for again, also where the record has them: what was refused, or never asked for.
     pub ask_again: BTreeSet<Line>,
     pub shown: Shown,
     pub names_original: bool,
@@ -196,6 +196,13 @@ impl EdgeWork {
         shown.is_some()
             && !stood_down(&self.held, &group.name)
             && shown == self.front.get(&group.name)
+            // A refused move leaves the line's earlier item in the record. An embed asked for again is in no line.
+            && !self.ask_again.iter().any(|line| {
+                line.edge_type == group.edge_type.id
+                    && line.end == group.end
+                    && !recorded.contains(&line.other)
+                    && !self.had_embeds.contains(&line.other)
+            })
             && matches!(&group.typed, Some(Ok(names)) if names.len() == recorded.len())
     }
 
