@@ -63,7 +63,7 @@ impl Trip {
     fn says(&self, body: &str) {
         let note = self.dir.path().join("Trips/A.md");
         let text = std::fs::read_to_string(&note).unwrap();
-        std::fs::write(&note, text.replace("![](image.png)", body)).unwrap();
+        std::fs::write(&note, text.replacen("![](image.png)", body, 1)).unwrap();
     }
 
     fn rests_at(&self, path: &str, case: &str) {
@@ -131,4 +131,27 @@ fn a_text_put_back_elsewhere_takes_a_picture_back() {
     trip.sent();
     changed_elsewhere(&trip.folder, &trip.note, "![](image.png)");
     trip.rests_at("Trips/image.png", "the text put back");
+}
+
+#[test]
+fn a_picture_shown_twice_in_a_note_moves_once_both_embeds_name_its_new_path() {
+    for elsewhere in [false, true] {
+        let trip = trip();
+        let says = |body: &str, whole: &str| {
+            trip.sent();
+            if elsewhere {
+                changed_elsewhere(&trip.folder, &trip.note, whole);
+            } else {
+                trip.says(body);
+                trip.folder.scan().unwrap();
+            }
+        };
+        let (old, new) = ("![](image.png)", "![](photos/image.png)");
+        says(&format!("{old}\n{old}"), &format!("{old}\n{old}"));
+        trip.rests_at("Trips/image.png", "shown twice");
+        says(new, &format!("{new}\n{old}"));
+        trip.rests_at("Trips/image.png", "one embed changed");
+        says(new, &format!("{new}\n{new}"));
+        trip.rests_at("Trips/photos/image.png", "both changed");
+    }
 }

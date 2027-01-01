@@ -179,7 +179,10 @@ fn moves(placed: &str, file: Option<&Bound>, document: Option<&Bound>, named: &s
     !same(placed, named)
         && !is_beside(placed, named)
         && file.is_some_and(|file| same(&file.path, placed))
-        && document.and_then(|document| recorded_names(document, named, false)) == Some(false)
+        && document.is_some_and(|document| {
+            recorded_names(document, named, false) == Some(false)
+                || recorded_names(document, placed, true) == Some(true)
+        })
 }
 
 fn unattached(raw: &str) -> String {

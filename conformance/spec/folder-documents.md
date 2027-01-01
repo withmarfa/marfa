@@ -2562,7 +2562,7 @@ When a pull materializes a name embed of a file with no `in-folder` edge, a devi
 
 ### `folder-documents/embed-placement-follows`
 
-When a change to a document's text or directory makes an embed name a path that the document didn't name before, and the directory has the embed's file at the path its `in-folder` edge names, a device MUST move the file and its edge to the new path, unless the edge names a numbered sibling of that path (`folder-files/placement-collision-number`), or a path embed of a document in the directory names the path of the edge.
+When a change to a document's text or directory makes an embed name a path that the document didn't name before, or name another path than the edge's, which a path embed of the document named before, and the directory has the embed's file at the path its `in-folder` edge names, a device MUST move the file and its edge to the new path, unless the edge names a numbered sibling of that path (`folder-files/placement-collision-number`), or a path embed of a document in the directory names the path of the edge.
 
 **Reason:** a directory that slept can hear of a changed text and of a later move together. Its file isn't where the edge names yet, so the edge decides. A file that several documents show stays while one of them finds it, because a move would break an embed in a document that nobody touched.
 
