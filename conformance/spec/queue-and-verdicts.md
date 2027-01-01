@@ -2836,9 +2836,15 @@ When a device sends an unsent edit that merges its properties on a version other
 
 ### `queue-and-verdicts/edit-drops-placed`
 
-When this device's edit of an item is answered, and the item or the answer's conflicted copy holds a property as the edit sent it, a device MUST drop the property from each later unsent edit of the item that merges its properties, or that a folder made from a whole file, sends the same value, was made on that value or on the one the answered edit was made on, and is neither queued exact nor said to be read, unless an edit that waits between the two sends the property at another value or has no record of what it was made on, where an edit that `queue-and-verdicts/edit-follows-copy` sends to the copy counts as part of the answered edit.
+When this device's edit of an item is answered, a device MUST drop each property the edit sent, where the answer names no conflict on it or the answer's conflicted copy holds it as the edit sent it, from each later unsent edit of the item that merges its properties, or that a folder made from a whole file, sends the same value, was made on that value or on the one the answered edit was made on, and is neither queued exact nor said to be read, unless an edit that waits between the two sends the property at another value, was made on neither of those two values, or has no record of what it was made on, where an edit that `queue-and-verdicts/edit-follows-copy` sends to the copy counts as part of the answered edit.
 
 **Reason:** a save repeats what an earlier one changed while the server can still refuse that one. Once the change is delivered, the server would judge the repeat as a new edit and make another conflicted copy of the same text. An edit made from a whole file then goes as what it changes, because the server clears a property left out of a whole edit. Two limits remain, and neither loses text. Saves that each change both the text and a property leave two copies, because one edit can't go to the item and to the copy. A corrected value sent together with more text leaves one copy, although the item also gets the text.
+
+**Tests:** `device/folders-second-save-live.test.ts › leaves one conflicted copy of saves made with no connection: %s`.
+
+### `queue-and-verdicts/edit-drops-placed-rest`
+
+When a device drops a property from an edit under `queue-and-verdicts/edit-drops-placed`, a device MUST choose the version it sends the rest of the edit on as if the edit had never changed that property.
 
 **Tests:** `device/folders-second-save-live.test.ts › leaves one conflicted copy of saves made with no connection: %s`.
 

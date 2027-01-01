@@ -745,7 +745,7 @@ fn a_folders_whole_save_follows_the_copy_as_what_it_changes() {
     );
 }
 
-/// Lands the first of `edits`, each a body and its read, as the conflict `answer` gives, and answers where each of the others then goes and with what.
+// Each of `edits` is a body and its read. Lands the first on `answer`, and gives the item and the body of each of the others.
 fn left_after(
     conn: &rusqlite::Connection,
     answer: &crate::wire::WireWriteAnswer,

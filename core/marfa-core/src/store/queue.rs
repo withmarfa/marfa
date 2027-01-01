@@ -506,7 +506,7 @@ pub fn waiting_writes_for_item(conn: &Connection, id: &str) -> Result<Vec<Queued
     )
 }
 
-/// The waiting edits of the item, and of `copy`, queued after the edit `id`, sent ones included.
+// Sent edits and dead ones count too.
 pub(crate) fn waiting_edits_after(
     conn: &Connection,
     id: &str,

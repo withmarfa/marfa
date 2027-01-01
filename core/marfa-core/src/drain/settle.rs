@@ -139,7 +139,7 @@ pub(super) fn move_edits_behind(
     Ok(())
 }
 
-/// `queue-and-verdicts/edit-drops-placed`. After `move_edits_to_copy`, whose edits carry their values on to the conflicted copy.
+// `queue-and-verdicts/edit-drops-placed`. After `move_edits_to_copy`, whose edits carry their values on to the conflicted copy.
 pub(super) fn drop_placed(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
