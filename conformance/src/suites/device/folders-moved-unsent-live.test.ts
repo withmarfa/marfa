@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { CliFolder, type HeldCommand } from "../../device/cli-adapter.js";
@@ -286,6 +286,29 @@ describe("a file moved to another folder on the Mac", () => {
         lost ? ["mine"] : ["mine", "theirs"],
       );
     },
+  );
+
+  it(
+    "goes when its item is put in the bin, where only a tag of the moved note waited",
+    async () => {
+      const f = await twoFolders("note", true, "kept");
+      const client = w.client();
+      w.answerInstead((method) => (method === "GET" ? undefined : DOWN));
+      const from = join(f.left.dir, KINDS.note.name);
+      const text = readFileSync(from, "utf8");
+      writeFileSync(from, text.replace("kept", "kept, added"));
+      value(await f.left.push());
+      f.move();
+      w.answerInstead(() => undefined);
+      await f.pushAll("the folder it moved to");
+      const { tags } = (await client.getItem(f.id)).data.metadata;
+      expect(tags, "the witness").toContain("added");
+      expect(f.shown(), "the witness").toBe("first");
+      expect((await client.deleteItem(f.id)).ok).toBe(true);
+      value(await f.taker.push());
+      expect(existsSync(join(f.taker.dir, KINDS.note.name))).toBe(false);
+    },
+    TIMEOUT,
   );
 
   it.for(ORDERS)(

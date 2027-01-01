@@ -500,8 +500,13 @@ pub(super) fn left_unsent(
     settled.writes.repeats = repeats;
     use state::Change::{AddTag, RemoveTag, State};
     let mut refused = settled.writes.refused.iter().map(|it| &it.change);
-    // The record counts a refused tag or state as sent, so with it the next folder would drop that line unsaid.
-    if !refused.any(|change| matches!(change, AddTag(_) | RemoveTag(_) | State(_))) {
+    let edit_waits = rows.iter().any(|row| {
+        row.kind == WriteKind::UpdateItem
+            && row.item_id.as_ref() == Some(&bound.item_id)
+            && state::unsent(row)
+    });
+    // The record counts a refused tag or state as sent, so with it the next folder would drop that line unsaid. Without an edit the file may not be written again, and the record would keep it when its item leaves.
+    if edit_waits && !refused.any(|change| matches!(change, AddTag(_) | RemoveTag(_) | State(_))) {
         settled.writes.tags = shown::shown(conn, &bound.item_id)?.and_then(|shown| shown.tags);
     }
     // An edit that waits sends again what it carries of a refused one.
