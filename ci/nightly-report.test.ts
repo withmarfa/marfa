@@ -212,7 +212,7 @@ describe("the job that reports a failed scheduled run", () => {
     });
   });
 
-  it("is the only place any workflow can write an issue, but the PDFium move's own job, and no workflow grants it for the whole run", () => {
+  it("is the only place any workflow can write an issue, but the jobs that prepare a move, and no workflow grants it for the whole run", () => {
     const holders = workflows.flatMap(({ file, workflow }) => [
       ...(workflow.permissions?.issues === undefined
         ? []
@@ -224,6 +224,7 @@ describe("the job that reports a failed scheduled run", () => {
     expect(holders.sort()).toEqual(
       [
         ...scheduled.map(({ file }) => `${file}: ${REPORT}`),
+        "cloudflared-upkeep.yml: prepare",
         "pdfium-upkeep.yml: prepare",
       ].sort(),
     );

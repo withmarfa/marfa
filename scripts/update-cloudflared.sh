@@ -4,22 +4,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/release" && pwd)
 source "$here/cloudflared-pins.sh"
 
-case "${1:-}" in
-  ""|--check) ;;
-  *) echo "usage: update-cloudflared.sh [--check]" >&2; exit 2 ;;
-esac
+[[ $# -eq 0 ]] || { echo "usage: update-cloudflared.sh" >&2; exit 2; }
 
 release=$(gh api repos/cloudflare/cloudflared/releases/latest)
 version=$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name | select(test("^[0-9]{4}\\.[0-9]+\\.[0-9]+$"))' <<< "$release")
-current=$(pin_of version)
-if [[ "${1:-}" == --check ]]; then
-  if [[ "$version" != "$current" ]]; then
-    echo "::error::Pinned cloudflared $current differs from the latest stable $version. Run scripts/update-cloudflared.sh."
-    exit 1
-  fi
-  echo "cloudflared $current is current."
-  exit 0
-fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

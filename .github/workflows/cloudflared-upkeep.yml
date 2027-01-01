@@ -1,28 +1,54 @@
 name: Cloudflared upkeep
+
+# This workflow opens no pull request: GitHub Actions may not create pull requests in this
+# repository, and one opened with the workflow's token would start no CI. A
+# person or agent opens it from the issue.
 on:
   schedule:
     - cron: "37 5 * * 1"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Look up, check and print the move; push and open nothing.
+        type: boolean
+        default: false
+      pinned:
+        description: "With a dry run: decide as if this release were pinned, to try a move."
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  check:
-    name: Check the pinned tunnel connector
+  prepare:
+    name: Prepare a cloudflared move
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
     steps:
+      # The token stays in the checkout: the script pushes the branch with it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/update-cloudflared.sh --check
+          DRY_RUN: ${{ inputs.dry_run }}
+          PINNED: ${{ inputs.pinned }}
+        run: |
+          args=()
+          if [[ "${DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
+          if [[ -n "${PINNED}" ]]; then args+=(--pinned "${PINNED}"); fi
+          scripts/prepare-cloudflared-move.sh "${args[@]}"
 
+  # A job that reaches its timeout ends as cancelled, not failed, so a cancelled
+  # job reports too.
   report-failure:
     name: Report a failed scheduled run
-    needs: check
+    needs: prepare
     if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
