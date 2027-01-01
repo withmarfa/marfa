@@ -1641,7 +1641,6 @@ fn refusal_detail(row: &QueuedWrite, name: &str) -> Option<serde_json::Value> {
     Some(detail.take())
 }
 
-/// The state a refusal says the item is in.
 fn state_named(row: &QueuedWrite) -> Option<String> {
     Some(refusal_detail(row, "actual")?.as_str()?.to_owned())
 }
