@@ -3912,6 +3912,8 @@ describe("embedded files", () => {
       ["my_pic one.png", 7],
       ["sub/sized.png", 8],
       ["img/h#h.png", 9],
+      ["img/pic (2).png", 10],
+      ["img/pic (3).png", 11],
     ];
     for (const [name, last] of files) {
       mkdirSync(join(harness.dir, name, ".."), { recursive: true });
@@ -3930,6 +3932,7 @@ describe("embedded files", () => {
         "![](../my\\_pic%20one.png)",
         // `%23` is a `#` in the name, and an escaped `?` still ends the path.
         "![](../img/h%23h.png) ![](../img/query.png\\?v=3)",
+        "![](../img/pic%20(2).png) ![](../img/pic%20\\(3\\).png)",
         "| h | h |\n| - | - |\n| a | ![[sized.png\\|200]] |",
         // Addresses, never a file here, though a file of the name is.
         "![](https://example.com/x.png) ![](//cdn.example.com/x.png) ![](#x.png)",
@@ -3950,11 +3953,13 @@ describe("embedded files", () => {
       "my image.png",
       "my_pic one.png",
       "near.png",
+      "pic (2).png",
+      "pic (3).png",
       "query.png",
       "rooted.png",
       "sized.png",
     ]);
-    expect(heldEdges(edges)).toHaveLength(16);
+    expect(heldEdges(edges)).toHaveLength(20);
     expect(
       pushed.value.scan.embeds,
       "a path read as Obsidian reads it was reported, or the one leading out was not",

@@ -6,7 +6,7 @@ use std::iter::{Enumerate, Peekable};
 
 use serde_json::{Map, Value};
 
-use crate::body::closes_front_matter;
+use crate::body::{closes_front_matter, destination_end};
 
 const NAME_POINTS: usize = 120;
 const PREVIEW_POINTS: usize = 240;
@@ -726,12 +726,23 @@ fn find(chars: &[char], from: usize, needle: &[char]) -> Option<usize> {
 
 fn link_end(chars: &[char], open: usize) -> Option<(usize, usize, usize)> {
     let close = find(chars, open + 1, &[']'])?;
-    let closer = match chars.get(close + 1)? {
-        '(' => ')',
-        '[' => ']',
+    let end = match chars.get(close + 1)? {
+        '(' => {
+            let mut from = close + 2;
+            from += chars[from..]
+                .iter()
+                .take_while(|&&c| c == ' ' || c == '\t')
+                .count();
+            let past = if chars.get(from) == Some(&'<') {
+                find(chars, from, &['>'])
+            } else {
+                destination_end(chars[from..].iter().copied().enumerate()).map(|end| from + end)
+            };
+            find(chars, past.unwrap_or(from), &[')'])?
+        }
+        '[' => find(chars, close + 2, &[']'])?,
         _ => return None,
     };
-    let end = find(chars, close + 2, &[closer])?;
     Some((open + 1, close, end + 1))
 }
 

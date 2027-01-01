@@ -502,9 +502,7 @@ fn image(rest: &str) -> Option<Image> {
             (&inner[..end], 1 + end + 1)
         }
         None => {
-            let end = tail
-                .find(|glyph: char| glyph.is_whitespace() || glyph == ')')
-                .unwrap_or(tail.len());
+            let end = destination_end(tail.char_indices()).unwrap_or(tail.len());
             (&tail[..end], end)
         }
     };
@@ -528,6 +526,28 @@ fn image(rest: &str) -> Option<Image> {
             length,
         ))
     }
+}
+
+// Where a destination with no angle brackets ends, by https://spec.commonmark.org/0.31.2/#link-destination.
+pub(crate) fn destination_end(glyphs: impl Iterator<Item = (usize, char)>) -> Option<usize> {
+    let mut open = 0usize;
+    let mut escaped = false;
+    for (at, glyph) in glyphs {
+        match glyph {
+            '(' | ')' | '\\' if escaped => {}
+            '\\' => {
+                escaped = true;
+                continue;
+            }
+            '(' => open += 1,
+            ')' if open == 0 => return Some(at),
+            ')' => open -= 1,
+            _ if glyph.is_whitespace() => return Some(at),
+            _ => {}
+        }
+        escaped = false;
+    }
+    None
 }
 
 fn is_address(destination: &str) -> bool {
@@ -1033,6 +1053,40 @@ mod tests {
             started.elapsed() < std::time::Duration::from_secs(10),
             "reading took {:?}, so each link looks through every cell",
             started.elapsed()
+        );
+    }
+
+    #[test]
+    fn an_embed_path_keeps_balanced_and_escaped_parentheses() {
+        for (written, path) in [
+            ("![](image%20(2).png)", "image (2).png"),
+            ("![](image%20\\(2\\).png)", "image (2).png"),
+            ("![shown](a(b(c))(d).png \"title\")", "a(b(c))(d).png"),
+            ("![](a\\(b.png)", "a(b.png"),
+            ("![](a(1)\\\\).png)", "a(1)\\"),
+            ("![](a).png)", "a"),
+        ] {
+            assert!(
+                matches!(&embeds(written)[..], [Embed::Path { path: read, .. }] if read == path),
+                "{written} read as {:?}",
+                embeds(written)
+            );
+        }
+        assert!(
+            embeds("![](a(.png)").is_empty(),
+            "a parenthesis left open took the embed's own closer as its end"
+        );
+        assert_eq!(
+            embeds("![](a(1) b.png)"),
+            vec![Embed::Spaced {
+                raw: "![](a(1) b.png)".into(),
+                path: "a(1) b.png".into()
+            }]
+        );
+        assert_eq!(
+            embeds("![](<a (1.png>) ![](b(2).png)").len(),
+            2,
+            "angle brackets take a lone parenthesis, and the next embed is still read"
         );
     }
 

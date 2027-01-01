@@ -1184,6 +1184,27 @@ describe("embeds", () => {
       await referencesFrom(other.id),
       "a backslash before a letter was read as an escape",
     ).toEqual([]);
+
+    const numbered = `pic-${ctx.runId} (2).png`;
+    writeFileSync(join(dir, numbered), `numbered ${ctx.runId}`);
+    const numberedFile = value(await device.addFile(join(dir, numbered)))[1];
+    trackItem(ctx, numberedFile.item_id!);
+    await drained(device);
+    for (const [label, ending] of [
+      ["balanced", "(2)"],
+      ["escaped", "\\(2\\)"],
+    ] as const) {
+      const host = await note(
+        device,
+        named(`Parentheses host ${label}`),
+        `![](pic-${ctx.runId}%20${ending}.png)`,
+      );
+      await drained(device);
+      expect(
+        await referencesFrom(host.id),
+        `a path with ${label} parentheses was not read whole`,
+      ).toEqual([numberedFile.item_id!]);
+    }
   });
 
   it("ends an embed path at an escaped question mark or hash and keeps a percent-encoded one in the name", async () => {
