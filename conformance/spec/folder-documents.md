@@ -1884,7 +1884,7 @@ If the to item an edge line names resolves as its full text to one item and as a
 
 ### `folder-documents/edge-name-unmatched`
 
-If the to item a typed edge names matches no readable item, then a device MUST flag the file `edges` with the unmatched name.
+If the to item a typed edge names matches no readable item, and `folder-documents/edge-line-untouched` does not apply, then a device MUST flag the file `edges` with the unmatched name.
 
 **Tests:** `device/folders-frontmatter.test.ts › flags an unmatched name and leaves it as typed`.
 
@@ -1905,6 +1905,22 @@ When an edge line already resolves to its item, a device MUST preserve the typed
 When another item takes the name of an existing edge's to item, a device MUST retain that to item.
 
 **Tests:** `device/folders-frontmatter.test.ts › leaves an existing link unchanged when a same-named item appears`, `device/folders-retitled-links.test.ts › keeps naming the item when another takes its old title`.
+
+### `folder-documents/edge-line-untouched`
+
+While an edge line of a document is as the device last recorded it, and the device has an item recorded for each name of the line, a device MUST read the line as those items, whatever items its names match.
+
+**Reason:** once an item has a new title, a line that nobody changed can still have the old one, which matches nothing or another item, even one of another folder. A line that the file is flagged `edges` for, or whose move was refused, has no item recorded for each of its names.
+
+**Tests:** `device/folders-held-links.test.ts › keeps the edge of a line left as it was while its item is renamed and another note takes the name`, `device/folders-late-embeds-live.test.ts › keeps a note to its own picture, renamed twice, where another folder has a picture of the first new name`.
+
+### `folder-documents/edge-line-retitled`
+
+When a pull gives a file another name, a device MUST name its item by the title, or by the ID where `folder-documents/edge-id-format` applies, in each edge line that named it by the old name in a file that the pull may write.
+
+**Reason:** the lines are right after one pull, and no name is left that matches nothing, also where two notes name each other.
+
+**Tests:** `device/folders-held-links.test.ts › names a note by its new title in the edge lines of other notes after one push, also where the two name each other`.
 
 ### `folder-documents/edge-lookup-waits`
 
@@ -1988,6 +2004,14 @@ When a held edge name resolves to one item other than the file's own, a device M
 
 **Tests:** `device/folders-held-links.test.ts › resolves a body link once its target is created on this machine, and asks nothing while the folder is quiet`, `› resolves a link once its target, created on another device, is pulled in`, `› never guesses between two items of one name, and resolves once one goes to the bin`, `› holds a link as waiting while the server is out of reach, and resolves it once it answers`, `› holds the links a server without the title lookup left waiting, says so once, and resolves them once it has one, the files unedited`, `device/folders-frontmatter.test.ts › writes no edge of a line while one of its names matches no item, and every edge once it does`, `› writes no edge of a line while a lookup of one of its names waits, out of reach or refused as a call, and every edge once it answers`, `› writes no edge of a child-of line beside an unmatched name, nor once that name makes it two parents`, `› moves a shown parent to a held name once it resolves, and creates no edge`, `› flags a held name that resolves at an end whose edge the file never showed, and writes nothing`, `› flags a held name that resolves to an edge the device refuses, and writes nothing`.
 
+### `folder-documents/edge-removed-stays`
+
+If an edge that a device recorded for an edge line, a link, or an embed of a document is gone from the working copy, then a device MUST NOT make the edge again from a document that is unchanged, or from an edge line that is unchanged, unless the edge was refused or `folder-documents/embed-rederived` applies.
+
+**Reason:** the edge was removed on another computer or by an app, and the next pull takes its line out. A name that matched no item makes the device work out the edges of an unchanged document again, and would bring back every edge removed since.
+
+**Tests:** `device/folders-held-links.test.ts › leaves a link removed elsewhere removed while another link of the note names no item`.
+
 ### `folder-documents/edge-held-cleared`
 
 When a held edge name resolves to one item and no line or link of the file, that name's own line included, gives a reason to flag it, a device MUST clear the file's `edges` flag.
@@ -2060,11 +2084,19 @@ If an edge line has an unresolved to item, names its own item, is at the wrong e
 
 ### `folder-documents/edge-line-held-whole`
 
-If a name on an edge line does not name exactly one existing edge of that line's type at that end, and it matches no readable item, matches more than one readable item, or could not be looked up, then a device MUST NOT create an edge for any other name on that line.
+If a name on an edge line does not name exactly one existing edge of that line's type at that end, and it matches no readable item, matches more than one readable item, or could not be looked up, and `folder-documents/edge-line-untouched` does not apply, then a device MUST NOT create an edge for any other name on that line.
 
 **Reason:** The file is already flagged, so the person can see what holds the line. Writing part of a line would leave what the line owns unclear. A name that names one existing edge holds nothing back, as it keeps naming that edge's item whatever else takes the name (`folder-documents/edge-new-namesake`).
 
 **Tests:** `device/folders-frontmatter.test.ts › writes no edge of a line while one of its names matches no item, and every edge once it does`, `› writes no edge of a line while one of its names matches two items, and every edge once it names one`, `› writes no edge of a line while a lookup of one of its names waits, out of reach or refused as a call, and every edge once it answers`, `› writes no edge of a line while the lookup of one of its names is refused, and every edge once it is answered`, `› writes no edge of a child-of line beside an unmatched name, nor once that name makes it two parents`, `› creates an edge beside a name that already names one of the line's edges, though another item took that name`, `› writes no edge of a line naming two of its edges by one name, and the edge once it names them apart`, `device/folders-retitled-links.test.ts › reads a line's old name as its edge while the file keeps that name, and holds the line once nothing answers to it`.
+
+### `folder-documents/edge-scan-stopped`
+
+If a scan stops after it takes in a new or changed document and before it makes the edges of the document's links and edge lines, then a device MUST make those edges at the next scan.
+
+**Reason:** the next scan finds the document unchanged, and the folder would say that it is in step without them.
+
+**Tests:** `device/folders-late-embeds-live.test.ts › makes the edges of a note's link and edge line in the push after one that stopped once it took in the note`.
 
 ### `folder-documents/edge-line-invalid-report`
 

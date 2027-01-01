@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -277,3 +277,48 @@ it.each([
     expect(existsSync(join(there.dir, "Note.md"))).toBe(true);
   },
 );
+
+it("makes the edges of a note's link and edge line in the push after one that stopped once it took in the note", async () => {
+  const { here, save, joined } = await twoCopies();
+  save("Real.md", "real\n");
+  value(await here.push());
+  save("Note.md", '---\nabout: "[[Real]]"\n---\n[[Real]]\n');
+  await expect(
+    withFault("crash-after-item-made=Note.md", () => here.push()),
+  ).rejects.toThrow(/could not be run/);
+  value(await here.push());
+  expect(types(await joined("Real.md"))).toEqual(["about", "references"]);
+});
+
+it("keeps a note to its own picture, renamed twice, where another folder has a picture of the first new name", async () => {
+  const name = `cover-${randomUUID().slice(0, 8)}.png`;
+  const other = await twoCopies();
+  other.save("Else.md", `![](${name})\n`);
+  other.save(name, png("other"));
+  value(await other.here.push());
+
+  const { here, save, joined, itemAt } = await twoCopies();
+  const rename = (from: string, to: string): void =>
+    renameSync(join(here.dir, from), join(here.dir, to));
+  save("Note.md", "![](photo.png)\n");
+  save("photo.png", png("own"));
+  value(await here.push());
+  rename("photo.png", name);
+  value(await here.push());
+  const note = readFileSync(join(here.dir, "Note.md"), "utf8");
+  expect(note, "the witness").toContain(`has-attachment: ["[[${name}]]"]`);
+  rename(name, "bridge.png");
+  save("Note.md", `${note}more\n`);
+  value(await here.push());
+  value(await here.push());
+  expect(types(await joined("bridge.png"))).toEqual([
+    "attached-to",
+    "references",
+  ]);
+  const host = String(await itemAt("Note.md"));
+  const edges = (await client.listItemEdges(host)).data?.data ?? [];
+  expect(edges.filter((edge) => edge.edge_type === "references")).toHaveLength(
+    1,
+  );
+  expect(existsSync(join(here.dir, name))).toBe(false);
+});

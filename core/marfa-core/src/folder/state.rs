@@ -76,7 +76,7 @@ pub struct Writes {
     /// A pull read text in the recorded bytes that the record does not say, so they are sent as an edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub misread: bool,
-    /// The embeds of the document that no bound file answered when its edges were last worked out, or all of them until a scan has worked out the edges of its last save.
+    /// The embeds of the document that no bound file answered when its edges were last worked out, or all of them and an empty name until a scan has worked out the edges of its last save.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub awaited: Vec<Awaited>,
     /// The requests a file that left waits for, on their way to the folder it is in; never recorded.
@@ -95,6 +95,11 @@ pub struct Awaited {
 }
 
 impl Writes {
+    /// No scan has worked out the edges of the last save: `embeds::every_awaited`.
+    pub fn edges_due(&self) -> bool {
+        self.awaited.iter().any(|embed| embed.name.is_empty())
+    }
+
     pub fn refused_state(&self) -> Option<&Refused> {
         self.refused
             .iter()

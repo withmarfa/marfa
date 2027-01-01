@@ -144,10 +144,11 @@ pub(super) fn on_disk(host: &str, embed: &Embed, files: &Files) -> Option<OnDisk
 
 // Names each embed as `on_disk` does: a later scan compares the two.
 pub(super) fn every_awaited(host: &str, body: &str) -> Vec<Awaited> {
-    if !carries_frontmatter(Path::new(host)) {
-        return Vec::new();
-    }
-    text::embeds(body)
+    let embeds = match carries_frontmatter(Path::new(host)) {
+        true => text::embeds(body),
+        false => Vec::new(),
+    };
+    embeds
         .iter()
         .filter_map(read_as)
         .filter(|(name, by_name)| !is_note(name) && (*by_name || joined(host, name).is_some()))
@@ -155,6 +156,11 @@ pub(super) fn every_awaited(host: &str, body: &str) -> Vec<Awaited> {
             name: name.to_string(),
             by_name,
         })
+        // folder-documents/edge-scan-stopped: no embed has this name, so the next scan makes every edge of the document.
+        .chain([Awaited {
+            name: String::new(),
+            by_name: true,
+        }])
         .collect()
 }
 
