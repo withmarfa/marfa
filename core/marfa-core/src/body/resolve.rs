@@ -17,6 +17,7 @@ pub(crate) trait Paths {
     fn of(&self, conn: &Connection, id: &str) -> Result<Vec<String>>;
 }
 
+#[derive(Clone)]
 pub(crate) struct Names {
     ids: HashMap<String, BTreeSet<String>>,
 }

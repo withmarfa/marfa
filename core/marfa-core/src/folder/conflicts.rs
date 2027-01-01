@@ -436,6 +436,7 @@ impl Folder {
                 had_embeds: bound.embeds,
                 had_unattached: bound.writes.unattached,
                 had_lines: Vec::new(),
+                had_front: None,
                 held: String::new(),
                 ask_again: BTreeSet::new(),
                 shown: lines::Shown::new_file(),

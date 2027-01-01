@@ -1732,6 +1732,14 @@ impl Folder {
                 .map(|bound| bound.writes.unattached.clone())
                 .unwrap_or_default(),
             had_lines,
+            had_front: bound
+                .filter(|bound| {
+                    !names_original
+                        && !bound.writes.edges_due()
+                        && bound.held.as_ref().is_none_or(Hold::links)
+                })
+                .and_then(|bound| bound.presentation.as_ref())
+                .map(|shown| shown.front().clone()),
             held: bound
                 .and_then(|bound| bound.held.as_ref())
                 .map(ToString::to_string)

@@ -45,6 +45,8 @@ pub(super) struct EdgeWork {
     pub had_embeds: Vec<String>,
     pub had_unattached: Vec<String>,
     pub had_lines: Vec<Line>,
+    // The frontmatter as the record has it, where its edges were worked out.
+    pub had_front: Option<Map<String, Value>>,
     pub held: String,
     // Asked for again though the record has them: what was refused, or never asked for.
     pub ask_again: BTreeSet<Line>,
@@ -188,6 +190,15 @@ fn listed(said: &[String]) -> String {
 }
 
 impl EdgeWork {
+    // folder-documents/edge-line-untouched
+    fn untouched(&self, group: &Group<'_>, recorded: &[String]) -> bool {
+        let shown = self.had_front.as_ref().and_then(|had| had.get(&group.name));
+        shown.is_some()
+            && !stood_down(&self.held, &group.name)
+            && shown == self.front.get(&group.name)
+            && matches!(&group.typed, Some(Ok(names)) if names.len() == recorded.len())
+    }
+
     pub fn leave_body(&mut self) {
         self.part = Part::Front;
         self.links.clear();
@@ -292,6 +303,11 @@ fn settled(
     };
     reasons.push(format!("[[{raw}]] in its {name} {why}"));
     None
+}
+
+// Each reason that holds an edge line calls it "its <name> line".
+fn stood_down(held: &str, name: &str) -> bool {
+    held.contains(&format!("its {name} line"))
 }
 
 struct Group<'t> {
@@ -756,16 +772,21 @@ impl Folder {
                 .filter(|line| line.edge_type == edge_type && line.end == end)
                 .map(|line| line.other.clone())
                 .collect();
-            let desired = self.desired(
-                group,
-                item_id,
-                &current,
-                &other_of,
-                catalog,
-                resolver,
-                &mut reasons,
-                &mut unresolved,
-            )?;
+            let untouched = work.untouched(group, &recorded);
+            let desired = if untouched {
+                Some(recorded.clone())
+            } else {
+                self.desired(
+                    group,
+                    item_id,
+                    &current,
+                    &other_of,
+                    catalog,
+                    resolver,
+                    &mut reasons,
+                    &mut unresolved,
+                )?
+            };
             let links_group = edge_type == LINK_EDGE && end == End::From;
             let embeds_group = edge_type == ATTACHMENT_EDGE && end == End::To;
             if removals.is_some() && (links_group || embeds_group) {
@@ -808,9 +829,9 @@ impl Folder {
             let held: Vec<String> = current.iter().map(|edge| other_of(edge)).collect();
             // folder-documents/edge-removed-stays
             let gone = |id: &String| {
-                work.unchanged
-                    && had.contains(id)
-                    && !awaiting.contains(id)
+                let in_body = links_group && (named.contains(id) || embedded.contains(id));
+                (work.unchanged && had.contains(id) && !awaiting.contains(id)
+                    || untouched && recorded.contains(id) && !in_body)
                     && !work.ask_again.contains(&line_of(edge_type, end, id))
             };
             let adds: Vec<&String> = wanted
@@ -1255,26 +1276,11 @@ pub(super) fn held_text(conn: &Connection, bound: &state::Bound) -> Result<Optio
     if bound.written_hash.as_ref() == Some(&bound.content_hash) {
         return Ok(None);
     }
-    let types = EdgeTypes::load(conn)?;
     let catalog = crate::catalog::load(conn)?;
-    for (key, value) in shown.front() {
-        let Some((def, end)) = types.named(key) else {
-            continue;
-        };
-        let Ok(names) = edge_types::typed(value) else {
-            return Ok(Some(Held::Text));
-        };
-        for typed in names {
-            let mut made = false;
-            for line in &bound.lines {
-                made |= line.edge_type == def.id
-                    && line.end == end
-                    && resolve::answers_to(conn, &catalog, &BoundFiles, &typed.name, &line.other)?;
-            }
-            if !made {
-                return Ok(Some(Held::Text));
-            }
-        }
+    let held = held.to_string();
+    let mut lines = shown.front().keys();
+    if bound.writes.edges_due() || lines.any(|name| stood_down(&held, name)) {
+        return Ok(Some(Held::Text));
     }
     // An item in the bin too, whose file goes with it.
     let host = crate::store::items_by_ids(conn, std::slice::from_ref(&bound.item_id))?.pop();

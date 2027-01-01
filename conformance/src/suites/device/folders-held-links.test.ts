@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -381,6 +382,63 @@ describe("links held until their target exists", () => {
       `create ${created("Ticket")} references ${created("Plan")}`,
     ]);
     expect((await fileAt("Ticket.md")).flag).toBeUndefined();
+  });
+
+  it("names a note by its new title in the edge lines of other notes after one push, also where the two name each other", async () => {
+    const { elsewhere } = await seed();
+    put("Plan.md", "The plan.\n");
+    put("Goal.md", "The goal.\n");
+    await push();
+    put("Plan.md", `---\nabout: "[[Goal]]"\n${text("Plan.md").slice(4)}`);
+    put("Goal.md", `---\nabout: "[[Plan]]"\n${text("Goal.md").slice(4)}`);
+    put("Ticket.md", '---\nabout: "[[Plan]]"\n---\nbody\n');
+    await push();
+    for (const [title, to] of [
+      ["Plan", "Roadmap"],
+      ["Goal", "Aim"],
+    ] as const) {
+      elsewhere(
+        {
+          id: created(title),
+          version: 2,
+          properties: { title: to, body: `The ${title.toLowerCase()}.\n` },
+        },
+        "item.updated",
+      );
+    }
+    await push();
+    expect(text("Roadmap.md")).toMatch(/about: .*\[\[Aim\]\]/);
+    expect(text("Aim.md")).toMatch(/about: .*\[\[Roadmap\]\]/);
+    expect(text("Ticket.md")).toMatch(/about: .*\[\[Roadmap\]\]/);
+  });
+
+  it("keeps the edge of a line left as it was while its item is renamed and another note takes the name", async () => {
+    const { door } = await seed();
+    put("Plan.md", "The plan.\n");
+    put("Ticket.md", '---\nabout: "[[Plan]]"\n---\nbody\n');
+    await push();
+    await push();
+    renameSync(join(folder!.dir, "Plan.md"), join(folder!.dir, "Roadmap.md"));
+    put("Plan.md", "Another plan.\n");
+    put("Ticket.md", `${text("Ticket.md")}more\n`);
+    const scanned = await push();
+    expect(scanned).toMatchObject({ created: 1, renamed: 1, flagged: [] });
+    const about = () =>
+      [...door.edges.values()]
+        .filter((edge) => edge.edge_type === "about")
+        .map((edge) => edge.to_id);
+    expect(about()).toEqual([created("Plan")]);
+    await push();
+    expect(text("Ticket.md")).toMatch(/about: .*\[\[Roadmap\]\]/);
+
+    // The witness: the same name in a line that the person changed is the newcomer's.
+    put(
+      "Ticket.md",
+      text("Ticket.md").replace(/about: .*\n/, 'about: "[[Plan]]"\n'),
+    );
+    await push();
+    expect(about()).toHaveLength(1);
+    expect(about()).not.toEqual([created("Plan")]);
   });
 
   it("resolves a link once its target, created on another device, is pulled in", async () => {

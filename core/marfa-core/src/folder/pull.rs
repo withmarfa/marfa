@@ -15,6 +15,7 @@ use super::{
 };
 use crate::model::Verdict;
 use crate::store::restored::{CHECKS_PENDING, OWN_WRITE_UNREAD};
+use marfa_rules::resolve::file_names;
 
 pub(super) type Basis<'a> = (&'a Catalog, &'a EdgeTypes, &'a Names);
 
@@ -193,6 +194,14 @@ struct Placing<'a> {
     placed: std::cell::RefCell<Option<String>>,
     rank: placement::Rank,
     claim: placement::Rank,
+}
+
+impl Placing<'_> {
+    fn stays(&self) -> bool {
+        self.bound
+            .as_ref()
+            .is_some_and(|bound| bound.path == self.want)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -1152,6 +1161,25 @@ impl Folder {
             })
             .map(|bound| marfa_rules::names::folded(&bound.path))
             .collect();
+        let mut renaming_to: Vec<(String, String)> = Vec::new();
+        for entry in &placing {
+            if !entry.stays()
+                && let Some(bound) = &entry.bound
+                && file_names(&bound.path) != file_names(&entry.want)
+            {
+                renaming_to.push((entry.want.clone(), entry.item.id.clone()));
+            }
+        }
+        let renamed: BTreeSet<String> = renaming_to.iter().map(|(_, id)| id.clone()).collect();
+        let names_renamed = |entry: &Placing<'_>| {
+            let mut lines = entry.bound.iter().flat_map(|bound| &bound.lines);
+            lines.any(|line| renamed.contains(&line.other))
+        };
+        let mut names = std::borrow::Cow::Borrowed(names);
+        if !renamed.is_empty() {
+            let to = names.to_mut();
+            to.refresh(&*self.core.conn()?, &catalog, &renamed, &renaming_to)?;
+        }
         let mut waiting = Vec::new();
         context.same_copy(&*self.core.conn()?)?;
         let filesystem = crate::reach::Context::capture(&*self.core.conn()?)?;
@@ -1159,7 +1187,7 @@ impl Folder {
             context: std::cell::RefCell::new(filesystem),
             catalog: &catalog,
             edge_types: &edge_types,
-            names,
+            names: &names,
             lists: &lists,
             peers: &peers,
             members: &members,
@@ -1174,7 +1202,7 @@ impl Folder {
             .collect();
         #[cfg(debug_assertions)]
         crate::fault::gate("gate-folder-pull-read");
-        for entry in placing {
+        for entry in &placing {
             context.same_copy(&*self.core.conn()?)?;
             if unasked.contains(&entry.item.id) {
                 refused.insert(marfa_rules::names::folded(&entry.want));
@@ -1195,7 +1223,10 @@ impl Folder {
                 refused.insert(marfa_rules::names::folded(&entry.want));
                 continue;
             }
-            match self.write_placed(&entry, &rendering, &withheld, Some(&leaving), report)? {
+            if names_renamed(entry) && entry.stays() {
+                continue;
+            }
+            match self.write_placed(entry, &rendering, &withheld, Some(&leaving), report)? {
                 PlacementWrite::Waiting => waiting.push(entry),
                 PlacementWrite::Refused => {
                     refused.insert(marfa_rules::names::folded(&entry.want));
@@ -1206,9 +1237,26 @@ impl Folder {
         for entry in waiting {
             context.same_copy(&*self.core.conn()?)?;
             if matches!(
-                self.write_placed(&entry, &rendering, &withheld, None, report)?,
+                self.write_placed(entry, &rendering, &withheld, None, report)?,
                 PlacementWrite::Refused
             ) {
+                refused.insert(marfa_rules::names::folded(&entry.want));
+            }
+        }
+        // folder-documents/edge-line-retitled: notes can name each other, so no order of writing them once is enough.
+        let mut naming = placing;
+        naming.retain(|entry| {
+            names_renamed(entry) && !refused.contains(&marfa_rules::names::folded(&entry.want))
+        });
+        for mut entry in naming {
+            context.same_copy(&*self.core.conn()?)?;
+            entry.bound = state::bound_to_item(&*self.core.conn()?, &entry.item.id)?;
+            if entry.stays()
+                && matches!(
+                    self.write_placed(&entry, &rendering, &withheld, None, report)?,
+                    PlacementWrite::Refused
+                )
+            {
                 refused.insert(marfa_rules::names::folded(&entry.want));
             }
         }

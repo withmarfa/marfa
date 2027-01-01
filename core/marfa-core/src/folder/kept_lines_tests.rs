@@ -1,5 +1,5 @@
 use super::held_links_tests::{nothing_found, online_folder};
-use super::test_support::{ScannedDir, changed_elsewhere, id_at, landed};
+use super::test_support::{ScannedDir, body_of, changed_elsewhere, id_at, landed, rendered};
 use super::*;
 use crate::filter::PARENT_OF;
 
@@ -22,6 +22,15 @@ fn taken_out_elsewhere(folder: &Folder, edge_type: &str) {
         .execute("DELETE FROM edges WHERE edge_type = ?1", [edge_type])
         .unwrap();
     assert!(gone > 0);
+}
+
+fn retitled_elsewhere(folder: &Folder, id: &str, title: &str) {
+    let conn = folder.core.conn().unwrap();
+    conn.execute(
+        "UPDATE items SET version = version + 1, properties = json_set(properties, '$.title', ?2) WHERE id = ?1",
+        [id, title],
+    )
+    .unwrap();
 }
 
 fn save(dir: &ScannedDir, title: &str, lines: &str, body: &str) {
@@ -85,6 +94,96 @@ fn a_link_removed_elsewhere_stays_removed_while_another_names_no_note() {
     assert!(joined(&folder, &note, &real).is_empty());
 }
 
+#[test]
+fn a_line_left_as_it_was_means_the_item_it_was_written_for() {
+    let (dir, folder, _server) = online_folder(nothing_found());
+    save(&dir, "Plan", "", "");
+    save(&dir, "One", "child-of: \"[[Plan]]\"\n", "");
+    at_rest(&folder, &["Plan.md", "One.md"]);
+    let (one, plan) = (id_at(&folder, "One.md"), id_at(&folder, "Plan.md"));
+    let old = text(&dir, "One.md");
+    retitled_elsewhere(&folder, &plan, "Roadmap");
+    folder.pull().unwrap();
+
+    // The file as it was before the pull wrote the new name, and a stranger that has the old one.
+    let as_before = |body: &str| {
+        let conn = folder.core.conn().unwrap();
+        let mut bound = state::bound_at(&conn, "One.md").unwrap().unwrap();
+        bound.presentation = Some(document::read(&old).presentation());
+        state::bind(&conn, &bound).unwrap();
+        std::fs::write(dir.path().join("One.md"), format!("{old}{body}\n")).unwrap();
+    };
+    save(&dir, "Plan", "", "");
+    as_before("more");
+    let report = folder.scan().unwrap();
+    assert!(report.flagged.is_empty(), "{report:?}");
+    let stranger = id_at(&folder, "Plan.md");
+    assert_eq!(joined(&folder, &one, &plan), [PARENT_OF]);
+    assert!(joined(&folder, &one, &stranger).is_empty());
+    assert!(body_of(&folder, "One.md").contains("more"));
+
+    taken_out_elsewhere(&folder, PARENT_OF);
+    as_before("more still");
+    folder.scan().unwrap();
+    assert!(joined(&folder, &one, &plan).is_empty());
+    assert!(joined(&folder, &one, &stranger).is_empty());
+
+    // A line that no edge was made for is none that the record settles, in any later edit.
+    std::fs::write(
+        dir.path().join("One.md"),
+        old.replace("[[Plan]]", "[[Nowhere]]"),
+    )
+    .unwrap();
+    folder.scan().unwrap();
+    std::fs::write(
+        dir.path().join("One.md"),
+        format!("{}again\n", old.replace("[[Plan]]", "[[Nowhere]]")),
+    )
+    .unwrap();
+    let report = folder.scan().unwrap();
+    assert!(
+        report.flagged[0]
+            .reason
+            .contains("[[Nowhere]] in its child-of line")
+    );
+
+    // The witness: a line that was changed is read by the names it has now.
+    std::fs::write(
+        dir.path().join("One.md"),
+        old.replace("[[Plan]]", "[[plan]]"),
+    )
+    .unwrap();
+    folder.scan().unwrap();
+    assert_eq!(joined(&folder, &one, &stranger), [PARENT_OF]);
+}
+
+#[test]
+fn a_pull_that_renames_notes_writes_the_lines_that_name_them() {
+    let (dir, folder, _server) = online_folder(nothing_found());
+    save(&dir, "A", "about: \"[[B]]\"\n", "");
+    save(&dir, "B", "about: \"[[A]]\"\n", "");
+    save(&dir, "C", "about: [\"[[A]]\", \"[[B]]\"]\n", "");
+    folder.scan().unwrap();
+    at_rest(&folder, &["A.md", "B.md", "C.md"]);
+    let (a, b) = (id_at(&folder, "A.md"), id_at(&folder, "B.md"));
+
+    rendered();
+    folder.pull().unwrap();
+    assert_eq!(rendered(), 3, "a pull that renames nothing");
+
+    retitled_elsewhere(&folder, &a, "B");
+    retitled_elsewhere(&folder, &b, "New");
+    folder.pull().unwrap();
+    let of = |id: &str| {
+        let bound = state::bound_to_item(&folder.core.conn().unwrap(), id).unwrap();
+        text(&dir, &bound.unwrap().path)
+    };
+    assert!(of(&a).contains("about: [\"[[New]]\"]"), "{}", of(&a));
+    assert!(of(&b).contains("about: [\"[[B]]\"]"), "{}", of(&b));
+    let both = text(&dir, "C.md");
+    assert!(both.contains("[[B]]") && both.contains("[[New]]"), "{both}");
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn a_scan_stopped_before_it_makes_the_edges_of_a_note_leaves_them_to_the_next_one() {
@@ -94,15 +193,27 @@ fn a_scan_stopped_before_it_makes_the_edges_of_a_note_leaves_them_to_the_next_on
     };
     let (dir, folder, _server) = online_folder(nothing_found());
     save(&dir, "First", "", "");
+    save(&dir, "Second", "", "");
     folder.scan().unwrap();
     save(&dir, "Note", "child-of: \"[[First]]\"\n", "[[First]]");
     std::fs::write(dir.path().join("Plain.txt"), "[[First]]\n").unwrap();
     stopped(&folder);
     let note = id_at(&folder, "Note.md");
-    let first = id_at(&folder, "First.md");
+    let (first, second) = (id_at(&folder, "First.md"), id_at(&folder, "Second.md"));
     assert!(joined(&folder, &note, &first).is_empty());
     folder.scan().unwrap();
     assert_eq!(joined(&folder, &note, &first), [PARENT_OF, LINK_EDGE]);
     let plain = id_at(&folder, "Plain.txt");
     assert_eq!(joined(&folder, &plain, &first), [LINK_EDGE]);
+
+    // A line that the stopped scan read is still a change after another edit of the note.
+    at_rest(&folder, &["First.md", "Second.md", "Note.md"]);
+    let at = dir.path().join("Note.md");
+    let moved = text(&dir, "Note.md").replace("[[First]]", "[[Second]]");
+    std::fs::write(&at, &moved).unwrap();
+    stopped(&folder);
+    std::fs::write(&at, format!("{moved}more\n")).unwrap();
+    folder.scan().unwrap();
+    assert_eq!(joined(&folder, &note, &second), [PARENT_OF, LINK_EDGE]);
+    assert!(joined(&folder, &note, &first).is_empty());
 }

@@ -95,6 +95,11 @@ pub struct Awaited {
 }
 
 impl Writes {
+    /// No scan has worked out the edges of the last save: `embeds::every_awaited`.
+    pub fn edges_due(&self) -> bool {
+        self.awaited.iter().any(|embed| embed.name.is_empty())
+    }
+
     pub fn refused_state(&self) -> Option<&Refused> {
         self.refused
             .iter()
