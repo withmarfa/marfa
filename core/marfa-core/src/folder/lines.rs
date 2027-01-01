@@ -532,7 +532,7 @@ impl Folder {
         Ok((lines, written))
     }
 
-    fn title_or_id(&self, id: &str, catalog: &Catalog) -> Result<String> {
+    pub(super) fn title_or_id(&self, id: &str, catalog: &Catalog) -> Result<String> {
         Ok(self
             .core
             .get(id)?

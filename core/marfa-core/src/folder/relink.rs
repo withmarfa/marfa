@@ -1,13 +1,16 @@
 //! folder-documents/body-link-retitled
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 
 use super::PullReport;
+use super::document::Presentation;
 use super::lines::BoundFiles;
-use super::{Folder, bytes_of, fields, lines, state};
+use super::names::title_stem;
+use super::pull::Basis;
+use super::{Folder, LINK_EDGE, bytes_of, fields, lines, state};
 use crate::body::resolve::{self, Names};
 use crate::body::rule;
 use crate::error::CoreError;
@@ -15,6 +18,7 @@ use crate::model::{Edit, ItemState, Subject, Verdict};
 use crate::{Based, Body, Result, store};
 use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::Catalog;
+use marfa_rules::names::folded;
 
 const QUEUED: &str = "folder_relink/";
 const REFUSED: &str = "folder_relink_refused/";
@@ -215,6 +219,68 @@ impl Folder {
         }
         Ok(changed)
     }
+
+    /// folder-files/delete-unshown-change
+    pub(super) fn renames_set_aside(
+        &self,
+        mut agreed: Presentation,
+        presented: &Presentation,
+        bound: &state::Bound,
+        (links, lines): (&[String], &[state::Line]),
+        basis: Basis<'_>,
+    ) -> Result<Presentation> {
+        if agreed.body() != presented.body()
+            && let Some(pairs) = names_alone(agreed.body(), presented.body())
+            && self.still_mean(&pairs, agreed.body(), &bound.links, basis)?
+        {
+            agreed = agreed.with_body(presented.body());
+        }
+        for (field, value) in presented.front() {
+            let Some((def, end)) = basis.1.named(field) else {
+                continue;
+            };
+            // A body link whose name answers to nothing yet is rendered as a line of its edge.
+            let items = |links: &[String], lines: &[state::Line]| -> HashSet<String> {
+                let of_field = |line: &&state::Line| line.edge_type == def.id && line.end == end;
+                let linked = links.iter().filter(|_| field == LINK_EDGE);
+                let lines = lines.iter().filter(of_field).map(|line| &line.other);
+                lines.chain(linked).cloned().collect()
+            };
+            if items(&bound.links, &bound.lines) == items(links, lines) {
+                agreed = agreed.with(field, Some(value.clone()));
+            }
+        }
+        Ok(agreed)
+    }
+
+    // Counted, since no record says which link meant which item: more names replaced than items retitled is somebody's edit.
+    fn still_mean(
+        &self,
+        pairs: &[(String, String)],
+        old: &str,
+        meant: &[String],
+        (catalog, _, names): Basis<'_>,
+    ) -> Result<bool> {
+        let written: HashSet<String> = text::link_parts(old)
+            .iter()
+            .map(|link| folded(link.name.text.trim()))
+            .collect();
+        let (mut items, mut answers) = (0, HashSet::new());
+        for id in meant {
+            let title = self.title_or_id(id, catalog)?;
+            let called = [id.clone(), folded(&title), folded(&title_stem(&title))];
+            if title != *id && called.iter().all(|name| !written.contains(name)) {
+                items += 1;
+                answers.extend(called);
+            }
+        }
+        let replaced: HashSet<String> = pairs.iter().map(|(was, _)| folded(was)).collect();
+        Ok(replaced.len() <= items
+            && pairs.iter().all(|(_, now)| {
+                let known = |ids: &BTreeSet<String>| ids.iter().all(|id| answers.contains(id));
+                answers.contains(&folded(now)) || names.of(now).is_some_and(known)
+            }))
+    }
 }
 
 pub(super) fn unsettled(conn: &Connection) -> Result<HashSet<String>> {
@@ -309,6 +375,19 @@ fn relinked(body: &str, renamed: &HashMap<String, Rename>) -> Option<String> {
         .collect();
     let new = rewritten(body, &by_id);
     reads_as_meant(body, &new, &by_id).then_some(new)
+}
+
+fn names_alone(old: &str, new: &str) -> Option<Vec<(String, String)>> {
+    let (mut renamed, mut pairs) = (HashMap::new(), Vec::new());
+    for (was, now) in text::link_parts(old).into_iter().zip(text::link_parts(new)) {
+        let [name, id] = [was.name, now.name].map(|part| part.text.trim().to_string());
+        if name != id {
+            let title = (!is_id(&id)).then(|| id.clone());
+            pairs.push((name, id.clone()));
+            renamed.insert(was.target, Rename { id, title });
+        }
+    }
+    (rewritten(old, &renamed) == new).then_some(pairs)
 }
 
 fn rewritten(body: &str, renamed: &HashMap<String, Rename>) -> String {

@@ -1,6 +1,6 @@
 //! folder-documents/body-link-retitled
 
-use super::test_support::{ScannedDir, scanned_folder};
+use super::test_support::{ScannedDir, deletes_queued, past_the_grace, scanned_folder};
 use super::*;
 use crate::store::{self, testing};
 
@@ -293,4 +293,173 @@ fn a_refusal_is_forgotten_once_a_rewrite_lands_or_the_document_leaves_the_copy()
         None,
         "the refusal outlived the rewrite that landed"
     );
+}
+
+const OTHER: &str = "01a00000-0000-7000-8000-000000024374";
+
+/// What is heard from elsewhere, a pull after each, once the person has deleted `Host.md`.
+enum Heard<'a> {
+    Title(&'a str),
+    Body(&'a str),
+    Namesake,
+    LineAdded,
+    LineRemoved,
+    NamedByOther,
+    LinksPending,
+}
+
+fn comes_back(body: &str, heard: &[Heard<'_>]) -> bool {
+    let (dir, folder) = linked_folder_with(&[(HOST, "Host.md", body)]);
+    let put = |id: &str, title: &str, body: &str, version: i64| {
+        let conn = folder.core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        let mut item = testing::note(id, title, body, "2026-01-01T00:00:00Z");
+        item.version = version;
+        testing::put_event_item(&conn, &item, None, &catalog).unwrap();
+    };
+    let edge = |id: &str, from: &str, to: &str| {
+        let edge = testing::wire_edge(id, from, to, LINK_EDGE);
+        store::put_server_edge(&folder.core.conn().unwrap(), &edge).unwrap();
+    };
+    put(OTHER, "Other", "", 1);
+    if body.contains("[[Other]]") {
+        edge("references-other", HOST, OTHER);
+    }
+    put(HOST, "Host", body, 2);
+    folder.pull().unwrap();
+    std::fs::remove_file(dir.path().join("Host.md")).unwrap();
+    folder.scan().unwrap();
+    for (version, heard) in (3..).zip(heard) {
+        match heard {
+            Heard::Title(title) => put(TARGET, title, "", version),
+            Heard::Body(body) => put(HOST, "Host", body, version),
+            Heard::Namesake => add_namesake(&folder),
+            Heard::LineAdded => {
+                edge("references-other", HOST, OTHER);
+                put(HOST, "Host", body, version);
+            }
+            Heard::LinksPending => {
+                let conn = folder.core.conn().unwrap();
+                let pending = "UPDATE body_names SET state = 'pending' WHERE item_id = ?1";
+                assert!(conn.execute(pending, [HOST]).unwrap() > 0);
+            }
+            Heard::NamedByOther => edge("other-references", OTHER, HOST),
+            Heard::LineRemoved => {
+                let conn = folder.core.conn().unwrap();
+                store::delete_edge(&conn, &format!("references-{HOST}")).unwrap();
+                drop(conn);
+                put(HOST, "Host", body, version);
+            }
+        }
+        folder.pull().unwrap();
+    }
+    let back = dir.path().join("Host.md").exists();
+    if !back {
+        past_the_grace(&folder, "Host.md");
+        folder.scan().unwrap();
+        assert_eq!(deletes_queued(&folder).len(), 1, "{body}");
+    }
+    back
+}
+
+/// folder-files/delete-unshown-change
+#[test]
+fn a_deleted_note_stays_deleted_when_only_the_names_of_its_links_changed() {
+    use Heard::{Body, LinksPending, NamedByOther, Namesake, Title};
+    let by_id = format!("See [[{TARGET}|Old]] and [[{TARGET}#Steps|the plan]].\n");
+    for (body, heard) in [
+        (
+            BODY,
+            &[
+                Title("New"),
+                Body("See [[New]], [[New|the plan]] and [[New#Steps]].\n\n`[[Old]]` stays.\n"),
+            ][..],
+        ),
+        (
+            "See [[Old]] and [[Other]].\n",
+            &[
+                Title("New"),
+                Title("Newer"),
+                Body("See [[New]] and [[Other]].\n"),
+                Body("See [[Newer]] and [[Other]].\n"),
+            ],
+        ),
+        (
+            "See [[Old]] and [[Old#Steps|the plan]].\n",
+            &[Namesake, Title("New"), Body(&by_id)],
+        ),
+        (
+            "| h |\n| - |\n| [[Old\\|plan]] |\n",
+            &[Title("New"), Body("| h |\n| - |\n| [[New\\|plan]] |\n")],
+        ),
+        (
+            "See [[Old]] and [[Nowhere]].\n",
+            &[Title("New"), Body("See [[New]] and [[Nowhere]].\n")],
+        ),
+        (
+            "See [[Old]].\n",
+            &[
+                Title("New"),
+                LinksPending,
+                Title("Newer"),
+                Body("See [[Newer]].\n"),
+            ],
+        ),
+        ("A line above names it.\n", &[NamedByOther, Title("New")]),
+    ] {
+        assert!(!comes_back(body, heard), "{body}");
+    }
+}
+
+/// folder-files/delete-remote-revives
+#[test]
+fn a_deleted_note_comes_back_when_more_than_the_names_of_its_links_changed() {
+    use Heard::{Body, LineAdded, LineRemoved, Title};
+    let two = "See [[Old]] and [[Other]].\n";
+    for (body, heard) in [
+        ("See [[Old]].\n", &[Body("See [[Old]]. More.\n")][..]),
+        (
+            "See [[Old]].\n",
+            &[Title("New"), Body("See [[New]]. More.\n")],
+        ),
+        (
+            "See [[Old]].\n",
+            &[
+                Body("See [[Old]]. More.\n"),
+                Title("New"),
+                Body("See [[New]]. More.\n"),
+            ],
+        ),
+        (
+            "See [[Old]].\n",
+            &[
+                Title("New"),
+                Body("See [[New]].\n"),
+                Body("See [[New]]. More.\n"),
+            ],
+        ),
+        ("See [[Old]].\n", &[Body("See [[Other]].\n")]),
+        ("See [[Old]].\n", &[Body("See [[Ghost]].\n")]),
+        ("See [[Old]].\n", &[Title("New"), Body("See [[Ghost]].\n")]),
+        (two, &[Body("See [[Other]] and [[Old]].\n")]),
+        (two, &[Body("See [[Other]] and [[Other]].\n")]),
+        (two, &[Title("New"), Body("See [[Other]] and [[New]].\n")]),
+        (
+            "See [[Old]] and [[Nowhere]].\n",
+            &[Title("New"), Body("See [[New]] and [[New]].\n")],
+        ),
+        (
+            "See [[Old|plan]].\n",
+            &[Title("New"), Body("See [[New|the plan]].\n")],
+        ),
+        (
+            "See [[Old]].\n",
+            &[Title("New"), Body("See [[New]] [[Other]].\n")],
+        ),
+        (two, &[Title("New"), Body("See [[New]] and .\n")]),
+        ("Lines.\n", &[Title("New"), LineAdded]),
+        ("Lines.\n", &[LineRemoved]),
+    ] {
+        assert!(comes_back(body, heard), "{body}");
+    }
 }

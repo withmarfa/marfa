@@ -2978,6 +2978,9 @@ impl Folder {
             presented.with(field, None)
         });
         let agreed = self.untaken_set_aside(agreed, &presented, item, bound, line, edge_types)?;
+        let basis = (catalog, edge_types, names);
+        let shown = (&rendered.links[..], &rendered.lines[..]);
+        let agreed = self.renames_set_aside(agreed, &presented, bound, shown, basis)?;
         Ok(agreed.agrees(&presented, edge_types))
     }
 

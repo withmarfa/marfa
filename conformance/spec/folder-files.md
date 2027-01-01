@@ -1930,7 +1930,7 @@ When another device changes a deleted item in content its file shows during the 
 
 **Reason:** A file another folder holds as this one moved is the item's file there, and written back here it would read there as a copy (`folder-files/moved-not-revived`, `folder-files/uncertain-move-no-replacement`). A file whose move cannot be told yet comes back once the sweep finds it in no folder (`folder-files/missing-file-changed-revives`), or when the person keeps it and writes it back (`folder-files/missing-file-held-write-back`). A file whose folders both hold its item is not a move (`folder-files/item-in-folders-delete`), so it is written back.
 
-**Tests:** `device/folders-identity.test.ts › writes a deleted file back when another device changes its item inside the grace, and sends no delete`, `device/folders-pass-writeback.test.ts › writes a remote change into a file in place, and brings back a file deleted after the scan once its delete is journaled`, `device/folders-one-mac-moves.test.ts › still writes back a file deleted where both folders hold its item when another device changes it`, `device/folders-held-links.test.ts › writes back a deleted held file when another device changes its item inside the grace`.
+**Tests:** `device/folders-identity.test.ts › writes a deleted file back when another device changes its item inside the grace, and sends no delete`, `device/folders-retitled-links.test.ts › comes back where its file was deleted and another device's edit arrives with its rewritten links`, `device/folders-pass-writeback.test.ts › writes a remote change into a file in place, and brings back a file deleted after the scan once its delete is journaled`, `device/folders-one-mac-moves.test.ts › still writes back a file deleted where both folders hold its item when another device changes it`, `device/folders-held-links.test.ts › writes back a deleted held file when another device changes its item inside the grace`.
 
 ### `folder-files/refused-delete-restores`
 
@@ -1994,9 +1994,11 @@ When a deleted file is revived by a visible remote change, a device MUST count i
 
 ### `folder-files/delete-unshown-change`
 
-When a deleted item advances in version without changing content its file shows, a device MUST retain the journaled deletion.
+When a deleted item advances in version without changing content its file shows, other than the names of wiki links and edge lines that still name the same items, a device MUST retain the journaled deletion.
 
-**Tests:** `device/folders-identity.test.ts › sends a person's delete of a file whose item moved on elsewhere in nothing the file shows`, `device/folders-identity.test.ts › keeps a deleted raw-text file gone after a version step even when its body looks like YAML`.
+**Reason:** each device writes an item's new title into the links that name it (`folder-documents/body-link-retitled`) and into edge lines, so a changed name alone is nobody's edit of the deleted document. Any other change beside it is one, and so is a name whose item the device cannot tell (`folder-files/delete-remote-revives`).
+
+**Tests:** `device/folders-retitled-links.test.ts › stays deleted where its file was deleted before its links named the item by its new title`, `device/folders-identity.test.ts › sends a person's delete of a file whose item moved on elsewhere in nothing the file shows`, `device/folders-identity.test.ts › keeps a deleted raw-text file gone after a version step even when its body looks like YAML`.
 
 ### `folder-files/delete-before-first-write`
 

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { refusal } from "../../device/marfa-answers.js";
 import type { FolderDoor } from "../../device/folder-door.js";
 import type { RecordedRequest } from "../../device/scripted-server.js";
 import type { DoorItem } from "../../device/folder-door.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
 import {
   KEY,
   folderHarness,
@@ -139,6 +140,34 @@ async function caughtUp(mac: FolderHarness) {
   return mac.folder.pull();
 }
 
+/** `Host.md` is deleted, and inside the grace the copy hears the new title and `body`, in one version. */
+async function deletedThenHeard(label: string, body: string) {
+  const made = await linked(label);
+  rmSync(join(harness!.dir, "Host.md"));
+  const journaled = await harness!.folder.scan();
+  expect(journaled.ok && journaled.value.missing).toBe(1);
+  retitleElsewhere(made, made.old, "New");
+  const answer = made.door.update(made.host, {
+    properties: { body },
+    version: made.held.get(made.host)!.version,
+  });
+  expect(answer.kind === "json" && answer.status).toBe(200);
+  made.edges.logItem("item.updated", answer);
+  const pulled = await caughtUp(harness!);
+  await pastTheGrace();
+  expect((await harness!.folder.scan()).ok).toBe(true);
+  const queued = await harness!.folder.device().queue();
+  return {
+    host: made.host,
+    revived: pulled.ok && pulled.value.revived,
+    deletes:
+      queued.ok &&
+      queued.value
+        .filter((row) => row.kind === "delete_item")
+        .map((row) => row.item_id),
+  };
+}
+
 async function settled(mac: FolderHarness): Promise<void> {
   const host = read(mac, "Host.md");
   const naming = (request: RecordedRequest): boolean =>
@@ -194,6 +223,19 @@ describe("a body link to a retitled item", () => {
     expect(bodyOf(harness!, "Host.md")).toBe(REWRITTEN);
     expect(rewrites(harness!, made.host)).toHaveLength(1);
     await settled(harness!);
+  });
+
+  it("stays deleted where its file was deleted before its links named the item by its new title", async () => {
+    const heard = await deletedThenHeard("retitled-deleted", REWRITTEN);
+    expect(heard).toMatchObject({ revived: 0, deletes: [heard.host] });
+    expect(existsSync(join(harness!.dir, "Host.md"))).toBe(false);
+  });
+
+  it("comes back where its file was deleted and another device's edit arrives with its rewritten links", async () => {
+    const edited = `${REWRITTEN}Their line.\n`;
+    const heard = await deletedThenHeard("retitled-deleted-edited", edited);
+    expect(heard).toMatchObject({ revived: 1, deletes: [] });
+    expect(bodyOf(harness!, "Host.md")).toBe(edited);
   });
 
   it("rewrites nothing for a title the server refuses", async () => {
