@@ -28,6 +28,7 @@ pub mod identity;
 mod in_step;
 mod judge;
 mod landing;
+mod left;
 mod lines;
 pub mod lists;
 mod made;
@@ -100,6 +101,7 @@ pub use health::CopyReport;
 pub use held::{HeldFile, Settle, Settled};
 pub use hold::Hold;
 pub use in_step::StepEvent;
+pub use left::LeftChange;
 pub use status::{FileStatus, FirstSyncStatus, Paused, StatusReport};
 pub use storage::StorageCause;
 #[cfg(unix)]
@@ -800,14 +802,13 @@ impl Folder {
                 files: self.unsent_files(&waiting)?,
                 why: Some(why),
             }
-        } else if waiting.is_empty() {
+        } else if waiting.is_empty()
+            && (self.awaiting_confirmation()?
+                || self.left_changes(left::Gone::FromDisk)?.is_empty())
+        {
             UnsentChanges::default()
         } else {
-            return Err(CoreError::Invalid(format!(
-                "{} has {} write(s) not yet sent; push it first, or they are lost with the folder",
-                self.root.display(),
-                waiting.len()
-            )));
+            return Err(self.still_holds(&waiting)?);
         };
         if let Some(registry) = Registry::located() {
             registry.unregister(&self.root, elsewhere::listed_store(&self.core).as_deref())?;
@@ -829,6 +830,36 @@ impl Folder {
             ))
         })?;
         Ok((unsent, report))
+    }
+
+    // folder-setup/remove-waiting-refused
+    fn still_holds(&self, waiting: &[crate::model::QueuedWrite]) -> Result<CoreError> {
+        let left = self.left_changes(left::Gone::FromDisk)?;
+        let pushed = waiting.iter().filter(|row| {
+            conflicts::stands_off(row).is_none() && left.iter().all(|left| left.write.id != row.id)
+        });
+        let mut said = match pushed.count() {
+            0 => vec![format!(
+                "{} holds changes that no push sends, and they would be lost with the folder",
+                self.root.display()
+            )],
+            count => vec![format!(
+                "{} has {count} write(s) not yet sent; push it first, or they are lost with the folder",
+                self.root.display(),
+            )],
+        };
+        let mut conflicts = self.conflict_flags()?;
+        conflicts.retain(|file| {
+            left.iter()
+                .all(|left| file.item.as_ref() != Some(&left.item))
+        });
+        said.extend(
+            conflicts
+                .iter()
+                .map(|file| format!("{} is held: {}", file.path, file.reason)),
+        );
+        said.extend(left.iter().map(LeftChange::said));
+        Ok(CoreError::Invalid(said.join(". ")))
     }
 
     fn another_instance_answers(&self) -> Result<bool> {

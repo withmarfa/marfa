@@ -172,7 +172,7 @@ fn left_without_record(left: &str) -> String {
 pub(super) fn retained_reason(path: &str, retained: &landing::Retained) -> String {
     if retained.chosen() {
         return format!(
-            "it holds the text {path} had before the file took its item's text, and Marfa keeps it until you discard it"
+            "it holds what {path} had before you took its item's text, and Marfa keeps it until you discard it"
         );
     }
     let set_aside =

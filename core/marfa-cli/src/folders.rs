@@ -1744,14 +1744,19 @@ fn conflicts(
     let (paths, text) = match (use_item, use_file) {
         ([], []) => {
             let files = Folder::conflicts_of(dir)?;
+            let left = Folder::left_of(dir)?;
             let said =
                 |file: &ConflictedFile| said_of(&file.path, &format!("is held: {}", file.reason));
             return output::report(
-                &serde_json::json!({ "conflicts": files }),
+                &serde_json::json!({ "conflicts": files, "left": left }),
                 json,
-                || match files.is_empty() {
+                || match files.is_empty() && left.is_empty() {
                     true => "no files in conflict".into(),
-                    false => files.iter().map(said).collect::<Vec<_>>().join("\n"),
+                    false => {
+                        let files = files.iter().map(said);
+                        let left = left.iter().map(|left| printable(&left.said()));
+                        files.chain(left).collect::<Vec<_>>().join("\n")
+                    }
                 },
             )
             .map(|()| Exit::Done);
@@ -1770,6 +1775,13 @@ fn conflicts(
         let settled = done.settled.iter().map(|file| {
             let mut said = match (&file.waits, text) {
                 (Some(waits), _) => format!("is settled, but not finished: {waits}"),
+                (None, ConflictText::Item) if file.left => {
+                    let kept = file.kept.as_deref().unwrap_or_default();
+                    let out = format!(
+                        "is settled: its change is out of this folder. A copy of it is in {kept}"
+                    );
+                    return said_of(&file.path, &out);
+                }
                 (None, ConflictText::Item) => "is settled: it holds its item's text".into(),
                 (None, ConflictText::File) => "is settled: its item holds your changes".into(),
             };
@@ -3016,6 +3028,7 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
         }
         lines.push(line);
     }
+    lines.extend(report.left.iter().map(|left| printable(&left.said())));
     for directory in &report.directories {
         let path = if directory.path.is_empty() {
             "the directory"

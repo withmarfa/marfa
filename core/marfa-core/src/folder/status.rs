@@ -44,6 +44,8 @@ pub struct FileStatus {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct StatusReport {
     pub files: Vec<FileStatus>,
+    /// The changes that no file here shows, each with why it stands and how to take it out.
+    pub left: Vec<super::LeftChange>,
     pub paused: Paused,
     /// What waits for the person to confirm it. A removal that a confirm answered for and left paused is in `paused` alone.
     pub to_confirm: Vec<super::ToConfirm>,
@@ -482,6 +484,7 @@ impl Folder {
             .count();
         Ok(StatusReport {
             files,
+            left: self.left_changes(super::left::Gone::OnHold)?,
             directories: walked
                 .directories
                 .into_iter()
