@@ -257,7 +257,7 @@ impl Guide<'_> {
         let stands = if turned_off(permission, state) {
             "It's turned off in System Settings > Privacy & Security, and this opens the page"
         } else if permission == FULL_DISK_ACCESS {
-            "Only you can give it, and this opens System Settings, where you turn on Marfa Apple Bridge in the list"
+            "Only you can give it, and this opens System Settings, where you add Marfa Apple Bridge to Full Disk Access and turn it on"
         } else if state == UNKNOWN {
             "The bridge can't tell yet whether it has it, and this asks for it on this Mac's screen"
         } else {
@@ -328,7 +328,7 @@ impl Guide<'_> {
             if let Some(asked) = &mut asking {
                 if !guided && let Some(line) = asked.guidance() {
                     if permission == FULL_DISK_ACCESS {
-                        self.say("System Settings opens at Full Disk Access. In the list, turn on Marfa Apple Bridge, and confirm with this Mac's password or Touch ID. If it isn't in the list, drag it there from the Finder window that opens. If macOS offers Quit & Reopen, choose it.");
+                        self.say("In System Settings, choose Full Disk Access. Drag Marfa Apple Bridge into the list from the Finder window that opens, or turn it on if it's in the list already. Confirm with this Mac's password or Touch ID. If macOS offers Quit & Reopen, choose it.");
                     } else {
                         self.say(&printable(&line));
                     }
