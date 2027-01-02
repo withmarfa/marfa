@@ -186,11 +186,6 @@ impl Bridge {
         Ok(key.to_string())
     }
 
-    pub fn revoke(&self, plugin: &str) -> bool {
-        connector_host::run(self.with(&["revoke", plugin]), ANSWER_LIMIT)
-            .is_ok_and(|ran| ran.succeeded())
-    }
-
     /// Starts asking for the permission, which ends with the person's answer or after 2 minutes.
     pub fn allow(&self, permission: &str) -> std::io::Result<Asking> {
         let (out, err) = (tempfile::tempfile()?, tempfile::tempfile()?);

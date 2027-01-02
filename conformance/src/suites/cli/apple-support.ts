@@ -49,7 +49,6 @@ case "$1" in
     key="mab1_$(od -An -N20 -tx1 /dev/urandom | tr -d ' \\n')"
     echo "$key" >> "$HOME/keys"; echo "$key"; echo "Approved $2." >&2
     [ ! -f "$HOME/cuts off" ] || mv "$SOCKET" "$SOCKET.gone" ;;
-  revoke) rm -f "$HOME/approved/$2" ;;
   allow)
     [ "$on" = on ] || { echo "apple-bridge: the bridge isn't running." >&2; exit 1; }
     [ ! -f "$HOME/starts again" ] || { rm "$HOME/starts again"; echo "apple-bridge: the bridge isn't running." >&2; exit 1; }

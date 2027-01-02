@@ -1098,10 +1098,6 @@ describe("a plugin that reads a Mac's own apps", () => {
     const mac = new Mac(target());
     mac.grant("full-disk-access", "reminders");
     const mine = mac.onSocket();
-    expect((await mine.run([...REMINDERS, "--no-setup"])).code).toBe(0);
-    await owner.setConnectorSettings("apple-reminders", {
-      [KEY_SETTING]: "the key of a Mac that is gone",
-    });
     mac.write("cuts off");
     const gone = `${server.controlSocket}.gone`;
     let untaken: Outcome;
@@ -1111,7 +1107,7 @@ describe("a plugin that reads a Mac's own apps", () => {
       if (existsSync(gone)) renameSync(gone, server.controlSocket);
     }
     expect(untaken.code).not.toBe(0);
-    expect(untaken.stderr).toContain("Marfa didn't take its key");
+    expect(untaken.stderr).toContain("Marfa didn't take the key");
     expect(untaken.stdout + untaken.stderr).not.toContain(mac.keys[0]);
     mac.remove("cuts off");
 

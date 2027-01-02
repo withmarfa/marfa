@@ -410,10 +410,8 @@ impl Guide<'_> {
             .remote
             .json(&plugins::update_settings_request(&self.plugin, body))
         {
-            // Marfa may hold an older key, which the next run would take for this one.
-            bridge.revoke(&self.plugin);
             return Err(error.with(&format!(
-                "The Apple bridge approved {}, but Marfa didn't take its key. The next run approves it again.",
+                "Marfa didn't take the key that the Apple bridge made for {}.",
                 self.title
             )));
         }

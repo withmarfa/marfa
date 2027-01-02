@@ -2958,7 +2958,7 @@ The CLI MUST NOT print the bridge's key, in any output, error or `--json` answer
 
 ### `cli/apple-plugin-key-not-taken`
 
-If Marfa does not take the key, then the CLI MUST exit with a failure that says so, and approve the plugin again when it next runs.
+If Marfa does not take the key, then the CLI MUST exit with a failure that says so.
 
 **Tests:** `cli/plugins-first-run.test.ts › approves again when Marfa didn't take the key, and not otherwise`.
 
