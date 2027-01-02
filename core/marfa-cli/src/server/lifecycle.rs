@@ -17,7 +17,7 @@ use super::run::{self, OWN, RAN_PUT_BACK, REFUSED_DATABASE};
 use super::service::{Control, Manager, Service};
 use super::{
     Access, DirArgs, Folder, IMAGE, Runtime, StartArgs, State, Steps, UninstallArgs, UpgradeArgs,
-    checked_release, files, health_url, http_agent, launchd, moved_only_by_upgrade, native,
+    checked_release, files, health_url, holder, http_agent, launchd, moved_only_by_upgrade, native,
     own_release, shell_word, tailscale,
 };
 use crate::error::CliError;
@@ -39,6 +39,17 @@ fn service_of<'a>(
         dir: &folder.dir,
         trace,
     })
+}
+
+/// For a command that writes, stops or removes the service, which another folder's install can hold.
+fn own_service_of<'a>(
+    state: &'a State,
+    folder: &'a Folder,
+    trace: bool,
+) -> Result<Service<'a>, CliError> {
+    let service = service_of(state, folder, trace)?;
+    holder::refuse_another(&service)?;
+    Ok(service)
 }
 
 /// The database upgrade the running server is in the middle of, which a restart would begin again.
@@ -99,7 +110,7 @@ fn upgrade_native(
         ));
     }
     let target = OWN.to_string();
-    let service = service_of(state, folder, !out.json)?;
+    let service = own_service_of(state, folder, !out.json)?;
     if state.manager == Some(Manager::SystemdSystem) {
         super::account::check_group()?;
     }
@@ -704,7 +715,7 @@ fn started(args: StartArgs, out: &Printer) -> Result<(Value, String), CliError> 
     let (state, mut dotenv) = folder.require_state()?;
     let release = match state.runtime {
         Runtime::Native => {
-            let service = service_of(&state, &folder, !out.json)?;
+            let service = own_service_of(&state, &folder, !out.json)?;
             if !service.exists() {
                 return Err(CliError::Usage(format!(
                     "{} does not exist: `marfa server install` makes it",
@@ -790,7 +801,7 @@ fn stopped(args: DirArgs, out: &Printer) -> Result<(Value, String), CliError> {
     let (state, _) = folder.require_state()?;
     let was_running = match state.runtime {
         Runtime::Native => {
-            let service = service_of(&state, &folder, !out.json)?;
+            let service = own_service_of(&state, &folder, !out.json)?;
             steps.say(&format!("Stopping {}...", state.name));
             service.stop()?
         }
@@ -870,7 +881,7 @@ pub fn restart(args: StartArgs, out: &Printer) -> Result<(), CliError> {
     let folder = Folder::new(&args.dir)?;
     let (state, _) = folder.require_state()?;
     if state.runtime == Runtime::Native {
-        let service = service_of(&state, &folder, false)?;
+        let service = own_service_of(&state, &folder, false)?;
         if service.exists() {
             keeps_release(&folder, &service, &state)?;
         }
@@ -1162,11 +1173,22 @@ fn own_data(folder: &Folder, state: &State) -> Result<(), CliError> {
 pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
     let steps = Steps { quiet: out.json };
     let folder = Folder::new(&args.dir)?;
-    let (state, _) = folder.require_state()?;
+    let Some((state, _)) = folder.state()? else {
+        return holder::uninstall_left_behind(&args, &folder, out);
+    };
+    folder.check_named(args.name.as_deref(), &state)?;
     let docker = Docker::new(!out.json);
     let service = match state.runtime {
-        Runtime::Native => Some(service_of(&state, &folder, !out.json)?),
+        Runtime::Native => Some(own_service_of(&state, &folder, !out.json)?),
         Runtime::Docker => {
+            if launchd::supported() {
+                holder::refuse_another(&Service {
+                    manager: Manager::Launchd,
+                    name: &state.name,
+                    dir: &folder.dir,
+                    trace: false,
+                })?;
+            }
             docker.check()?;
             None
         }
@@ -1183,11 +1205,7 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
     };
     if args.delete_data && !args.yes {
         let prompter = Prompter::new(false);
-        if !prompter.asking() {
-            return Err(CliError::Usage(
-                "--delete-data needs --yes when nothing can ask you".into(),
-            ));
-        }
+        args.can_delete(&prompter)?;
         if state.external {
             crate::errln!(
                 "This deletes every item and file in {place}. {} is managed elsewhere and stays.",

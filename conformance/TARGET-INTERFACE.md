@@ -704,6 +704,12 @@ name>` line) and on the names the server uses in the programs folder:
   shell scripts, and the one that stays up runs the build under test as that
   release ("The release"), writing `upgrade.json` itself where a case needs an
   upgrade that does not end.
+- `cli/server-service-folder.test.ts` runs `marfa server` commands over an
+  install `marfa server install` made behind stand-in service managers. It
+  deletes the install's folder, copies its settings into a second folder as an
+  uninstall that keeps the data leaves them, and changes the service's file so
+  that it does not show that Marfa made it. No door or fault deletes an
+  install's folder or writes another's service.
 - `cli/server-stop.test.ts` runs `marfa server run`, `marfa server stop` and
   `marfa server upgrade` over an install `marfa server install` made behind
   stand-in service managers. It kills `marfa server run` alone, so that its

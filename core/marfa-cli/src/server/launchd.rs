@@ -263,6 +263,20 @@ pub fn installed(name: &str, dir: &Path) -> Option<PathBuf> {
         .find(|path| path.exists())
 }
 
+/// The file of the agent that has this name now. An agent that does not start at login is in the folder of its install, which only launchd can name.
+pub fn standing(name: &str, dir: &Path) -> Option<PathBuf> {
+    let at_login = at_login_file(name).ok().filter(|path| path.exists());
+    at_login
+        .or_else(|| {
+            printed(Some(&label(name)))?
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("path = "))
+                .map(PathBuf::from)
+                .filter(|path| path.exists())
+        })
+        .or_else(|| installed(name, dir))
+}
+
 // Ignored, not blocked or caught: a `launchctl` started meanwhile inherits an
 // ignored signal, and Ctrl-C reaches its whole process group.
 struct Held {
