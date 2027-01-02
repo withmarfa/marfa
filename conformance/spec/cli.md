@@ -3394,11 +3394,19 @@ If `marfa server install` finds that the service of its name is one the CLI made
 
 ### `cli/server-service-another-folder`
 
-If the service of an install's name names another folder when `marfa server install`, `start`, `stop`, `restart`, `upgrade` or `uninstall` runs for the install, then the CLI MUST change nothing, exit 2 and give that folder.
+If `marfa server install`, `start`, `stop`, `restart`, `upgrade` or `uninstall` runs for a native install, and the service of its name names another folder, then the CLI MUST change nothing, exit 2 and give that folder.
 
 **Reason:** a folder keeps its install's name after `marfa server uninstall`, so a later install in another folder can hold the same name, and a command for the first folder would stop or replace the second one's server.
 
 **Tests:** `cli/server-service-folder.test.ts › changes nothing when the service of the name belongs to another folder`.
+
+### `cli/server-docker-another-folder`
+
+Where the machine is a Mac, if `marfa server install` or `uninstall` runs for a Docker install, and the launchd agent of its name names another folder, then the CLI MUST change nothing, exit 2 and give that folder.
+
+**Reason:** on a Mac, a Docker install that starts at login has a launchd agent of its name, as a native install does.
+
+**Tests:** `cli/server-service-folder.test.ts › refuses a Docker install or uninstall under a name another folder's agent holds`.
 
 ## Stopping a native server
 

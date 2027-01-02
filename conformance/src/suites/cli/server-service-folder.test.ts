@@ -9,14 +9,20 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ON_MACOS } from "../../utils/platform.js";
 import { supervised, type Supervised } from "../../utils/supervised-install.js";
 import { Cli } from "./harness.js";
 
-function marfaServer(install: Supervised, command: string[], dir: string) {
+function marfaServer(
+  install: Supervised,
+  command: string[],
+  dir: string,
+  env: Record<string, string> = {},
+) {
   return spawnSync(
     join(install.programs, "marfa"),
     ["server", ...command, "--dir", dir],
-    { encoding: "utf8", env: environment(install) },
+    { encoding: "utf8", env: { ...environment(install), ...env } },
   );
 }
 
@@ -152,4 +158,54 @@ describe("the folder a service names", () => {
       false,
     );
   });
+
+  it(
+    "refuses a Docker install or uninstall under a name another folder's agent holds",
+    ON_MACOS,
+    async () => {
+      const install = await stopped();
+      const log = join(install.root, "docker.log");
+      const docker = join(install.root, "docker");
+      writeFileSync(docker, `#!/bin/sh\necho "$*" >> '${log}'\n`, {
+        mode: 0o755,
+      });
+      const dir = join(install.root, "container");
+      mkdirSync(dir, { mode: 0o700 });
+      const run = (command: string[]) =>
+        marfaServer(install, command, dir, { MARFA_DOCKER: docker });
+      const called = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
+
+      const installing = run([
+        "install",
+        "--docker",
+        "--release",
+        "0.0.92",
+        "--access",
+        "local",
+        "--yes",
+      ]);
+      expect(installing.status, installing.stderr).toBe(2);
+      expect(installing.stderr).toContain(install.dir);
+      expect(existsSync(join(dir, ".env"))).toBe(false);
+
+      const settings = [
+        "MARFA_NAME=marfa",
+        "MARFA_RELEASE=0.0.92",
+        "MARFA_PORT=8600",
+        "MARFA_ACCESS=local",
+        "MARFA_RUNTIME=docker",
+        "",
+      ].join("\n");
+      writeFileSync(join(dir, ".env"), settings);
+      const uninstalling = run(["uninstall", "--yes"]);
+      expect(uninstalling.status, uninstalling.stderr).toBe(2);
+      expect(uninstalling.stderr).toContain(install.dir);
+      expect(called()).not.toContain("down");
+
+      rmSync(serviceFile(install));
+      const witness = run(["uninstall", "--yes"]);
+      expect(witness.status, witness.stderr).toBe(0);
+      expect(called()).toContain("down");
+    },
+  );
 });
