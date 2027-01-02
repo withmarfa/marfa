@@ -1,0 +1,184 @@
+{
+  "format": 1,
+  "name": "apple-notes",
+  "title": "Apple Notes",
+  "description": "Notes, folders and attachments from Apple Notes on a Mac, with notes kept in step both ways through the Apple bridge.",
+  "mark": "simple-icons:apple",
+  "maker": "WithMarfa",
+  "marfa": "0.0.178",
+  "version": "0.0.70",
+  "types": [
+    {
+      "id": "apple.notes.file",
+      "label": "Apple Notes File",
+      "description": "A file attached to a note in Apple Notes on a Mac, such as an image, a scan, a drawing or a recording, read through the Apple bridge and attached to its note.",
+      "parent": "core.file",
+      "link_field": "attachment_id",
+      "fields": {
+        "attachment_id": {
+          "type": "string",
+          "description": "Notes' own identifier for the attachment, an uppercase UUID."
+        },
+        "note_id": {
+          "type": "string",
+          "description": "Notes' identifier for the note the file is attached to."
+        }
+      },
+      "display_hints": {
+        "title_field": "title"
+      },
+      "guidance": "**Use for:** a file attached to a note in Apple Notes on the owner's Mac: an image, a scan, a drawing, a recording or any other file. It is read only. A drawing comes in as its image and a scanned document as its PDF.\n\n**Fields:** `title` is the file's name and `note_id` is the note it belongs to. The bytes are uploaded once, and again only when the file changes in Notes.\n\n**Edges:** `attached-to` runs to its note, and the file goes to the bin with its note.\n\n**Gone:** a file removed from its note in Notes is archived. When Notes can't read a note's attachments, its files are kept as they are."
+    },
+    {
+      "id": "apple.notes.folder",
+      "label": "Apple Notes Folder",
+      "description": "A folder in Apple Notes on a Mac, read through the Apple bridge. Its notes join it with in-collection, and a folder inside another is child-of it.",
+      "parent": "core.collection",
+      "link_field": "folder_id",
+      "fields": {
+        "folder_id": {
+          "type": "string",
+          "description": "Notes' own identifier for the folder, an uppercase UUID or a name such as DefaultFolder-CloudKit."
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "Whether the folder, or a folder above it, is shared with other people."
+        },
+        "account_id": {
+          "type": "string",
+          "description": "Notes' identifier for the account the folder belongs to."
+        },
+        "account_name": {
+          "type": "string",
+          "description": "The name of that account, such as iCloud."
+        }
+      },
+      "display_hints": {
+        "title_field": "title"
+      },
+      "guidance": "**Use for:** a folder in Apple Notes on the owner's Mac. It is read only: Marfa never changes a folder in Notes. Its notes join it with `in-collection`, and a folder inside another is `child-of` it. Smart folders and Recently Deleted are not items.\n\n**Fields:** `title` is the folder's name. `shared` says whether the folder, or one above it, is shared with other people.\n\n**Gone:** a folder deleted in Notes is archived, and comes back active if Notes holds it again."
+    },
+    {
+      "id": "apple.notes.note",
+      "label": "Apple Note",
+      "description": "A note in Apple Notes on a Mac, kept through the Apple bridge: its first line is the title and the rest, as Markdown, is the body.",
+      "parent": "core.note",
+      "link_field": "note_id",
+      "fields": {
+        "note_id": {
+          "type": "string",
+          "description": "Notes' own identifier for the note, an uppercase UUID that is the same on every device."
+        },
+        "folder_id": {
+          "type": "string",
+          "description": "Notes' identifier for the folder that holds the note."
+        },
+        "folder": {
+          "type": "string",
+          "description": "The name of that folder."
+        },
+        "account_id": {
+          "type": "string",
+          "description": "Notes' identifier for the account the note belongs to."
+        },
+        "account_name": {
+          "type": "string",
+          "description": "The name of that account, such as iCloud."
+        },
+        "apple_notes_created_at": {
+          "type": "datetime",
+          "description": "When the note was made in Notes."
+        },
+        "apple_notes_updated_at": {
+          "type": "datetime",
+          "description": "When the note last changed in Notes."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "Whether the note is locked with a password. Only its title and dates come into Marfa."
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "Whether the note, or a folder above it, is shared with other people."
+        }
+      },
+      "display_hints": {
+        "title_field": "title"
+      },
+      "guidance": "**Use for:** a note in Apple Notes on the owner's Mac. Writing of your own is a `core.note`.\n\n**Fields:** `title` is the first line and `body` the rest, as Markdown. An attachment is a placeholder such as `[Image: IMG_0001.jpeg]`. A locked note has `title` and dates only. Locked, shared, shared-folder and non-iCloud notes are read only.\n\n**Writing back:** Notes takes text added at the start or end of `body`, a new `- [ ] item` after the last checklist item, tags, the pin and a folder move. Text is sent once the row is still for 2 minutes. Any other edit, a title change included, is put back and kept as a conflicted copy.\n\n**Tags:** hashtags are Marfa tags, and a pinned note is the `favorite` tag.\n\n**Edges:** `in-collection` runs to its one folder, and `references` to each note it links to. Its files are `attached-to` it.\n\n**Gone:** a deleted note is archived; a locked one is purged with its files and returns as a new row. A trash goes to Recently Deleted; a restore brings it back."
+    }
+  ],
+  "edge_types": [],
+  "connector": {
+    "source": "apple-notes",
+    "source_name": "Apple Notes",
+    "source_mark": "simple-icons:apple",
+    "kinds": [
+      {
+        "name": "note",
+        "type": "apple.notes.note",
+        "direction": "both",
+        "tags": true,
+        "favorite": true
+      },
+      {
+        "name": "folder",
+        "type": "apple.notes.folder",
+        "direction": "in"
+      },
+      {
+        "name": "file",
+        "type": "apple.notes.file",
+        "direction": "in"
+      }
+    ],
+    "edge_types": [
+      "in-collection",
+      "parent-of",
+      "references",
+      "attached-to"
+    ],
+    "settings": [
+      {
+        "name": "apple_bridge_key",
+        "label": "Apple bridge key",
+        "kind": "text",
+        "secret": true,
+        "required": true
+      },
+      {
+        "name": "apple_notes_confirm_accounts",
+        "label": "Confirm a change of Apple accounts",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "apple_notes_confirm_archives",
+        "label": "Confirm a large batch of archives",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "apple_notes_confirm_deletes",
+        "label": "Confirm a large batch of deletes",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "apple_notes_read_only",
+        "label": "Keep Notes read only",
+        "kind": "boolean",
+        "default": false,
+        "required": false
+      }
+    ],
+    "runs": {
+      "on": "host"
+    },
+    "code": {
+      "url": "https://github.com/withmarfa/plugins/releases/download/v0.0.70/apple-notes-0.0.70.connector.mjs",
+      "sha256": "bf0b2d30f05933943a2d3c72714dcddc6eeff68a883935500a248f0a16241e9d",
+      "size": 2640869
+    }
+  }
+}

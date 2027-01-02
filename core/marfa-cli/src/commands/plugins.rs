@@ -32,7 +32,7 @@ const PREDATING_PROOFS: RangeInclusive<u32> = 13..=41;
 
 #[derive(Debug, Subcommand)]
 pub enum PluginsCommand {
-    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. By name, it takes a new plugin with a connector to its first run: it asks for the settings the connector requires, takes you through the service's own sign-in where there is one, assigns the connector to your connector host, sets up this computer as one where you have none, waits for the first run and says what arrived. Run it again after it stopped, and it does only what is left. Without a terminal, or with `--json`, it asks nothing: it lists each step that is missing with its command and exits 6. Once a run has succeeded, it only updates the plugin. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` names the connector host to assign it to, which is looked up before anything is installed. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
+    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. By name, it takes a new plugin with a connector to its first run: it asks for the settings the connector requires, takes you through the service's own sign-in where there is one, assigns the connector to your connector host, sets up this computer as one where you have none, waits for the first run and says what arrived. Run it again after it stopped, and it does only what is left. Without a terminal, or with `--json`, it asks nothing: it lists each step that is missing with its command and exits 6. Once a run has succeeded, it only updates the plugin. A plugin that reads a Mac's own apps through the Apple bridge, such as `apple-reminders`, is set up on that Mac, which needs macOS 27 or later: the command uses that Mac's own connector host, installs the bridge and turns it on, takes you through the permissions that only you can give, and has the bridge approve the plugin. Where another computer's host has such a plugin, it changes nothing until a run there has succeeded, and from then on it only updates the plugin, from any computer. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` names the connector host to assign it to, which is looked up before anything is installed. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
     Install(InstallArgs),
     /// Every installed plugin: its name, version, whether it has a connector, and the host it is assigned to. A host is named by its ID where the credential cannot read hosts, which takes `connectors.manage`. `--json` carries each plugin in full.
     List,
@@ -546,18 +546,29 @@ pub fn install(args: &InstallArgs, with: &first_run::Setting) -> Result<Exit, Cl
         .as_deref()
         .map(|word| super::hosts::find(&remote, word))
         .transpose()?;
+    let mut elsewhere = None;
     if by_name {
         let bundle: Value = serde_json::from_str(&text)?;
         if let Some(source) = bundle["connector"]["source"].as_str() {
             let standing = first_run::Standing::read(&remote, &args.source, source)?;
-            if !standing.is_settled() {
+            let bridged = first_run::needs_bridge(&bundle["connector"]);
+            let moves = bridged
+                && host
+                    .as_ref()
+                    .is_some_and(|host| !standing.is_assigned_to(host));
+            if !standing.is_settled() || moves {
                 let chosen = args.host.as_deref().zip(host);
                 return first_run::take(with, remote, &bundle, text, chosen, standing);
+            }
+            if bridged {
+                // Ahead of `POST /plugins`, so that an update that worked ends well.
+                elsewhere = first_run::runs_elsewhere(&remote, &args.source, &standing);
             }
         }
     }
     let answer = remote.json(&install_request(text))?;
-    installed(&remote, host, answer, with.out)?;
+    let host = host.filter(|_| elsewhere.is_none());
+    installed(&remote, host, elsewhere, answer, with.out)?;
     Ok(Exit::Done)
 }
 
@@ -572,12 +583,12 @@ fn assign_command(plugin: &str, host: &Held) -> String {
 fn installed(
     remote: &Remote,
     host: Option<Held>,
+    mut also: Option<String>,
     mut answer: Value,
     out: &Printer,
 ) -> Result<(), CliError> {
     let name = answer["name"].as_str().unwrap_or_default().to_string();
     let has_connector = answer["connector"].is_object();
-    let mut also = None;
     if let Some(host) = &host {
         if !has_connector {
             return Err(CliError::Invalid(format!(
@@ -597,8 +608,14 @@ fn installed(
             printable(&host.name)
         ));
     } else if has_connector && answer["connector_host"].is_null() {
+        // `plugins assign` alone would leave it with a key that only another Mac's bridge takes.
+        let finish = if first_run::needs_bridge(&answer["connector"]) {
+            format!("plugins install {name} --host `host`, on the Mac that has that host")
+        } else {
+            format!("plugins assign {name} --host `host`")
+        };
         also = Some(format!(
-            "its connector runs on no host yet: marfa{} plugins assign {name} --host `host`",
+            "its connector runs on no host yet: marfa{} {finish}",
             crate::hint::server_words(std::env::args_os())
         ));
     }

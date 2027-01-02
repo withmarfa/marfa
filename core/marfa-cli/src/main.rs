@@ -525,6 +525,7 @@ fn refusal_text(error: &CliError) -> String {
         | CliError::Advised { .. }
         | CliError::ConnectorHost(_)
         | CliError::ConnectorHostStopped(_)
+        | CliError::AppleBridge(_)
         | CliError::FirstRunFailed(_) => output::printable_lines(&error.to_string()),
         _ => output::printable(&error.to_string()),
     };

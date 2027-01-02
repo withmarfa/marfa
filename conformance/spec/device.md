@@ -10145,6 +10145,7 @@ A refusal the CLI reports carries one `code`, a lowercase snake case word. The f
 | `too_large`              | A server answered `413` to a command.                                                                                         |
 | `plugins_unreachable`    | The plugins release, or the address `MARFA_PLUGINS_URL` names, could not be read.                                             |
 | `connector_host`         | The connector host couldn't be set up on this computer, or its program isn't running.                                         |
+| `apple_bridge`           | The Apple bridge couldn't be set up on this Mac, or the plugin that needs it can't be set up from this computer.              |
 | `first_run_failed`       | The first run of a plugin's connector, which `plugins install` waited for, failed.                                            |
 | `plugins_unproven`       | The plugins release has no tag or no proof, or its proof does not show the plugins release workflow made it at that tag.      |
 | `release_check_failed`   | The server's check for a new release, which `update check` asked for, failed.                                                 |

@@ -38,6 +38,9 @@ pub enum CliError {
     /// The connector host on this computer is set up, and its program isn't running.
     #[error("{0}")]
     ConnectorHostStopped(String),
+    /// The Apple bridge could not be set up here, or the plugin that needs it cannot be set up from this computer.
+    #[error("{0}")]
+    AppleBridge(String),
     /// The first run of a plugin's connector ended in a failure, in its own words and with what mends it.
     #[error("{0}")]
     FirstRunFailed(String),
@@ -424,6 +427,7 @@ own_codes! {
     CliError::DocsSectionNotFound { .. } => "docs_section_not_found",
     CliError::DocsUnreachable { .. } => "docs_unreachable",
     CliError::ConnectorHost(_) | CliError::ConnectorHostStopped(_) => "connector_host",
+    CliError::AppleBridge(_) => "apple_bridge",
     CliError::FirstRunFailed(_) => "first_run_failed",
     CliError::PluginsUnreachable { .. } => "plugins_unreachable",
     CliError::PluginsUnproven { .. } => "plugins_unproven",
@@ -555,6 +559,7 @@ impl CliError {
             | CliError::PluginsUnproven { .. }
             | CliError::ConnectorHost(_)
             | CliError::ConnectorHostStopped(_)
+            | CliError::AppleBridge(_)
             | CliError::FirstRunFailed(_)
             | CliError::ContractMismatch { .. }
             | CliError::Redirected { .. }
@@ -1025,6 +1030,7 @@ mod tests {
             "plugins_unreachable",
             "plugins_unproven",
             "connector_host",
+            "apple_bridge",
             "release_check_failed",
             "file_name_mismatch",
             "first_run_failed",
@@ -1119,6 +1125,8 @@ mod tests {
             },
             CliError::ConnectorHost(String::new()),
             CliError::ConnectorHostStopped(String::new()),
+            CliError::AppleBridge(String::new()),
+            CliError::FirstRunFailed(String::new()),
             CliError::ReleaseCheckFailed(String::new()),
             CliError::Core(CoreError::BytesAbsent {
                 hash: String::new(),

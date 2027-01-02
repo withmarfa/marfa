@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -25,7 +25,8 @@ import { ON_MACOS } from "../../utils/platform.js";
 import { linkedHost, type LinkedHost } from "../../utils/plugin-connector.js";
 import { TEST_OWNER } from "../../utils/target.js";
 import { pollUntil } from "../../utils/wait.js";
-import { Cli, once, requireBinary } from "./harness.js";
+import { Mac } from "./apple-support.js";
+import { Cli, once, requireBinary, type Outcome } from "./harness.js";
 import {
   Computer as HostComputer,
   GENUINE,
@@ -44,16 +45,26 @@ let key: string;
 const TODOIST = ["plugins", "install", "todoist"];
 const TOKEN = "a-token-nobody-prints";
 const TOKEN_PROMPT = "Todoist API token";
-const PLUGINS = ["todoist", "google-tasks", "apple-reminders", "rss"];
+const PLUGINS = [
+  "todoist",
+  "google-tasks",
+  "apple-reminders",
+  "apple-notes",
+  "rss",
+];
+const REMINDERS = ["plugins", "install", "apple-reminders"];
+const KEY_SETTING = "apple_bridge_key";
+
+const target = () => ({
+  apiUrl: server.apiUrl,
+  controlSocket: server.controlSocket,
+  key,
+  mirror,
+});
 
 class Computer extends HostComputer {
   constructor() {
-    super({
-      apiUrl: server.apiUrl,
-      controlSocket: server.controlSocket,
-      key,
-      mirror,
-    });
+    super(target());
   }
 }
 
@@ -551,22 +562,17 @@ describe("a new plugin's first run", () => {
     expect((await owner.getConnectorControl("todoist")).data.paused).toBe(true);
   });
 
-  it("asks for no Apple bridge key and says what is left, and does nothing but install with --no-setup", async () => {
+  it("does nothing but install with --no-setup, an Apple plugin too", async () => {
     await runningHost("Studio");
-    const cli = new Computer().withKey();
-    const bridged = await cli.runAtTerminal(
-      ["plugins", "install", "apple-reminders"],
-      "",
-    );
-    expect(bridged.code, bridged.stdout).toBe(6);
-    expect(bridged.stdout).toContain(
-      "apple-bridge approve apple-reminders | marfa plugins secret apple-reminders apple_bridge_key",
-    );
-
-    const bare = await cli.runAtTerminal([...TODOIST, "--no-setup"], "");
-    expect(bare.code, bare.stdout).toBe(0);
-    expect(bare.stdout).not.toContain(TOKEN_PROMPT);
-    expect((await owner.getPlugin("todoist")).data.connector_host).toBeNull();
+    const mac = new Mac(target());
+    for (const plugin of ["todoist", "apple-reminders"]) {
+      const install = ["plugins", "install", plugin, "--no-setup"];
+      const bare = await mac.withKey().runAtTerminal(install, "");
+      expect(bare.code, bare.stdout).toBe(0);
+      expect(bare.stdout).not.toContain(TOKEN_PROMPT);
+      expect((await owner.getPlugin(plugin)).data.connector_host).toBeNull();
+    }
+    expect(mac.made).toEqual([]);
   });
 
   it("takes a pasted list whole at a hidden prompt, a blank line in it too, and leaves the shell nothing to run", async (context) => {
@@ -685,15 +691,6 @@ describe("a new plugin's first run", () => {
       expect(refused.envelope.error.message).toContain("Nowhere");
       expect((await owner.getPlugin(plugin)).status, plugin).toBe(404);
     }
-    const known = await cli.run([
-      "plugins",
-      "install",
-      "apple-reminders",
-      "--host",
-      "Studio",
-    ]);
-    expect(known.code, known.stderr).toBe(6);
-    expect(known.stdout).toContain("--host Studio");
   });
 
   it("only updates a plugin that has run a hundred times, though every run Marfa still lists failed", async () => {
@@ -822,6 +819,411 @@ describe("a new plugin's first run", () => {
     expect(refused.code).toBe(1);
     expect(refused.envelope.error.server?.code).toBe("forbidden");
     expect((await owner.getPlugin("todoist")).status).toBe(404);
+  });
+});
+
+describe("a plugin that reads a Mac's own apps", () => {
+  const needed = (ran: Outcome) =>
+    (JSON.parse(ran.stdout) as Answered).missing.map(({ step, command }) => [
+      step,
+      command,
+    ]);
+  const allow = (permission: string) => [
+    "permission",
+    expect.stringMatching(new RegExp(`apple-bridge' allow ${permission}$`)),
+  ];
+
+  /** This Mac's own host, once the command has set it up. */
+  const hostOf = (mac: Mac) =>
+    new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: mac.read("host/host.key").trim(),
+    });
+
+  const keyInMarfa = async (mac: Mac, plugin: string) => {
+    const { client, id } = await startedOn(hostOf(mac), plugin);
+    const own = (await client.readOwnConnectorSettings(id)).data as {
+      settings: { name: string; value: unknown }[];
+    };
+    return own.settings.find(({ name }) => name === KEY_SETTING)?.value;
+  };
+
+  /** Ends the first run as the connector does, once the host is there to run it. */
+  const firstRun = async (
+    mac: Mac,
+    plugin: string,
+    signal: AbortSignal,
+    error?: string,
+  ) => {
+    await pollUntil(
+      "the host to be linked",
+      () => (mac.has("host/host.key") ? true : undefined),
+      signal,
+    );
+    await runWhenAsked(hostOf(mac), plugin, signal, [], error);
+  };
+
+  it("goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice", async (context) => {
+    await runningHost("Studio");
+    await runningHost("The attic");
+    const mac = new Mac(target());
+    const cli = mac.onSocket();
+    const grantFullDisk = (text: string) => {
+      if (text.includes("In System Settings, choose Full Disk Access."))
+        mac.grant("full-disk-access");
+    };
+    const stopped = await cli.runAtTerminal(REMINDERS, "\u0003", {
+      prompt: "asks for reminders",
+      onText: grantFullDisk,
+    });
+    expect(stopped.code, stopped.stdout).not.toBe(0);
+    expect(stopped.stdout).toContain(
+      `To go on from there, run: marfa --socket ${server.controlSocket} plugins install apple-reminders`,
+    );
+    for (const said of [
+      "To read Reminders, Apple Reminders needs the permission Full Disk Access.",
+      "Drag Marfa Apple Bridge into the list from the Finder window that opens, or turn it on if it's in the list already. Confirm with this Mac's password or Touch ID.",
+      "Full Disk Access is allowed.",
+      "To make changes in Reminders, Apple Reminders needs the permission Reminders. To let Apple Reminders only read, press Return.",
+    ])
+      expect(stopped.stdout).toContain(said);
+    const toThere = [
+      "host bridge install --json",
+      "service on",
+      "allow full-disk-access",
+      "allow reminders",
+    ];
+    expect(mac.log).toEqual(toThere);
+
+    mac.write("answers/reminders", "granted");
+    // A permission that was just given makes the bridge start again, and it takes no request until it has.
+    mac.write("starts again");
+    const [ran] = await Promise.all([
+      cli.runAtTerminal(REMINDERS, ""),
+      firstRun(mac, "apple-reminders", context.signal),
+    ]);
+    expect(ran.code, ran.stdout).toBe(0);
+    expect(ran.stdout).not.toContain("Full Disk Access");
+    expect(ran.stdout).toContain("Apple Reminders now syncs by itself");
+    expect(mac.log).toEqual([
+      ...toThere,
+      "allow reminders",
+      "allow reminders",
+      "approve apple-reminders",
+    ]);
+    const made = (await hosts()).filter(
+      ({ name }) => !["Studio", "The attic"].includes(name),
+    );
+    expect(made).toHaveLength(1);
+    expect((await owner.getPlugin("apple-reminders")).data.connector_host).toBe(
+      made[0]!.id,
+    );
+    expect(mac.keys).toHaveLength(1);
+    expect(await keyInMarfa(mac, "apple-reminders")).toBe(mac.keys[0]);
+    expect(stopped.stdout + ran.stdout).not.toContain(mac.keys[0]);
+  });
+
+  it("raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own", async (context) => {
+    const mac = new Mac(target());
+    const cli = mac.onSocket();
+    const listed = await cli.run(["--json", ...REMINDERS]);
+    expect(listed.code, listed.stderr).toBe(6);
+    expect(needed(listed)).toEqual([
+      allow("full-disk-access"),
+      allow("reminders"),
+    ]);
+    expect(JSON.parse(listed.stdout)).toMatchObject({
+      connector_host: null,
+      done: ["host", "plugin", "bridge", "approval"],
+      missing: [{ setting: null }, { setting: null }],
+    });
+    const done = [
+      "host bridge install --json",
+      "service on",
+      "approve apple-reminders",
+    ];
+    expect(mac.log).toEqual(done);
+    expect(listed.stdout + listed.stderr).not.toContain(mac.keys[0]);
+
+    mac.grant("full-disk-access");
+    const less = await cli.run(["--json", ...REMINDERS]);
+    expect(less.code, less.stderr).toBe(6);
+    expect(needed(less)).toEqual([allow("reminders")]);
+    mac.grant("reminders");
+    const [ran] = await Promise.all([
+      cli.run(["--json", ...REMINDERS]),
+      firstRun(mac, "apple-reminders", context.signal),
+    ]);
+    expect(ran.code, ran.stderr).toBe(0);
+    expect((JSON.parse(ran.stdout) as Answered).done).toEqual([
+      "assignment",
+      "run",
+    ]);
+    expect(mac.log).toEqual(done);
+
+    const second = await cli.run([
+      "--json",
+      "plugins",
+      "install",
+      "apple-notes",
+    ]);
+    expect(second.code, second.stderr).toBe(6);
+    expect(needed(second)).toEqual([allow("notes-shortcut"), allow("notes")]);
+    expect(mac.log).toEqual([...done, "approve apple-notes"]);
+  });
+
+  it("says how to turn on a permission that was denied, goes on without one for changes when Return is pressed, and lists one nobody answers", async (context) => {
+    const mac = new Mac(target());
+    const unanswered = await mac
+      .onSocket()
+      .withEnv({ MARFA_TEST_PERMISSION_WAIT_MS: "1500" })
+      .runAtTerminal(REMINDERS, "", {
+        prompt: "In System Settings, choose Full Disk Access.",
+      });
+    expect(unanswered.code, unanswered.stdout).toBe(6);
+    expect(unanswered.stdout).toContain("can't read Reminders without it");
+    expect(unanswered.stdout).toMatch(
+      /add Marfa Apple Bridge to Full Disk Access and turn it on:\s+\S.*apple-bridge' allow full-disk-access/,
+    );
+    expect(unanswered.stdout).toMatch(/apple-bridge' allow reminders/);
+    expect(mac.log).not.toContain("allow reminders");
+
+    mac.grant("full-disk-access");
+    mac.write("answers/reminders", "denied");
+    const [ran] = await Promise.all([
+      mac.onSocket().runAtTerminal(REMINDERS, "", {
+        prompt: "Turn it on in System Settings > Privacy & Security",
+      }),
+      firstRun(mac, "apple-reminders", context.signal),
+    ]);
+    expect(ran.code, ran.stdout).toBe(0);
+    expect(ran.stdout).toMatch(
+      /Apple Reminders only reads Reminders for now\. To allow changes later, run: open \S+reminders/,
+    );
+    expect(ran.stdout).toContain("now syncs by itself");
+  });
+
+  it("goes on waiting once the bridge stops waiting for an answer, and then goes by what the person did since", async (context) => {
+    const mac = new Mac(target());
+    mac.grant("full-disk-access");
+    mac.write("waits a second");
+    const [ran] = await Promise.all([
+      mac.onSocket().runAtTerminal(REMINDERS, "\u0004", {
+        prompt: "Turn it on in System Settings > Privacy & Security",
+      }),
+      pollUntil(
+        "the bridge to stop waiting",
+        () => mac.log.includes("gave up reminders") || undefined,
+        context.signal,
+      ).then(() => mac.write("permissions/reminders", "denied")),
+    ]);
+    expect(ran.code, ran.stdout).toBe(6);
+    expect(ran.stdout).not.toContain("couldn't ask");
+    expect(mac.log.filter((done) => done === "allow reminders")).toHaveLength(
+      1,
+    );
+    const listed = ran.stdout.slice(ran.stdout.indexOf("It still needs"));
+    expect(listed).toMatch(/open '?x-apple\.systempreferences:\S*reminders/);
+    expect(listed).not.toContain("apple-bridge' allow");
+  });
+
+  it("changes nothing where another host has the plugin and no run has succeeded, where --host names another, and on a computer that can't run the bridge", async () => {
+    const studio = await runningHost("Studio");
+    const mac = new Mac(target());
+    const refused = async (cli: Cli, args: string[], code: string) => {
+      const said = await cli.refused(args);
+      expect(said.envelope.error.code, said.envelope.error.message).toBe(code);
+      expect(said.envelope.error.message).toContain("Nothing was changed");
+      expect(mac.made).toEqual([]);
+      expect(await hosts()).toHaveLength(1);
+      return said.envelope.error.message;
+    };
+    const elsewhere = await refused(
+      mac.onSocket(),
+      [...REMINDERS, "--host", "Studio"],
+      "usage",
+    );
+    expect(elsewhere).toContain("Studio is not this Mac's");
+    for (const [version, why] of [
+      ["", "this computer isn't a Mac"],
+      ["26.4.1", "this Mac runs macOS 26.4.1"],
+    ] as const) {
+      const old = new Mac(target(), version).onSocket();
+      const said = await refused(old, REMINDERS, "apple_bridge");
+      expect(said).toContain(`a Mac on macOS 27 or later, and ${why}`);
+    }
+    expect((await owner.getPlugin("apple-reminders")).status).toBe(404);
+
+    await mac.withKey().run([...REMINDERS, "--no-setup"]);
+    await owner.setConnectorSettings("apple-reminders", {
+      [KEY_SETTING]: "the key that works",
+    });
+    await owner.assignConnector("apple-reminders", studio.id);
+    const before = (await owner.getPlugin("apple-reminders")).data;
+    const assigned = await refused(mac.onSocket(), REMINDERS, "apple_bridge");
+    expect(assigned).toContain("is set up on the connector host Studio");
+    expect(assigned).toContain("plugins install apple-reminders --no-setup");
+    expect((await owner.getPlugin("apple-reminders")).data).toEqual(before);
+  });
+
+  it("updates a plugin that another computer's host runs, from any computer, and says which host that is", async (context) => {
+    const studio = await runningHost("Studio");
+    await runningHost("The attic");
+    const mac = new Mac(target());
+    await mac.withKey().run([...REMINDERS, "--no-setup"]);
+    await owner.setConnectorSettings("apple-reminders", {
+      [KEY_SETTING]: "the key that works",
+    });
+    await owner.assignConnector("apple-reminders", studio.id);
+    await owner.controlConnector("apple-reminders", "run");
+    await runWhenAsked(studio.client, "apple-reminders", context.signal, []);
+
+    for (const [version, movable] of [
+      ["27.0", true],
+      ["26.4.1", false],
+      ["", false],
+    ] as const) {
+      const computer = new Mac(target(), version);
+      for (const args of [REMINDERS, [...REMINDERS, "--host", "Studio"]]) {
+        const updated = await computer.onSocket().run(args);
+        expect(updated.code, updated.stderr).toBe(0);
+        expect(updated.stdout).toContain("its connector runs on host Studio");
+        expect(
+          updated.stdout.includes("plugins assign apple-reminders --none"),
+        ).toBe(movable);
+      }
+      expect(computer.made).toEqual([]);
+    }
+    const moved = await mac
+      .onSocket()
+      .refused([...REMINDERS, "--host", "The attic"]);
+    expect(moved.envelope.error.code).toBe("apple_bridge");
+    expect(moved.envelope.error.message).toContain("Nothing was changed");
+
+    expect(mac.made).toEqual([]);
+    expect(await hosts()).toHaveLength(2);
+    expect((await owner.getPlugin("apple-reminders")).data.connector_host).toBe(
+      studio.id,
+    );
+    const { client, id } = await startedOn(studio.client, "apple-reminders");
+    const own = (await client.readOwnConnectorSettings(id)).data;
+    expect(JSON.stringify(own)).toContain("the key that works");
+  });
+
+  it("gives the host's or the bridge's own reason when the bridge can't be installed, updates a bridge that is too old, and goes on once it can", async () => {
+    const mac = new Mac(target());
+    mac.grant("full-disk-access", "reminders");
+    mac.write("old host");
+    const cli = mac.onSocket().withEnv({ MARFA_TEST_FIRST_RUN_MS: "500" });
+    const install = "host bridge install --json";
+    const fails = async (refusal: string) => {
+      mac.write("refuses bridge", refusal);
+      const said = await cli.refused(REMINDERS);
+      expect(said.code).toBe(1);
+      expect(said.envelope.error.code).toBe("apple_bridge");
+      expect(said.envelope.error.message).toContain(
+        refusal.slice(refusal.indexOf(" ") + 1),
+      );
+      expect(said.envelope.error.message).toContain("To go on from there, run");
+      expect(mac.log.at(-1)).toBe(install);
+      mac.remove("refuses bridge");
+    };
+    const old = await cli.refused(REMINDERS);
+    expect(old.envelope.error.code).toBe("apple_bridge");
+    expect(old.envelope.error.message).toMatch(
+      /too old.*marfa-connector-host update\n.*To go on from there, run: marfa/s,
+    );
+    expect(mac.log).toEqual([]);
+    mac.remove("old host");
+
+    for (const refusal of [
+      "1 GitHub didn't answer.",
+      "76 It did not start, so the previous version is back.",
+      "77 The proof doesn't hold.",
+    ]) {
+      await fails(refusal);
+      mac.write("old bridge");
+    }
+
+    mac.write("service", "turnedOffInLoginItems");
+    const off = await cli.run(["--json", ...REMINDERS]);
+    expect(off.code, off.stderr).toBe(6);
+    expect(needed(off)).toEqual([
+      ["bridge", expect.stringContaining("com.apple.LoginItems-Settings")],
+    ]);
+    expect(off.stdout).toContain("Login Items");
+    const before = mac.log;
+    mac.write("service", "on");
+    mac.write("old bridge");
+    const ran = await cli.run(REMINDERS);
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(mac.log).toEqual([...before, install]);
+  });
+
+  it("approves again when Marfa didn't take the key, and not otherwise", async (context) => {
+    const mac = new Mac(target());
+    mac.grant("full-disk-access", "reminders");
+    const mine = mac.onSocket();
+    mac.write("cuts off");
+    const gone = `${server.controlSocket}.gone`;
+    let untaken: Outcome;
+    try {
+      untaken = await mine.run(REMINDERS);
+    } finally {
+      if (existsSync(gone)) renameSync(gone, server.controlSocket);
+    }
+    expect(untaken.code).not.toBe(0);
+    expect(untaken.stderr).toContain("Marfa didn't take the key");
+    expect(untaken.stdout + untaken.stderr).not.toContain(mac.keys[0]);
+    mac.remove("cuts off");
+
+    const ended = async (error?: string) => {
+      const [ran] = await Promise.all([
+        mine.run(REMINDERS),
+        firstRun(mac, "apple-reminders", context.signal, error),
+      ]);
+      expect(ran.code, ran.stderr).toBe(error === undefined ? 0 : 1);
+      return ran;
+    };
+    const failed = await ended(
+      "Reminders has no data on this Mac yet. Open Reminders once.",
+    );
+    expect(failed.stderr).toContain("Open Reminders once");
+    expect(failed.stderr).toContain("Then run this again:");
+    expect(failed.stderr).not.toContain("To change what it was given");
+    expect(failed.stderr).not.toContain(KEY_SETTING);
+    await ended();
+    expect(mac.keys).toHaveLength(2);
+    expect(await keyInMarfa(mac, "apple-reminders")).toBe(mac.keys[1]);
+  });
+
+  it("moves to this Mac with --host once the plugin is assigned to none, with a key of this Mac's own", async (context) => {
+    const old = new Mac(target());
+    const mac = new Mac(target());
+    for (const one of [old, mac]) one.grant("full-disk-access", "reminders");
+    const [ran] = await Promise.all([
+      old.onSocket().run(REMINDERS),
+      firstRun(old, "apple-reminders", context.signal),
+    ]);
+    expect(ran.code, ran.stderr).toBe(0);
+    const before = (await hosts())[0]!.id;
+    await mac.onSocket().json(["hosts", "install", "New Mac"]);
+    await owner.assignConnector("apple-reminders", null);
+    const updated = await mac.onSocket().run(REMINDERS);
+    expect(updated.code, updated.stderr).toBe(0);
+    expect(updated.stdout).toContain("plugins install apple-reminders --host");
+    expect(mac.keys).toEqual([]);
+
+    const here = (await hosts()).find(({ id }) => id !== before)!.id;
+    const [moved] = await Promise.all([
+      mac.onSocket().run([...REMINDERS, "--host", here]),
+      firstRun(mac, "apple-reminders", context.signal),
+    ]);
+    expect(moved.code, moved.stderr).toBe(0);
+    expect((await owner.getPlugin("apple-reminders")).data.connector_host).toBe(
+      here,
+    );
+    expect(await keyInMarfa(mac, "apple-reminders")).toBe(mac.keys[0]);
   });
 });
 

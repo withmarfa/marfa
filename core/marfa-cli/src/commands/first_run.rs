@@ -1,11 +1,14 @@
 //! Takes a plugin installed by name to its connector's first run. Each step is read from Marfa, so a run that stopped part way goes on from there.
 
+mod apple;
+
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use marfa_rules::wire::plural_from_label;
 use serde_json::{Map, Value, json};
 
+use super::apple_bridge::KEY_SETTING;
 use super::connector_host::{self, NotSetUp, Obstacle, Owner, SetUp};
 use super::hosts::Held;
 use super::plugins;
@@ -16,6 +19,8 @@ use crate::remote::request::Request;
 use crate::remote::{Named, Remote};
 use crate::server::prompt::Prompter;
 
+pub use apple::{needs_bridge, runs_elsewhere};
+
 const WAIT_LIMIT: Duration = Duration::from_secs(5 * 60);
 const WAIT_STEP: Duration = Duration::from_secs(2);
 // A host asks Marfa for its work once a minute.
@@ -23,7 +28,6 @@ const HEARD_WITHIN: Duration = Duration::from_secs(3 * 60);
 // `connectors/runs-capped-drop-earliest`
 const RUNS_KEPT: usize = 100;
 const TYPES_AT_ONCE: usize = 10;
-const BRIDGE_KEY: &str = "apple_bridge_key";
 
 /// What the command was given and how it may ask.
 pub struct Setting<'a> {
@@ -58,6 +62,10 @@ impl Standing {
             registration,
             settled,
         })
+    }
+
+    pub fn is_assigned_to(&self, host: &Held) -> bool {
+        self.host.as_deref() == Some(&host.id)
     }
 
     /// Whether the connector's set-up has ended, so that an install only updates the plugin.
@@ -100,8 +108,10 @@ fn was_set_up(remote: &Remote, registration: &Value) -> Result<bool, CliError> {
 
 enum Runner {
     Known(Held),
-    /// Marfa has no host, so this computer becomes one unless something keeps it from that.
+    /// This computer is the host, and becomes one where it isn't yet, unless something keeps it from that.
     Here(Option<Obstacle>),
+    /// What the owner has to do first is already listed as missing.
+    Missing,
 }
 
 struct Missing {
@@ -124,6 +134,8 @@ struct Guide<'a> {
     before_asking: Vec<String>,
     done: Vec<&'static str>,
     missing: Vec<Missing>,
+    /// The host is this computer and its owner runs its program, which isn't running.
+    stopped_here: bool,
 }
 
 /// `chosen` is the host that `--host` names, after the word it was given as.
@@ -158,15 +170,29 @@ pub fn take(
         before_asking: Vec::new(),
         done: Vec::new(),
         missing: Vec::new(),
+        stopped_here: false,
     };
-    if needs_bridge(connector) {
-        let mut answer = guide.install(text)?;
-        guide.bridge_left(word.as_deref().unwrap_or("<host>"));
-        return guide.stop(&mut answer);
-    }
-    let runner = match chosen {
-        Some((_, host)) => Runner::Known(host),
-        None => guide.runner(standing.host.as_deref())?,
+    let chosen = chosen.map(|(_, host)| host);
+    let runner = if needs_bridge(connector) {
+        // The plugin is no use without this Mac's own host, so that comes first.
+        match guide.this_mac(chosen, standing.host.as_deref())? {
+            Runner::Here(None) => {
+                let why = format!(
+                    "{} reads the apps of the Mac it runs on, so this Mac runs it for your Marfa.",
+                    guide.title
+                );
+                let again = format!("Then run this again: {}", guide.again);
+                guide
+                    .set_up_here(&why)
+                    .map_err(|error| error.with(&again))?
+            }
+            runner => runner,
+        }
+    } else {
+        match chosen {
+            Some(host) => Runner::Known(host),
+            None => guide.runner(standing.host.as_deref())?,
+        }
     };
     let mut answer = guide.install(text)?;
     let taken = guide.after_install(connector, runner, &standing, &mut answer);
@@ -178,12 +204,6 @@ pub fn take(
             guide.again
         )),
     })
-}
-
-fn needs_bridge(connector: &Value) -> bool {
-    connector["settings"]
-        .as_array()
-        .is_some_and(|settings| settings.iter().any(|setting| setting["name"] == BRIDGE_KEY))
 }
 
 impl Guide<'_> {
@@ -216,8 +236,17 @@ impl Guide<'_> {
                 self.blocked(&obstacle);
                 None
             }
-            Runner::Here(None) => self.set_up_here()?,
+            Runner::Here(None) => match self
+                .set_up_here("No computer runs plugins for your Marfa yet, so this one will.")?
+            {
+                Runner::Known(host) => Some(host),
+                _ => None,
+            },
+            Runner::Missing => None,
         };
+        if host.is_some() && needs_bridge(connector) {
+            self.bridge(&settings)?;
+        }
         if let Some(host) = &host {
             answer["host"] = json!({ "id": host.id, "name": host.name });
         }
@@ -240,7 +269,18 @@ impl Guide<'_> {
             );
             return self.stop(answer);
         }
-        if self.silent(&host)? {
+        if self.stopped_here {
+            self.miss(
+                "host",
+                None,
+                format!(
+                    "the connector host's program on this computer, which isn't running. {} starts once it runs under your own supervisor. This runs it",
+                    self.title
+                ),
+                "marfa-connector-host run".into(),
+            );
+        }
+        if !self.missing.is_empty() || self.silent(&host)? {
             return self.stop(answer);
         }
         self.first_run(&host, connector, standing, answer)
@@ -319,7 +359,8 @@ impl Guide<'_> {
         let missing = listing["missing"].as_array().cloned().unwrap_or_default();
         for setting in listing["settings"].as_array().into_iter().flatten() {
             let name = setting["name"].as_str().unwrap_or_default();
-            if !missing.iter().any(|missing| missing == name) {
+            // The Apple bridge makes its own key, which nobody can type.
+            if name == KEY_SETTING || !missing.iter().any(|missing| missing == name) {
                 continue;
             }
             if self.asking {
@@ -459,17 +500,16 @@ impl Guide<'_> {
         );
     }
 
-    /// `None` where the owner has a step to take first, which is then listed as missing.
-    fn set_up_here(&mut self) -> Result<Option<Held>, CliError> {
+    fn set_up_here(&mut self, why: &str) -> Result<Runner, CliError> {
         let here = self.remote.is_local() || on_this_computer(self.remote.url());
         let awake = if here {
             String::new()
         } else {
             format!(" {} syncs only while it's awake.", self.title)
         };
-        self.say(&format!(
-            "No computer runs plugins for your Marfa yet, so this one will.{awake}"
-        ));
+        if !matches!(connector_host::linked(), Ok(Some(_))) {
+            self.say(&format!("{why}{awake}"));
+        }
         let wanted = SetUp {
             name: None,
             replace: false,
@@ -485,7 +525,7 @@ impl Guide<'_> {
             Ok(made) => made,
             Err(NotSetUp::Obstacle(obstacle)) => {
                 self.blocked(&obstacle);
-                return Ok(None);
+                return Ok(Runner::Missing);
             }
             Err(NotSetUp::Failed(error)) if connector_host::needs_owner(&error) => {
                 let (words, command) = if connector_host::is_stale(&error) {
@@ -506,19 +546,23 @@ impl Guide<'_> {
                     words.into(),
                     format!("marfa{server} {command}"),
                 );
-                return Ok(None);
+                return Ok(Runner::Missing);
             }
             Err(NotSetUp::Failed(error)) => return Err(*error),
         };
         // Confirming it's the owner leaves a newer sign-in in the keychain.
         self.remote = (self.with.open)()?;
-        self.done.push("host");
         let host = Held::read(&made["host"]);
+        self.stopped_here = made["running"] == false;
+        if made["outcome"] == "unchanged" {
+            return Ok(Runner::Known(host));
+        }
+        self.done.push("host");
         self.say(&format!(
-            "This computer is now the connector host {}.",
+            "This computer now runs plugins for your Marfa, as the connector host {}.",
             printable(&host.name)
         ));
-        Ok(Some(host))
+        Ok(Runner::Known(host))
     }
 
     /// Where Marfa doesn't hear from the host, lists what brings it back.
@@ -709,8 +753,8 @@ impl Guide<'_> {
     fn failure(&self, connector: &Value, run: &Value) -> String {
         let error = run["error"].as_str().unwrap_or("it gave no reason").trim();
         let mut said = format!("{}'s first run failed: {error}", self.title);
-        // A connector's own words often name the command.
-        if !error.contains("marfa plugins ") {
+        // A connector's own words often name the command, and nobody gives a plugin the bridge's key by hand.
+        if !needs_bridge(connector) && !error.contains("marfa plugins ") {
             let secrets = connector["settings"]
                 .as_array()
                 .into_iter()
@@ -734,39 +778,15 @@ impl Guide<'_> {
         said
     }
 
-    fn bridge_left(&mut self, host: &str) {
-        let (server, plugin) = (self.server.clone(), self.plugin.clone());
-        self.miss(
-            "host",
-            None,
-            "the connector host on your Mac, once the Apple bridge runs there".into(),
-            format!("marfa{server} plugins assign {plugin} --host {host}"),
-        );
-        self.miss(
-            "setting",
-            Some(BRIDGE_KEY),
-            "the bridge's approval, on that Mac".into(),
-            format!(
-                "apple-bridge approve {plugin} | marfa{server} plugins secret {plugin} {BRIDGE_KEY}"
-            ),
-        );
-    }
-
     /// Ends with what is left for the person to do.
     fn stop(&mut self, answer: &mut Value) -> Result<Exit, CliError> {
         self.close(answer)?;
-        let bridge = self
-            .missing
-            .iter()
-            .any(|one| one.setting.as_deref() == Some(BRIDGE_KEY));
         self.finish(answer, |guide, _| {
             let mut said = format!("{} isn't syncing yet. It still needs:", guide.title);
             for missing in &guide.missing {
                 said.push_str(&format!("\n- {}:\n  {}", missing.words, missing.command));
             }
-            if !bridge {
-                said.push_str(&format!("\nThen run this again:\n  {}", guide.again));
-            }
+            said.push_str(&format!("\nThen run this again:\n  {}", guide.again));
             said
         })?;
         Ok(Exit::Unfinished)
