@@ -1,5 +1,6 @@
 //! Takes a plugin installed by name to its connector's first run. Each step is read from Marfa, so a run that stopped part way goes on from there.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use marfa_rules::wire::plural_from_label;
@@ -611,7 +612,7 @@ impl Guide<'_> {
         Ok((new && (run["outcome"] == "succeeded" || !asked)).then_some(held))
     }
 
-    /// How many items of each kind Marfa holds from this connector since it first registered, or `None` where this credential cannot count them.
+    /// How many items of each enabled kind Marfa holds from this connector since it first registered, or `None` where it cannot be told.
     fn arrived(
         &self,
         source: &str,
@@ -619,13 +620,27 @@ impl Guide<'_> {
         registration: &Value,
     ) -> Option<Vec<(String, u64)>> {
         let since = registration["registered_at"].as_str()?;
+        let mapping = self
+            .remote
+            .json(&plugins::mapping_request(&self.plugin))
+            .ok()?;
+        let kinds: Vec<(&str, &str)> = connector["kinds"]
+            .as_array()?
+            .iter()
+            .filter_map(|kind| kind["name"].as_str())
+            .map(|name| (name, &mapping["kinds"][name]))
+            .filter(|(_, mapped)| mapped["enabled"] == true)
+            .map(|(name, mapped)| Some((name, mapped["target_type"].as_str()?)))
+            .collect::<Option<_>>()?;
+        let types: HashSet<&str> = kinds.iter().map(|(_, kind)| *kind).collect();
+        if types.len() < kinds.len() {
+            // Items don't say which kind they came as.
+            return None;
+        }
         let mut arrived = Vec::new();
-        for kinds in connector["kinds"].as_array()?.chunks(TYPES_AT_ONCE) {
+        for kinds in kinds.chunks(TYPES_AT_ONCE) {
             // Each type is named, so one this credential cannot read is refused and not left out of the counts.
-            let types: Vec<&str> = kinds
-                .iter()
-                .filter_map(|kind| kind["type"].as_str())
-                .collect();
+            let types: Vec<&str> = kinds.iter().map(|(_, kind)| *kind).collect();
             let counts = self
                 .remote
                 .json(
@@ -635,9 +650,9 @@ impl Guide<'_> {
                         .query("filter", format!("created_at gte \"{since}\"")),
                 )
                 .ok()?;
-            for kind in kinds {
-                let count = counts[kind["type"].as_str()?].as_u64().unwrap_or_default();
-                arrived.push((kind["name"].as_str()?.to_string(), count));
+            for (name, kind) in kinds {
+                let count = counts[*kind].as_u64().unwrap_or_default();
+                arrived.push((name.to_string(), count));
             }
         }
         Some(arrived)

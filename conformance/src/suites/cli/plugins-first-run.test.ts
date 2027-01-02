@@ -179,6 +179,32 @@ async function startedOn(
   return { client, id: registered.data.id };
 }
 
+async function saveTarget(
+  plugin: string,
+  targets: Record<string, string>,
+): Promise<void> {
+  const { version, kinds } = (await owner.getConnectorMapping(plugin)).data;
+  const saved = await owner.saveConnectorMapping(plugin, {
+    version,
+    kinds: Object.fromEntries(
+      Object.entries(kinds).map(([kind, held]) => [
+        kind,
+        targets[kind] === undefined
+          ? held
+          : { enabled: true, target_type: targets[kind] },
+      ]),
+    ),
+  });
+  expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+}
+
+async function signInTo(plugin: string): Promise<void> {
+  const started = await owner.startConnectorSignIn(plugin);
+  expect(started.status, JSON.stringify(started.error)).toBe(201);
+  const state = new URL(started.data.url as string).searchParams.get("state");
+  await arriveAt(server.apiUrl, { state: state!, code: "c" });
+}
+
 const task = (title: string) => ({
   type: "todoist.task",
   properties: { title },
@@ -625,6 +651,47 @@ describe("a new plugin's first run", () => {
       paused: true,
       host: null,
       run_requested_at: null,
+    });
+  });
+
+  it("counts what arrived as the type the owner mapped each kind onto, and gives the run's words where two kinds share one", async (context) => {
+    const studio = await runningHost("Studio");
+    const cli = new Computer().withKey();
+    await cli.run(TODOIST);
+    await owner.setConnectorSettings("todoist", { todoist_api_token: TOKEN });
+    await saveTarget("todoist", { task: "core.task" });
+    const mapped = (title: string) => ({
+      type: "core.task",
+      properties: { title },
+    });
+    const [ran] = await Promise.all([
+      cli.run(TODOIST),
+      runWhenAsked(studio.client, "todoist", context.signal, [
+        mapped("Prune"),
+        mapped("Rake"),
+      ]),
+    ]);
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stdout).toContain("2 tasks arrived");
+
+    const google = ["--json", "plugins", "install", "google-tasks"];
+    await cli.run(google);
+    await owner.setConnectorSettings("google-tasks", {
+      google_client_id: "an-id.apps",
+      google_client_secret: "a-client-secret",
+    });
+    await signInTo("google-tasks");
+    await saveTarget("google-tasks", { list: "core.task", task: "core.task" });
+    const [shared] = await Promise.all([
+      cli.run(google),
+      runWhenAsked(studio.client, "google-tasks", context.signal, [
+        mapped("Weed"),
+      ]),
+    ]);
+    expect(shared.code, shared.stderr).toBe(0);
+    expect((JSON.parse(shared.stdout) as Answered).run).toMatchObject({
+      outcome: "succeeded",
+      arrived: null,
     });
   });
 

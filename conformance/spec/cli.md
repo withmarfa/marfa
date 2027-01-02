@@ -2618,19 +2618,19 @@ A plugin is new while the instance lists fewer than 100 runs of the connector of
 
 ### `cli/plugins-first-run`
 
-When a new plugin has its settings and its sign-in and one connector host is chosen, the CLI MUST assign the connector to that host, ask for a run with `POST /plugins/{name}/connector/run`, and exit 0 once a run succeeds, printing how many items of each of the plugin's kinds the instance holds from the connector since it first registered.
+When a new plugin has its settings and its sign-in and one connector host is chosen, the CLI MUST assign the connector to that host, ask for a run with `POST /plugins/{name}/connector/run`, and exit 0 once a run succeeds, printing how many items of each enabled kind's `target_type` in `GET /plugins/{name}/connector/mapping` the instance holds from the connector since it first registered.
 
 **Reason:** the person sees their own things arrive, which is what they installed the plugin for.
 
-**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`.
+**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`, `› counts what arrived as the type the owner mapped each kind onto, and gives the run's words where two kinds share one`.
 
 ### `cli/plugins-first-run-no-counts`
 
-If the credential of the command cannot read a type that the new plugin's connector writes, then the CLI MUST print the `summary` of the run that succeeded, or that the run ended well where it has none, in place of the counts.
+If the credential of the command cannot read a type that the new plugin's connector writes, or two of its enabled kinds have one `target_type`, then the CLI MUST print the `summary` of the run that succeeded, or that the run ended well where it has none, in place of the counts.
 
-**Reason:** a count that leaves out what the credential cannot read would say that less arrived than did. The private local command reads no items.
+**Reason:** a count that leaves out what the credential cannot read would say that less arrived than did. The private local command reads no items. An item doesn't say which kind it came as.
 
-**Tests:** `cli/plugins-first-run.test.ts › makes this computer the host where there is none, one host for two runs at once and after a killed one, and uses it from then on`.
+**Tests:** `cli/plugins-first-run.test.ts › makes this computer the host where there is none, one host for two runs at once and after a killed one, and uses it from then on`, `› counts what arrived as the type the owner mapped each kind onto, and gives the run's words where two kinds share one`.
 
 ### `cli/plugins-first-run-update`
 
