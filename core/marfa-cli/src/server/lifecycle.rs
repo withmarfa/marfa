@@ -41,7 +41,7 @@ fn service_of<'a>(
     })
 }
 
-/// For a command that writes, stops or removes the service, which another folder's install can hold.
+// For a command that writes, stops or removes the service, which another folder's install can hold.
 fn own_service_of<'a>(
     state: &'a State,
     folder: &'a Folder,

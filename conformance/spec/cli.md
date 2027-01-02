@@ -3382,7 +3382,7 @@ When `marfa server uninstall` without `--yes` is about to remove the service of 
 
 ### `cli/server-uninstall-not-its-own`
 
-If `marfa server uninstall` runs for a folder that holds no install, and the service of the name names another folder or is not one the CLI made, then the CLI MUST change nothing, exit 2 and give the folder that the service names.
+If `marfa server uninstall` runs for a folder that holds no install, and the service of the name names another folder or is not one the CLI made, then the CLI MUST change nothing, exit 2 and give the folder that the service names, where it names one.
 
 **Tests:** `cli/server-service-folder.test.ts › removes no service that it did not make`, `› changes nothing when the service of the name belongs to another folder`.
 

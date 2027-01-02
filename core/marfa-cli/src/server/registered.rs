@@ -46,7 +46,6 @@ pub fn in_plist(text: &str) -> (Option<Install>, bool) {
     (from_plist(text), marked)
 }
 
-/// As `in_plist`, for a systemd unit.
 pub fn in_unit(text: &str) -> (Option<Install>, bool) {
     let marked = line_value(text, &format!("Environment={SERVICE}=")).is_some();
     (from_unit(text), marked)

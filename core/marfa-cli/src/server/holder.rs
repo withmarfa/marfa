@@ -47,7 +47,7 @@ impl Holder {
     }
 }
 
-/// Follows a link that leads to a folder that is gone too, as on a disk that is not connected.
+// Follows a link that leads to a folder that is gone too, as on a disk that is not connected.
 fn followed(path: &Path) -> PathBuf {
     const MOST_LINKS: usize = 40;
     let mut path = path.to_path_buf();
