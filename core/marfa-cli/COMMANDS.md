@@ -48,7 +48,7 @@ With --json a refusal is the last line of stderr, one JSON object, after any pla
 {"error":{"code":...,"message":...,"server":{"status":...,"code":...,"details":...,"request_id":...}|null,"local":{"code":...,"details":...}|null,"retry_after_seconds":...},"exit":N}
 ```
 
-where error.code is one of: `not_found`, `unauthorized`, `forbidden`, `validation`, `unknown_type`, `rate_limited`, `server`, `io`, `network`, `unnamed_answer`, `decoding`, `store`, `store_busy`, `storage_full`, `signed_out`, `no_keychain`, `redirect`, `no_server`, `no_cursor`, `hydration_incomplete`, `no_catalog`, `reading_handle`, `wrong_schema`, `store_damaged`, `unsent_differs`, `copy_expired`, `stream_incomplete`, `wrong_server`, `bytes_absent`, `no_room`, `contract_mismatch`, `server_too_old`, `canceled`, `first_sync_waiting`, `sync_paused`, `renewal_refused`, `invalid`, `not_answerable`, `fault`, `watch`, `instance_changed`, `server_restored`, `usage`, `install`, `no_store`, `no_credential`, `key_command`, `device_code_ended`, `sign_in_ended`, `preview_ended`, `file_name_mismatch`, `cloud_link_failed`, `blobs_missing`, `docs_page_not_found`, `docs_section_not_found`, `docs_unreachable`, `plugins_unreachable`, `plugins_unproven`, `release_check_failed`, `conflict`, `too_large`.
+where error.code is one of: `not_found`, `unauthorized`, `forbidden`, `validation`, `unknown_type`, `rate_limited`, `server`, `io`, `network`, `unnamed_answer`, `decoding`, `store`, `store_busy`, `storage_full`, `signed_out`, `no_keychain`, `redirect`, `no_server`, `no_cursor`, `hydration_incomplete`, `no_catalog`, `reading_handle`, `wrong_schema`, `store_damaged`, `unsent_differs`, `copy_expired`, `stream_incomplete`, `wrong_server`, `bytes_absent`, `no_room`, `contract_mismatch`, `server_too_old`, `canceled`, `first_sync_waiting`, `sync_paused`, `renewal_refused`, `invalid`, `not_answerable`, `fault`, `watch`, `instance_changed`, `server_restored`, `usage`, `install`, `no_store`, `no_credential`, `key_command`, `device_code_ended`, `sign_in_ended`, `preview_ended`, `file_name_mismatch`, `cloud_link_failed`, `blobs_missing`, `docs_page_not_found`, `docs_section_not_found`, `docs_unreachable`, `connector_host`, `plugins_unreachable`, `plugins_unproven`, `release_check_failed`, `conflict`, `too_large`.
 
 ## Telemetry
 
@@ -78,7 +78,7 @@ The instance draws no owner console, so each task an owner has is a command. Eac
 | Read the instance's metrics | `marfa metrics` |
 | Install a plugin with a connector | `marfa plugins install` |
 | Remove a plugin with a connector | `marfa plugins remove` |
-| Make, link and remove the machines that run connectors | `marfa hosts add`, `marfa hosts list`, `marfa hosts get`, `marfa hosts link`, `marfa hosts remove` |
+| Set up, link and remove the machines that run connectors | `marfa hosts install`, `marfa hosts add`, `marfa hosts list`, `marfa hosts get`, `marfa hosts link`, `marfa hosts remove` |
 | Choose which machine runs a plugin's connector | `marfa plugins assign` |
 | Set or clear a plugin connector's settings and secrets | `marfa plugins settings`, `marfa plugins secret` |
 | Map what a connector brings, preview it, and rewrite its items | `marfa plugins mapping set`, `marfa plugins mapping preview`, `marfa plugins mapping rewrite` |
@@ -1695,9 +1695,26 @@ Connector hosts, the machines that run connectors: make one and print its one-ti
 marfa hosts [OPTIONS] <COMMAND>
 ```
 
+### marfa hosts install
+
+Set up the connector host on this computer, so that it runs connectors for the Marfa this command is signed in to, which may be on another computer. It checks GitHub's proof of the newest plugins release, makes the host, installs and links its program, starts it and waits until Marfa hears from it. When this computer already has a host for this Marfa, it says which and changes nothing, and exits 1 if the host's program isn't running, unless you set it up with `--no-service`. Requires `connectors.manage` and a sign-in from the last fifteen minutes, which it asks for in the browser, or the private local command (`--socket`).
+
+```text
+marfa hosts install [OPTIONS] [NAME]
+```
+
+| Argument | Description |
+| --- | --- |
+| `[NAME]` | The name people see for the host. Defaults to this computer's name. |
+
+| Option | Description |
+| --- | --- |
+| `--replace` | Replace a link this computer's program already holds. That deletes every connector's key and code on this computer. |
+| `--no-service` | Install no service, where you run `marfa-connector-host run` under a supervisor of your own. |
+
 ### marfa hosts add
 
-Make a connector host, a machine that runs connectors, and print its one-time link. Give the link to the host program once, within 15 minutes. Requires `connectors.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`).
+Make a connector host, a machine that runs connectors, and print its one-time link, for a host on another computer: `marfa hosts install` sets one up on this computer. Give the link to the host program once, within 15 minutes. Requires `connectors.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`).
 
 ```text
 marfa hosts add [OPTIONS] <NAME>
@@ -1729,7 +1746,7 @@ marfa hosts get [OPTIONS] <HOST>
 
 ### marfa hosts link
 
-Make a fresh one-time link for a host, to move it to a new machine. Redeeming it revokes the host's key. Requires `connectors.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`).
+Make a fresh one-time link for a host, to move it to another computer: `marfa hosts install` sets one up on this computer. Redeeming it revokes the host's key. Requires `connectors.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`).
 
 ```text
 marfa hosts link [OPTIONS] <HOST>
@@ -1741,7 +1758,7 @@ marfa hosts link [OPTIONS] <HOST>
 
 ### marfa hosts remove
 
-Remove a host: revoke its key and every connector key it minted, and assign its connectors to no host. Requires `connectors.manage`.
+Remove a host: revoke its key and every connector key it minted, and assign its connectors to no host. When the host is the one on this computer, a terminal also offers to remove its program. Requires `connectors.manage`.
 
 ```text
 marfa hosts remove [OPTIONS] <HOST>
@@ -1750,6 +1767,10 @@ marfa hosts remove [OPTIONS] <HOST>
 | Argument | Description |
 | --- | --- |
 | `<HOST>` | The host's ID or name. |
+
+| Option | Description |
+| --- | --- |
+| `--uninstall` | Also remove the host's program, its files and its service from this computer, asking nothing. Refused for a host on another computer. |
 
 ## plugins
 

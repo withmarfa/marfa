@@ -24,6 +24,8 @@ const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(60);
 const BODY_LIMIT: u64 = 16 * 1024 * 1024;
 const PROOF: &str = "attestation.sigstore.json";
+const CHECKSUMS: &str = "checksums.txt";
+const HOST_SCRIPT: &str = "install-host.sh";
 const PREDATING_PROOFS: RangeInclusive<u32> = 13..=41;
 
 #[derive(Debug, Subcommand)]
@@ -1461,6 +1463,17 @@ impl Release {
     }
 }
 
+/// The connector host's installer as a proven release holds it.
+pub struct HostInstaller {
+    pub version: String,
+    pub script: Vec<u8>,
+    pub checksums_sha256: String,
+}
+
+pub fn host_installer() -> Result<HostInstaller, CliError> {
+    Release::from_environment()?.tagged()?.host_installer()
+}
+
 struct Tagged {
     release: Release,
     version: String,
@@ -1530,6 +1543,54 @@ impl Tagged {
             return Err(release.unreachable(format!("{file} holds another plugin than {name}")));
         }
         Ok(text)
+    }
+
+    fn host_installer(self) -> Result<HostInstaller, CliError> {
+        let release = &self.release;
+        let sums = release.get(CHECKSUMS)?;
+        let proof = release.published(PROOF)?.ok_or_else(|| {
+            release.unproven(format!(
+                "it publishes no {PROOF}, GitHub's proof of who built it. Nothing was changed."
+            ))
+        })?;
+        let refused = |file: &str, refused: &marfa_proof::Refused| {
+            let advice = if refused.outdated() {
+                "Update this `marfa`, then try again."
+            } else {
+                "The release may have been altered."
+            };
+            release.unproven(format!("{file}: {refused} {advice} Nothing was changed."))
+        };
+        let checksums_sha256 = hex::encode(Sha256::digest(&sums));
+        let proven = marfa_proof::check(
+            &proof,
+            &marfa_proof::PLUGINS_RELEASES,
+            &self.version,
+            CHECKSUMS,
+            &checksums_sha256,
+        )
+        .map_err(|why| refused(CHECKSUMS, &why))?;
+        let script = release.get(HOST_SCRIPT)?;
+        let found = hex::encode(Sha256::digest(&script));
+        if !proven
+            .iter()
+            .any(|named| named.name == HOST_SCRIPT && named.sha256.eq_ignore_ascii_case(&found))
+        {
+            let why = marfa_proof::Refused::new(
+                &self.version,
+                &format!("it does not name this {HOST_SCRIPT}"),
+            );
+            return Err(refused(HOST_SCRIPT, &why));
+        }
+        crate::errln!(
+            "GitHub's proof holds: the withmarfa/plugins release workflow built {CHECKSUMS} and {HOST_SCRIPT} at v{}",
+            self.version
+        );
+        Ok(HostInstaller {
+            script: crate::test_hooks::host_script(script),
+            checksums_sha256,
+            version: self.version,
+        })
     }
 
     fn no_proof(&self, name: &str) -> String {

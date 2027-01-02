@@ -30,6 +30,14 @@ pub enum CliError {
         finish: String,
         error: Box<CliError>,
     },
+    #[error("{error}\n{then}")]
+    Advised { error: Box<CliError>, then: String },
+    /// The connector host on this computer could not be set up, read or removed.
+    #[error("{0}")]
+    ConnectorHost(String),
+    /// The connector host on this computer is set up, and its program isn't running.
+    #[error("{0}")]
+    ConnectorHostStopped(String),
     #[error(
         "the server's check for new releases is off: turn it on with `marfa config set update_check_enabled true`"
     )]
@@ -365,6 +373,7 @@ macro_rules! own_codes {
                 | CliError::BinPartlyEmptied { error, .. }
                 | CliError::SecretRefused { error }
                 | CliError::InstalledUnassigned { error, .. }
+                | CliError::Advised { error, .. }
                 | CliError::ReleaseCheckOff { error }
                 | CliError::ReleaseCheckRunning { error } => error.code(),
                     CliError::Refused { status, .. } => refused_code(*status),
@@ -405,6 +414,7 @@ own_codes! {
     CliError::DocsPageNotFound { .. } => "docs_page_not_found",
     CliError::DocsSectionNotFound { .. } => "docs_section_not_found",
     CliError::DocsUnreachable { .. } => "docs_unreachable",
+    CliError::ConnectorHost(_) | CliError::ConnectorHostStopped(_) => "connector_host",
     CliError::PluginsUnreachable { .. } => "plugins_unreachable",
     CliError::PluginsUnproven { .. } => "plugins_unproven",
     CliError::ReleaseCheckFailed(_) => "release_check_failed",
@@ -451,6 +461,14 @@ pub fn codes() -> Vec<&'static str> {
 }
 
 impl CliError {
+    /// The same failure, with what to do about it after its own words, under `--json` too.
+    pub fn with(self, then: &str) -> CliError {
+        CliError::Advised {
+            error: Box::new(self),
+            then: then.to_string(),
+        }
+    }
+
     pub fn exit(&self) -> Exit {
         match self {
             CliError::SecretRefused { error } => match error.as_ref() {
@@ -460,6 +478,7 @@ impl CliError {
             CliError::CatchUp { error, .. }
             | CliError::BinPartlyEmptied { error, .. }
             | CliError::InstalledUnassigned { error, .. }
+            | CliError::Advised { error, .. }
             | CliError::ReleaseCheckOff { error } => error.exit(),
             CliError::Core(core) => match core {
                 CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
@@ -524,6 +543,8 @@ impl CliError {
             | CliError::DocsPageNotFound { .. }
             | CliError::DocsSectionNotFound { .. }
             | CliError::PluginsUnproven { .. }
+            | CliError::ConnectorHost(_)
+            | CliError::ConnectorHostStopped(_)
             | CliError::ContractMismatch { .. }
             | CliError::Redirected { .. }
             | CliError::SignInEnded { .. } => Exit::Refused,
@@ -559,6 +580,7 @@ impl CliError {
             | CliError::BinPartlyEmptied { error, .. }
             | CliError::SecretRefused { error }
             | CliError::InstalledUnassigned { error, .. }
+            | CliError::Advised { error, .. }
             | CliError::ReleaseCheckOff { error }
             | CliError::ReleaseCheckRunning { error } => error.server(),
             CliError::Core(core) => core.answer(),
@@ -594,7 +616,8 @@ impl CliError {
             CliError::CatchUp { error, .. }
             | CliError::BinPartlyEmptied { error, .. }
             | CliError::SecretRefused { error }
-            | CliError::InstalledUnassigned { error, .. } => error.local(),
+            | CliError::InstalledUnassigned { error, .. }
+            | CliError::Advised { error, .. } => error.local(),
             CliError::Core(core) => core.local(),
             _ => None,
         }
@@ -605,7 +628,8 @@ impl CliError {
             CliError::CatchUp { error, .. }
             | CliError::BinPartlyEmptied { error, .. }
             | CliError::SecretRefused { error }
-            | CliError::InstalledUnassigned { error, .. } => error.retry_after_seconds(),
+            | CliError::InstalledUnassigned { error, .. }
+            | CliError::Advised { error, .. } => error.retry_after_seconds(),
             CliError::Core(CoreError::RateLimited {
                 retry_after_seconds,
                 ..
@@ -648,6 +672,9 @@ impl CliError {
         }
         if let CliError::BinPartlyEmptied { purged, .. } = self {
             envelope["purged"] = (*purged).into();
+        }
+        if let CliError::ConnectorHostStopped(_) = self {
+            envelope["running"] = false.into();
         }
         envelope
     }
@@ -986,6 +1013,7 @@ mod tests {
             "docs_unreachable",
             "plugins_unreachable",
             "plugins_unproven",
+            "connector_host",
             "release_check_failed",
             "file_name_mismatch",
             "blobs_missing",
@@ -1077,6 +1105,8 @@ mod tests {
                 address: String::new(),
                 reason: String::new(),
             },
+            CliError::ConnectorHost(String::new()),
+            CliError::ConnectorHostStopped(String::new()),
             CliError::ReleaseCheckFailed(String::new()),
             CliError::Core(CoreError::BytesAbsent {
                 hash: String::new(),

@@ -72,6 +72,18 @@ mod injected {
         std::env::var("MARFA_TEST_PLUGINS_REPOSITORY").unwrap_or_else(|_| otherwise.to_string())
     }
 
+    pub fn host_report(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_HOST_REPORT_MS", otherwise)
+    }
+
+    /// A stand-in for the script a release's proof named: no proof covers one a fixture writes.
+    pub fn host_script(proven: Vec<u8>) -> Vec<u8> {
+        match std::env::var_os("MARFA_TEST_HOST_SCRIPT") {
+            Some(file) => std::fs::read(file).expect("the stand-in script can be read"),
+            None => proven,
+        }
+    }
+
     fn milliseconds(name: &str, otherwise: Duration) -> Duration {
         std::env::var(name)
             .ok()
@@ -138,5 +150,13 @@ mod absent {
 
     pub fn plugins_repository(otherwise: &str) -> String {
         otherwise.to_string()
+    }
+
+    pub fn host_report(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn host_script(proven: Vec<u8>) -> Vec<u8> {
+        proven
     }
 }

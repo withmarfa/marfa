@@ -206,12 +206,15 @@ mod tests {
     use super::*;
 
     /// Names in the command line's sources that no process environment hands the server: the
-    /// install record's own keys, and the stand-ins and benchmarks that tests use.
-    const NOT_SETTINGS: [&str; 22] = [
+    /// install record's own keys, what `marfa hosts install` gives the connector host's installer, and the stand-ins
+    /// and benchmarks that tests use.
+    const NOT_SETTINGS: [&str; 24] = [
         "MARFA_ACCESS",
         "MARFA_ADDRESS",
         "MARFA_APPLIED",
         "MARFA_AUTOSTART",
+        "MARFA_CONNECTOR_HOST_CHECKSUMS_SHA256",
+        "MARFA_CONNECTOR_HOST_VERSION",
         "MARFA_HTTPS_PORT",
         "MARFA_NAME",
         "MARFA_RELEASE",

@@ -1435,6 +1435,8 @@ const NOT_DRIVEN: Record<string, string> = {
     "reads the docs site, which is not a server; held by its own case",
   "docs topics":
     "reads the docs site, which is not a server; held by its own case",
+  "hosts install":
+    "sets up the connector host on this machine from a plugins release; held by cli/host-install.test.ts",
   "server install":
     "manages the server on this machine, with launchd, systemd or Docker; held by core/marfa-cli/tests/server.rs",
   "server upgrade":

@@ -13,7 +13,7 @@ mod names;
 mod native;
 mod patience;
 pub(crate) mod process;
-mod prompt;
+pub mod prompt;
 mod ran;
 mod registered;
 mod run;

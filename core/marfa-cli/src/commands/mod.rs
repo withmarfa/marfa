@@ -5,6 +5,7 @@ pub mod backups;
 pub mod blobs;
 pub mod cloud;
 pub mod config;
+pub mod connector_host;
 pub mod connectors;
 pub mod docs;
 pub mod duplicate;
