@@ -17,7 +17,7 @@ use super::run::{self, OWN, RAN_PUT_BACK, REFUSED_DATABASE};
 use super::service::{Control, Manager, Service};
 use super::{
     Access, DirArgs, Folder, IMAGE, Runtime, StartArgs, State, Steps, UninstallArgs, UpgradeArgs,
-    checked_release, files, health_url, http_agent, launchd, moved_only_by_upgrade, native,
+    checked_release, files, health_url, holder, http_agent, launchd, moved_only_by_upgrade, native,
     own_release, shell_word, tailscale,
 };
 use crate::error::CliError;
@@ -39,6 +39,17 @@ fn service_of<'a>(
         dir: &folder.dir,
         trace,
     })
+}
+
+// For a command that writes, stops or removes the service, which another folder's install can hold.
+fn own_service_of<'a>(
+    state: &'a State,
+    folder: &'a Folder,
+    trace: bool,
+) -> Result<Service<'a>, CliError> {
+    let service = service_of(state, folder, trace)?;
+    holder::refuse_another(&service)?;
+    Ok(service)
 }
 
 /// The database upgrade the running server is in the middle of, which a restart would begin again.
@@ -99,7 +110,7 @@ fn upgrade_native(
         ));
     }
     let target = OWN.to_string();
-    let service = service_of(state, folder, !out.json)?;
+    let service = own_service_of(state, folder, !out.json)?;
     if state.manager == Some(Manager::SystemdSystem) {
         super::account::check_group()?;
     }
@@ -704,7 +715,7 @@ fn started(args: StartArgs, out: &Printer) -> Result<(Value, String), CliError> 
     let (state, mut dotenv) = folder.require_state()?;
     let release = match state.runtime {
         Runtime::Native => {
-            let service = service_of(&state, &folder, !out.json)?;
+            let service = own_service_of(&state, &folder, !out.json)?;
             if !service.exists() {
                 return Err(CliError::Usage(format!(
                     "{} does not exist: `marfa server install` makes it",
@@ -790,7 +801,7 @@ fn stopped(args: DirArgs, out: &Printer) -> Result<(Value, String), CliError> {
     let (state, _) = folder.require_state()?;
     let was_running = match state.runtime {
         Runtime::Native => {
-            let service = service_of(&state, &folder, !out.json)?;
+            let service = own_service_of(&state, &folder, !out.json)?;
             steps.say(&format!("Stopping {}...", state.name));
             service.stop()?
         }
@@ -870,7 +881,7 @@ pub fn restart(args: StartArgs, out: &Printer) -> Result<(), CliError> {
     let folder = Folder::new(&args.dir)?;
     let (state, _) = folder.require_state()?;
     if state.runtime == Runtime::Native {
-        let service = service_of(&state, &folder, false)?;
+        let service = own_service_of(&state, &folder, false)?;
         if service.exists() {
             keeps_release(&folder, &service, &state)?;
         }
@@ -1159,53 +1170,16 @@ fn own_data(folder: &Folder, state: &State) -> Result<(), CliError> {
     }
 }
 
-pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
+fn take_down(
+    folder: &Folder,
+    state: &State,
+    service: Option<&Service>,
+    docker: &Docker,
+    out: &Printer,
+) -> Result<bool, CliError> {
     let steps = Steps { quiet: out.json };
-    let folder = Folder::new(&args.dir)?;
-    let (state, _) = folder.require_state()?;
-    let docker = Docker::new(!out.json);
-    let service = match state.runtime {
-        Runtime::Native => Some(service_of(&state, &folder, !out.json)?),
-        Runtime::Docker => {
-            docker.check()?;
-            None
-        }
-    };
-    // What is deleted is found to be this install's before anything is stopped.
-    if args.delete_data && state.runtime == Runtime::Native {
-        own_data(&folder, &state)?;
-    }
-    let volume = format!("{}-data", state.name);
-    let net = format!("{}-net", state.name);
-    let place = match state.runtime {
-        Runtime::Native => format!("{}", native::Layout::new(&folder.dir).data().display()),
-        Runtime::Docker => volume.clone(),
-    };
-    if args.delete_data && !args.yes {
-        let prompter = Prompter::new(false);
-        if !prompter.asking() {
-            return Err(CliError::Usage(
-                "--delete-data needs --yes when nothing can ask you".into(),
-            ));
-        }
-        if state.external {
-            crate::errln!(
-                "This deletes every item and file in {place}. {} is managed elsewhere and stays.",
-                folder.path(files::SETTINGS).display()
-            );
-        } else {
-            crate::errln!(
-                "This deletes every item and file in {place}, and the secrets in {}.",
-                folder.path(files::SETTINGS).display()
-            );
-        }
-        let typed = prompter.text(&format!("Type {} to confirm", state.name), None, "--yes")?;
-        if typed != state.name {
-            return Err(CliError::Usage("not confirmed; nothing was deleted".into()));
-        }
-    }
     // The service file names the programs, and `off` removes it.
-    let programs = service.as_ref().and_then(|service| {
+    let programs = service.and_then(|service| {
         let program = service
             .program()
             .ok()
@@ -1213,13 +1187,13 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
         Some(ran::programs_of(&program))
     });
     steps.say(&format!("Stopping {}...", state.name));
-    match &service {
+    match service {
         Some(service) => {
             service.off()?;
         }
         None => {
             // `down` needs the Compose file, so a missing one is written first.
-            write_compose(&folder, &steps)?;
+            write_compose(folder, &steps)?;
             docker.compose(&folder.dir, &["down"], false)?;
             docker.remove_container(&state.name)?;
             if launchd::installed(&state.name, &folder.dir).is_some() {
@@ -1250,6 +1224,75 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
             ),
         }
     }
+    Ok(unserved)
+}
+
+pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
+    let folder = Folder::new(&args.dir)?;
+    let Some((state, _)) = folder.state()? else {
+        return holder::uninstall_left_behind(&args, &folder, out);
+    };
+    folder.check_named(args.name.as_deref(), &state)?;
+    let docker = Docker::new(!out.json);
+    let service = match state.runtime {
+        Runtime::Native => Some(service_of(&state, &folder, !out.json)?),
+        Runtime::Docker => {
+            if launchd::supported() {
+                holder::refuse_another(&Service {
+                    manager: Manager::Launchd,
+                    name: &state.name,
+                    dir: &folder.dir,
+                    trace: false,
+                })?;
+            }
+            docker.check()?;
+            None
+        }
+    };
+    // Where another folder's install holds the name, whatever goes by the name is that install's.
+    let another = service.as_ref().and_then(holder::another);
+    // What is deleted is found to be this install's before anything is stopped.
+    if args.delete_data && state.runtime == Runtime::Native {
+        own_data(&folder, &state)?;
+    }
+    let volume = format!("{}-data", state.name);
+    let net = format!("{}-net", state.name);
+    let place = match state.runtime {
+        Runtime::Native => format!("{}", native::Layout::new(&folder.dir).data().display()),
+        Runtime::Docker => volume.clone(),
+    };
+    if let (Some(service), Some(by), false) = (&service, &another, args.delete_data) {
+        return Err(holder::already_uninstalled(service, by, &place));
+    }
+    if args.delete_data && !args.yes {
+        let prompter = Prompter::new(false);
+        args.can_delete(&prompter)?;
+        if state.external {
+            crate::errln!(
+                "This deletes every item and file in {place}. {} is managed elsewhere and stays.",
+                folder.path(files::SETTINGS).display()
+            );
+        } else {
+            crate::errln!(
+                "This deletes every item and file in {place}, and the secrets in {}.",
+                folder.path(files::SETTINGS).display()
+            );
+        }
+        let typed = prompter.text(&format!("Type {} to confirm", state.name), None, "--yes")?;
+        if typed != state.name {
+            return Err(CliError::Usage("not confirmed; nothing was deleted".into()));
+        }
+    }
+    let unserved = match another {
+        None => take_down(&folder, &state, service.as_ref(), &docker, out)?,
+        // A server someone started from this folder is still this folder's to end.
+        Some(_) => {
+            if launchd::supported() {
+                launchd::end_server(&folder.dir)?;
+            }
+            false
+        }
+    };
     if args.delete_data {
         let mut names = vec![files::SETTINGS, files::UNCONFIRMED, files::DOTENV];
         match state.runtime {
@@ -1262,7 +1305,7 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
                 }
             }
             Runtime::Native => {
-                if state.manager == Some(Manager::Launchd) {
+                if state.manager == Some(Manager::Launchd) && another.is_none() {
                     launchd::remove_logs(&state.name);
                 }
                 let data = native::Layout::new(&folder.dir).data();
@@ -1293,21 +1336,33 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
     }
     let report = json!({
         "name": state.name,
-        "stopped": true,
+        "stopped": another.is_none(),
         "data_deleted": args.delete_data,
         "tailscale_unserved": unserved,
     });
     out.report(&report, |_| {
         if args.delete_data {
-            if state.external {
-                format!(
-                    "Stopped {} and deleted its data. {} is managed elsewhere and stays.",
-                    state.name,
-                    folder.path(files::SETTINGS).display()
-                )
+            let what = if state.external {
+                "data"
             } else {
-                format!("Stopped {} and deleted its data and settings.", state.name)
+                "data and settings"
+            };
+            let mut text = match (&service, &another) {
+                (Some(service), Some(by)) => format!(
+                    "Deleted the {what} in {}, and left {}, which names {}, alone.",
+                    folder.dir.display(),
+                    service.describe(),
+                    by.display()
+                ),
+                _ => format!("Stopped {} and deleted its {what}.", state.name),
+            };
+            if state.external {
+                text.push_str(&format!(
+                    " {} is managed elsewhere and stays.",
+                    folder.path(files::SETTINGS).display()
+                ));
             }
+            text
         } else {
             format!(
                 "Stopped {}. Its data stays in {place}, and its settings in {}; `marfa server install` starts it again.",

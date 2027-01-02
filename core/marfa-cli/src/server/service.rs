@@ -10,8 +10,9 @@ use crate::error::CliError;
 use crate::launcher;
 use crate::server::account::{self, Identity};
 use crate::server::docker::Docker;
+use crate::server::holder::Holder;
 use crate::server::systemd::{self, Linger, Scope};
-use crate::server::{launchd, native};
+use crate::server::{launchd, native, registered};
 
 /// Names a program that runs the socket commands in place of this one; the tests use it.
 const CONTROL_ENV: &str = "MARFA_SERVER_CONTROL";
@@ -145,6 +146,26 @@ impl Service<'_> {
             Manager::Launchd => launchd::installed(self.name, self.dir).is_some(),
             m => systemd::installed(m.scope(), self.name),
         }
+    }
+
+    /// The service of this name, whichever folder it stands for. A file that cannot be read names no install.
+    pub fn holder(&self) -> Option<Holder> {
+        let file = match self.manager {
+            Manager::Launchd => launchd::standing(self.name, self.dir)?,
+            m => systemd::file(m.scope(), self.name)
+                .ok()
+                .filter(|file| file.exists())?,
+        };
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let (install, made_by_marfa) = match self.manager {
+            Manager::Launchd => registered::in_plist(&text),
+            _ => registered::in_unit(&text),
+        };
+        Some(Holder {
+            file,
+            install,
+            made_by_marfa,
+        })
     }
 
     pub fn program(&self) -> Result<PathBuf, String> {

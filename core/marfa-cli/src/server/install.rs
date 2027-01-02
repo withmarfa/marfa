@@ -15,10 +15,10 @@ use super::run;
 use super::service::{Control, Manager, Mark, Service};
 use super::systemd::Linger;
 use super::{
-    AGENT_HINT, Access, DEFAULT_PORT, Folder, IMAGE, InstallArgs, OPTIONS_HINT, Runtime, State,
-    Steps, account, address, checked_release, external_problems, files, free_port, health_url,
-    http_agent, launchd, local_address, moved_only_by_upgrade, names, native, own_release,
-    port_is_free, proxy_trust, public_address, shell_word, tailscale, valid_name,
+    AGENT_HINT, Access, DEFAULT_NAME, DEFAULT_PORT, Folder, IMAGE, InstallArgs, OPTIONS_HINT,
+    Runtime, State, Steps, account, address, check_name, checked_release, external_problems, files,
+    free_port, health_url, holder, http_agent, launchd, local_address, moved_only_by_upgrade,
+    names, native, own_release, port_is_free, proxy_trust, public_address, shell_word, tailscale,
 };
 use crate::error::CliError;
 use crate::output::Printer;
@@ -42,23 +42,15 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
     }
     let external = args.external_settings || existing.as_ref().is_some_and(|(s, _)| s.external);
 
+    if let Some((state, _)) = &existing {
+        folder.check_named(args.name.as_deref(), state)?;
+    }
     let name = match (&args.name, &existing) {
-        (Some(name), Some((state, _))) if *name != state.name => {
-            return Err(CliError::Usage(format!(
-                "{} already holds the install {}: use its name, or another --dir",
-                folder.dir.display(),
-                state.name
-            )));
-        }
         (Some(name), _) => name.clone(),
         (None, Some((state, _))) => state.name.clone(),
-        (None, None) => "marfa".to_string(),
+        (None, None) => DEFAULT_NAME.to_string(),
     };
-    if !valid_name(&name) {
-        return Err(CliError::Usage(format!(
-            "{name} cannot name an install: use lowercase letters, digits, - and _, starting with a letter or digit"
-        )));
-    }
+    check_name(&name)?;
 
     let runtime = match (
         args.docker,
@@ -162,33 +154,27 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
         Runtime::Docker => format!("the Docker volume {volume}"),
         Runtime::Native => format!("the database {}", layout.database().display()),
     };
+    // On a Mac, a Docker install has a launchd agent of its name too.
+    if let Some(manager) = manager.or_else(|| launchd::supported().then_some(Manager::Launchd)) {
+        let service = Service {
+            manager,
+            name: &name,
+            dir: &folder.dir,
+            trace: false,
+        };
+        if existing.is_none() && runtime == Runtime::Native {
+            holder::refuse_any(&service)?;
+        } else {
+            holder::refuse_another(&service)?;
+        }
+    }
     if existing.is_none() {
-        match (runtime, manager) {
-            (Runtime::Docker, _) => {
-                // A server this command did not make, on the name it would use.
-                if docker.container(&name)?.is_some() {
-                    return Err(CliError::Usage(format!(
-                        "a container named {name} already exists, and no install in {} made it: choose another --name, or remove it with `docker rm -f {name}`",
-                        folder.dir.display()
-                    )));
-                }
-            }
-            (Runtime::Native, Some(manager)) => {
-                let service = Service {
-                    manager,
-                    name: &name,
-                    dir: &folder.dir,
-                    trace: false,
-                };
-                if service.exists() {
-                    return Err(CliError::Usage(format!(
-                        "{} already exists, and no install in {} made it: choose another --name",
-                        service.describe(),
-                        folder.dir.display()
-                    )));
-                }
-            }
-            (Runtime::Native, None) => {}
+        // A server this command did not make, on the name it would use.
+        if runtime == Runtime::Docker && docker.container(&name)?.is_some() {
+            return Err(CliError::Usage(format!(
+                "a container named {name} already exists, and no install in {} made it: choose another --name, or remove it with `docker rm -f {name}`",
+                folder.dir.display()
+            )));
         }
         if have_secrets.is_none() && data_exists {
             return Err(CliError::Usage(format!(

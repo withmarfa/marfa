@@ -83,6 +83,8 @@ export interface SupervisedOptions {
   dir?: string[];
   settings?: Record<string, string>;
   umask?: string;
+  autostart?: boolean;
+  name?: string;
 }
 
 function build(name: "MARFA_DEVICE_BIN" | "MARFA_SERVER_BIN"): string {
@@ -186,6 +188,7 @@ const SYSTEMCTL = `#!/bin/sh
 [ "$1" = --user ] && shift
 case "$1" in
 start | restart) : > "$MARFA_AUTOSTART_ROOT/started" ;;
+stop) rm -f "$MARFA_AUTOSTART_ROOT/started" ;;
 is-active) [ -e "$MARFA_AUTOSTART_ROOT/started" ] ;;
 is-enabled) exit 1 ;;
 show) echo 0 ;;
@@ -439,7 +442,8 @@ esac
     "local",
     "--port",
     String(port),
-    "--no-autostart",
+    options.autostart === true ? "--autostart" : "--no-autostart",
+    ...(options.name === undefined ? [] : ["--name", options.name]),
     "--yes",
     "--wait-seconds",
     "60",

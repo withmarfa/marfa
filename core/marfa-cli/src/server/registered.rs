@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use marfa_rules::environment::SERVICE;
+
 use crate::autostart::{line_value, unquoted};
 use crate::launcher;
 use crate::server::launchd;
@@ -36,6 +38,17 @@ fn from_plist(text: &str) -> Option<Install> {
 
 fn from_unit(text: &str) -> Option<Install> {
     install_of(&unquoted(line_value(text, "ExecStart=")?)?)
+}
+
+/// The install that an agent's file runs, and whether Marfa wrote the file.
+pub fn in_plist(text: &str) -> (Option<Install>, bool) {
+    let marked = text.contains(&format!("<key>{SERVICE}</key>"));
+    (from_plist(text), marked)
+}
+
+pub fn in_unit(text: &str) -> (Option<Install>, bool) {
+    let marked = line_value(text, &format!("Environment={SERVICE}=")).is_some();
+    (from_unit(text), marked)
 }
 
 fn scan(

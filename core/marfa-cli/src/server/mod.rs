@@ -5,6 +5,7 @@ mod docker;
 mod envfile;
 mod files;
 pub(crate) mod here;
+mod holder;
 mod install;
 pub(crate) mod launchd;
 mod lifecycle;
@@ -30,8 +31,10 @@ use crate::error::CliError;
 use crate::output::Printer;
 use crate::style::{self, Stream};
 use envfile::EnvFile;
+use prompt::Prompter;
 use service::Manager;
 
+const DEFAULT_NAME: &str = "marfa";
 const DEFAULT_PORT: u16 = 8600;
 const IMAGE: &str = "ghcr.io/withmarfa/marfa-server";
 const CLOUDFLARE_HEADER: &str = "CF-Connecting-IP";
@@ -158,6 +161,11 @@ pub enum ServerCommand {
     /// The data, the settings and the secrets stay, so `install` brings the
     /// same server back. `--delete-data` removes the data folder (or the
     /// Docker volume) and `marfa.env` too.
+    ///
+    /// When the folder is gone, or holds no install, it removes only the
+    /// service that the folder's server left behind. At a terminal it asks
+    /// first. If the folder is on a disk that isn't connected, connect it
+    /// instead.
     Uninstall(UninstallArgs),
 }
 
@@ -316,12 +324,28 @@ pub struct StartArgs {
 pub struct UninstallArgs {
     #[command(flatten)]
     dir: DirArgs,
+    /// What the install is called. Needed only when its folder is gone, or
+    /// holds no install, and it was installed with `--name`. The default is
+    /// `marfa`.
+    #[arg(long, value_name = "NAME")]
+    name: Option<String>,
     /// Also delete the data and the settings. This cannot be undone.
     #[arg(long)]
     delete_data: bool,
-    /// Do not ask before `--delete-data`.
+    /// Ask nothing, even before `--delete-data`.
     #[arg(long, short = 'y')]
     yes: bool,
+}
+
+impl UninstallArgs {
+    fn can_delete(&self, prompter: &Prompter) -> Result<(), CliError> {
+        if self.delete_data && !self.yes && !prompter.asking() {
+            return Err(CliError::Usage(
+                "--delete-data needs --yes when nothing can ask you".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub fn run(command: ServerCommand, out: &Printer) -> Result<(), CliError> {
@@ -636,12 +660,25 @@ impl Folder {
     }
 
     fn require_state(&self) -> Result<(State, EnvFile), CliError> {
-        self.state()?.ok_or_else(|| {
-            CliError::Usage(format!(
-                "no install in {}: `marfa server install` makes one",
-                self.dir.display()
-            ))
-        })
+        self.state()?.ok_or_else(|| self.no_install())
+    }
+
+    fn no_install(&self) -> CliError {
+        CliError::Usage(format!(
+            "no install in {}: `marfa server install` makes one",
+            self.dir.display()
+        ))
+    }
+
+    fn check_named(&self, name: Option<&str>, state: &State) -> Result<(), CliError> {
+        match name {
+            Some(name) if name != state.name => Err(CliError::Usage(format!(
+                "{} already holds the install {}: use its name, or another --dir",
+                self.dir.display(),
+                state.name
+            ))),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -655,6 +692,15 @@ fn valid_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+fn check_name(name: &str) -> Result<(), CliError> {
+    if valid_name(name) {
+        return Ok(());
+    }
+    Err(CliError::Usage(format!(
+        "{name} cannot name an install: use lowercase letters, digits, - and _, starting with a letter or digit"
+    )))
 }
 
 fn parse_release(release: &str) -> Option<(u64, u64, u64)> {

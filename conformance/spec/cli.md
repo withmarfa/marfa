@@ -3878,6 +3878,84 @@ If the program that the copy started has not ended 20 seconds after the copy pas
 
 **Tests:** `cli/one-program.test.ts › kills a program that outlives the grace of a stop`.
 
+## The folder a service names
+
+The service of a native install has the install's name, `marfa` unless `--name` gave another, and names the install's folder. A service names a folder when the two paths lead to the same place once their links are followed, whether or not anything is there.
+
+### `cli/server-uninstall-left-behind`
+
+When `marfa server uninstall` runs for a folder that holds no install, and the CLI made the service of the name given with `--name`, or of `marfa` without it, and that service names the folder, the CLI MUST remove that service.
+
+**Reason:** a person who deletes a server's folder by hand leaves its service, which the service manager keeps starting and which holds the name against a new install.
+
+**Tests:** `cli/server-service-folder.test.ts › removes the service of a folder that is gone by the command the install gives, and nothing else`, `› removes the service of the name given with --name`.
+
+### `cli/server-uninstall-left-behind-only`
+
+When `marfa server uninstall` runs for a folder that holds no install, the CLI MUST NOT delete a file in that folder other than the service's own.
+
+**Tests:** `cli/server-service-folder.test.ts › removes the service of a folder that is gone by the command the install gives, and nothing else`.
+
+### `cli/server-uninstall-left-behind-json`
+
+When `marfa server uninstall --json` removes the service of a folder that holds no install, the CLI MUST give the service in `service_removed`, the folder it named in `dir` and `false` in `data_deleted`.
+
+**Tests:** `cli/server-service-folder.test.ts › removes the service of a folder that is gone by the command the install gives, and nothing else`.
+
+### `cli/server-uninstall-left-behind-asks`
+
+When `marfa server uninstall` without `--yes` is about to remove the service of a folder that holds no install, and standard input is a terminal, the CLI MUST ask first, saying that the server needs its service if the folder is on a disk that isn't connected.
+
+**Tests:** `cli/server-service-folder.test.ts › asks on a terminal before it removes the service of a folder that is gone`.
+
+### `cli/server-uninstall-not-its-own`
+
+If `marfa server uninstall` runs for a folder that holds no install, and the service of the name names another folder or is not one the CLI made, then the CLI MUST change nothing, exit 2 and give the folder that the service names, where it names one.
+
+**Tests:** `cli/server-service-folder.test.ts › removes no service that it did not make`, `› changes nothing when the service of the name belongs to another folder`.
+
+### `cli/server-install-left-behind`
+
+If `marfa server install` finds that the service of its name is one the CLI made for a folder that holds no install, then the CLI MUST change nothing, exit 2, give the `marfa server uninstall` command that removes that service, and say to connect the disk first if the folder is on one.
+
+**Tests:** `cli/server-service-folder.test.ts › removes the service of a folder that is gone by the command the install gives, and nothing else`.
+
+### `cli/server-service-another-folder`
+
+If `marfa server install`, `start`, `stop`, `restart`, `upgrade` or `uninstall` without `--delete-data` runs for a native install, and the service of its name names another folder, then the CLI MUST change nothing, exit 2 and give that folder.
+
+**Reason:** a folder keeps its install's name after `marfa server uninstall`, so a later install in another folder can hold the same name, and a command for the first folder would stop or replace the second one's server.
+
+**Tests:** `cli/server-service-folder.test.ts › changes nothing when the service of the name belongs to another folder`.
+
+### `cli/server-uninstall-kept-data-already`
+
+If `marfa server uninstall` without `--delete-data` runs for a native install, and the service of its name names another folder, then the CLI MUST say that the install is already uninstalled and where its data is.
+
+**Tests:** `cli/server-service-folder.test.ts › deletes only the kept data of a folder whose name another install holds`.
+
+### `cli/server-uninstall-kept-data`
+
+When `marfa server uninstall --delete-data` runs for a native install whose name's service names another folder, the CLI MUST delete that install's data.
+
+**Reason:** data that a person kept stays theirs to delete, whatever holds its name since.
+
+**Tests:** `cli/server-service-folder.test.ts › deletes only the kept data of a folder whose name another install holds`.
+
+### `cli/server-uninstall-kept-data-only`
+
+When `marfa server uninstall --delete-data` runs for a native install whose name's service names another folder, the CLI MUST NOT change that service, that folder or the programs kept under the name.
+
+**Tests:** `cli/server-service-folder.test.ts › deletes only the kept data of a folder whose name another install holds`.
+
+### `cli/server-docker-another-folder`
+
+Where the machine is a Mac, if `marfa server install` or `uninstall` runs for a Docker install, and the launchd agent of its name names another folder, then the CLI MUST change nothing, exit 2 and give that folder.
+
+**Reason:** on a Mac, a Docker install that starts at login has a launchd agent of its name, as a native install does.
+
+**Tests:** `cli/server-service-folder.test.ts › refuses a Docker install or uninstall under a name another folder's agent holds`.
+
 ## Stopping a native server
 
 The service of a native install runs `marfa server run`, which runs the server and passes a stop on to it. On macOS, launchd runs `marfa server run` by the copy of `marfa` that "The program launchd starts" describes.

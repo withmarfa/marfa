@@ -6150,6 +6150,8 @@ Remove the service, keeping its data and settings.
 
 The data, the settings and the secrets stay, so `install` brings the same server back. `--delete-data` removes the data folder (or the Docker volume) and `marfa.env` too.
 
+When the folder is gone, or holds no install, it removes only the service that the folder's server left behind. At a terminal it asks first. If the folder is on a disk that isn't connected, connect it instead.
+
 ```text
 marfa server uninstall [OPTIONS]
 ```
@@ -6157,5 +6159,6 @@ marfa server uninstall [OPTIONS]
 | Option | Description |
 | --- | --- |
 | `--dir <PATH>` | The folder the install lives in. The default is `marfa-server` in your home directory, and `/var/lib/marfa-server` for root on Linux. |
+| `--name <NAME>` | What the install is called. Needed only when its folder is gone, or holds no install, and it was installed with `--name`. The default is `marfa`. |
 | `--delete-data` | Also delete the data and the settings. This cannot be undone. |
-| `-y, --yes` | Do not ask before `--delete-data`. |
+| `-y, --yes` | Ask nothing, even before `--delete-data`. |
