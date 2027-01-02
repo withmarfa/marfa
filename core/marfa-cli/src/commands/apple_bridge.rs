@@ -251,7 +251,7 @@ impl Asking {
                 .find_map(|line| line.strip_prefix(SAID_BY));
             return Ok(Asked::Failed(why.unwrap_or("it gave no reason").into()));
         }
-        // The bridge can tell for some permissions only while it asks.
+        // The bridge can tell whether it may control an app only while that app is open, which asking makes sure of.
         let granted = text(&self.out).trim_end().ends_with(": granted");
         Ok(if granted {
             Asked::Granted
