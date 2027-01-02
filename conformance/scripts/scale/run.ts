@@ -1,4 +1,5 @@
 import { bulk } from "./bulk.js";
+import { collection } from "./collection.js";
 import { conversations } from "./conversations.js";
 import { device } from "./device.js";
 import { edges } from "./edges.js";
@@ -28,6 +29,7 @@ const STEPS: Record<string, (attempt: number) => Promise<void> | void> = {
   device,
   folder,
   watch,
+  collection,
   finish,
   judge,
 };

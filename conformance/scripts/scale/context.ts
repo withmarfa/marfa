@@ -123,6 +123,8 @@ export const ok = (answer: Answer) =>
 export interface Sample {
   ids: string[];
   childIds: string[];
+  /** Null where the seed could not make it. */
+  largestCollection: string | null;
 }
 
 export function sampleFile(): string {

@@ -186,7 +186,7 @@ jobs:
     name: Scale
     needs: server
     if: ${{ !cancelled() && needs.server.result == 'success' }}
-    timeout-minutes: 180
+    timeout-minutes: 195
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -233,7 +233,7 @@ jobs:
         timeout-minutes: 30
         working-directory: conformance
         run: pnpm scale seed
-      # These four run again once when a time ceiling is missed (`scripts/scale/rerun.ts`), so each has room for two runs.
+      # A step that `scripts/scale/rerun.ts` names runs again once when it misses a time ceiling, so each of those has room for two runs.
       - name: Restart
         if: ${{ !cancelled() }}
         timeout-minutes: 3
@@ -279,6 +279,11 @@ jobs:
         timeout-minutes: 17
         working-directory: conformance
         run: pnpm scale watch
+      - name: Folder of a collection
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        working-directory: conformance
+        run: pnpm scale collection
 
       # Last, so the object store's settings (written to GITHUB_ENV) reach
       # only this step, and the figures above are of a server without one.

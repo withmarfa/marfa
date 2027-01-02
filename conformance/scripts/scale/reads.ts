@@ -1,3 +1,4 @@
+import { measureWithin } from "../../src/utils/scale/budget.js";
 import {
   distribution,
   type Figure,
@@ -73,9 +74,41 @@ async function timed(
   return distribution(name, unit, times, { errors });
 }
 
+const BENEATH_BUDGET = { ms: 30_000, warmUp: 3, samples: 90 };
+
+/** What a synced folder whose query has `beneath` asks: a page, the count and a one-row check. */
+async function listBeneath(collection: string | null): Promise<Figure> {
+  const name = "list_beneath";
+  if (collection === null) {
+    return distribution(name, "ms", [], {
+      errors: 1,
+      note: "the seed did not make the largest collection",
+    });
+  }
+  const query = `tier=all&state=active&beneath=${collection}`;
+  const paths = [
+    `/items?${query}&limit=50`,
+    `/items/stats?by=type&${query}`,
+    `/items?${query}&include=metadata&limit=1`,
+  ];
+  const { times, errors, note } = await measureWithin(
+    BENEATH_BUDGET,
+    async (i) => {
+      const answer = await api("GET", paths[i % paths.length] as string);
+      if (ok(answer)) return answer.ms;
+      log(`${name}: ${answer.status} ${answer.text.slice(0, 200)}`);
+      return null;
+    },
+  );
+  return distribution(name, "ms", times, {
+    errors,
+    ...(note === null ? {} : { note }),
+  });
+}
+
 export async function reads(): Promise<void> {
   const recorder = new Recorder("reads");
-  const { ids } = readSample();
+  const { ids, largestCollection } = readSample();
   const lists = [
     "/items?limit=50",
     "/items?limit=50&type=core.note",
@@ -134,5 +167,6 @@ export async function reads(): Promise<void> {
       (i) => ({ addresses: asks[i % asks.length] }),
     ),
   );
+  recorder.add(await listBeneath(largestCollection));
   recorder.finish();
 }

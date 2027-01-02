@@ -18,7 +18,7 @@ const AREAS = [
   "Journal",
 ] as const;
 
-function rng(seed: number): () => number {
+export function rng(seed: number): () => number {
   let s = seed | 0;
   return () => {
     s = (s + 0x6d2b79f5) | 0;
@@ -28,10 +28,10 @@ function rng(seed: number): () => number {
   };
 }
 
-const int = (r: () => number, low: number, high: number) =>
+export const int = (r: () => number, low: number, high: number) =>
   low + Math.floor(r() * (high - low + 1));
 
-function sentence(r: () => number, words: number): string {
+export function sentence(r: () => number, words: number): string {
   const text = Array.from(
     { length: words },
     () => WORDS[Math.floor(r() * WORDS.length)],

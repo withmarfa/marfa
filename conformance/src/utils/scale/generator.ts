@@ -124,3 +124,19 @@ export function edgePlan(n: number): EdgePlan {
   const about = n > 1 && r() < ABOUT_SHARE ? int(r, 1, n - 1) : null;
   return { parent, about };
 }
+
+/** The item with the most items beneath it by `parent-of` edges, at any depth, as `edgePlan` lays them out. */
+export function largestCollection(
+  items: number,
+  plan: (n: number) => Pick<EdgePlan, "parent"> = edgePlan,
+): number {
+  const sizes = new Uint32Array(items + 1).fill(1);
+  let largest = 1;
+  // A parent always comes before its children, so each count is whole when it is added to its parent's.
+  for (let n = items; n >= 1; n--) {
+    const { parent } = plan(n);
+    if (parent !== null) sizes[parent]! += sizes[n]!;
+    if (sizes[n]! >= sizes[largest]!) largest = n;
+  }
+  return largest;
+}

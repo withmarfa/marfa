@@ -73,7 +73,7 @@ const LIMITS: Record<string, number> = {
   "benchmarks.yml:server": 30,
   "benchmarks.yml:benchmarks": 105,
   // The seed alone takes 15 to 45 minutes; each step has a budget of its own, and the test below holds the job to their sum.
-  "benchmarks.yml:scale": 180,
+  "benchmarks.yml:scale": 195,
   "benchmarks.yml:report-failure": 5,
   "cloudflared-upkeep.yml:prepare": 5,
   "cloudflared-upkeep.yml:report-failure": 5,

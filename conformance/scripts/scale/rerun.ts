@@ -13,6 +13,7 @@ const RERUN_AFTER_A_TIME_MISS = new Set([
   "reads",
   "device",
   "folder",
+  "collection",
 ]);
 
 export async function runStep(
