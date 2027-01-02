@@ -6,6 +6,7 @@ import { edges } from "./edges.js";
 import { exportArchive } from "./export.js";
 import { finish, judge } from "./finish.js";
 import { folder } from "./folder.js";
+import { moveBaseline } from "./nights.js";
 import { reads } from "./reads.js";
 import { restart } from "./restart.js";
 import { runStep } from "./rerun.js";
@@ -32,6 +33,7 @@ const STEPS: Record<string, (attempt: number) => Promise<void> | void> = {
   collection,
   finish,
   judge,
+  baseline: moveBaseline,
 };
 
 const name = process.argv[2] ?? "";

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { distribution, scalar } from "./figures.js";
 import { benchmarkEvent, captureUrl, propertyName } from "./posthog.js";
 import type { FiguresFile } from "./report.js";
+import type { Comparison } from "./slower.js";
 
 const file: FiguresFile = {
   commit: "abc1234",
@@ -74,6 +75,7 @@ describe("the event", () => {
         "items",
         "items_seeded_count",
         "passed",
+        "processor",
         "profile",
         "rss_at_rest_mb",
         "run_id",
@@ -141,6 +143,7 @@ describe("the event", () => {
         "failed_count",
         "items",
         "passed",
+        "processor",
         "profile",
         "rss_peak_mb",
         "run_id",
@@ -204,5 +207,33 @@ describe("a night with a figure measured again", () => {
       rerun_count: 1,
       failed_count: 1,
     });
+  });
+});
+
+describe("what got slower", () => {
+  const sent = (comparison: Comparison | null) =>
+    benchmarkEvent(file, { token: "t", distinctId: "d" }, comparison)
+      .properties;
+
+  it("is counted and named, with the processor", () => {
+    const slower = {
+      figure: "folder_edit_cpu",
+      unit: "s" as const,
+      times: 1.29,
+      since: "since November",
+      tonight: 2.35,
+      usual: 1.82,
+    };
+    expect(sent({ compared: 30, slower: [slower] })).toMatchObject({
+      processor: "Example CPU 7763, 4 CPUs",
+      slower_count: 1,
+      slower: "folder_edit_cpu 1.29x since November",
+    });
+  });
+
+  it("is a zero only when a comparison was made", () => {
+    expect(sent({ compared: 30, slower: [] }).slower_count).toBe(0);
+    expect(sent(null)).not.toHaveProperty("slower_count");
+    expect(sent(null)).not.toHaveProperty("slower");
   });
 });

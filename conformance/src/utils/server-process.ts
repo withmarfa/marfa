@@ -72,9 +72,10 @@ export async function recordedGroupAlive(
 export async function waitUntilGone(
   group: number,
   deadline: number,
+  pollMs = 25,
 ): Promise<boolean> {
   while (groupAlive(group) && Date.now() < deadline) {
-    await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+    await new Promise((resolveWait) => setTimeout(resolveWait, pollMs));
   }
   return !groupAlive(group);
 }
@@ -113,12 +114,13 @@ export function readExit(
 export async function stopWithSignal(
   state: string,
   name: StopSignal,
+  pollMs?: number,
 ): Promise<ServerExit> {
   const group = groupOf(state);
   const signaledAt = Date.now();
   signalGroup(group, name);
   let killed = name === "SIGKILL";
-  if (!(await waitUntilGone(group, Date.now() + STOP_GRACE_MS))) {
+  if (!(await waitUntilGone(group, Date.now() + STOP_GRACE_MS, pollMs))) {
     signalGroup(group, "SIGKILL");
     killed = true;
     if (!(await waitUntilGone(group, Date.now() + STOP_GRACE_MS))) {

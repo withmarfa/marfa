@@ -11,6 +11,7 @@ import {
   mergeFragments,
   parseFiguresFile,
   parseFragment,
+  renderComparison,
   renderSummary,
   verdictOf,
   type FiguresFile,
@@ -455,6 +456,48 @@ describe("the summary", () => {
   it("keeps a pipe in a note from breaking the table", () => {
     const figure = { ...scalar("seed_rate", "per_s", 1), note: "a|b" };
     expect(renderSummary(fileWith([figure]), null)).toContain("a\\|b");
+  });
+});
+
+describe("the part that says what got slower", () => {
+  const processor = "Example CPU 7763, 4 CPUs";
+
+  it("names each figure, by how much, against what, and the processor", () => {
+    const text = renderComparison(
+      {
+        compared: 30,
+        slower: [
+          {
+            figure: "folder_edit_cpu",
+            unit: "s",
+            times: 1.29,
+            since: "since November",
+            tonight: 2.35,
+            usual: 1.82,
+          },
+        ],
+      },
+      processor,
+      null,
+    );
+    expect(text).toContain(processor);
+    expect(text).toContain(
+      "- folder_edit_cpu 1.29x since November: 2.4 s tonight, 1.8 s then",
+    );
+  });
+
+  it("never lets a comparison that was not made read as nothing slower", () => {
+    const none = renderComparison(
+      { compared: 30, slower: [] },
+      processor,
+      null,
+    );
+    expect(none).toContain("Nothing.");
+    for (const problem of [null, "the earlier nights could not be read"]) {
+      const text = renderComparison(null, processor, problem);
+      expect(text).toContain("No comparison could be made");
+      expect(text).not.toContain("Nothing.");
+    }
   });
 });
 

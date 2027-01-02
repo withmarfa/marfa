@@ -6,6 +6,7 @@ import { log, Recorder, sleep, stateDir, supervisorPid } from "./context.js";
 
 const WARM_UP_RESTARTS = 1;
 const RESTARTS = 3;
+const POLL_MS = 10;
 const SETTLE_MS = Number(process.env.MARFA_SCALE_SETTLE_MS ?? "30000");
 
 export async function restart(): Promise<void> {
@@ -14,7 +15,7 @@ export async function restart(): Promise<void> {
   let first = 0;
   for (let i = 0; i < WARM_UP_RESTARTS + RESTARTS; i++) {
     const started = performance.now();
-    await restartServer({ state: stateDir() }, "SIGTERM");
+    await restartServer({ state: stateDir(), pollMs: POLL_MS }, "SIGTERM");
     const took = performance.now() - started;
     log(`restart ${i + 1} took ${Math.round(took)} ms`);
     if (i < WARM_UP_RESTARTS) first = took;

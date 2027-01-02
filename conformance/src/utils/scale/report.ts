@@ -4,6 +4,7 @@ import {
   type Fragment,
   type Unit,
 } from "./figures.js";
+import { slowerText, type Comparison } from "./slower.js";
 
 export const EXPECTED_STEPS = [
   "seed",
@@ -271,6 +272,32 @@ function runnerLine(file: FiguresFile): string {
   const rate =
     seed === undefined ? "" : `, seeding at ${amount(seed.value, seed.unit)}`;
   return `Runner: ${where}${rate}. Every time ceiling is judged as it stands, whatever the runner's speed: a step that missed one runs again once, and a figure fails only when both runs missed.`;
+}
+
+export function renderComparison(
+  comparison: Comparison | null,
+  processor: string,
+  problem: string | null,
+): string {
+  const lines = ["## What got slower", ""];
+  if (comparison === null) {
+    lines.push(
+      `**No comparison could be made**, so a slower figure would not show here: ${problem ?? `too few earlier nights ran on ${processor}`}.`,
+    );
+  } else {
+    lines.push(
+      `${comparison.slower.length === 0 ? "Nothing." : "**Slower than earlier nights:**"} ${comparison.compared} figures were compared with earlier nights on the same processor, tonight ${processor}.`,
+    );
+    if (problem !== null) lines.push("", `Not compared: ${problem}.`);
+    if (comparison.slower.length > 0) lines.push("");
+    for (const one of comparison.slower) {
+      lines.push(
+        `- ${slowerText(one)}: ${amount(one.tonight, one.unit)} tonight, ${amount(one.usual, one.unit)} then`,
+      );
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
 }
 
 export function renderSummary(
