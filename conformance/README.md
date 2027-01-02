@@ -33,6 +33,8 @@ These measure a release build of the server, with no test hooks, from outside. E
 
 The two `scale` tools run on request, boot servers of their own and stop them by process ID. Their options are defined in `scripts/scale/tables.ts` and `scripts/scale/conversations.ts`.
 
+The nightly compares each of its figures with earlier nights on the same processor: the latest ones, and the fixed ones in `src/utils/scale/baseline.json`. When a figure is new, or gets slower on purpose, move its fixed nights and say why in the commit: `GITHUB_REPOSITORY=withmarfa/marfa pnpm scale baseline <first day> <last day> <figure>...`. The days are ISO dates.
+
 ## Where the rest is
 
 - [`spec/README.md`](spec/README.md): how a contract statement is written, and the list of chapters.

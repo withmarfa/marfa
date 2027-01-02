@@ -1,112 +1,37 @@
-/** Nothing here may stop the figures being kept: the previous night is looked for and the report sent inside their own guards. */
-import { execFileSync } from "node:child_process";
+/** Nothing here may stop the figures being kept: the earlier nights are looked for and the report sent inside their own guards. */
 import {
   appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { cpus } from "node:os";
 import { resolve } from "node:path";
 import { benchmarkEvent, captureUrl } from "../../src/utils/scale/posthog.js";
 import {
-  pickLiveArtifact,
-  pickPreviousRuns,
-} from "../../src/utils/scale/previous.js";
-import {
   EXPECTED_STEPS,
   mergeFragments,
-  parseFiguresFile,
+  renderComparison,
   renderSummary,
   verdictOf,
   type FiguresFile,
 } from "../../src/utils/scale/report.js";
 import type { Fragment } from "../../src/utils/scale/figures.js";
 import {
+  compareNights,
+  type Comparison,
+} from "../../src/utils/scale/slower.js";
+import {
   log,
   readFirstRunAside,
   readFragment,
   REPORTS_DIR,
-  targetItems,
 } from "./context.js";
-import { tempFolder } from "../../src/utils/temp-folder.js";
+import { profileName, readBaseline, storedNights } from "./nights.js";
 
 const DISTINCT_ID = "marfa-nightly-benchmarks";
 export const FIGURES_FILE = resolve(REPORTS_DIR, "figures.json");
-
-/** The first Rust night starts a new baseline, since the nights before it measured another program. */
-function profileName(): string {
-  return `scale-${targetItems()}-rust`;
-}
-
-const RUNS_TO_SEARCH = 15;
-
-function gh(args: string[]): unknown {
-  return JSON.parse(execFileSync("gh", args, { encoding: "utf8" })) as unknown;
-}
-
-function previousNight(): FiguresFile | null {
-  const repo = process.env.GITHUB_REPOSITORY;
-  if (!repo || !process.env.GH_TOKEN) return null;
-  let directory: string | undefined;
-  try {
-    const runs = pickPreviousRuns(
-      gh([
-        "api",
-        `repos/${repo}/actions/workflows/benchmarks.yml/runs?branch=main&status=completed&per_page=${RUNS_TO_SEARCH}`,
-      ]),
-      process.env.GITHUB_RUN_ID ?? "",
-    );
-    let found: number | undefined;
-    for (const runId of runs) {
-      const artifact = pickLiveArtifact(
-        gh([
-          "api",
-          `repos/${repo}/actions/runs/${runId}/artifacts?name=scale-figures`,
-        ]),
-      );
-      if (artifact !== null) {
-        found = runId;
-        break;
-      }
-    }
-    if (found === undefined) return null;
-    directory = tempFolder("scale-previous-");
-    execFileSync(
-      "gh",
-      [
-        "run",
-        "download",
-        String(found),
-        "--repo",
-        repo,
-        "--name",
-        "scale-figures",
-        "--dir",
-        directory,
-      ],
-      { stdio: "pipe" },
-    );
-    const file = resolve(directory, "figures.json");
-    if (!existsSync(file)) return null;
-    const previous = parseFiguresFile(readFileSync(file, "utf8"));
-    if (previous !== null && previous.profile !== profileName()) {
-      log(
-        `the previous night ran profile ${previous.profile || "unknown"}, so tonight starts a new baseline`,
-      );
-      return null;
-    }
-    return previous;
-  } catch (error) {
-    log(`could not read the previous night: ${String(error).slice(0, 300)}`);
-    return null;
-  } finally {
-    if (directory !== undefined)
-      rmSync(directory, { recursive: true, force: true });
-  }
-}
 
 function shouldSend(): boolean {
   return (
@@ -115,7 +40,31 @@ function shouldSend(): boolean {
   );
 }
 
-async function sendReport(file: FiguresFile): Promise<void> {
+interface Compared {
+  previous: FiguresFile | null;
+  comparison: Comparison | null;
+  problem: string | null;
+}
+
+async function compareWithEarlier(file: FiguresFile): Promise<Compared> {
+  try {
+    const { nights, unread } = await storedNights();
+    return {
+      previous: nights[0] ?? null,
+      comparison: compareNights(nights, file, readBaseline()),
+      problem: unread > 0 ? `${unread} stored nights could not be read` : null,
+    };
+  } catch (error) {
+    const reason = String(error).replace(/\s+/g, " ").trim().slice(0, 300);
+    const problem = `the earlier nights could not be read: ${reason}`;
+    return { previous: null, comparison: null, problem };
+  }
+}
+
+async function sendReport(
+  file: FiguresFile,
+  comparison: Comparison | null,
+): Promise<void> {
   if (!shouldSend()) {
     log(
       "not a scheduled run and no report was asked for; nothing sent to PostHog",
@@ -135,7 +84,7 @@ async function sendReport(file: FiguresFile): Promise<void> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
-        benchmarkEvent(file, { token, distinctId: DISTINCT_ID }),
+        benchmarkEvent(file, { token, distinctId: DISTINCT_ID }, comparison),
       ),
       signal: AbortSignal.timeout(20_000),
     });
@@ -189,12 +138,17 @@ export async function finish(): Promise<void> {
   );
   writeFileSync(FIGURES_FILE, JSON.stringify(file, null, 2));
 
-  const summary = renderSummary(file, previousNight());
+  const { previous, comparison, problem } = await compareWithEarlier(file);
+  if (problem !== null) console.log(`::warning::Scale figures: ${problem}`);
+  const summary = [
+    renderComparison(comparison, file.host, problem),
+    renderSummary(file, previous),
+  ].join("\n");
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
   }
   console.log(summary);
-  await sendReport(file);
+  await sendReport(file, comparison);
 }
 
 export function judge(): void {

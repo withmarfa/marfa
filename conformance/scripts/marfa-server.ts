@@ -94,6 +94,8 @@ export interface BootOptions {
   state: string;
   port?: number;
   controlOnly?: boolean;
+  /** How often a boot looks for the server's answer. */
+  pollMs?: number;
   env?: Record<string, string>;
 }
 
@@ -281,6 +283,7 @@ function reportsHealth(status: number, text: string): boolean {
 async function waitForHealth(
   started: Started,
   p: ReturnType<typeof paths>,
+  pollMs = HEALTH_POLL_MS,
 ): Promise<string> {
   let url: string | undefined;
   let lastFailure = "no readiness record";
@@ -335,7 +338,7 @@ async function waitForHealth(
             : String(error);
       }
     }
-    await new Promise((r) => setTimeout(r, HEALTH_POLL_MS));
+    await new Promise((r) => setTimeout(r, pollMs));
   }
   throw new Error(
     `server did not become ready within ${String(HEALTH_BUDGET_MS)}ms (${url ?? "no listener"}; ${lastFailure}). Log tail:\n${logTail(p)}`,
@@ -565,7 +568,7 @@ async function startAndWait(
   for (let attempt = 1; ; attempt++) {
     const started = await startServer(args);
     try {
-      return { started, url: await waitForHealth(started, p) };
+      return { started, url: await waitForHealth(started, p, args.pollMs) };
     } catch (error) {
       const taken =
         started.picked && bootOutput(started, p).includes("EADDRINUSE");
