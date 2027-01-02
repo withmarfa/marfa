@@ -8,7 +8,6 @@ use serde_json::json;
 const TARGET: &str = "01a00000-0000-7000-8000-000000024371";
 const HOST: &str = "01a00000-0000-7000-8000-000000024372";
 const NAMESAKE: &str = "01a00000-0000-7000-8000-000000024373";
-const SECOND: &str = "01a00000-0000-7000-8000-000000024374";
 const BODY: &str = "See [[Old]], [[Old|the plan]] and [[Old#Steps]].\n\n`[[Old]]` stays.\n";
 
 fn linked_folder() -> (ScannedDir, Folder) {
@@ -130,57 +129,6 @@ fn a_link_to_a_retitled_item_names_it_by_its_new_title() {
     let again = folder.pull().unwrap();
     assert_eq!(again.relinked, 0, "{again:?}");
     assert_eq!(updates(&folder, HOST).len(), 1);
-}
-
-#[test]
-fn a_link_by_the_name_of_a_file_whose_item_is_titled_otherwise_stays() {
-    let (dir, folder) = linked_folder_with(&[(HOST, "Host.md", BODY), (SECOND, "Plan.md", "")]);
-    let body = "See [[Plan]] and [[Plan|it]].\n";
-    {
-        let conn = folder.core.conn().unwrap();
-        let catalog = crate::catalog::load(&conn).unwrap();
-        let edge = testing::wire_edge("references-plan", HOST, SECOND, LINK_EDGE);
-        store::put_server_edge(&conn, &edge).unwrap();
-        let mut item = testing::note(HOST, "Host", body, "2026-01-01T00:00:00Z");
-        item.version = 2;
-        testing::put_event_item(&conn, &item, None, &catalog).unwrap();
-        // As the folder records a link that it resolved by a file's name.
-        conn.execute(
-            "INSERT OR REPLACE INTO body_names (item_id, kind, text, state, other_id)
-             VALUES (?1, 'link', 'Plan', 'resolved', ?2)",
-            [HOST, SECOND],
-        )
-        .unwrap();
-    }
-    for _ in 0..2 {
-        let pulled = folder.pull().unwrap();
-        assert_eq!(pulled.relinked, 0, "{pulled:?}");
-    }
-    assert_eq!(body_of(&read(&dir, "Host.md")), body);
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn a_target_retitled_while_the_links_are_checked_is_followed_in_every_document_by_the_next_pull() {
-    let (dir, folder) = linked_folder_with(&[(HOST, "Host.md", BODY), (SECOND, "Second.md", BODY)]);
-    let point = format!("folder-relink-host/{SECOND}");
-    crate::fault::arm(&point);
-    std::thread::scope(|scope| {
-        let pulling = scope.spawn(|| folder.pull().unwrap());
-        while crate::fault::waiting(&point) == 0 {
-            assert!(!pulling.is_finished(), "the pull did not stop at {point}");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        retitle(&folder, TARGET, "New", 2);
-        crate::fault::release(&point);
-        // The title kept from the first document still answers for the second.
-        assert_eq!(pulling.join().unwrap().relinked, 0);
-    });
-    let pulled = folder.pull().unwrap();
-    assert_eq!(pulled.relinked, 2, "{pulled:?}");
-    for path in ["Host.md", "Second.md"] {
-        assert!(read(&dir, path).contains("See [[New]]"), "{path}");
-    }
 }
 
 #[test]

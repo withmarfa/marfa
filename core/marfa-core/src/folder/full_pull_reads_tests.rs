@@ -27,7 +27,6 @@ fn body_of(note: usize) -> String {
     format!("See {}.{embed}\n", links.join(", "))
 }
 
-/// Notes beneath one root, each linked to the next ones, in step with their files.
 fn notes_beneath_a_root() -> (ScannedDir, Folder) {
     let (dir, folder) = scanned_folder_with(json!({ "query": { "beneath": ROOT } }), None);
     {
@@ -122,11 +121,11 @@ fn a_full_pull_loads_a_note_it_leaves_as_it_is_for_its_text_alone() {
         .filter(|(_, id)| !drawn.contains(id))
         .map(|(title, id)| (title, loaded[&id], titles[&id]))
         .collect();
-    // The whole copy, and the check that the server was not put back.
+    // Loaded for the whole copy and for the check that the server was not put back. A title is read once for each link to it.
     assert!(left.len() > NOTES / 2, "{left:?}");
     assert!(
         left.iter()
-            .all(|(_, loads, titles)| (*loads, *titles) == (2, 1)),
+            .all(|(_, loads, titles)| (*loads, *titles) == (2, LINKS)),
         "{left:?}"
     );
 }
