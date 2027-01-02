@@ -315,8 +315,8 @@ fn beneath(sql: &mut Sql, root: &str, reach: &Reach) {
     sql.push("i.id IN (WITH RECURSIVE beneath(id) AS (SELECT ");
     sql.bind(root.to_string());
     sql.push(
-        " UNION SELECT e.to_id FROM edges e JOIN beneath b ON e.from_id = b.id \
-         JOIN items s ON s.id = e.from_id WHERE e.edge_type = ",
+        " UNION SELECT e.to_id FROM beneath b CROSS JOIN items s ON s.id = b.id \
+         CROSS JOIN edges e INDEXED BY edges_from ON e.from_id = b.id WHERE e.edge_type = ",
     );
     sql.bind(PARENT_OF.to_string());
     sql.push(" AND ");
