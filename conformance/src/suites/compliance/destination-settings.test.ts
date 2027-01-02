@@ -80,20 +80,23 @@ function hyphenatedNames(): string[] {
 async function storeDoor() {
   const store = new URL(process.env.MARFA_OBJECT_STORE_ENDPOINT!);
   const sockets = new Set<Socket>();
-  let refusing = false;
+  let fault: "drop" | "403 Forbidden" | "503 Service Unavailable" | undefined;
   const track = (socket: Socket, onError: () => void) => {
     sockets.add(socket);
     socket.on("error", onError);
     socket.on("close", () => sockets.delete(socket));
   };
   const door = createListener((inbound) => {
-    if (refusing) {
+    if (fault !== undefined) {
+      const status = fault;
       track(inbound, () => inbound.destroy());
-      inbound.once("data", () =>
-        inbound.end(
-          "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        ),
-      );
+      inbound.once("data", () => {
+        if (status === "drop") inbound.destroy();
+        else
+          inbound.end(
+            `HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`,
+          );
+      });
       return;
     }
     const outbound = connect(Number(store.port), store.hostname);
@@ -114,8 +117,8 @@ async function storeDoor() {
   };
   return {
     url: `http://127.0.0.1:${String(port)}/`,
-    refuse: (refuse: boolean) => {
-      refusing = refuse;
+    fail: (how: typeof fault) => {
+      fault = how;
       dropConnections();
     },
     close: () =>
@@ -838,18 +841,102 @@ describe("a stored store setting that does not read", () => {
         const first = await runJob(before.operator, "blob-orphans", signal);
         expect(first.result).toMatchObject({ purged: 0 });
 
-        await server.restart(() => door.refuse(true));
+        await server.restart(() => door.fail("403 Forbidden"));
         const { operator } = clientsFor(server);
         expect(await storeConcerns(server)).toHaveLength(1);
         const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
         expect((await operator.downloadBlob(hash)).status).toBe(200);
 
-        door.refuse(false);
+        door.fail(undefined);
         const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect(await storeConcerns(server)).toEqual([]);
         expect((await operator.downloadBlob(hash)).status).toBe(404);
+      } finally {
+        await server.stop();
+        await door.close();
+      }
+    },
+    2 * FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps an object store it has used in use when the store drops the connection or answers 503 as it starts, and copies a file saved meanwhile once the store answers",
+    async ({ signal }) => {
+      const door = await storeDoor();
+      const server = await bootFreshServer("destination-store-away", {
+        ...ownObjectStore(),
+        MARFA_OBJECT_STORE_ENDPOINT: door.url,
+        MARFA_BACKUP_INTERVAL_SECONDS: "0",
+      });
+      try {
+        for (const fault of ["drop", "503 Service Unavailable"] as const) {
+          await server.restart(() => door.fail(fault));
+          const { operator, working } = clientsFor(server);
+          const stores = (await operator.listBlobStores()).data.data;
+          const bucket = stores.filter((store) => store.kind === "s3");
+          expect(bucket, fault).toMatchObject([{ detached_at: null }]);
+          const upload = await working.uploadBlob(
+            bytesOf("sent while the store is away", 100),
+            "text/plain",
+          );
+          expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+          const waits = await runJob(
+            operator,
+            "blob-replicate",
+            signal,
+            "failed",
+          );
+          expect(waits.result).toMatchObject({ copied: 0, remaining: 1 });
+
+          door.fail(undefined);
+          await replicateUntilCaughtUp(operator, "the file's copy", signal);
+          const copies = await operator.listBlobCopies(upload.data.hash);
+          expect(
+            copies.data.data.map((copy) => copy.store_id).sort(),
+            fault,
+          ).toEqual(stores.map((store) => store.id).sort());
+        }
+      } finally {
+        await server.stop();
+        await door.close();
+      }
+    },
+    3 * FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "counts in remaining each file with no copy in an object store that refuses it, and no file that has one",
+    async ({ signal }) => {
+      const door = await storeDoor();
+      const server = await bootFreshServer("destination-store-remaining", {
+        ...ownObjectStore(),
+        MARFA_OBJECT_STORE_ENDPOINT: door.url,
+        MARFA_BACKUP_INTERVAL_SECONDS: "0",
+      });
+      try {
+        const before = clientsFor(server);
+        const copied = await before.working.uploadBlob(
+          bytesOf("copied before the refusal", 100),
+          "text/plain",
+        );
+        expect(copied.status, JSON.stringify(copied.error)).toBe(201);
+        await whenCopied(before.operator, [copied.data.hash], signal);
+
+        await server.restart(() => door.fail("403 Forbidden"));
+        const { operator, working } = clientsFor(server);
+        expect(await storeConcerns(server)).toHaveLength(1);
+        const none = await runJob(operator, "blob-replicate", signal);
+        expect(none.result).toMatchObject({ copied: 0, remaining: 0 });
+        const upload = await working.uploadBlob(
+          bytesOf("sent during the refusal", 100),
+          "text/plain",
+        );
+        expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+        const waits = await runJob(operator, "blob-replicate", signal);
+        expect(waits.result).toMatchObject({ copied: 0, remaining: 1 });
+        expect(await storeConcerns(server)).toHaveLength(1);
       } finally {
         await server.stop();
         await door.close();

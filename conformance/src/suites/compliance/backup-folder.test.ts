@@ -2503,6 +2503,8 @@ describe("where backups may go", () => {
       expect(upload.status, JSON.stringify(upload.error)).toBe(201);
       const read = await operator.downloadBlob(upload.data.hash);
       expect(new Uint8Array(read.data)).toEqual(bytes);
+      const waits = await runJob(operator, "blob-replicate", signal);
+      expect(waits.result).toMatchObject({ copied: 0, remaining: 1 });
       expect(existsSync(missing)).toBe(false);
 
       mkdirSync(missing);

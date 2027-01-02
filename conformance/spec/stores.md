@@ -528,6 +528,14 @@ When a caller authorized by `instance.maintain` or local authority runs `blob-re
 
 **Tests:** `compliance/blob-store-bounds.test.ts › copies at most the batch, answers what it did, and runs again on its own for the rest`, `› copies a blob larger than the bound when it is the run's first, and nothing more`, `› stops before the blob that would push the copied bytes past the bound`.
 
+### `stores/replicate-unusable-remaining`
+
+While the object store or the backup folder the stored settings name is not in use because it cannot be used, when a run of `blob-replicate` ends, the server MUST count in its `result`'s `remaining` each file that a store in use holds and that has no recorded copy under that bucket and prefix, or in that folder.
+
+**Reason:** `remaining: 0` would tell the owner that every file has its second copy.
+
+**Tests:** `compliance/destination-settings.test.ts › counts in remaining each file with no copy in an object store that refuses it, and no file that has one`, `compliance/backup-folder.test.ts › reports a backup folder that does not exist as unusable, keeps serving files, makes none, and takes it once it exists`.
+
 ### `stores/replicate-count-bound`
 
 When a run of `blob-replicate` has blobs to copy, the server MUST copy at most 100 of them.
