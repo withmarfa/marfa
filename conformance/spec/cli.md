@@ -2844,6 +2844,14 @@ The CLI MUST assign the plugin's connector to no connector host but this Mac's o
 
 **Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`.
 
+### `cli/apple-plugin-host-first`
+
+When the CLI sets this Mac up as a connector host for the plugin, the CLI MUST do so before it installs the plugin.
+
+**Reason:** the plugin is of no use without one.
+
+**Tests:** `cli/plugins-first-run.test.ts › raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`.
+
 ### `cli/apple-plugin-other-host`
 
 If `--host` names a connector host that is not this Mac's own, then the CLI MUST exit 2 with `usage`, saying why, and change nothing.
