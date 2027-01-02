@@ -596,6 +596,25 @@ describe("a new plugin's first run", () => {
     }
   });
 
+  it("says before it asks where to get what a plugin needs, and only where it asks", async () => {
+    await runningHost("Studio");
+    const cli = new Computer().withKey();
+    const where = "https://docs.marfa.so/catalog/connectors/todoist";
+    const asked = await cli.runAtTerminal(TODOIST, "\u0003", {
+      prompt: TOKEN_PROMPT,
+    });
+    expect(asked.stdout.split(where)).toHaveLength(2);
+    expect(asked.stdout.indexOf(where)).toBeLessThan(
+      asked.stdout.indexOf(TOKEN_PROMPT),
+    );
+    expect(asked.stdout).toContain(
+      `${TOKEN_PROMPT} (what you type isn't shown):`,
+    );
+    const told = await cli.run(TODOIST);
+    expect(told.code, told.stderr).toBe(6);
+    expect(told.stdout + told.stderr).not.toContain(where);
+  });
+
   it("looks the host up before it installs anything, for an Apple plugin too", async () => {
     await runningHost("Studio");
     const cli = new Computer().withKey();

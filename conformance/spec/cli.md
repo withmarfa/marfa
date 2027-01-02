@@ -2656,6 +2656,14 @@ While at a terminal, the CLI MUST ask for each setting in `missing` by its `labe
 
 **Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`, `› keeps what was done when Ctrl-C ends it, and says the command that goes on`.
 
+### `cli/plugins-first-run-where`
+
+When the CLI is about to ask for a new plugin's first setting, the CLI MUST print the address `https://docs.marfa.so/catalog/connectors/<name>` and fetch nothing from it.
+
+**Reason:** a newcomer doesn't know where a service keeps its token. A plugin installed by name comes from withmarfa/plugins (`cli/plugins-install-proof`), and the docs have a page for each connector there.
+
+**Tests:** `cli/plugins-first-run.test.ts › says before it asks where to get what a plugin needs, and only where it asks`.
+
 ### `cli/plugins-first-run-hidden`
 
 The CLI MUST NOT show what a person types for a secret setting.

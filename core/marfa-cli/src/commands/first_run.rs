@@ -297,12 +297,17 @@ impl Guide<'_> {
     fn settings(&mut self) -> Result<Value, CliError> {
         let listing = self.remote.json(&plugins::settings_request(&self.plugin))?;
         let missing = listing["missing"].as_array().cloned().unwrap_or_default();
+        let mut told = false;
         for setting in listing["settings"].as_array().into_iter().flatten() {
             let name = setting["name"].as_str().unwrap_or_default();
             if !missing.iter().any(|missing| missing == name) {
                 continue;
             }
             if self.asking {
+                if !told {
+                    self.say_where();
+                    told = true;
+                }
                 self.ask(name, setting)?;
                 if !self.done.contains(&"settings") {
                     self.done.push("settings");
@@ -329,6 +334,16 @@ impl Guide<'_> {
             );
         }
         Ok(listing)
+    }
+
+    // Only a plugin that withmarfa/plugins released gets this far, and the docs have a page for each of its connectors.
+    fn say_where(&self) {
+        self.say(&format!(
+            "To find out where to get what {} needs, open {}/catalog/connectors/{}",
+            self.title,
+            super::docs::DEFAULT_SITE,
+            self.plugin
+        ));
     }
 
     fn ask(&self, name: &str, setting: &Value) -> Result<(), CliError> {
