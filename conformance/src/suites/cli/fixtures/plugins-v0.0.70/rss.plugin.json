@@ -1,0 +1,106 @@
+{
+  "format": 1,
+  "name": "rss",
+  "title": "RSS",
+  "description": "Entries from Atom, RSS and JSON feeds.",
+  "mark": "simple-icons:rss",
+  "maker": "WithMarfa",
+  "marfa": "0.0.178",
+  "version": "0.0.70",
+  "types": [
+    {
+      "id": "rss.entry",
+      "label": "RSS Entry",
+      "description": "An entry from an Atom, RSS or JSON Feed, as the RSS connector reads it: a bookmark whose body is the entry's content as Markdown and whose description is its summary as plain text.",
+      "parent": "core.bookmark",
+      "fields": {
+        "entry_id": {
+          "type": "string",
+          "required": true,
+          "description": "The entry's id in its feed: its Atom id, RSS guid, RSS 1.0 rdf:about or JSON Feed id, else its link."
+        },
+        "feed_origin": {
+          "type": "url",
+          "required": true,
+          "description": "The origin of the feed's address: its scheme, host and port, without the path or query where a private feed carries its token."
+        },
+        "feed_hash": {
+          "type": "string",
+          "required": true,
+          "description": "A hash of what identifies the feed in the connector's configuration, its name there or else its address, the same for every entry of one feed, which names the feed where its address may not go."
+        },
+        "rss_pictures": {
+          "type": "object",
+          "description": "What became of each picture address in the entry's text and image: those saved, those left for the next run, and those not kept with a reason, beside a hash of the text they were read from. The connector sets it; the addresses are not secrets, and signed ones should not be in a feed."
+        }
+      },
+      "display_hints": {
+        "title_field": "title",
+        "body_field": "body"
+      },
+      "guidance": "**Use for:** an entry from an Atom, RSS or JSON Feed, as the RSS connector reads it: a bookmark with the entry's id in its feed, and the feed's origin and an identity hash beside the bookmark's fields.\n\n**Body:** the entry's content, or its summary where that holds markup and the feed gives no content, converted from HTML to Markdown. **Description:** the summary as plain text, or the caption of its picture where the summary is only a picture. **Image:** the entry's image enclosure, else the first picture in its content or summary, else its media thumbnail.\n\n**Edges:** the pictures saved from it are attached by `attached-to`."
+    },
+    {
+      "id": "rss.picture",
+      "label": "RSS Picture",
+      "description": "A picture the RSS connector saved from an entry's text or image, attached to the entry. Its title is p- followed by twelve characters of a hash of its source_url and the extension of its type.",
+      "parent": "core.file.image",
+      "fields": {
+        "source_url": {
+          "type": "url",
+          "required": true,
+          "description": "The web address the picture was saved from, as the entry's text or image gives it, in the standard form a URL parser writes."
+        }
+      },
+      "guidance": "**Use for:** a picture the RSS connector saved from an entry's text or image, once the owner turns the `picture` kind on in the mapping. The kind ships off.\n\n**Title:** `p-` followed by twelve characters of a hash of its `source_url` and the extension of its type. `source_url` is the web address it was saved from.\n\n**Edges:** `attached-to` runs to the entry it was saved from."
+    }
+  ],
+  "edge_types": [],
+  "connector": {
+    "source": "rss",
+    "source_name": "RSS",
+    "source_mark": "simple-icons:rss",
+    "kinds": [
+      {
+        "name": "entry",
+        "type": "rss.entry",
+        "direction": "in"
+      },
+      {
+        "name": "picture",
+        "type": "rss.picture",
+        "direction": "in",
+        "default_mapping": {
+          "enabled": false
+        }
+      }
+    ],
+    "edge_types": [
+      "attached-to"
+    ],
+    "settings": [
+      {
+        "name": "rss_feeds",
+        "label": "Feeds",
+        "kind": "text",
+        "secret": true,
+        "multiline": true,
+        "required": true
+      },
+      {
+        "name": "rss_private_hosts",
+        "label": "Private hosts",
+        "kind": "text",
+        "required": false
+      }
+    ],
+    "runs": {
+      "on": "host"
+    },
+    "code": {
+      "url": "https://github.com/withmarfa/plugins/releases/download/v0.0.70/rss-0.0.70.connector.mjs",
+      "sha256": "0c625e4a5562bbcfbf99f909291bc18ea921b8f75f0b73c7a7458320bb19e3aa",
+      "size": 6633699
+    }
+  }
+}

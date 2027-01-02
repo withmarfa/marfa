@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use super::BodySource;
 use crate::error::CliError;
+use crate::hidden;
 use crate::macos_access;
 use crate::output::Printer;
 use crate::remote::Remote;
@@ -132,9 +133,18 @@ pub fn check_address_request(body: serde_json::Value) -> Request {
     Request::post(&["config", "address-check"]).json(body)
 }
 
-pub(crate) fn secret_value(name: &str) -> Result<String, CliError> {
+/// A secret's value, of several lines where `many`.
+pub(crate) fn secret_value(name: &str, many: bool) -> Result<String, CliError> {
     if std::io::stdin().is_terminal() {
-        return Ok(rpassword::prompt_password(format!("Value for {name}: "))?);
+        let value = if many {
+            hidden::lines(&format!("Value for {name}, which can have many lines."))?
+        } else {
+            hidden::line(&format!("Value for {name}"))?
+        };
+        if value.is_empty() {
+            return Err(CliError::Usage(format!("{name} needs a value")));
+        }
+        return Ok(value);
     }
     let mut text = String::new();
     std::io::stdin().take(65_537).read_to_string(&mut text)?;
@@ -205,7 +215,7 @@ fn one_setting(name: &str, value: Option<&str>, listing: &Value) -> Result<Value
                  send it on standard input or run the command with no value to be asked"
             )));
         }
-        Value::String(secret_value(name)?)
+        Value::String(secret_value(name, false)?)
     } else {
         let value = value.ok_or_else(|| {
             CliError::Usage(format!(

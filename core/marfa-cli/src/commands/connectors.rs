@@ -516,7 +516,7 @@ fn clear_kept(source: &str, yes: bool, remote: &Remote, out: &Printer) -> Result
     out.report(&answer, cleared_words)
 }
 
-fn of_source<'a>(listed: &'a Value, source: &str) -> Option<&'a Value> {
+pub fn of_source<'a>(listed: &'a Value, source: &str) -> Option<&'a Value> {
     listed["data"]
         .as_array()?
         .iter()
@@ -524,7 +524,7 @@ fn of_source<'a>(listed: &'a Value, source: &str) -> Option<&'a Value> {
 }
 
 fn not_kept(source: &str, remote: &Remote) -> Result<String, CliError> {
-    let connectors = remote.json(&Request::get(&["connectors"]))?;
+    let connectors = remote.json(&list_request())?;
     Ok(
         match of_source(&connectors, source).and_then(|row| row["id"].as_str()) {
             Some(id) => format!(
@@ -549,6 +549,10 @@ pub(super) fn kept_clear_command(source: &str, args: impl IntoIterator<Item = Os
         crate::hint::server_words(args),
         crate::hint::positional(source)
     )
+}
+
+pub fn list_request() -> Request {
+    Request::get(&["connectors"])
 }
 
 fn kept_request() -> Request {
@@ -695,7 +699,7 @@ pub fn run(command: ConnectorsCommand, remote: &Remote, out: &Printer) -> Result
             command: KeptCommand::List,
         } => kept_request(),
         ConnectorsCommand::Agreements { command } => return agreements(command, remote, out),
-        ConnectorsCommand::List => Request::get(&["connectors"]),
+        ConnectorsCommand::List => list_request(),
         ConnectorsCommand::Get { id } => Request::get(&["connectors", &id]),
         ConnectorsCommand::Delete { id } => Request::delete(&["connectors", &id]),
         ConnectorsCommand::Heartbeat { id } => Request::post(&["connectors", &id, "heartbeat"]),

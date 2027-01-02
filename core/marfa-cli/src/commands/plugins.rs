@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,8 +11,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use super::first_run;
 use super::hosts::Held;
-use crate::error::CliError;
+use crate::error::{CliError, Exit};
 use crate::output::{Printer, printable};
 use crate::remote::Remote;
 use crate::remote::request::Request;
@@ -30,7 +32,7 @@ const PREDATING_PROOFS: RangeInclusive<u32> = 13..=41;
 
 #[derive(Debug, Subcommand)]
 pub enum PluginsCommand {
-    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host, which is looked up before anything is installed. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
+    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. By name, it takes a new plugin with a connector to its first run: it asks for the settings the connector requires, takes you through the service's own sign-in where there is one, assigns the connector to your connector host, sets up this computer as one where you have none, waits for the first run and says what arrived. Run it again after it stopped, and it does only what is left. Without a terminal, or with `--json`, it asks nothing: it lists each step that is missing with its command and exits 6. Once a run has succeeded, it only updates the plugin. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` names the connector host to assign it to, which is looked up before anything is installed. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
     Install(InstallArgs),
     /// Every installed plugin: its name, version, whether it has a connector, and the host it is assigned to. A host is named by its ID where the credential cannot read hosts, which takes `connectors.manage`. `--json` carries each plugin in full.
     List,
@@ -48,7 +50,7 @@ pub enum PluginsCommand {
     Assign(AssignArgs),
     /// A plugin connector's settings, each with its value or default, or set some with `--set` and clear some with `--clear`, in one request. A secret is listed as set or not, never shown, and set with `marfa plugins secret`. Requires `connectors.manage`.
     Settings(SettingsArgs),
-    /// Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, or clear it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
+    /// Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, where a setting that holds many lines ends at an empty one, or clear it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
     Secret(SecretArgs),
     /// Pause a plugin's connector: it stops itself and its host does not start it, and a run asked for is dropped. Marfa still takes its writes, so a run under way finishes. Requires `connectors.manage`.
     Pause {
@@ -161,6 +163,9 @@ pub struct InstallArgs {
     /// The connector host, by ID or name, to assign the plugin's connector to once it is installed.
     #[arg(long)]
     pub host: Option<String>,
+    /// Install the plugin and do nothing else: assign no host, ask nothing and run nothing.
+    #[arg(long, conflicts_with = "host")]
+    pub no_setup: bool,
 }
 
 #[derive(Debug, Args)]
@@ -375,7 +380,6 @@ pub fn run(
         PluginsCommand::List => return list(&remote()?, out),
         PluginsCommand::Get { name } => get_request(name),
         PluginsCommand::Remove { name } => remove_request(name),
-        PluginsCommand::Install(args) => return install(args, remote, out),
         PluginsCommand::Assign(args) => {
             let remote = remote()?;
             let host = match &args.host {
@@ -404,13 +408,16 @@ pub fn run(
                     args.setting
                 )));
             }
+            let remote = remote()?;
             let value = if args.clear {
                 Value::Null
             } else {
-                Value::String(super::config::secret_value(&args.setting)?)
+                let many = std::io::stdin().is_terminal()
+                    && takes_many_lines(&remote, &args.name, &args.setting)?;
+                Value::String(super::config::secret_value(&args.setting, many)?)
             };
             let body = Value::Object(serde_json::Map::from_iter([(args.setting.clone(), value)]));
-            let answer = remote()?.json(&update_settings_request(&args.name, body))?;
+            let answer = remote.json(&update_settings_request(&args.name, body))?;
             let done = if args.clear { "cleared" } else { "set" };
             return out.report(&answer, |_| {
                 format!("{done} {} for {}", args.setting, args.name)
@@ -448,6 +455,15 @@ pub fn run(
     }
 }
 
+fn takes_many_lines(remote: &Remote, plugin: &str, name: &str) -> Result<bool, CliError> {
+    let listing = remote.json(&settings_request(plugin))?;
+    let settings = listing["settings"].as_array();
+    Ok(settings.is_some_and(|all| {
+        all.iter()
+            .any(|one| one["name"] == name && one["multiline"] == true)
+    }))
+}
+
 fn list(remote: &Remote, out: &Printer) -> Result<(), CliError> {
     let mut answer = remote.json(&list_request())?;
     if !out.json {
@@ -475,7 +491,7 @@ fn control_said(
 
 const SIGN_IN_STEP: Duration = Duration::from_secs(2);
 
-fn sign_in(remote: &Remote, args: &SignInArgs, out: &Printer) -> Result<(), CliError> {
+pub fn sign_in(remote: &Remote, args: &SignInArgs, out: &Printer) -> Result<(), CliError> {
     let started = remote.json(&sign_in_request(&args.name, args.return_to.as_deref()))?;
     out.record(&started, |shown| {
         format!(
@@ -520,21 +536,29 @@ fn sign_in(remote: &Remote, args: &SignInArgs, out: &Printer) -> Result<(), CliE
     }
 }
 
-fn install(
-    args: &InstallArgs,
-    remote: impl FnOnce() -> Result<Remote, CliError>,
-    out: &Printer,
-) -> Result<(), CliError> {
-    let bundle = bundle_for(args)?;
-    let remote = remote()?;
+pub fn install(args: &InstallArgs, with: &first_run::Setting) -> Result<Exit, CliError> {
+    let by_name = plugin::is_name(&args.source) && !args.no_setup;
+    let text = bundle_for(args, by_name)?;
+    let remote = (with.open)()?;
     // Ahead of `POST /plugins`, so a `--host` that names no one host installs nothing.
     let host = args
         .host
         .as_deref()
         .map(|word| super::hosts::find(&remote, word))
         .transpose()?;
-    let answer = remote.json(&install_request(bundle))?;
-    installed(&remote, host, answer, out)
+    if by_name {
+        let bundle: Value = serde_json::from_str(&text)?;
+        if let Some(source) = bundle["connector"]["source"].as_str() {
+            let standing = first_run::Standing::read(&remote, &args.source, source)?;
+            if !standing.is_settled() {
+                let chosen = args.host.as_deref().zip(host);
+                return first_run::take(with, remote, &bundle, text, chosen, standing);
+            }
+        }
+    }
+    let answer = remote.json(&install_request(text))?;
+    installed(&remote, host, answer, with.out)?;
+    Ok(Exit::Done)
 }
 
 fn assign_command(plugin: &str, host: &Held) -> String {
@@ -573,18 +597,10 @@ fn installed(
             printable(&host.name)
         ));
     } else if has_connector && answer["connector_host"].is_null() {
-        // The plugin is installed by now, so a hosts read that fails costs only the name in the suggestion.
-        let hosts = super::hosts::all(remote).unwrap_or_default();
-        also = Some(match &hosts[..] {
-            [only] => format!(
-                "its connector runs on no host yet; host {} could run it: {}",
-                printable(&only.name),
-                assign_command(&name, only)
-            ),
-            _ => format!(
-                "its connector runs on no host yet: marfa plugins assign {name} --host `host`"
-            ),
-        });
+        also = Some(format!(
+            "its connector runs on no host yet: marfa{} plugins assign {name} --host `host`",
+            crate::hint::server_words(std::env::args_os())
+        ));
     }
     out.report(&answer, |answer| match &also {
         Some(also) => format!("{}; {also}", installed_words(answer)),
@@ -631,24 +647,27 @@ fn settings_body(
                  an argument. Use `marfa plugins secret {plugin} {name}`"
             )));
         }
-        let wrong = |wanted: &str| {
-            CliError::Usage(format!("{name} takes {wanted}, and {text:?} is not that"))
-        };
-        let value = match setting["kind"].as_str() {
-            Some("number") => serde_json::from_str::<Value>(text)
-                .ok()
-                .filter(Value::is_number)
-                .ok_or_else(|| wrong("a number"))?,
-            Some("boolean") => match text {
-                "true" => Value::Bool(true),
-                "false" => Value::Bool(false),
-                _ => return Err(wrong("`true` or `false`")),
-            },
-            _ => Value::String(text.to_string()),
-        };
-        body.insert(name.to_string(), value);
+        body.insert(name.to_string(), setting_value(name, setting, text)?);
     }
     Ok(Value::Object(body))
+}
+
+/// What was typed, as the setting's kind.
+pub fn setting_value(name: &str, setting: &Value, text: &str) -> Result<Value, CliError> {
+    let wrong =
+        |wanted: &str| CliError::Usage(format!("{name} takes {wanted}, and {text:?} is not that"));
+    Ok(match setting["kind"].as_str() {
+        Some("number") => serde_json::from_str::<Value>(text)
+            .ok()
+            .filter(Value::is_number)
+            .ok_or_else(|| wrong("a number"))?,
+        Some("boolean") => match text {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            _ => return Err(wrong("`true` or `false`")),
+        },
+        _ => Value::String(text.to_string()),
+    })
 }
 
 fn changed_words(args: &SettingsArgs, answer: &Value) -> String {
@@ -1042,7 +1061,7 @@ fn write_json(path: &Path, value: &Value) -> Result<(), CliError> {
         .map_err(|error| CliError::Invalid(format!("cannot write {}: {error}", path.display())))
 }
 
-fn bundle_for(args: &InstallArgs) -> Result<String, CliError> {
+fn bundle_for(args: &InstallArgs, quiet: bool) -> Result<String, CliError> {
     // A name means the release whatever the working folder holds.
     if plugin::is_name(&args.source) {
         if args.version.is_some() {
@@ -1051,7 +1070,9 @@ fn bundle_for(args: &InstallArgs) -> Result<String, CliError> {
                 args.source, args.source
             )));
         }
-        return Release::from_environment()?.tagged()?.fetch(&args.source);
+        return Release::from_environment(quiet)?
+            .tagged()?
+            .fetch(&args.source);
     }
     let path = Path::new(&args.source);
     match std::fs::metadata(path) {
@@ -1317,20 +1338,21 @@ fn index_of(folder: &Path) -> Result<Value, CliError> {
 struct Release {
     base: String,
     agents: marfa_core::http::Agents,
+    quiet: bool,
 }
 
 impl Release {
-    fn from_environment() -> Result<Release, CliError> {
+    fn from_environment(quiet: bool) -> Result<Release, CliError> {
         match std::env::var(RELEASE_VARIABLE) {
-            Ok(address) => Release::at(Some(address)),
-            Err(std::env::VarError::NotPresent) => Release::at(None),
+            Ok(address) => Release::at(Some(address), quiet),
+            Err(std::env::VarError::NotPresent) => Release::at(None, quiet),
             Err(std::env::VarError::NotUnicode(_)) => Err(CliError::Invalid(format!(
                 "{RELEASE_VARIABLE} is not text this command can read: set it to the release address alone"
             ))),
         }
     }
 
-    fn at(address: Option<String>) -> Result<Release, CliError> {
+    fn at(address: Option<String>, quiet: bool) -> Result<Release, CliError> {
         let address = match address {
             Some(address) if !address.trim().is_empty() => address,
             _ => DEFAULT_RELEASE.to_string(),
@@ -1365,7 +1387,17 @@ impl Release {
                 .timeout_recv_body(Some(BODY_BUDGET))
                 .user_agent(concat!("marfa/", env!("CARGO_PKG_VERSION")))
         })?;
-        Ok(Release { base, agents })
+        Ok(Release {
+            base,
+            agents,
+            quiet,
+        })
+    }
+
+    fn say(&self, line: std::fmt::Arguments) {
+        if !self.quiet {
+            crate::errln!("{line}");
+        }
     }
 
     fn unreachable(&self, reason: impl Into<String>) -> CliError {
@@ -1397,7 +1429,7 @@ impl Release {
             });
         }
         let url = format!("{}/{}", self.base, plugin::INDEX);
-        crate::errln!("reading {url}");
+        self.say(format_args!("reading {url}"));
         let untagged = || {
             self.unproven(format!(
                 "it names no release tag, so who built it cannot be checked: end the address in `v` and a version, or serve its {} as a redirect to such an address",
@@ -1427,10 +1459,7 @@ impl Release {
         };
         Ok(Tagged {
             version,
-            release: Release {
-                base,
-                agents: self.agents,
-            },
+            release: Release { base, ..self },
         })
     }
 
@@ -1441,7 +1470,7 @@ impl Release {
 
     fn published(&self, file: &str) -> Result<Option<Vec<u8>>, CliError> {
         let url = format!("{}/{file}", self.base);
-        crate::errln!("reading {url}");
+        self.say(format_args!("reading {url}"));
         let mut response = self
             .agents
             .get(&url, &[], REDIRECTS)
@@ -1470,8 +1499,8 @@ pub struct HostInstaller {
     pub checksums_sha256: String,
 }
 
-pub fn host_installer() -> Result<HostInstaller, CliError> {
-    Release::from_environment()?.tagged()?.host_installer()
+pub fn host_installer(quiet: bool) -> Result<HostInstaller, CliError> {
+    Release::from_environment(quiet)?.tagged()?.host_installer()
 }
 
 struct Tagged {
@@ -1527,11 +1556,11 @@ impl Tagged {
                 marfa_proof::Refused::new(&self.version, &format!("it does not name this {file}"));
             return Err(self.refused(file, &refused, name));
         }
-        crate::errln!(
+        release.say(format_args!(
             "GitHub's proof holds: the withmarfa/plugins release workflow built {} and {file} at v{}",
             plugin::INDEX,
             self.version
-        );
+        ));
         if !found.eq_ignore_ascii_case(digest) {
             return Err(release.unreachable(format!(
                 "{file} has the SHA-256 {found}, and {} lists {digest}",
@@ -1547,10 +1576,15 @@ impl Tagged {
 
     fn host_installer(self) -> Result<HostInstaller, CliError> {
         let release = &self.release;
+        let unchanged = if release.quiet {
+            ""
+        } else {
+            " Nothing was changed."
+        };
         let sums = release.get(CHECKSUMS)?;
         let proof = release.published(PROOF)?.ok_or_else(|| {
             release.unproven(format!(
-                "it publishes no {PROOF}, GitHub's proof of who built it. Nothing was changed."
+                "it publishes no {PROOF}, GitHub's proof of who built it.{unchanged}"
             ))
         })?;
         let refused = |file: &str, refused: &marfa_proof::Refused| {
@@ -1559,7 +1593,7 @@ impl Tagged {
             } else {
                 "The release may have been altered."
             };
-            release.unproven(format!("{file}: {refused} {advice} Nothing was changed."))
+            release.unproven(format!("{file}: {refused} {advice}{unchanged}"))
         };
         let checksums_sha256 = hex::encode(Sha256::digest(&sums));
         let proven = marfa_proof::check(
@@ -1582,10 +1616,10 @@ impl Tagged {
             );
             return Err(refused(HOST_SCRIPT, &why));
         }
-        crate::errln!(
+        release.say(format_args!(
             "GitHub's proof holds: the withmarfa/plugins release workflow built {CHECKSUMS} and {HOST_SCRIPT} at v{}",
             self.version
-        );
+        ));
         Ok(HostInstaller {
             script: crate::test_hooks::host_script(script),
             checksums_sha256,
@@ -1696,14 +1730,14 @@ mod tests {
             "reader:hunter2@example.com",
             "http://reader:hunter2@example.com:99999",
         ] {
-            let Err(refused) = Release::at(Some(address.into())) else {
+            let Err(refused) = Release::at(Some(address.into()), false) else {
                 panic!("{address} was taken");
             };
             let said = refused.to_string();
             assert!(said.contains(RELEASE_VARIABLE), "{said}");
             assert!(!said.contains("hunter2"), "{said}");
         }
-        assert!(Release::at(Some("https://example.com/download".into())).is_ok());
+        assert!(Release::at(Some("https://example.com/download".into()), false).is_ok());
     }
 
     #[test]

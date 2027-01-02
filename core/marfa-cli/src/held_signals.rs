@@ -1,10 +1,12 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 const SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
 // One request to stop can arrive twice: `timeout` signals its child and then the child's group, a closing terminal sends `SIGHUP` as the shell does, and a wrapper passes on the Ctrl-C the terminal also sent.
 const ONE_REQUEST_MILLIS: u64 = 100;
+
+static NOTICE: OnceLock<String> = OnceLock::new();
 
 const RENEWAL_NOTICE: &str = "Saving your renewed sign-in before stopping, which can take up to 90 seconds. Press Ctrl-C again to stop now; you may then need to run marfa login.\n";
 
@@ -78,6 +80,43 @@ extern "C" fn arrived(signal: libc::c_int) {
     }
 }
 
+/// From here on, a Ctrl-C that ends the process writes `notice` to stderr first, one that `HeldSignals` held back included. Only the first call's words are kept.
+pub fn say_when_interrupted(notice: &str) {
+    if NOTICE.set(notice.to_string()).is_err() {
+        return;
+    }
+    // SAFETY: both actions are initialized, and `interrupted` does only what
+    // a handler may. An action the process was given is left as it is.
+    unsafe {
+        let mut old: libc::sigaction = std::mem::zeroed();
+        if libc::sigaction(libc::SIGINT, std::ptr::null(), &mut old) == 0
+            && old.sa_sigaction == libc::SIG_DFL
+        {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = says_and_ends();
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut());
+        }
+    }
+}
+
+fn says_and_ends() -> libc::sighandler_t {
+    interrupted as extern "C" fn(libc::c_int) as usize
+}
+
+// Does only what a handler may: async-signal-safe calls and a read of words set before it was installed.
+extern "C" fn interrupted(signal: libc::c_int) {
+    if let Some(notice) = NOTICE.get() {
+        // SAFETY: `write` reads only the notice, which is never changed.
+        unsafe { libc::write(libc::STDERR_FILENO, notice.as_ptr().cast(), notice.len()) };
+    }
+    // SAFETY: as in `arrived`, the raised signal ends the process on the return.
+    unsafe {
+        libc::signal(signal, libc::SIG_DFL);
+        libc::raise(signal);
+    }
+}
+
 /// While one is held, `SIGINT`, `SIGTERM` and `SIGHUP` do not end the process at once: dropping the last one raises the first that arrived again, and a second request to stop ends the process without waiting for that. A signal the process ignores or handles itself is left as it is.
 ///
 /// `SA_RESTART` does not restart a socket read that has a timeout on Linux; ureq 3.6.1 retries one that has, and passes on `EINTR` from one that has none, so a request made under a hold needs a timeout.
@@ -96,7 +135,7 @@ impl HeldSignals {
             unsafe {
                 let mut old: libc::sigaction = std::mem::zeroed();
                 if libc::sigaction(signal, std::ptr::null(), &mut old) != 0
-                    || old.sa_sigaction != libc::SIG_DFL
+                    || ![libc::SIG_DFL, says_and_ends()].contains(&old.sa_sigaction)
                 {
                     continue;
                 }

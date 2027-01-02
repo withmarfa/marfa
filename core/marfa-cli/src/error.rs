@@ -38,6 +38,9 @@ pub enum CliError {
     /// The connector host on this computer is set up, and its program isn't running.
     #[error("{0}")]
     ConnectorHostStopped(String),
+    /// The first run of a plugin's connector ended in a failure, in its own words and with what mends it.
+    #[error("{0}")]
+    FirstRunFailed(String),
     #[error(
         "the server's check for new releases is off: turn it on with `marfa config set update_check_enabled true`"
     )]
@@ -319,19 +322,22 @@ pub enum Exit {
     Environment = 3,
     Local = 4,
     Credential = 5,
+    /// Never the exit of a refusal: the command did all it could, and its answer lists what is left.
+    Unfinished = 6,
     /// Never the exit of a refusal: the status a shell gives a process that
     /// died of Ctrl-C.
     Interrupted = 130,
 }
 
 impl Exit {
-    pub const ALL: [Exit; 7] = [
+    pub const ALL: [Exit; 8] = [
         Exit::Done,
         Exit::Refused,
         Exit::Usage,
         Exit::Environment,
         Exit::Local,
         Exit::Credential,
+        Exit::Unfinished,
         Exit::Interrupted,
     ];
 
@@ -339,7 +345,7 @@ impl Exit {
         match self {
             Exit::Done => "done",
             Exit::Refused => {
-                "the server refused the request (a wrong or spent setup code included), the CLI refused it before sending, the answer came from another contract, a docs page does not exist, the archive of an export or a restore lacks blobs it names, or an import left records unsaved (refused, changed after the preview, failed or not tried); a retry does not change it"
+                "the server refused the request (a wrong or spent setup code included), the CLI refused it before sending, the answer came from another contract, a docs page does not exist, the archive of an export or a restore lacks blobs it names, an import left records unsaved (refused, changed after the preview, failed or not tried), or a new plugin's first run failed; a retry does not change it"
             }
             Exit::Usage => {
                 "the command line or the profile file was wrong, or named no store or server"
@@ -352,6 +358,9 @@ impl Exit {
             }
             Exit::Credential => {
                 "there is no credential, a profile's key command gave none, the credential was refused, or the sign-in ended; run `marfa login` to start one"
+            }
+            Exit::Unfinished => {
+                "`plugins install` installed the plugin, and its connector needs a step that this command can't take before it runs; the answer lists each one with its command, and the same command goes on from there"
             }
             Exit::Interrupted => {
                 "you ended a long-lived command (`folders watch`, `events`, `device changes`, `cloud link`) with Ctrl-C, or ended one that was still stopping with a second Ctrl-C"
@@ -415,6 +424,7 @@ own_codes! {
     CliError::DocsSectionNotFound { .. } => "docs_section_not_found",
     CliError::DocsUnreachable { .. } => "docs_unreachable",
     CliError::ConnectorHost(_) | CliError::ConnectorHostStopped(_) => "connector_host",
+    CliError::FirstRunFailed(_) => "first_run_failed",
     CliError::PluginsUnreachable { .. } => "plugins_unreachable",
     CliError::PluginsUnproven { .. } => "plugins_unproven",
     CliError::ReleaseCheckFailed(_) => "release_check_failed",
@@ -545,6 +555,7 @@ impl CliError {
             | CliError::PluginsUnproven { .. }
             | CliError::ConnectorHost(_)
             | CliError::ConnectorHostStopped(_)
+            | CliError::FirstRunFailed(_)
             | CliError::ContractMismatch { .. }
             | CliError::Redirected { .. }
             | CliError::SignInEnded { .. } => Exit::Refused,
@@ -1016,6 +1027,7 @@ mod tests {
             "connector_host",
             "release_check_failed",
             "file_name_mismatch",
+            "first_run_failed",
             "blobs_missing",
             "install",
         ] {

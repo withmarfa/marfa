@@ -1810,6 +1810,46 @@ If standard output is closed where `marfa items import` or `rows import` would a
 
 **Tests:** `cli/items-transfer.test.ts › saves nothing and cancels the transfer where it would ask about a preview nothing reads`.
 
+## Prompts that hide what is typed
+
+A hidden prompt asks at the terminal for a secret, a password or a code. It takes one line, or many for a connector's setting whose `multiline` is `true`. A terminal that marks a paste says where pasted text starts and ends once a program turns bracketed paste on.
+
+### `cli/hidden-prompt-says`
+
+When the CLI asks at a hidden prompt, the CLI MUST say that what is typed isn't shown.
+
+**Tests:** `cli/plugins-first-run.test.ts › takes a pasted list whole at a hidden prompt, a blank line in it too, and leaves the shell nothing to run`.
+
+### `cli/hidden-prompt-paste`
+
+While a hidden prompt that takes many lines waits at a terminal that marks a paste, the CLI MUST take everything that is pasted as part of the answer, empty lines included.
+
+**Reason:** a pasted list often holds empty lines, and an answer that ended at one would lose the rest.
+
+**Tests:** `cli/plugins-first-run.test.ts › takes a pasted list whole at a hidden prompt, a blank line in it too, and leaves the shell nothing to run`, `cli/connector-settings.test.ts › gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line`.
+
+### `cli/hidden-prompt-ends`
+
+When an empty line arrives at a hidden prompt that takes many lines and other input follows it at once, the CLI MUST NOT end the answer there.
+
+**Reason:** a terminal that marks no paste sends a pasted list as if it were typed, and a person who ends the answer types nothing at once after it.
+
+**Tests:** `cli/plugins-first-run.test.ts › takes a pasted list whole at a hidden prompt, a blank line in it too, and leaves the shell nothing to run`.
+
+### `cli/hidden-prompt-unread`
+
+When a hidden prompt has its answer, the CLI MUST throw away the input that the terminal still holds before it gives the terminal back.
+
+**Reason:** the shell would otherwise run what is left of a paste and keep it in its history, secrets included.
+
+**Tests:** `cli/connector-settings.test.ts › gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line`.
+
+### `cli/hidden-prompt-unread-said`
+
+If the CLI throws away text that followed the line it took at a hidden prompt, then the CLI MUST say that it kept only the first line and threw the rest away.
+
+**Tests:** `cli/connector-settings.test.ts › gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line`.
+
 ## Telemetry
 
 The command line reports a run only as a trace over OTLP, to the collector the standard `OTEL_EXPORTER_OTLP_*` settings name.
@@ -2476,13 +2516,13 @@ When `marfa hosts add` or `marfa hosts link` makes a one-time link, the CLI MUST
 
 When a `marfa hosts` command or `--host` names a connector host by text that is not an ID, the CLI MUST act on the one host of that name, and refuse with code `invalid` when no host or more than one has it.
 
-**Tests:** `cli/connector-hosts.test.ts › makes, lists, reads, links and removes a host, printing its one-time link`, `› installs a plugin with a connector onto a host with --host, and names the one host it could use without it`.
+**Tests:** `cli/connector-hosts.test.ts › makes, lists, reads, links and removes a host, printing its one-time link`, `› installs a plugin with a connector onto a host with --host, and without it says that it runs on no host`.
 
 ### `cli/plugins-install-host`
 
-When `marfa plugins install` is given `--host` for a plugin with a connector, the CLI MUST assign the connector to that host with `PUT /plugins/{name}/connector` once the plugin is installed.
+When `marfa plugins install` is given `--host` for a plugin with a connector, the CLI MUST assign the connector to that host with `PUT /plugins/{name}/connector` once the plugin is installed and, for a new plugin installed by name, has what `cli/plugins-first-run-settings-first` names.
 
-**Tests:** `cli/connector-hosts.test.ts › installs a plugin with a connector onto a host with --host, and names the one host it could use without it`.
+**Tests:** `cli/connector-hosts.test.ts › installs a plugin with a connector onto a host with --host, and without it says that it runs on no host`.
 
 ### `cli/plugins-install-host-unknown`
 
@@ -2495,14 +2535,6 @@ If the `--host` of `marfa plugins install` names no host the instance holds, by 
 If assigning the connector fails after `marfa plugins install --host` installed the plugin, then the CLI MUST exit as it does for that failure alone, with a message that says the plugin is installed and gives the `marfa plugins assign` command that finishes, keeping `--url`, `--profile` and `--socket`, leaving out `--key`, quoting each word for a shell and naming a host by its ID where its name cannot be typed.
 
 **Tests:** `cli/connector-hosts.test.ts › says the plugin is installed and how to finish when assigning it to --host fails`.
-
-### `cli/plugins-install-one-host`
-
-When `marfa plugins install` installs a plugin whose connector no host runs, without `--host`, while the instance has exactly one connector host, the CLI MUST name that host in what it prints and assign nothing.
-
-**Reason:** a connector assigned to a machine starts running there, which the owner chooses.
-
-**Tests:** `cli/connector-hosts.test.ts › installs a plugin with a connector onto a host with --host, and names the one host it could use without it`.
 
 ### `cli/plugins-assign`
 
@@ -2579,6 +2611,210 @@ When `marfa connectors agreements list` or `lookup` prints without `--json`, the
 **Reason:** a record is the connector's own object, read with `--json`.
 
 **Tests:** `cli/connectors.test.ts › holds its registration, keeps its state and agreements, and the operator clears them`.
+
+## Taking a new plugin to its first run
+
+A plugin is new while the instance lists fewer than 100 runs of the connector of its source and none that succeeded, which covers a plugin that is not installed. The instance keeps the last 100 runs (`connectors/runs-capped-drop-earliest`), so with 100 listed an earlier one may have succeeded. `marfa plugins install` with the name of a new plugin that has a connector, and without `--no-setup`, takes it to its first run, and each statement below is about that command unless it says otherwise. It reads how far the plugin is from the instance and keeps no record of its own, so the same command goes on where an earlier one stopped. It asks only at a terminal, which means that standard input and standard error are terminals and `--json` is not given.
+
+### `cli/plugins-first-run`
+
+When a new plugin has its settings and its sign-in and one connector host is chosen, the CLI MUST assign the connector to that host, ask for a run with `POST /plugins/{name}/connector/run`, and exit 0 once a run succeeds, printing how many items of each enabled kind's `target_type` in `GET /plugins/{name}/connector/mapping` the instance holds from the connector since it first registered.
+
+**Reason:** the person sees their own things arrive, which is what they installed the plugin for.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`, `› counts what arrived as the type the owner mapped each kind onto, and gives the run's words where two kinds share one`.
+
+### `cli/plugins-first-run-no-counts`
+
+If the credential of the command cannot read a type that the new plugin's connector writes, or two of its enabled kinds have one `target_type`, then the CLI MUST print the `summary` of the run that succeeded, or that the run ended well where it has none, in place of the counts.
+
+**Reason:** a count that leaves out what the credential cannot read would say that less arrived than did. The private local command reads no items. An item doesn't say which kind it came as.
+
+**Tests:** `cli/plugins-first-run.test.ts › makes this computer the host where there is none, one host for two runs at once and after a killed one, and uses it from then on`, `› counts what arrived as the type the owner mapped each kind onto, and gives the run's words where two kinds share one`.
+
+### `cli/plugins-first-run-update`
+
+When `marfa plugins install` is given the name of an installed plugin that is not new, without `--host`, the CLI MUST send `POST /plugins` and change no assignment, setting or pause.
+
+**Reason:** an owner updates a plugin whose service broke, and their own choice of host or pause stands.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› only updates a plugin that has run a hundred times, though every run Marfa still lists failed`.
+
+### `cli/plugins-first-run-settings-first`
+
+While `GET /plugins/{name}/connector/settings` answers a setting in `missing`, or the connector declares `sign_in` and its `token_setting` is not set or the provider refused it (`connectors/access-token-refused`), the CLI MUST NOT assign a new plugin's connector to a host.
+
+**Reason:** an assigned connector starts at once, so its first run has what it needs.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`, `› shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`, `› needs a new sign-in where the service refused the one it has, and assigns no host before it`.
+
+### `cli/plugins-first-run-asks`
+
+While at a terminal, the CLI MUST ask for each setting in `missing` by its `label`, and send each answer in a `PATCH /plugins/{name}/connector/settings` of its own.
+
+**Reason:** a command that stops keeps every answer that was given.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`, `› keeps what was done when Ctrl-C ends it, and says the command that goes on`.
+
+### `cli/plugins-first-run-where`
+
+When the CLI is about to ask for a new plugin's first setting or to start its sign-in, the CLI MUST print the address `https://docs.marfa.so/catalog/connectors/<name>` and fetch nothing from it.
+
+**Reason:** a newcomer doesn't know where a service keeps its token. A plugin installed by name comes from withmarfa/plugins (`cli/plugins-install-proof`), and the docs have a page for each connector there.
+
+**Tests:** `cli/plugins-first-run.test.ts › says before it asks where to get what a plugin needs, and only where it asks`.
+
+### `cli/plugins-first-run-hidden`
+
+The CLI MUST NOT show what a person types for a secret setting.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`.
+
+### `cli/plugins-first-run-asks-again`
+
+If the server answers `400` to a value that a person typed for a setting, then the CLI MUST print why and ask for that setting again.
+
+**Tests:** `cli/plugins-first-run.test.ts › shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`.
+
+### `cli/plugins-first-run-sign-in`
+
+Where the connector declares `sign_in`, while at a terminal and its `token_setting` is not set or the provider refused it (`connectors/access-token-refused`), the CLI MUST start the sign-in, print its address and wait for it, as `marfa plugins sign-in --wait` does.
+
+**Tests:** `cli/plugins-first-run.test.ts › shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`, `› needs a new sign-in where the service refused the one it has, and assigns no host before it`.
+
+### `cli/plugins-first-run-sign-in-ended`
+
+If the sign-in that the command waits for ends without a token, then the CLI MUST exit 1 with `sign_in_ended`, naming the `marfa plugins install` command that goes on.
+
+**Tests:** `cli/plugins-first-run.test.ts › shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`.
+
+### `cli/plugins-first-run-one-host`
+
+Where the instance has exactly one connector host and `--host` is not given, the CLI MUST use that host for a new plugin, whichever computer it is on.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`.
+
+### `cli/plugins-first-run-several-hosts`
+
+If the instance has more than one connector host, the new plugin's connector is assigned to none and `--host` is not given, then the CLI MUST exit 2 with `usage`, print the command with `--host` for each host, and send no `POST /plugins`.
+
+**Tests:** `cli/plugins-first-run.test.ts › says how to choose between several hosts and changes nothing, and takes the one --host names`.
+
+### `cli/plugins-first-run-unknown-host`
+
+If `--host` names no connector host of the instance, then the CLI MUST exit 1 with `invalid` and send no `POST /plugins`.
+
+**Tests:** `cli/plugins-first-run.test.ts › looks the host up before it installs anything, for an Apple plugin too`.
+
+### `cli/plugins-first-run-no-host`
+
+Where the instance has no connector host, leaving out a host that a set-up which did not end made (`cli/hosts-install-interrupted`), the CLI MUST set up this computer as one, as `marfa hosts install` does.
+
+**Tests:** `cli/plugins-first-run.test.ts › makes this computer the host where there is none, one host for two runs at once and after a killed one, and uses it from then on`, `› confirms in the browser before this computer becomes the host and goes on with the new sign-in, or lists that step without a terminal`.
+
+### `cli/plugins-first-run-no-host-here`
+
+If the instance has no connector host, and `marfa hosts install` would refuse this computer for the link its program holds or for a cause that `cli/hosts-install-unsupported` lists, then the CLI MUST list the host as a missing step with the `marfa hosts` command that gets past it, such as `marfa hosts install --replace` for a link and `marfa hosts install --no-service` where nothing can run the service.
+
+**Reason:** this command takes neither `--replace` nor `--no-service`.
+
+**Tests:** `cli/plugins-first-run.test.ts › finds out before it asks that this computer can't be the host, and lists the command that makes it one`.
+
+### `cli/plugins-first-run-no-host-first`
+
+While at a terminal, if the CLI would list the host as `cli/plugins-first-run-no-host-here` says, then the CLI MUST say why this computer can't be the host before it asks for the first setting or starts a sign-in.
+
+**Reason:** a person who is told only at the end has looked up a token for a command that couldn't finish.
+
+**Tests:** `cli/plugins-first-run.test.ts › finds out before it asks that this computer can't be the host, and lists the command that makes it one`.
+
+### `cli/plugins-first-run-awake`
+
+When the CLI sets up this computer as the host for a new plugin, and the command reaches the instance neither by the private local command, nor at a loopback address, nor at the address of an install on this computer, the CLI MUST say that the plugin syncs only while this computer is awake.
+
+**Tests:** `cli/plugins-first-run.test.ts › gives a key the command its owner runs to make the host, and says that the plugin syncs while this computer is awake unless Marfa runs here`.
+
+### `cli/plugins-first-run-owner`
+
+If the server answers `app_sign_in_required` or `insufficient_user_authentication` when the command makes the host, and the command cannot ask the owner to confirm it in a browser (`cli/hosts-install-confirm`), then the CLI MUST list the host as a missing step with the command that the owner runs.
+
+**Reason:** only a person can confirm that it is them.
+
+**Tests:** `cli/plugins-first-run.test.ts › gives a key the command its owner runs to make the host, and says that the plugin syncs while this computer is awake unless Marfa runs here`, `› confirms in the browser before this computer becomes the host and goes on with the new sign-in, or lists that step without a terminal`.
+
+### `cli/plugins-first-run-unfinished`
+
+If a new plugin needs a step that the command cannot take, then the CLI MUST take every step that needs none of them, exit 6, and print each missing step with its exact command.
+
+**Reason:** an agent runs those commands and then the same one again. Exit 6 is used for nothing else.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`, `› gives a key the command its owner runs to make the host, and says that the plugin syncs while this computer is awake unless Marfa runs here`, `› leaves a paused connector paused, and names the command that resumes it`.
+
+### `cli/plugins-first-run-json`
+
+Where `--json` is given for a new plugin, the CLI MUST print the answer of `POST /plugins` with `host`, holding the `id` and `name` of the host it uses or `null`, `done`, listing the steps this command took, `missing`, listing each missing step's `step`, `setting`, `needs` and `command`, and `run`, holding the run that ended with its counts by kind as `arrived`, or `null`.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`, `› fails with the run's own error, and waits for a new run once the token is changed`.
+
+### `cli/plugins-first-run-failed`
+
+If the run that the command waits for fails, then the CLI MUST exit 1 with `first_run_failed`, printing the run's own `error` and the commands that change what the connector was given.
+
+**Tests:** `cli/plugins-first-run.test.ts › fails with the run's own error, and waits for a new run once the token is changed`.
+
+### `cli/plugins-first-run-failed-again`
+
+While the run that the command asked for waits, the CLI MUST NOT take a failed run as its answer where the connector had reported a run before.
+
+**Reason:** a run that started before the person changed the token says nothing of the new one.
+
+**Tests:** `cli/plugins-first-run.test.ts › fails with the run's own error, and waits for a new run once the token is changed`.
+
+### `cli/plugins-first-run-silent`
+
+If Marfa has not heard from the chosen host within three minutes, then the CLI MUST exit 6 without waiting for a run, and say when Marfa last heard from the host.
+
+**Reason:** a host asks for its work once a minute, so a silent one runs nothing. The connector is assigned all the same, so it starts once the host is back.
+
+**Tests:** `cli/plugins-first-run.test.ts › says when Marfa last heard from a host that is silent, which host no computer has, and that a long run goes on by itself`.
+
+### `cli/plugins-first-run-long`
+
+If no run has ended five minutes after the command asked for one, then the CLI MUST exit 0, and say that the run goes on by itself and how to see how it went.
+
+**Tests:** `cli/plugins-first-run.test.ts › says when Marfa last heard from a host that is silent, which host no computer has, and that a long run goes on by itself`.
+
+### `cli/plugins-first-run-paused`
+
+If the owner paused a new plugin's connector, then the CLI MUST leave it paused and list the command that resumes it as a missing step.
+
+**Tests:** `cli/plugins-first-run.test.ts › leaves a paused connector paused, and names the command that resumes it`.
+
+### `cli/plugins-first-run-interrupted`
+
+When Ctrl-C ends the command after it installed the plugin, the CLI MUST undo nothing but a host whose set-up had not ended, and print the command that goes on.
+
+**Tests:** `cli/plugins-first-run.test.ts › keeps what was done when Ctrl-C ends it, and says the command that goes on`.
+
+### `cli/plugins-first-run-permission`
+
+If the credential lacks `connectors.manage`, then the CLI MUST exit 1 and send no `POST /plugins` for a plugin with a connector.
+
+**Tests:** `cli/plugins-first-run.test.ts › installs nothing for a key that cannot manage connectors`.
+
+### `cli/plugins-first-run-bridge`
+
+Where a new plugin's connector declares the secret setting `apple_bridge_key`, the CLI MUST install the plugin, ask for nothing, assign no host, and exit 6 with the commands that are left.
+
+**Reason:** the Apple bridge makes that key on the Mac when its owner approves the plugin, so nobody can type it.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks for no Apple bridge key and says what is left, and does nothing but install with --no-setup`.
+
+### `cli/plugins-first-run-no-setup`
+
+Where `marfa plugins install` is given `--no-setup`, the CLI MUST install the plugin, ask for nothing and assign no host.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks for no Apple bridge key and says what is left, and does nothing but install with --no-setup`.
 
 ## Setting up the connector host on this computer
 
@@ -2957,6 +3193,12 @@ If `marfa plugins settings` is given `--set` naming a setting the server answers
 When `marfa plugins secret` is given a plugin and a setting without `--clear`, the CLI MUST read the value from standard input, or from a prompt with no echo when standard input is a terminal, drop one line ending at its end, and send it as text in `PATCH /plugins/{name}/connector/settings`.
 
 **Tests:** `cli/connector-settings.test.ts › sets a secret from standard input without printing it, clears it with --clear, and refuses one given as an argument`.
+
+### `cli/plugins-secret-many`
+
+When `marfa plugins secret` is given a setting whose `multiline` is `true` and standard input is a terminal, the CLI MUST take many lines for it.
+
+**Tests:** `cli/connector-settings.test.ts › gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line`.
 
 ### `cli/plugins-secret-argument`
 

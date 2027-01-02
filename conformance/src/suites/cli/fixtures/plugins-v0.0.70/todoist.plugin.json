@@ -1,0 +1,106 @@
+{
+  "format": 1,
+  "name": "todoist",
+  "title": "Todoist",
+  "description": "Tasks from a Todoist account, read through the Sync API, and every todoist.task in Marfa carried back to it.",
+  "mark": "simple-icons:todoist",
+  "maker": "WithMarfa",
+  "marfa": "0.0.178",
+  "version": "0.0.70",
+  "types": [
+    {
+      "id": "todoist.task",
+      "label": "Todoist Task",
+      "description": "A task from a Todoist account, as the Todoist connector reads it through the Sync API: a task whose priority, due date and completion are the core task's, with Todoist's own placing of it beside them.",
+      "parent": "core.task",
+      "link_field": "todoist_id",
+      "fields": {
+        "todoist_id": {
+          "type": "string",
+          "description": "The Todoist task this row is: set from the sync for a task read from Todoist, and from Todoist's answer for a row created in Marfa and carried there. A row without one has not been told to Todoist."
+        },
+        "project_id": {
+          "type": "string",
+          "description": "The Todoist project the task sits in."
+        },
+        "section_id": {
+          "type": "string",
+          "description": "The section of that project, where it has one."
+        },
+        "parent_id": {
+          "type": "string",
+          "description": "The Todoist task this one is a subtask of."
+        },
+        "labels": {
+          "type": "array",
+          "items_type": "string",
+          "description": "No longer written: the task's Todoist labels are its Marfa tags."
+        },
+        "child_order": {
+          "type": "integer",
+          "description": "Where the task sits among its siblings in Todoist."
+        },
+        "recurrence_text": {
+          "type": "string",
+          "description": "How the task repeats, in Todoist's own words, such as \"every day at 2pm\": set while Todoist reads the due date as recurring. A change made in Marfa reaches Todoist; clearing it leaves the task due once on its date."
+        }
+      },
+      "display_hints": {
+        "title_field": "title",
+        "body_field": "description"
+      },
+      "guidance": "**Use for:** a task from a Todoist account, read through the Sync API: a task whose priority, due date and completion are the core task's, with Todoist's own placing of it beside them. Every `todoist.task` in Marfa is carried back to Todoist, unless the connector is set read only.\n\n**Recurrence:** `recurrence_text` says how the task repeats in Todoist's own words, such as \"every day at 2pm\", while Todoist reads the due date as recurring. A change made in Marfa reaches Todoist, read in the account's language, from the task's current date; clearing it leaves the task due once on that date. The core recurrence beside it holds the same repeat as RFC 5545 lines, in the task's `timezone`, only where Todoist's words state it exactly, and a change to that is not sent.\n\n**Time zone:** `timezone` names the zone the due date is read in: a fixed time's own zone, else the account's."
+    }
+  ],
+  "edge_types": [],
+  "connector": {
+    "source": "todoist",
+    "source_name": "Todoist",
+    "source_mark": "simple-icons:todoist",
+    "kinds": [
+      {
+        "name": "task",
+        "type": "todoist.task",
+        "direction": "both",
+        "tags": true
+      }
+    ],
+    "settings": [
+      {
+        "name": "todoist_api_token",
+        "label": "Todoist API token",
+        "kind": "text",
+        "secret": true,
+        "required": true
+      },
+      {
+        "name": "todoist_api_url",
+        "label": "Todoist API address",
+        "kind": "text",
+        "default": "https://api.todoist.com",
+        "required": false
+      },
+      {
+        "name": "todoist_read_only",
+        "label": "Read only",
+        "kind": "boolean",
+        "default": false,
+        "required": false
+      },
+      {
+        "name": "todoist_confirm_deletes",
+        "label": "Confirm a large batch of deletes",
+        "kind": "text",
+        "required": false
+      }
+    ],
+    "runs": {
+      "on": "host"
+    },
+    "code": {
+      "url": "https://github.com/withmarfa/plugins/releases/download/v0.0.70/todoist-0.0.70.connector.mjs",
+      "sha256": "f40b2bb569cc152fd02a608e8c9605f8a5b77a7d6c98bc45d77765fe83d2100e",
+      "size": 2632722
+    }
+  }
+}

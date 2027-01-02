@@ -9,6 +9,8 @@ core/marfa-rules/src/builtin_catalog.json
 openapi.json
 # Lockfile — owned by pnpm, not Prettier.
 pnpm-lock.yaml
+# Released files, kept byte for byte: a proof names their digests.
+conformance/src/suites/cli/fixtures/plugins-v*/
 # Nested worktrees are separate checkouts that run their own checks.
 .claude/worktrees/
 # Scratch folders. The same set eslint.config.js ignores: harnesses,

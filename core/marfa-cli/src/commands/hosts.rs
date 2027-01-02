@@ -95,7 +95,7 @@ pub struct Held {
 }
 
 impl Held {
-    fn read(host: &Value) -> Held {
+    pub fn read(host: &Value) -> Held {
         Held {
             id: id_of(host),
             name: host["name"].as_str().unwrap_or_default().to_string(),
@@ -167,13 +167,15 @@ pub fn run(
             name: name.as_deref(),
             replace,
             service: !no_service,
+            quiet: false,
         };
         let owner = Owner {
             named,
             json: out.json,
             resume,
         };
-        let answer = connector_host::set_up(&wanted, remote, &owner)?;
+        let answer = connector_host::set_up(&wanted, remote, &owner)
+            .map_err(connector_host::NotSetUp::into_error)?;
         return out.report(&answer, set_up_words);
     }
     let remote = &remote;

@@ -10135,7 +10135,7 @@ A refusal the CLI reports carries one `code`, a lowercase snake case word. The f
 | `no_credential`          | No credential is held for the server.                                                                                         |
 | `key_command`            | A profile's key command gave no key.                                                                                          |
 | `device_code_ended`      | The device code `login` waits on is no longer valid, and a new `login` replaces it.                                           |
-| `sign_in_ended`          | The connector sign-in `plugins sign-in --wait` waits on failed, expired or was replaced by a later start, so it set no token. |
+| `sign_in_ended`          | The sign-in that `plugins sign-in --wait` or `plugins install` waits on failed, expired or was replaced, so no token was set. |
 | `preview_ended`          | The mapping preview `plugins mapping preview --wait` waits on failed, or ended before the connector answered.                 |
 | `blobs_missing`          | An archive lacks blobs its manifest names.                                                                                    |
 | `docs_page_not_found`    | The docs site has no page at the path.                                                                                        |
@@ -10145,6 +10145,7 @@ A refusal the CLI reports carries one `code`, a lowercase snake case word. The f
 | `too_large`              | A server answered `413` to a command.                                                                                         |
 | `plugins_unreachable`    | The plugins release, or the address `MARFA_PLUGINS_URL` names, could not be read.                                             |
 | `connector_host`         | The connector host couldn't be set up on this computer, or its program isn't running.                                         |
+| `first_run_failed`       | The first run of a plugin's connector, which `plugins install` waited for, failed.                                            |
 | `plugins_unproven`       | The plugins release has no tag or no proof, or its proof does not show the plugins release workflow made it at that tag.      |
 | `release_check_failed`   | The server's check for a new release, which `update check` asked for, failed.                                                 |
 | `file_name_mismatch`     | A file in a plugin's source folder is not named after the id it defines.                                                      |
