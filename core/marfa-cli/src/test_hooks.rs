@@ -80,6 +80,15 @@ mod injected {
         milliseconds("MARFA_TEST_FIRST_RUN_MS", otherwise)
     }
 
+    pub fn permission_wait(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_PERMISSION_WAIT_MS", otherwise)
+    }
+
+    /// The macOS this computer is taken to run, and the empty text for none.
+    pub fn macos_version() -> Option<String> {
+        std::env::var("MARFA_TEST_MACOS_VERSION").ok()
+    }
+
     /// A stand-in for the script a release's proof named: no proof covers one a fixture writes.
     pub fn host_script(proven: Vec<u8>) -> Vec<u8> {
         match std::env::var_os("MARFA_TEST_HOST_SCRIPT") {
@@ -162,6 +171,14 @@ mod absent {
 
     pub fn first_run(otherwise: Duration) -> Duration {
         otherwise
+    }
+
+    pub fn permission_wait(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn macos_version() -> Option<String> {
+        None
     }
 
     pub fn host_script(proven: Vec<u8>) -> Vec<u8> {

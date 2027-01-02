@@ -1,13 +1,14 @@
-//! The connector host program on this computer: setting it up for a Marfa, reading which host it is and removing it.
+//! The connector host program on this computer: setting it up for a Marfa, reading which host it is, having it update itself and the Apple bridge, and removing it.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use super::login::{self, LoginArgs};
@@ -23,6 +24,8 @@ const STATUS_LIMIT: Duration = Duration::from_secs(30);
 const SCRIPT_LIMIT: Duration = Duration::from_secs(15 * 60);
 // The program itself waits up to 75 seconds for a running host to stop.
 const UNINSTALL_LIMIT: Duration = Duration::from_secs(3 * 60);
+// Each downloads a release first. The bridge's own install can then take 4 minutes (withmarfa/plugins 0.0.72, `host/README.md`).
+const UPDATE_LIMIT: Duration = Duration::from_secs(15 * 60);
 const STOP_GRACE: Duration = Duration::from_secs(5);
 // What the script exits with over a linked host, from withmarfa/plugins 0.0.71.
 const LINKED_EXIT: i32 = 73;
@@ -190,12 +193,27 @@ struct Status {
     running: bool,
     files: PathBuf,
     service: Option<Service>,
+    // `None` from a program that knows no bridge, and `Some(None)` where this Mac has none.
+    #[serde(default, deserialize_with = "told")]
+    bridge: Option<Option<HeldBridge>>,
 }
 
 #[derive(Debug, Deserialize)]
 struct Service {
     file: Option<PathBuf>,
     label: Option<String>,
+}
+
+/// The Apple bridge on this Mac, as the connector host's program reports it.
+#[derive(Debug, Deserialize)]
+pub struct HeldBridge {
+    pub path: PathBuf,
+    /// `None` for a bridge too old to say how it stands.
+    pub service: Option<String>,
+}
+
+fn told<'de, D: Deserializer<'de>>(told: D) -> Result<Option<Option<HeldBridge>>, D::Error> {
+    Option::deserialize(told).map(Some)
 }
 
 /// The host this computer's program is linked as.
@@ -371,8 +389,7 @@ fn program() -> Option<PathBuf> {
     program.exists().then_some(program)
 }
 
-/// `None` where no program is installed, or the one installed holds no link.
-pub fn linked() -> Result<Option<Linked>, CliError> {
+fn status() -> Result<Option<Status>, CliError> {
     let Some(program) = program() else {
         return Ok(None);
     };
@@ -388,10 +405,15 @@ pub fn linked() -> Result<Option<Linked>, CliError> {
     if !ran.succeeded() {
         return Err(unread(ran.reason(STATUS_LIMIT)));
     }
-    let status: Status =
-        serde_json::from_str(&ran.out).map_err(|error| unread(error.to_string()))?;
-    match status {
-        Status {
+    serde_json::from_str(&ran.out)
+        .map(Some)
+        .map_err(|error| unread(error.to_string()))
+}
+
+/// `None` where no program is installed, or the one installed holds no link.
+pub fn linked() -> Result<Option<Linked>, CliError> {
+    match status()? {
+        Some(Status {
             linked: true,
             id: Some(id),
             name,
@@ -399,7 +421,8 @@ pub fn linked() -> Result<Option<Linked>, CliError> {
             running,
             files,
             service,
-        } => Ok(Some(Linked {
+            ..
+        }) => Ok(Some(Linked {
             id,
             name: name.unwrap_or_default(),
             origin,
@@ -408,6 +431,40 @@ pub fn linked() -> Result<Option<Linked>, CliError> {
             service,
         })),
         _ => Ok(None),
+    }
+}
+
+/// The Apple bridge on this Mac, or `None` where there is none. A program too old to know the bridge is updated first, which `updating` announces.
+pub fn bridge(updating: impl FnOnce()) -> Result<Option<HeldBridge>, CliError> {
+    let told = || Ok::<_, CliError>(status()?.and_then(|status| status.bridge));
+    if let Some(bridge) = told()? {
+        return Ok(bridge);
+    }
+    updating();
+    let refused = |why: String| {
+        CliError::AppleBridge(format!(
+            "the connector host on this Mac is too old to install the Apple bridge, and it could not be updated: {why}"
+        ))
+    };
+    drive(&["update"]).map_err(refused)?;
+    told()?.ok_or_else(|| refused("the newest release doesn't know the bridge either".into()))
+}
+
+/// Has the program install the newest Apple bridge, or update the one here in place. It turns none on.
+pub fn install_bridge() -> Result<(), CliError> {
+    drive(&["bridge", "install", "--json"]).map_err(|why| {
+        CliError::AppleBridge(format!("the Apple bridge could not be installed: {why}"))
+    })
+}
+
+fn drive(args: &[&str]) -> Result<(), String> {
+    let mut command = Command::new(program().ok_or("its program is no longer installed")?);
+    command.args(args);
+    let ran = run(command, UPDATE_LIMIT).map_err(|error| error.to_string())?;
+    if ran.succeeded() {
+        Ok(())
+    } else {
+        Err(ran.reason(UPDATE_LIMIT))
     }
 }
 
@@ -703,7 +760,7 @@ fn install(installer: &HostInstaller, made: &Value, wanted: &SetUp) -> Result<()
             None => text,
         }
     };
-    if !wanted.replace && ran.status.and_then(|status| status.code()) == Some(LINKED_EXIT) {
+    if !wanted.replace && ran.code() == Some(LINKED_EXIT) {
         return Err(NotInstalled::Linked);
     }
     if !ran.succeeded() {
@@ -845,7 +902,7 @@ pub fn uninstall() -> Result<(), String> {
     }
 }
 
-fn on_path(program: &str) -> bool {
+pub fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| {
         std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
     })
@@ -861,22 +918,30 @@ fn browser_opens() -> bool {
             .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
-struct Ran {
+/// How a program that was run here ended.
+pub struct Ran {
     // `None` when it was ended here, for a signal or its time limit.
     status: Option<ExitStatus>,
     stopped: bool,
-    out: String,
+    pub out: String,
     err: String,
 }
 
 impl Ran {
-    fn succeeded(&self) -> bool {
+    pub fn code(&self) -> Option<i32> {
+        self.status.and_then(|status| status.code())
+    }
+
+    pub fn succeeded(&self) -> bool {
         self.status.is_some_and(|status| status.success())
     }
 
-    fn reason(&self, limit: Duration) -> String {
+    pub fn reason(&self, limit: Duration) -> String {
         let said = self.err.trim();
-        let said = said.strip_prefix("marfa-connector-host: ").unwrap_or(said);
+        let said = ["marfa-connector-host: ", "apple-bridge: "]
+            .iter()
+            .find_map(|name| said.strip_prefix(name))
+            .unwrap_or(said);
         match self.status {
             _ if self.stopped => "it was stopped".into(),
             None => format!("it did not end within {} seconds", limit.as_secs()),
@@ -886,14 +951,35 @@ impl Ran {
     }
 }
 
-// Its output goes to files: a service it starts can hold a pipe open after it ends.
-fn run(mut command: Command, limit: Duration) -> Result<Ran, CliError> {
+/// Runs `command` in a process group of its own, which ends at `limit` or with this command.
+pub fn run(command: Command, limit: Duration) -> Result<Ran, CliError> {
+    // A service it starts can hold a pipe open after it ends.
+    let out = tempfile::tempfile()?;
+    let to = out.try_clone()?.into();
+    ended(command, limit, to, |_| Some(out))
+}
+
+/// As `run`, for a command that starts nothing and prints a secret, which reaches no file. It may print no more than a pipe holds.
+pub fn run_secret(command: Command, limit: Duration) -> Result<Ran, CliError> {
+    ended(command, limit, Stdio::piped(), |child| {
+        child
+            .stdout
+            .take()
+            .map(|pipe| File::from(OwnedFd::from(pipe)))
+    })
+}
+
+fn ended(
+    mut command: Command,
+    limit: Duration,
+    to: Stdio,
+    printed: impl FnOnce(&mut Child) -> Option<File>,
+) -> Result<Ran, CliError> {
     let signals = HeldSignals::hold();
-    let mut out = tempfile::tempfile()?;
     let mut err = tempfile::tempfile()?;
     let mut child = command
         .stdin(Stdio::null())
-        .stdout(out.try_clone()?)
+        .stdout(to)
         .stderr(err.try_clone()?)
         .process_group(0)
         .spawn()?;
@@ -921,14 +1007,21 @@ fn run(mut command: Command, limit: Duration) -> Result<Ran, CliError> {
     };
     let read = |file: &mut File| -> std::io::Result<String> {
         let mut bytes = Vec::new();
-        file.seek(SeekFrom::Start(0))?;
         file.read_to_end(&mut bytes)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     };
+    let out = match printed(&mut child) {
+        Some(mut out) => {
+            let _ = out.rewind();
+            read(&mut out)?
+        }
+        None => String::new(),
+    };
+    err.rewind()?;
     Ok(Ran {
         status: asked.is_none().then_some(status),
         stopped: asked.is_some() && signals.arrived(),
-        out: read(&mut out)?,
+        out,
         err: read(&mut err)?,
     })
 }
