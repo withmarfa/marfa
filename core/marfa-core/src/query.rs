@@ -261,6 +261,14 @@ pub(crate) fn list_where(
     )
 }
 
+pub(crate) fn ids_where(
+    conn: &Connection,
+    clauses: &[String],
+    values: &[Value],
+) -> Result<Vec<String>> {
+    selection_where(clauses, values, Sort::default(), None, None)?.ids(conn)
+}
+
 pub(crate) fn list_where_with(
     conn: &Connection,
     clauses: &[String],

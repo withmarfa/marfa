@@ -122,11 +122,11 @@ fn a_full_pull_loads_a_note_it_leaves_as_it_is_for_its_text_alone() {
         .filter(|(_, id)| !drawn.contains(id))
         .map(|(title, id)| (title, loaded[&id], titles[&id]))
         .collect();
-    // The folder's members, the whole copy and the check that the server was not put back.
+    // The whole copy, and the check that the server was not put back.
     assert!(left.len() > NOTES / 2, "{left:?}");
     assert!(
         left.iter()
-            .all(|(_, loads, titles)| (*loads, *titles) == (3, 1)),
+            .all(|(_, loads, titles)| (*loads, *titles) == (2, 1)),
         "{left:?}"
     );
 }
