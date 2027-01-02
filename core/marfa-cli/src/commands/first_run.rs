@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use marfa_rules::wire::plural_from_label;
 use serde_json::{Map, Value, json};
 
-use super::connector_host::{self, Owner, SetUp};
+use super::connector_host::{self, NotSetUp, Obstacle, Owner, SetUp};
 use super::hosts::Held;
 use super::plugins;
 use crate::error::{CliError, Exit};
@@ -100,8 +100,8 @@ fn was_set_up(remote: &Remote, registration: &Value) -> Result<bool, CliError> {
 
 enum Runner {
     Known(Held),
-    /// Marfa has no host, so this computer becomes one.
-    Here,
+    /// Marfa has no host, so this computer becomes one unless something keeps it from that.
+    Here(Option<Obstacle>),
 }
 
 struct Missing {
@@ -121,6 +121,7 @@ struct Guide<'a> {
     /// The flags that reach the same server.
     server: String,
     again: String,
+    before_asking: Vec<String>,
     done: Vec<&'static str>,
     missing: Vec<Missing>,
 }
@@ -154,6 +155,7 @@ pub fn take(
         again: format!("marfa{server} plugins install {plugin}{named}"),
         server,
         plugin,
+        before_asking: Vec::new(),
         done: Vec::new(),
         missing: Vec::new(),
     };
@@ -192,11 +194,29 @@ impl Guide<'_> {
         standing: &Standing,
         answer: &mut Value,
     ) -> Result<Exit, CliError> {
+        if let Runner::Here(Some(obstacle)) = &runner {
+            self.before_asking.push(format!(
+                "This computer can't run {} yet, because {}. What to do about it comes at the end.",
+                self.title,
+                obstacle.why()
+            ));
+        }
+        // Only a plugin that withmarfa/plugins released gets this far, and the docs have a page for each of its connectors.
+        self.before_asking.push(format!(
+            "To find out where to get what {} needs, open {}/catalog/connectors/{}",
+            self.title,
+            super::docs::DEFAULT_SITE,
+            self.plugin
+        ));
         let settings = self.settings()?;
         self.sign_in(connector, &settings)?;
         let host = match runner {
             Runner::Known(host) => Some(host),
-            Runner::Here => self.set_up_here()?,
+            Runner::Here(Some(obstacle)) => {
+                self.blocked(&obstacle);
+                None
+            }
+            Runner::Here(None) => self.set_up_here()?,
         };
         if let Some(host) = &host {
             answer["host"] = json!({ "id": host.id, "name": host.name });
@@ -257,7 +277,7 @@ impl Guide<'_> {
             .filter(|host| !left.contains(&host.id))
             .collect();
         match hosts.len() {
-            0 => Ok(Runner::Here),
+            0 => connector_host::obstacle(&self.remote).map(Runner::Here),
             1 => Ok(Runner::Known(hosts.remove(0))),
             _ => {
                 let choices: Vec<String> = hosts
@@ -297,17 +317,13 @@ impl Guide<'_> {
     fn settings(&mut self) -> Result<Value, CliError> {
         let listing = self.remote.json(&plugins::settings_request(&self.plugin))?;
         let missing = listing["missing"].as_array().cloned().unwrap_or_default();
-        let mut told = false;
         for setting in listing["settings"].as_array().into_iter().flatten() {
             let name = setting["name"].as_str().unwrap_or_default();
             if !missing.iter().any(|missing| missing == name) {
                 continue;
             }
             if self.asking {
-                if !told {
-                    self.say_where();
-                    told = true;
-                }
+                self.say_before_asking();
                 self.ask(name, setting)?;
                 if !self.done.contains(&"settings") {
                     self.done.push("settings");
@@ -336,14 +352,10 @@ impl Guide<'_> {
         Ok(listing)
     }
 
-    // Only a plugin that withmarfa/plugins released gets this far, and the docs have a page for each of its connectors.
-    fn say_where(&self) {
-        self.say(&format!(
-            "To find out where to get what {} needs, open {}/catalog/connectors/{}",
-            self.title,
-            super::docs::DEFAULT_SITE,
-            self.plugin
-        ));
+    fn say_before_asking(&mut self) {
+        for line in std::mem::take(&mut self.before_asking) {
+            self.say(&line);
+        }
     }
 
     fn ask(&self, name: &str, setting: &Value) -> Result<(), CliError> {
@@ -420,6 +432,7 @@ impl Guide<'_> {
             self.miss("sign_in", None, words, command);
             return Ok(());
         }
+        self.say_before_asking();
         let args = plugins::SignInArgs {
             name: self.plugin.clone(),
             return_to: None,
@@ -428,6 +441,22 @@ impl Guide<'_> {
         plugins::sign_in(&self.remote, &args, self.with.out)?;
         self.done.push("sign_in");
         Ok(())
+    }
+
+    fn blocked(&mut self, obstacle: &Obstacle) {
+        let (past, command) = obstacle.way_past();
+        self.miss(
+            "host",
+            None,
+            format!(
+                "a connector host. This computer can't be one yet, because {}. {past}",
+                obstacle.why()
+            ),
+            format!(
+                "marfa{} {command}",
+                connector_host::server_flags(&self.remote)
+            ),
+        );
     }
 
     /// `None` where the owner has a step to take first, which is then listed as missing.
@@ -454,7 +483,11 @@ impl Guide<'_> {
         };
         let made = match connector_host::set_up(&wanted, (self.with.open)()?, &owner) {
             Ok(made) => made,
-            Err(error) if !self.asking && connector_host::needs_owner(&error) => {
+            Err(NotSetUp::Obstacle(obstacle)) => {
+                self.blocked(&obstacle);
+                return Ok(None);
+            }
+            Err(NotSetUp::Failed(error)) if connector_host::needs_owner(&error) => {
                 let (words, command) = if connector_host::is_stale(&error) {
                     (
                         "a sign-in from the last fifteen minutes",
@@ -475,7 +508,7 @@ impl Guide<'_> {
                 );
                 return Ok(None);
             }
-            Err(error) => return Err(error),
+            Err(NotSetUp::Failed(error)) => return Err(*error),
         };
         // Confirming it's the owner leaves a newer sign-in in the keychain.
         self.remote = (self.with.open)()?;

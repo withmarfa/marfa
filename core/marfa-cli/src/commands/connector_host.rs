@@ -35,8 +35,120 @@ pub struct SetUp<'a> {
     pub replace: bool,
     /// Without it, the person runs the host under a supervisor of their own.
     pub service: bool,
-    /// Leaves out what the installer's progress says, for a command with words of its own.
+    /// For a command with words of its own, which changed things before and takes no `--replace`: leaves out the installer's progress, that nothing was changed, and how to run this command again.
     pub quiet: bool,
+}
+
+impl SetUp<'_> {
+    fn replacing(&self, remote: &Remote) -> String {
+        if self.quiet {
+            format!("run marfa{} hosts install --replace", server_flags(remote))
+        } else {
+            "run this command again with --replace".into()
+        }
+    }
+
+    fn unchanged(&self) -> &'static str {
+        if self.quiet {
+            ""
+        } else {
+            " Nothing was changed."
+        }
+    }
+}
+
+/// What keeps this computer from becoming a host.
+pub enum Obstacle {
+    /// Its program holds a link, and why that link is no use here.
+    Linked(String),
+    Platform,
+    Curl,
+    NoService,
+}
+
+const NO_SERVICE: (&str, &str) = if cfg!(target_os = "macos") {
+    (
+        "the connector host's service runs only for an account that is logged in on this Mac's screen, and this one is not",
+        "Log in to this Mac",
+    )
+} else {
+    (
+        "the connector host's service needs a systemd user manager, and `systemctl --user` does not work for this account, as in a container",
+        "Use an account where it does",
+    )
+};
+const REPLACING: &str = "deletes every connector's key and code on this computer";
+
+impl Obstacle {
+    pub fn why(&self) -> String {
+        use std::env::consts::{ARCH, OS};
+        match self {
+            Obstacle::Linked(why) => why.clone(),
+            Obstacle::Platform => format!("the connector host has no build for {OS} on {ARCH}"),
+            Obstacle::Curl => {
+                "the connector host's installer needs curl, which is not installed".into()
+            }
+            Obstacle::NoService => NO_SERVICE.0.into(),
+        }
+    }
+
+    /// What gets past it, and the `marfa` command for that.
+    pub fn way_past(&self) -> (String, &'static str) {
+        match self {
+            Obstacle::Linked(_) => (
+                format!("This sets up a new host in its place, and {REPLACING}"),
+                "hosts install --replace",
+            ),
+            Obstacle::Platform => (
+                "This makes the link for one on another computer".into(),
+                "hosts add 'My computer'",
+            ),
+            Obstacle::Curl => ("Once it is, this sets up the host".into(), "hosts install"),
+            Obstacle::NoService => (
+                format!(
+                    "{} first, or set it up without a service and keep `marfa-connector-host run` running yourself",
+                    NO_SERVICE.1
+                ),
+                "hosts install --no-service",
+            ),
+        }
+    }
+
+    fn refusal(&self) -> CliError {
+        let why = self.why();
+        CliError::ConnectorHost(match self {
+            Obstacle::Linked(_) => format!(
+                "{why}. Nothing was changed.\nTo set up a new host in its place, run this command again with --replace. That {REPLACING}."
+            ),
+            Obstacle::NoService => format!(
+                "this computer can't be a connector host, because {why}. {} and run this command again, or add --no-service and run `marfa-connector-host run` under a supervisor of your own. Nothing was changed.",
+                NO_SERVICE.1
+            ),
+            Obstacle::Platform | Obstacle::Curl => format!(
+                "this computer can't be a connector host, because {why}. Nothing was changed."
+            ),
+        })
+    }
+}
+
+pub enum NotSetUp {
+    Obstacle(Obstacle),
+    Failed(Box<CliError>),
+}
+
+impl From<CliError> for NotSetUp {
+    fn from(error: CliError) -> NotSetUp {
+        NotSetUp::Failed(Box::new(error))
+    }
+}
+
+impl NotSetUp {
+    pub fn into_error(self) -> CliError {
+        match self {
+            NotSetUp::Obstacle(obstacle) => obstacle.refusal(),
+            NotSetUp::Failed(error) => *error,
+        }
+    }
 }
 
 /// How a command may ask the owner to confirm it's them.
@@ -118,6 +230,19 @@ impl Linked {
             }
             Err(error) => Err(error),
         }
+    }
+
+    // The host as Marfa holds it, where the link works for this Marfa.
+    fn usable(&self, remote: &Remote) -> Result<Value, NotSetUp> {
+        let useless = match self.standing(remote)? {
+            Standing::Here(host) => match self.doubt(remote, &host) {
+                Some(doubt) => doubt,
+                None => return Ok(host),
+            },
+            Standing::Forgotten => self.but("that Marfa no longer has that host"),
+            Standing::Elsewhere => self.but("that is another Marfa"),
+        };
+        Err(NotSetUp::Obstacle(Obstacle::Linked(useless)))
     }
 
     /// Why this computer may not have `host`, which `remote` holds under the linked ID, or `None` once Marfa has taken the host's key kept here. A host that moved leaves its ID behind with a key that ended.
@@ -287,13 +412,11 @@ pub fn linked() -> Result<Option<Linked>, CliError> {
 }
 
 /// Makes a host in the Marfa `remote` reaches, and installs, links and starts its program here. Nothing changes before the host is made, and a failure before its program is installed and linked removes the host again.
-pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, CliError> {
-    let mut lock = fd_lock::RwLock::new(marks_file()?);
+pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, NotSetUp> {
+    let refused = |why: String| CliError::ConnectorHost(format!("{why}.{}", wanted.unchanged()));
+    let mut lock = fd_lock::RwLock::new(marks_file().map_err(refused)?);
     let mut marks = lock.try_write().map_err(|_| {
-        CliError::ConnectorHost(
-            "another `marfa` is setting up the connector host on this computer. Nothing was changed."
-                .into(),
-        )
+        refused("another `marfa` is setting up the connector host on this computer".into())
     })?;
     let linked = linked();
     let mut replaced = Value::Null;
@@ -306,30 +429,22 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
                     }
                 }
                 Err(error) if is_absent(&error) => {}
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             }
         }
     } else if let Some(linked) = &linked? {
-        return match linked.standing(&remote)? {
-            Standing::Here(host) => {
-                if let Some(doubt) = linked.doubt(&remote, &host) {
-                    return Err(taken(&doubt));
-                }
-                mark(&mut marks, |ids| ids.retain(|id| *id != linked.id))?;
-                if !linked.running && !linked.own_supervisor() {
-                    return Err(linked.stopped(&host));
-                }
-                Ok(json!({
-                    "outcome": "unchanged",
-                    "host": host,
-                    "release": null,
-                    "running": linked.running,
-                    "replaced": null,
-                }))
-            }
-            Standing::Forgotten => Err(taken(&linked.but("that Marfa no longer has that host"))),
-            Standing::Elsewhere => Err(taken(&linked.but("that is another Marfa"))),
-        };
+        let host = linked.usable(&remote)?;
+        mark(&mut marks, |ids| ids.retain(|id| *id != linked.id)).map_err(CliError::from)?;
+        if !linked.running && !linked.own_supervisor() {
+            return Err(linked.stopped(&host).into());
+        }
+        return Ok(json!({
+            "outcome": "unchanged",
+            "host": host,
+            "release": null,
+            "running": linked.running,
+            "replaced": null,
+        }));
     }
     let name = match wanted.name {
         Some(name) => name.to_string(),
@@ -337,19 +452,37 @@ pub fn set_up(wanted: &SetUp, remote: Remote, owner: &Owner) -> Result<Value, Cl
             CliError::Usage("this computer has no name to give the host: name it, as in `marfa hosts install \"Studio Mac\"`".into())
         })?,
     };
-    can_run(wanted.service)?;
+    if let Some(obstacle) = cannot_run(wanted.service) {
+        return Err(NotSetUp::Obstacle(obstacle));
+    }
     let installer = plugins::host_installer(wanted.quiet)?;
-    let (remote, made, signals) = make(remote, &name, owner, &mut marks)?;
+    let (remote, made, signals) = make(remote, &name, wanted, owner, &mut marks)?;
     let host = &made["host"];
     let id = host["id"].as_str().unwrap_or_default();
     let installed = clear_interrupted(&remote, id, &mut marks)
+        .map_err(NotInstalled::from)
         .and_then(|()| install(&installer, &made, wanted));
     let done = match installed {
         Ok(()) => mark(&mut marks, |ids| ids.retain(|held| held != id))
             .map_err(|error| format!("its set-up record could not be cleared: {error}"))
             .and_then(|()| settled(&remote, id, wanted.service, &signals))
             .map_err(|unknown| kept(host, &unknown, wanted.service)),
-        Err(reason) => Err(undo(&remote, host, &reason, &mut marks)),
+        // Any other way, `undo` says that the host is still in Marfa.
+        Err(NotInstalled::Linked) if wanted.quiet && removed(&remote, id, &mut marks).is_ok() => {
+            return Err(NotSetUp::Obstacle(Obstacle::Linked(
+                NotInstalled::Linked.to_string(),
+            )));
+        }
+        Err(why) => {
+            let mut why_not = why.to_string();
+            if matches!(why, NotInstalled::Linked) {
+                why_not.push_str(&format!(
+                    ". To replace it, {}, which {REPLACING}.",
+                    wanted.replacing(&remote)
+                ));
+            }
+            Err(undo(&remote, host, &why_not, wanted, &mut marks))
+        }
     };
     if let Err(failed) = &done
         && signals.arrived()
@@ -381,57 +514,54 @@ fn kept(host: &Value, unknown: &str, service: bool) -> CliError {
     ))
 }
 
-fn taken(why: &str) -> CliError {
-    CliError::ConnectorHost(format!(
-        "{why}. Nothing was changed.\nTo set up a new host in its place, run this command again with --replace. That deletes every connector's key and code on this computer."
-    ))
+/// What would keep `set_up` from making this computer a host for `remote`, as far as can be told before it starts.
+pub fn obstacle(remote: &Remote) -> Result<Option<Obstacle>, CliError> {
+    let Some(linked) = linked()? else {
+        return Ok(cannot_run(true));
+    };
+    match linked.usable(remote) {
+        Ok(_) => Ok(None),
+        Err(NotSetUp::Obstacle(obstacle)) => Ok(Some(obstacle)),
+        Err(NotSetUp::Failed(error)) => Err(*error),
+    }
 }
 
-fn can_run(service: bool) -> Result<(), CliError> {
+fn cannot_run(service: bool) -> Option<Obstacle> {
     use std::env::consts::{ARCH, OS};
-    let refused = |why: String| {
-        Err(CliError::ConnectorHost(format!(
-            "the connector host can't run on this computer: {why} Nothing was changed."
-        )))
-    };
     if !matches!(OS, "macos" | "linux") || !matches!(ARCH, "aarch64" | "x86_64") {
-        return refused(format!("it has no build for {OS} on {ARCH}."));
+        return Some(Obstacle::Platform);
     }
     if !on_path("curl") {
-        return refused("its installer needs curl, which is not installed.".into());
+        return Some(Obstacle::Curl);
     }
     if !service {
-        return Ok(());
+        return None;
     }
-    let (manager, missing) = if cfg!(target_os = "macos") {
+    let manager = if cfg!(target_os = "macos") {
         // SAFETY: `getuid` takes no arguments and cannot fail.
         let uid = unsafe { libc::getuid() };
         let mut manager = Command::new("launchctl");
         manager.args(["print", &format!("gui/{uid}")]);
-        (
-            manager,
-            "its service runs only for an account that is logged in on this Mac's screen, and this one is not. Log in to this Mac and run this command again",
-        )
+        manager
     } else {
         let mut manager = Command::new("systemctl");
         manager.args(["--user", "show-environment"]);
-        (
-            manager,
-            "its service needs a systemd user manager, and `systemctl --user` does not work for this account, as in a container. Run this command from an account where it does",
-        )
+        manager
     };
-    if run(manager, STATUS_LIMIT).is_ok_and(|ran| ran.succeeded()) {
-        return Ok(());
-    }
-    refused(format!(
-        "{missing}, or add --no-service and run `marfa-connector-host run` under a supervisor of your own."
-    ))
+    let answers = run(manager, STATUS_LIMIT).is_ok_and(|ran| ran.succeeded());
+    (!answers).then_some(Obstacle::NoService)
 }
 
 type Made = (Remote, Value, HeldSignals);
 
 // Signals are held from the request on, so a stop never leaves a host nobody notes.
-fn make(remote: Remote, name: &str, owner: &Owner, marks: &mut File) -> Result<Made, CliError> {
+fn make(
+    remote: Remote,
+    name: &str,
+    wanted: &SetUp,
+    owner: &Owner,
+    marks: &mut File,
+) -> Result<Made, CliError> {
     let ask = |remote: &Remote, marks: &mut File| {
         let signals = HeldSignals::hold();
         let made = remote.json(
@@ -441,15 +571,20 @@ fn make(remote: Remote, name: &str, owner: &Owner, marks: &mut File) -> Result<M
         )?;
         let id = made["host"]["id"].as_str().unwrap_or_default().to_string();
         if let Err(error) = mark(marks, |ids| ids.push(id)) {
-            return Err(undo(remote, &made["host"], &error.to_string(), marks));
+            let why = error.to_string();
+            return Err(undo(remote, &made["host"], &why, wanted, marks));
         }
         Ok((made, signals))
     };
     let (remote, asked) = match ask(&remote, marks) {
         Err(error) if is_stale(&error) => {
-            let confirmed = owner
-                .confirm(&remote)
-                .map_err(|error| error.with("Nothing was changed."))?;
+            let confirmed = owner.confirm(&remote).map_err(|error| {
+                if wanted.quiet {
+                    error
+                } else {
+                    error.with("Nothing was changed.")
+                }
+            })?;
             match confirmed {
                 Some(confirmed) => {
                     let asked = ask(&confirmed, marks);
@@ -519,11 +654,25 @@ fn owner_steps(remote: &Remote) -> String {
     format!("  marfa{server} login --fresh-sign-in\n  marfa{server} {again}")
 }
 
+#[derive(Debug, thiserror::Error)]
+enum NotInstalled {
+    #[error("this computer already holds a connector host's link")]
+    Linked,
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl From<String> for NotInstalled {
+    fn from(why: String) -> NotInstalled {
+        NotInstalled::Failed(why)
+    }
+}
+
 // The script takes the link only as an argument.
-fn install(installer: &HostInstaller, made: &Value, wanted: &SetUp) -> Result<(), String> {
+fn install(installer: &HostInstaller, made: &Value, wanted: &SetUp) -> Result<(), NotInstalled> {
     let link = made["link"]
         .as_str()
-        .ok_or("the server answered a host with no link")?;
+        .ok_or_else(|| "the server answered a host with no link".to_string())?;
     let folder = tempfile::Builder::new()
         .prefix("marfa-connector-host-")
         .tempdir()
@@ -555,10 +704,10 @@ fn install(installer: &HostInstaller, made: &Value, wanted: &SetUp) -> Result<()
         }
     };
     if !wanted.replace && ran.status.and_then(|status| status.code()) == Some(LINKED_EXIT) {
-        return Err("this computer already holds a connector host's link. To replace it, run this command again with --replace, which deletes every connector's key and code on this computer.".into());
+        return Err(NotInstalled::Linked);
     }
     if !ran.succeeded() {
-        return Err(hidden(&ran.reason(SCRIPT_LIMIT)));
+        return Err(hidden(&ran.reason(SCRIPT_LIMIT)).into());
     }
     // On Linux this names the command that keeps the host running once the person logs out.
     if !wanted.quiet || cfg!(target_os = "linux") {
@@ -597,33 +746,37 @@ fn settled(
     }
 }
 
-fn undo(remote: &Remote, host: &Value, reason: &str, marks: &mut File) -> CliError {
+fn removed(remote: &Remote, id: &str, marks: &mut File) -> Result<(), CliError> {
+    delete_host(remote, id)?;
+    let _ = mark(marks, |ids| ids.retain(|held| held != id));
+    Ok(())
+}
+
+fn undo(remote: &Remote, host: &Value, reason: &str, wanted: &SetUp, marks: &mut File) -> CliError {
     let id = host["id"].as_str().unwrap_or_default();
     let name = host["name"].as_str().unwrap_or_default();
     let mut said = format!("the connector host was not set up: {}", reason.trim_end());
     if !said.ends_with(['.', ')']) {
         said.push('.');
     }
-    match delete_host(remote, id) {
-        Ok(()) => {
-            let _ = mark(marks, |ids| ids.retain(|held| held != id));
-            said.push_str(&format!("\nThe host \"{name}\" was removed from Marfa again."));
-        }
+    match removed(remote, id, marks) {
+        Ok(()) => said.push_str(&format!("\nThe host \"{name}\" was removed from Marfa again.")),
         Err(error) => said.push_str(&format!(
             "\nThe host \"{name}\" is still listed in Marfa, because removing it failed: {error}\nTo remove it, run: marfa{} hosts remove {id}",
             crate::hint::server_words(std::env::args_os())
         )),
     }
     if linked().is_ok_and(|linked| linked.is_some_and(|linked| linked.id == id)) {
-        said.push_str(
-            "\nThe program on this computer still holds its link, so to try again, run this command with --replace.",
-        );
+        said.push_str(&format!(
+            "\nThe program on this computer still holds its link, so to try again, {}.",
+            wanted.replacing(remote)
+        ));
     }
     CliError::ConnectorHost(said)
 }
 
-fn marks_file() -> Result<File, CliError> {
-    let profiles = crate::profiles::path().map_err(CliError::Invalid)?;
+fn marks_file() -> Result<File, String> {
+    let profiles = crate::profiles::path()?;
     let path = profiles.with_file_name("connector-host-setup");
     let open = || {
         if let Some(folder) = path.parent() {
@@ -636,12 +789,7 @@ fn marks_file() -> Result<File, CliError> {
             .truncate(false)
             .open(&path)
     };
-    open().map_err(|error| {
-        CliError::ConnectorHost(format!(
-            "{} could not be opened: {error}. Nothing was changed.",
-            path.display()
-        ))
-    })
+    open().map_err(|error| format!("{} could not be opened: {error}", path.display()))
 }
 
 // Changes the list of hosts made here whose set-up has not ended, which a run that was killed leaves for the next.

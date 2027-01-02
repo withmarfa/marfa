@@ -2658,7 +2658,7 @@ While at a terminal, the CLI MUST ask for each setting in `missing` by its `labe
 
 ### `cli/plugins-first-run-where`
 
-When the CLI is about to ask for a new plugin's first setting, the CLI MUST print the address `https://docs.marfa.so/catalog/connectors/<name>` and fetch nothing from it.
+When the CLI is about to ask for a new plugin's first setting or to start its sign-in, the CLI MUST print the address `https://docs.marfa.so/catalog/connectors/<name>` and fetch nothing from it.
 
 **Reason:** a newcomer doesn't know where a service keeps its token. A plugin installed by name comes from withmarfa/plugins (`cli/plugins-install-proof`), and the docs have a page for each connector there.
 
@@ -2712,6 +2712,22 @@ Where the instance has no connector host, leaving out a host that a set-up which
 
 **Tests:** `cli/plugins-first-run.test.ts › makes this computer the host where there is none, one host for two runs at once and after a killed one, and uses it from then on`, `› confirms in the browser before this computer becomes the host and goes on with the new sign-in, or lists that step without a terminal`.
 
+### `cli/plugins-first-run-no-host-here`
+
+If the instance has no connector host, and `marfa hosts install` would refuse this computer for the link its program holds or for a cause that `cli/hosts-install-unsupported` lists, then the CLI MUST list the host as a missing step with the `marfa hosts` command that gets past it, such as `marfa hosts install --replace` for a link and `marfa hosts install --no-service` where nothing can run the service.
+
+**Reason:** this command takes neither `--replace` nor `--no-service`.
+
+**Tests:** `cli/plugins-first-run.test.ts › finds out before it asks that this computer can't be the host, and lists the command that makes it one`.
+
+### `cli/plugins-first-run-no-host-first`
+
+While at a terminal, if the CLI would list the host as `cli/plugins-first-run-no-host-here` says, then the CLI MUST say why this computer can't be the host before it asks for the first setting or starts a sign-in.
+
+**Reason:** a person who is told only at the end has looked up a token for a command that couldn't finish.
+
+**Tests:** `cli/plugins-first-run.test.ts › finds out before it asks that this computer can't be the host, and lists the command that makes it one`.
+
 ### `cli/plugins-first-run-awake`
 
 When the CLI sets up this computer as the host for a new plugin, and the command reaches the instance neither by the private local command, nor at a loopback address, nor at the address of an install on this computer, the CLI MUST say that the plugin syncs only while this computer is awake.
@@ -2720,7 +2736,7 @@ When the CLI sets up this computer as the host for a new plugin, and the command
 
 ### `cli/plugins-first-run-owner`
 
-If the server answers `app_sign_in_required` or `insufficient_user_authentication` when the command makes the host without a terminal, then the CLI MUST list the host as a missing step with the command that the owner runs.
+If the server answers `app_sign_in_required` or `insufficient_user_authentication` when the command makes the host, and the command cannot ask the owner to confirm it in a browser (`cli/hosts-install-confirm`), then the CLI MUST list the host as a missing step with the command that the owner runs.
 
 **Reason:** only a person can confirm that it is them.
 

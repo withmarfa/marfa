@@ -1576,10 +1576,15 @@ impl Tagged {
 
     fn host_installer(self) -> Result<HostInstaller, CliError> {
         let release = &self.release;
+        let unchanged = if release.quiet {
+            ""
+        } else {
+            " Nothing was changed."
+        };
         let sums = release.get(CHECKSUMS)?;
         let proof = release.published(PROOF)?.ok_or_else(|| {
             release.unproven(format!(
-                "it publishes no {PROOF}, GitHub's proof of who built it. Nothing was changed."
+                "it publishes no {PROOF}, GitHub's proof of who built it.{unchanged}"
             ))
         })?;
         let refused = |file: &str, refused: &marfa_proof::Refused| {
@@ -1588,7 +1593,7 @@ impl Tagged {
             } else {
                 "The release may have been altered."
             };
-            release.unproven(format!("{file}: {refused} {advice} Nothing was changed."))
+            release.unproven(format!("{file}: {refused} {advice}{unchanged}"))
         };
         let checksums_sha256 = hex::encode(Sha256::digest(&sums));
         let proven = marfa_proof::check(

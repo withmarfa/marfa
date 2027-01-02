@@ -419,6 +419,12 @@ describe("a new plugin's first run", () => {
     ]);
     const said = await here.withKey().at(other).run(TODOIST);
     expect(said.stderr).toContain("syncs only while it's awake");
+    const typed = await here
+      .withKey()
+      .runAtTerminal(TODOIST, TOKEN, { prompt: TOKEN_PROMPT });
+    expect(typed.code, typed.stdout).toBe(6);
+    expect(typed.stdout).toContain("hosts install");
+    expect(typed.stdout).not.toContain("Nothing was changed");
     expect(await hosts()).toHaveLength(0);
   });
 
@@ -614,6 +620,54 @@ describe("a new plugin's first run", () => {
     const told = await cli.run(TODOIST);
     expect(told.code, told.stderr).toBe(6);
     expect(told.stdout + told.stderr).not.toContain(where);
+  });
+
+  it("finds out before it asks that this computer can't be the host, and lists the command that makes it one", async () => {
+    const bare = new Computer();
+    bare.tool("launchctl", "exit 112");
+    bare.tool("systemctl", "exit 1");
+    const needs = async (cli: Cli, flag: string) => {
+      const listed = await cli.run(["--json", ...TODOIST]);
+      expect(listed.code, listed.stderr).toBe(6);
+      const { missing } = JSON.parse(listed.stdout) as Answered;
+      expect(missing).toMatchObject([
+        { step: "setting", setting: "todoist_api_token" },
+        {
+          step: "host",
+          command: `marfa --socket ${server.controlSocket} hosts install ${flag}`,
+        },
+      ]);
+      expect(listed.stdout).not.toContain("this command again with");
+      expect(listed.stdout + listed.stderr).not.toContain(
+        "Nothing was changed",
+      );
+    };
+    await needs(bare.onSocket(), "--no-service");
+    const typed = await bare
+      .onSocket()
+      .runAtTerminal(TODOIST, TOKEN, { prompt: TOKEN_PROMPT });
+    expect(typed.code, typed.stdout).toBe(6);
+    const said = typed.stdout.indexOf("This computer can't run Todoist yet");
+    expect(said).toBeGreaterThan(-1);
+    expect(said).toBeLessThan(typed.stdout.indexOf(TOKEN_PROMPT));
+    expect(typed.stdout).toContain("hosts install --no-service");
+    const silent = await bare.onSocket().runAtTerminal(TODOIST, "");
+    expect(silent.code, silent.stdout).toBe(6);
+    expect(silent.stdout).not.toContain("This computer can't run Todoist yet");
+    expect(await hosts()).toEqual([]);
+
+    await owner.setConnectorSettings("todoist", { todoist_api_token: null });
+    const linked = new Computer();
+    await linked.onSocket().json(["hosts", "install", "Studio"]);
+    await owner.removeConnectorHost((await hosts())[0]!.id);
+    await needs(linked.onSocket(), "--replace");
+    // The installer alone finds a link whose program is gone.
+    rmSync(join(linked.home, ".local"), { recursive: true });
+    await needs(linked.onSocket(), "--replace");
+    expect(await hosts()).toEqual([]);
+    await linked.onSocket().json(["hosts", "install", "Studio", "--replace"]);
+    const ready = await linked.onSocket().run(["--json", ...TODOIST]);
+    expect((JSON.parse(ready.stdout) as Answered).missing).toHaveLength(1);
   });
 
   it("looks the host up before it installs anything, for an Apple plugin too", async () => {

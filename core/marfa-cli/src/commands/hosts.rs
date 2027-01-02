@@ -174,7 +174,8 @@ pub fn run(
             json: out.json,
             resume,
         };
-        let answer = connector_host::set_up(&wanted, remote, &owner)?;
+        let answer = connector_host::set_up(&wanted, remote, &owner)
+            .map_err(connector_host::NotSetUp::into_error)?;
         return out.report(&answer, set_up_words);
     }
     let remote = &remote;
