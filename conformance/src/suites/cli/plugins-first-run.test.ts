@@ -885,7 +885,7 @@ describe("a plugin that reads a Mac's own apps", () => {
       "In the list, turn on Marfa Apple Bridge. If macOS offers Quit & Reopen, choose it.",
       "this Mac's password or Touch ID",
       "Full Disk Access is allowed.",
-      "To make changes in Reminders, Apple Reminders needs the permission Reminders. To go on without it, press Return",
+      "To make changes in Reminders, Apple Reminders needs the permission Reminders. To let Apple Reminders only read, press Return.",
     ])
       expect(stopped.stdout).toContain(said);
     const toThere = [
@@ -995,7 +995,7 @@ describe("a plugin that reads a Mac's own apps", () => {
     ]);
     expect(ran.code, ran.stdout).toBe(0);
     expect(ran.stdout).toContain(
-      "Without Reminders, Apple Reminders only reads Reminders",
+      "Apple Reminders only reads Reminders for now",
     );
     expect(ran.stdout).toContain("now syncs by itself");
   });

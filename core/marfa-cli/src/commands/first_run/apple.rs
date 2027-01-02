@@ -146,7 +146,7 @@ impl Guide<'_> {
                 )));
             }
             self.say(&format!(
-                "{} the Apple bridge, which {} reads this Mac's apps through. This can take a few minutes.",
+                "{} the Apple bridge, a program that reads this Mac's apps for {}. This can take a few minutes.",
                 if held.is_some() { "Updating" } else { "Installing" },
                 self.title
             ));
@@ -221,7 +221,7 @@ impl Guide<'_> {
                 }
                 Answer::Skipped => {
                     self.say(&format!(
-                        "Without {name}, {} only reads {app}. To allow it later, run: {}",
+                        "{} only reads {app} for now. To allow changes later, run: {}",
                         self.title,
                         bridge.command(&format!("allow {permission}"))
                     ));
@@ -263,22 +263,25 @@ impl Guide<'_> {
             )
         } else if state == UNKNOWN {
             (
-                "The bridge can't tell yet whether it has it. This asks for it",
+                "The bridge can't tell yet whether it has it, and this asks for it on this Mac's screen",
                 allow(),
             )
         } else {
-            ("This asks for it", allow())
+            (
+                "Only you can give it, and this asks for it on this Mac's screen",
+                allow(),
+            )
         };
         let skip = if reads {
             ""
         } else {
-            " To go on without it, press Return when the install asks for it at a terminal."
+            " To only read, press Return when the install asks for it at a terminal."
         };
         self.miss(
             "permission",
             None,
             format!(
-                "the permission {}, to {} {app}, which only you can give, on this Mac's screen.{skip} {stands}",
+                "the permission {}, to {} {app}.{skip} {stands}",
                 words(permission),
                 does(reads),
             ),
@@ -297,10 +300,7 @@ impl Guide<'_> {
         let without = if reads {
             String::new()
         } else {
-            format!(
-                " To go on without it, press Return: {} then only reads {app}.",
-                self.title
-            )
+            format!(" To let {} only read, press Return.", self.title)
         };
         self.say(&format!(
             "To {} {app}, {} needs the permission {name}.{without}",
@@ -411,10 +411,7 @@ impl Guide<'_> {
             )));
         }
         drop(signals);
-        self.say(&format!(
-            "The Apple bridge approved {}, and Marfa has its key.",
-            self.title
-        ));
+        self.say(&format!("{} can now use the Apple bridge.", self.title));
         self.done.push("approval");
         Ok(())
     }
