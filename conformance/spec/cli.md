@@ -2978,6 +2978,14 @@ If Marfa does not take the key, then the CLI MUST exit with a failure that says 
 
 **Tests:** `cli/plugins-first-run.test.ts › approves again when Marfa didn't take the key, and not otherwise`.
 
+### `cli/apple-plugin-run-failed`
+
+If the plugin's first run fails, then the CLI MUST print the run's error and the command that goes on, and no command that changes the plugin's settings.
+
+**Reason:** the bridge makes the key, and one typed in its place would stop a plugin that works.
+
+**Tests:** `cli/plugins-first-run.test.ts › approves again when Marfa didn't take the key, and not otherwise`.
+
 ### `cli/apple-plugin-goes-on`
 
 When the command runs again after it stopped, the CLI MUST install no bridge that is there, turn on none that is on, ask for no permission that is granted, and make no second host.

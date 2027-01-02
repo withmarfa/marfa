@@ -749,8 +749,8 @@ impl Guide<'_> {
     fn failure(&self, connector: &Value, run: &Value) -> String {
         let error = run["error"].as_str().unwrap_or("it gave no reason").trim();
         let mut said = format!("{}'s first run failed: {error}", self.title);
-        // A connector's own words often name the command.
-        if !error.contains("marfa plugins ") {
+        // A connector's own words often name the command, and nobody gives a plugin the bridge's key by hand.
+        if !needs_bridge(connector) && !error.contains("marfa plugins ") {
             let secrets = connector["settings"]
                 .as_array()
                 .into_iter()

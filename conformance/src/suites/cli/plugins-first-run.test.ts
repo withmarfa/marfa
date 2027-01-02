@@ -1142,8 +1142,15 @@ describe("a plugin that reads a Mac's own apps", () => {
         firstRun(mac, "apple-reminders", context.signal, error),
       ]);
       expect(ran.code, ran.stderr).toBe(error === undefined ? 0 : 1);
+      return ran;
     };
-    await ended("The bridge isn't running.");
+    const failed = await ended(
+      "Reminders has no data on this Mac yet. Open Reminders once.",
+    );
+    expect(failed.stderr).toContain("Open Reminders once");
+    expect(failed.stderr).toContain("Then run this again:");
+    expect(failed.stderr).not.toContain("To change what it was given");
+    expect(failed.stderr).not.toContain(KEY_SETTING);
     await ended();
     expect(mac.keys).toHaveLength(2);
     expect(await keyInMarfa(mac, "apple-reminders")).toBe(mac.keys[1]);
