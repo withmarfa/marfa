@@ -1869,7 +1869,7 @@ marfa plugins settings [OPTIONS] <NAME>
 
 ### marfa plugins secret
 
-Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, or clear it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
+Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, where a setting that holds many lines ends at an empty one, or clear it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
 
 ```text
 marfa plugins secret [OPTIONS] <NAME> <SETTING>

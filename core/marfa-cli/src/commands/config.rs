@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 use super::BodySource;
 use crate::error::CliError;
-use crate::held_signals::HeldSignals;
+use crate::hidden;
 use crate::macos_access;
 use crate::output::Printer;
 use crate::remote::Remote;
@@ -133,61 +133,18 @@ pub fn check_address_request(body: serde_json::Value) -> Request {
     Request::post(&["config", "address-check"]).json(body)
 }
 
-/// A secret typed at the terminal and not shown, or `None` for an empty answer. One of several lines ends with an empty line.
-pub(crate) fn hidden_value(label: &str, multiline: bool) -> Result<Option<String>, CliError> {
-    // `rpassword` hides what is typed only once it has printed its prompt, and shows it again between two lines. The signals are held so that Ctrl-C puts the terminal back before it ends the process.
-    let signals = HeldSignals::hold();
-    let _hidden = NoEcho::hold()?;
-    let end = if multiline {
-        ", ending with an empty line"
-    } else {
-        ""
-    };
-    let mut prompt = format!("{label} (hidden as you type{end}): ");
-    let mut lines = Vec::new();
-    loop {
-        let line = rpassword::prompt_password(&prompt)?;
-        let ended = line.is_empty();
-        if !ended {
-            lines.push(line);
-        }
-        if ended || !multiline || signals.arrived() {
-            return Ok((!lines.is_empty()).then(|| lines.join("\n")));
-        }
-        prompt.clear();
-    }
-}
-
-struct NoEcho(libc::termios);
-
-impl NoEcho {
-    fn hold() -> std::io::Result<NoEcho> {
-        // SAFETY: `before` is written by `tcgetattr` before it is read.
-        unsafe {
-            let mut before: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(libc::STDIN_FILENO, &mut before) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            let mut quiet = before;
-            quiet.c_lflag &= !(libc::ECHO | libc::ICANON);
-            if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &quiet) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(NoEcho(before))
-        }
-    }
-}
-
-impl Drop for NoEcho {
-    fn drop(&mut self) {
-        // SAFETY: the settings are those `tcgetattr` gave.
-        unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.0) };
-    }
-}
-
-pub(crate) fn secret_value(name: &str) -> Result<String, CliError> {
+/// A secret's value, of several lines where `many`.
+pub(crate) fn secret_value(name: &str, many: bool) -> Result<String, CliError> {
     if std::io::stdin().is_terminal() {
-        return Ok(rpassword::prompt_password(format!("Value for {name}: "))?);
+        let value = if many {
+            hidden::lines(&format!("Value for {name}, which can have many lines."))?
+        } else {
+            hidden::line(&format!("Value for {name}"))?
+        };
+        if value.is_empty() {
+            return Err(CliError::Usage(format!("{name} needs a value")));
+        }
+        return Ok(value);
     }
     let mut text = String::new();
     std::io::stdin().take(65_537).read_to_string(&mut text)?;
@@ -258,7 +215,7 @@ fn one_setting(name: &str, value: Option<&str>, listing: &Value) -> Result<Value
                  send it on standard input or run the command with no value to be asked"
             )));
         }
-        Value::String(secret_value(name)?)
+        Value::String(secret_value(name, false)?)
     } else {
         let value = value.ok_or_else(|| {
             CliError::Usage(format!(

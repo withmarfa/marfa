@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -42,6 +43,7 @@ let key: string;
 const TODOIST = ["plugins", "install", "todoist"];
 const TOKEN = "a-token-nobody-prints";
 const TOKEN_PROMPT = "Todoist API token";
+const PLUGINS = ["todoist", "google-tasks", "apple-reminders", "rss"];
 
 class Computer extends HostComputer {
   constructor() {
@@ -84,7 +86,7 @@ beforeAll(async () => {
   expect(made.status, JSON.stringify(made.error)).toBe(201);
   key = made.data.key!;
   mirror.files = { ...GENUINE, "plugins.json": released("plugins.json") };
-  for (const name of ["todoist", "google-tasks", "apple-reminders"])
+  for (const name of PLUGINS)
     mirror.files[`${name}.plugin.json`] = released(`${name}.plugin.json`);
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -94,8 +96,7 @@ afterAll(async () => {
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterEach(async () => {
-  for (const name of ["todoist", "google-tasks", "apple-reminders"])
-    await owner.removePlugin(name);
+  for (const name of PLUGINS) await owner.removePlugin(name);
   for (const { id } of await hosts()) await owner.removeConnectorHost(id);
 });
 
@@ -135,14 +136,7 @@ async function runWhenAsked(
     },
     signal,
   );
-  const minted = await host.mintConnectorKey(plugin);
-  expect(minted.status, JSON.stringify(minted.error)).toBe(201);
-  const connector = new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: minted.data.key,
-  });
-  const registered = await connector.registerConnector({ name: plugin });
-  expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+  const { client: connector } = await startedOn(host, plugin);
   for (const item of items) {
     const made = await connector.createItem(item);
     expect(made.status, JSON.stringify(made.error)).toBe(201);
@@ -167,6 +161,22 @@ async function runWhenAsked(
     ...(error === undefined ? {} : { error }),
   });
   expect(reported.status, JSON.stringify(reported.error)).toBe(201);
+}
+
+/** A connector's own client, registered as its host starts it. */
+async function startedOn(
+  host: MarfaClient,
+  plugin: string,
+): Promise<{ client: MarfaClient; id: string }> {
+  const minted = await host.mintConnectorKey(plugin);
+  expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+  const client = new MarfaClient({
+    baseUrl: server.apiUrl,
+    apiKey: minted.data.key,
+  });
+  const registered = await client.registerConnector({ name: plugin });
+  expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+  return { client, id: registered.data.id };
 }
 
 const task = (title: string) => ({
@@ -524,6 +534,40 @@ describe("a new plugin's first run", () => {
     expect(bare.code, bare.stdout).toBe(0);
     expect(bare.stdout).not.toContain(TOKEN_PROMPT);
     expect((await owner.getPlugin("todoist")).data.connector_host).toBeNull();
+  });
+
+  it("takes a pasted list whole at a hidden prompt, a blank line in it too, and leaves the shell nothing to run", async (context) => {
+    const studio = await runningHost("Studio");
+    const cli = new Computer().withKey();
+    const feeds = ["one", "two"].map(
+      (name) => `https://${name}.example/feed?token=${randomUUID()}`,
+    );
+    for (const how of ["pasted", "pasted unmarked"] as const) {
+      await owner.removePlugin("rss");
+      const [ran] = await Promise.all([
+        cli.runInShell(
+          ["plugins", "install", "rss"],
+          [
+            ["Feeds, one on each line", `${feeds.join("\n\n")}\n`, how],
+            ["", ""],
+          ],
+        ),
+        runWhenAsked(studio.client, "rss", context.signal, []),
+      ]);
+      expect(ran.code, ran.stdout).toBe(0);
+      for (const feed of feeds) expect(ran.stdout).not.toContain(feed);
+      expect(ran.stdout).toContain(
+        "What you type isn't shown. To finish, press Return on an empty line.",
+      );
+      const { client, id } = await startedOn(studio.client, "rss");
+      const own = (await client.readOwnConnectorSettings(id)).data as {
+        settings: { name: string; value: unknown }[];
+      };
+      expect(
+        own.settings.find(({ name }) => name === "rss_feeds")?.value,
+        how,
+      ).toBe(feeds.join("\n\n"));
+    }
   });
 
   it("installs nothing for a key that cannot manage connectors", async () => {

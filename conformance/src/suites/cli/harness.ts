@@ -51,6 +51,11 @@ const INHERITED = [
   "MARFA_TEST_FAULT",
 ];
 
+/** How an answer reaches the terminal: typed with Return after it, pasted as a terminal pastes, or pasted by one that marks no paste. */
+export type Given = "typed" | "pasted" | "pasted unmarked";
+
+export type Step = [waitFor: string, answer: string, how?: Given];
+
 const TERMINAL = `
 import json, os, pty, sys
 steps, unread, argv = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3:]
@@ -61,7 +66,13 @@ if pid == 0:
         os.close(gone)
         os.dup2(out, 1)
     os.execv(argv[0], argv)
-seen = b""
+seen = screen = b""
+def given(text, how="typed"):
+    if how == "typed":
+        return text + "\\r"
+    text = text.replace("\\n", "\\r")
+    marks = screen.rfind(b"\\x1b[?2004h") > screen.rfind(b"\\x1b[?2004l")
+    return f"\\x1b[200~{text}\\x1b[201~" if how == "pasted" and marks else text
 while True:
     try:
         data = os.read(fd, 4096)
@@ -71,8 +82,9 @@ while True:
         break
     os.write(1, data)
     seen += data
-    if steps and steps[0][0].encode() in seen:
-        os.write(fd, (steps.pop(0)[1] + "\\n").encode())
+    screen += data
+    while steps and steps[0][0].encode() in seen:
+        os.write(fd, given(*steps.pop(0)[1:]).encode())
         seen = b""
 _, status = os.waitpid(pid, 0)
 sys.exit(os.waitstatus_to_exitcode(status))
@@ -282,12 +294,41 @@ export class Cli {
       /** The text the answer is typed after. */
       prompt?: string;
       /** Each later answer, after the text it waits for. */
-      then?: [prompt: string, answer: string][];
+      then?: Step[];
       /** Called with all the text so far each time more arrives. */
       onText?: (text: string) => void;
       /** Standard output goes to a pipe nobody reads, and the rest stays at the terminal. */
       unread?: boolean;
     } = {},
+  ): Promise<Outcome> {
+    return this.atTerminal(
+      [this.binary, ...this.args(args)],
+      [[options.prompt ?? "[y/N]", answer], ...(options.then ?? [])],
+      options,
+    );
+  }
+
+  // `marfa` is typed at a shell's own prompt, so what it leaves unread reaches that shell.
+  async runInShell(args: string[], steps: Step[]): Promise<Outcome> {
+    const prompt = "shell-is-ready> ";
+    const line = [this.binary, ...this.args(args)]
+      .map((word) => `'${word}'`)
+      .join(" ");
+    return this.atTerminal(
+      ["/bin/sh", "-i"],
+      [[prompt, line], ...steps, [prompt, "exit"]],
+      { env: { PS1: prompt, HISTFILE: "", ENV: undefined } },
+    );
+  }
+
+  private async atTerminal(
+    argv: string[],
+    steps: Step[],
+    options: {
+      onText?: (text: string) => void;
+      unread?: boolean;
+      env?: NodeJS.ProcessEnv;
+    },
   ): Promise<Outcome> {
     const child = spawn(
       "python3",
@@ -295,16 +336,12 @@ export class Cli {
         "-I",
         "-c",
         TERMINAL,
-        JSON.stringify([
-          [options.prompt ?? "[y/N]", answer],
-          ...(options.then ?? []),
-        ]),
+        JSON.stringify(steps),
         options.unread === true ? "unread" : "read",
-        this.binary,
-        ...this.args(args),
+        ...argv,
       ],
       {
-        env: { ...this.env(), NO_COLOR: "1", TERM: "xterm" },
+        env: { ...this.env(), NO_COLOR: "1", TERM: "xterm", ...options.env },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );

@@ -9,6 +9,7 @@ use super::connector_host::{self, Owner, SetUp};
 use super::hosts::Held;
 use super::plugins;
 use crate::error::{CliError, Exit};
+use crate::hidden;
 use crate::output::{Printer, printable};
 use crate::remote::request::Request;
 use crate::remote::{Named, Remote};
@@ -321,8 +322,12 @@ impl Guide<'_> {
             .collect();
         loop {
             let value = if setting["secret"] == true {
-                let multiline = setting["multiline"] == true;
-                Ok(super::config::hidden_value(&label, multiline)?.map(Value::String))
+                let value = if setting["multiline"] == true {
+                    hidden::lines(&format!("{label}, one on each line."))?
+                } else {
+                    hidden::line(&label)?
+                };
+                Ok((!value.is_empty()).then_some(Value::String(value)))
             } else {
                 let hint = match setting["kind"].as_str() {
                     Some("boolean") => " (true or false)".to_string(),

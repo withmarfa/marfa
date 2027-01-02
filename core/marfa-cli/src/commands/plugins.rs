@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -49,7 +50,7 @@ pub enum PluginsCommand {
     Assign(AssignArgs),
     /// A plugin connector's settings, each with its value or default, or set some with `--set` and clear some with `--clear`, in one request. A secret is listed as set or not, never shown, and set with `marfa plugins secret`. Requires `connectors.manage`.
     Settings(SettingsArgs),
-    /// Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, or clear it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
+    /// Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, where a setting that holds many lines ends at an empty one, or clear it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
     Secret(SecretArgs),
     /// Pause a plugin's connector: it stops itself and its host does not start it, and a run asked for is dropped. Marfa still takes its writes, so a run under way finishes. Requires `connectors.manage`.
     Pause {
@@ -407,13 +408,16 @@ pub fn run(
                     args.setting
                 )));
             }
+            let remote = remote()?;
             let value = if args.clear {
                 Value::Null
             } else {
-                Value::String(super::config::secret_value(&args.setting)?)
+                let many = std::io::stdin().is_terminal()
+                    && takes_many_lines(&remote, &args.name, &args.setting)?;
+                Value::String(super::config::secret_value(&args.setting, many)?)
             };
             let body = Value::Object(serde_json::Map::from_iter([(args.setting.clone(), value)]));
-            let answer = remote()?.json(&update_settings_request(&args.name, body))?;
+            let answer = remote.json(&update_settings_request(&args.name, body))?;
             let done = if args.clear { "cleared" } else { "set" };
             return out.report(&answer, |_| {
                 format!("{done} {} for {}", args.setting, args.name)
@@ -449,6 +453,15 @@ pub fn run(
         PluginsCommand::Interval(args) => control_said(&remote, &args.name, answer, out),
         _ => out.value(&answer),
     }
+}
+
+fn takes_many_lines(remote: &Remote, plugin: &str, name: &str) -> Result<bool, CliError> {
+    let listing = remote.json(&settings_request(plugin))?;
+    let settings = listing["settings"].as_array();
+    Ok(settings.is_some_and(|all| {
+        all.iter()
+            .any(|one| one["name"] == name && one["multiline"] == true)
+    }))
 }
 
 fn list(remote: &Remote, out: &Printer) -> Result<(), CliError> {

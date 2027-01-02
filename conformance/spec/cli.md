@@ -1810,6 +1810,46 @@ If standard output is closed where `marfa items import` or `rows import` would a
 
 **Tests:** `cli/items-transfer.test.ts › saves nothing and cancels the transfer where it would ask about a preview nothing reads`.
 
+## Prompts that hide what is typed
+
+A hidden prompt asks at the terminal for a secret, a password or a code. It takes one line, or many for a connector's setting whose `multiline` is `true`. A terminal that marks a paste says where pasted text starts and ends once a program turns bracketed paste on.
+
+### `cli/hidden-prompt-says`
+
+When the CLI asks at a hidden prompt, the CLI MUST say that what is typed isn't shown.
+
+**Tests:** `cli/plugins-first-run.test.ts › takes a pasted list whole at a hidden prompt, a blank line in it too, and leaves the shell nothing to run`.
+
+### `cli/hidden-prompt-paste`
+
+While a hidden prompt that takes many lines waits at a terminal that marks a paste, the CLI MUST take everything that is pasted as part of the answer, empty lines included.
+
+**Reason:** a pasted list often holds empty lines, and an answer that ended at one would lose the rest.
+
+**Tests:** `cli/plugins-first-run.test.ts › takes a pasted list whole at a hidden prompt, a blank line in it too, and leaves the shell nothing to run`, `cli/connector-settings.test.ts › gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line`.
+
+### `cli/hidden-prompt-ends`
+
+When an empty line arrives at a hidden prompt that takes many lines and other input follows it at once, the CLI MUST NOT end the answer there.
+
+**Reason:** a terminal that marks no paste sends a pasted list as if it were typed, and a person who ends the answer types nothing at once after it.
+
+**Tests:** `cli/plugins-first-run.test.ts › takes a pasted list whole at a hidden prompt, a blank line in it too, and leaves the shell nothing to run`.
+
+### `cli/hidden-prompt-unread`
+
+When a hidden prompt has its answer, the CLI MUST throw away the input that the terminal still holds before it gives the terminal back.
+
+**Reason:** the shell would otherwise run what is left of a paste and keep it in its history, secrets included.
+
+**Tests:** `cli/connector-settings.test.ts › gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line`.
+
+### `cli/hidden-prompt-unread-said`
+
+If the CLI throws away text that followed the line it took at a hidden prompt, then the CLI MUST say that it kept only the first line and threw the rest away.
+
+**Tests:** `cli/connector-settings.test.ts › gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line`.
+
 ## Telemetry
 
 The command line reports a run only as a trace over OTLP, to the collector the standard `OTEL_EXPORTER_OTLP_*` settings name.
@@ -3121,6 +3161,12 @@ If `marfa plugins settings` is given `--set` naming a setting the server answers
 When `marfa plugins secret` is given a plugin and a setting without `--clear`, the CLI MUST read the value from standard input, or from a prompt with no echo when standard input is a terminal, drop one line ending at its end, and send it as text in `PATCH /plugins/{name}/connector/settings`.
 
 **Tests:** `cli/connector-settings.test.ts › sets a secret from standard input without printing it, clears it with --clear, and refuses one given as an argument`.
+
+### `cli/plugins-secret-many`
+
+When `marfa plugins secret` is given a setting whose `multiline` is `true` and standard input is a terminal, the CLI MUST take many lines for it.
+
+**Tests:** `cli/connector-settings.test.ts › gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line`.
 
 ### `cli/plugins-secret-argument`
 

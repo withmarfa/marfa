@@ -79,6 +79,14 @@ async function installed(): Promise<string> {
           secret: true,
           required: true,
         },
+        {
+          name: "feeds",
+          label: "Feeds",
+          kind: "text",
+          secret: true,
+          multiline: true,
+          required: false,
+        },
       ],
     }),
   });
@@ -93,6 +101,21 @@ async function settingOf(name: string, setting: string): Promise<Entry> {
   const read = await owner.getConnectorSettings(name);
   expect(read.status, JSON.stringify(read.error)).toBe(200);
   return (read.data.settings as Entry[]).find((held) => held.name === setting)!;
+}
+
+/** A secret as the connector itself reads it. */
+async function opened(name: string, setting: string): Promise<unknown> {
+  const host = await linkedHost(server, `cli ${fresh()}`);
+  expect((await owner.assignConnector(name, host.id)).status).toBe(200);
+  const connector = await connectorKey(server, host, name);
+  const registered = await connector.client.registerConnector({ name });
+  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+  const own = await connector.client.readOwnConnectorSettings(
+    registered.data.id,
+  );
+  expect(own.status, JSON.stringify(own.error)).toBe(200);
+  return (own.data.settings as Entry[]).find((held) => held.name === setting)
+    ?.value;
 }
 
 /** A CLI whose requests pass a front that keeps the body of each settings PATCH. */
@@ -297,19 +320,7 @@ describe("a connector's settings from the terminal", () => {
     expect(listed.code, listed.stderr).toBe(0);
     expect(listed.stdout + listed.stderr).not.toContain(secret);
 
-    const host = await linkedHost(server, `cli ${fresh()}`);
-    expect((await owner.assignConnector(name, host.id)).status).toBe(200);
-    const connector = await connectorKey(server, host, name);
-    const registered = await connector.client.registerConnector({ name });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    const own = await connector.client.readOwnConnectorSettings(
-      registered.data.id,
-    );
-    expect(own.status, JSON.stringify(own.error)).toBe(200);
-    expect(
-      (own.data.settings as Entry[]).find((held) => held.name === "token")
-        ?.value,
-    ).toBe(secret);
+    expect(await opened(name, "token")).toBe(secret);
 
     const cleared = await cli.run(
       ["plugins", "secret", name, "token", "--clear"],
@@ -319,5 +330,36 @@ describe("a connector's settings from the terminal", () => {
     );
     expect(cleared.code, cleared.stderr).toBe(0);
     expect((await settingOf(name, "token")).set).toBe(false);
+  });
+
+  it("gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line", async () => {
+    const [line, rest] = [`token-${randomUUID()}`, `left-${randomUUID()}`];
+    for (const how of ["pasted", "pasted unmarked"] as const) {
+      const name = await installed();
+      const ran = await cli.runInShell(
+        ["plugins", "secret", name, "token"],
+        [["Value for token", `${line}\n${rest}\n`, how]],
+      );
+      expect(ran.code, ran.stdout).toBe(0);
+      expect(ran.stdout).not.toContain(line);
+      expect(ran.stdout).not.toContain(rest);
+      expect(ran.stdout).toContain(
+        "Only the first line was kept. The rest was thrown away.",
+      );
+      expect(await opened(name, "token"), how).toBe(line);
+    }
+
+    const name = await installed();
+    const many = await cli.runInShell(
+      ["plugins", "secret", name, "feeds"],
+      [
+        ["Value for feeds", `${line}\n\n${rest}\n`, "pasted"],
+        ["", ""],
+      ],
+    );
+    expect(many.code, many.stdout).toBe(0);
+    expect(many.stdout).not.toContain(rest);
+    expect(many.stdout).not.toContain("thrown away");
+    expect(await opened(name, "feeds")).toBe(`${line}\n\n${rest}`);
   });
 });

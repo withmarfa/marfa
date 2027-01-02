@@ -1,4 +1,5 @@
 use crate::error::CliError;
+use crate::hidden;
 use crate::output::Printer;
 use crate::remote::{Remote, request::Request};
 use clap::{Args, Subcommand};
@@ -108,7 +109,7 @@ fn input(stdin: bool) -> Result<Value, CliError> {
         return stdin_object();
     }
     terminal_only()?;
-    Ok(json!({"password":rpassword::prompt_password("New owner password: ")?}))
+    Ok(json!({"password":hidden::line("New owner password")?}))
 }
 
 fn passwords(stdin: bool) -> Result<Value, CliError> {
@@ -116,9 +117,9 @@ fn passwords(stdin: bool) -> Result<Value, CliError> {
         return stdin_object();
     }
     terminal_only()?;
-    let current = rpassword::prompt_password("Current password: ")?;
-    let new = rpassword::prompt_password("New password: ")?;
-    if rpassword::prompt_password("Repeat the new password: ")? != new {
+    let current = hidden::line("Current password")?;
+    let new = hidden::line("New password")?;
+    if hidden::line("Repeat the new password")? != new {
         return Err(CliError::Usage(
             "the two new passwords differ; the password is unchanged".into(),
         ));
@@ -263,7 +264,7 @@ pub fn setup(command: SetupCommand, remote: &Remote, out: &Printer) -> Result<()
                     body["name"] = json!(name);
                 }
                 if !remote.is_local() {
-                    body["code"] = json!(rpassword::prompt_password("Setup code: ")?);
+                    body["code"] = json!(hidden::line("Setup code")?);
                 }
             }
             // The address moves only once the claim's input is gathered, so

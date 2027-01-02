@@ -13,6 +13,7 @@ mod environment;
 mod error;
 mod folders;
 mod held_signals;
+mod hidden;
 mod hint;
 mod interrupt;
 mod keyfile;
