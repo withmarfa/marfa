@@ -110,12 +110,13 @@ struct Guide<'a> {
     missing: Vec<Missing>,
 }
 
+/// `chosen` is the host that `--host` names, after the word it was given as.
 pub fn take(
     with: &Setting,
     remote: Remote,
     bundle: &Value,
     text: String,
-    host: Option<&str>,
+    chosen: Option<(&str, Held)>,
     standing: Standing,
 ) -> Result<Exit, CliError> {
     let plugin = bundle["name"].as_str().unwrap_or_default().to_string();
@@ -123,9 +124,12 @@ pub fn take(
     let connector = &bundle["connector"];
     let prompter = Prompter::new(with.out.json);
     let server = crate::hint::server_words(std::env::args_os());
-    let named = host.map_or_else(String::new, |host| {
-        format!(" --host {}", crate::hint::shell_word(host))
-    });
+    let word = chosen
+        .as_ref()
+        .map(|(word, _)| crate::hint::shell_word(word));
+    let named = word
+        .as_ref()
+        .map_or_else(String::new, |word| format!(" --host {word}"));
     let mut guide = Guide {
         with,
         remote,
@@ -140,10 +144,13 @@ pub fn take(
     };
     if needs_bridge(connector) {
         let mut answer = guide.install(text)?;
-        guide.bridge_left(host);
+        guide.bridge_left(word.as_deref().unwrap_or("<host>"));
         return guide.stop(&mut answer);
     }
-    let runner = guide.runner(host, standing.host.as_deref())?;
+    let runner = match chosen {
+        Some((_, host)) => Runner::Known(host),
+        None => guide.runner(standing.host.as_deref())?,
+    };
     let mut answer = guide.install(text)?;
     let taken = guide.after_install(connector, runner, &standing, &mut answer);
     taken.map_err(|error| match error {
@@ -219,10 +226,7 @@ impl Guide<'_> {
         });
     }
 
-    fn runner(&self, host: Option<&str>, assigned: Option<&str>) -> Result<Runner, CliError> {
-        if let Some(word) = host {
-            return super::hosts::find(&self.remote, word).map(Runner::Known);
-        }
+    fn runner(&self, assigned: Option<&str>) -> Result<Runner, CliError> {
         let hosts = super::hosts::all(&self.remote)?;
         if let Some(id) = assigned {
             let held = hosts.into_iter().find(|host| host.id == id);
@@ -653,8 +657,7 @@ impl Guide<'_> {
         said
     }
 
-    fn bridge_left(&mut self, host: Option<&str>) {
-        let host = host.map_or_else(|| "<host>".into(), crate::hint::shell_word);
+    fn bridge_left(&mut self, host: &str) {
         let (server, plugin) = (self.server.clone(), self.plugin.clone());
         self.miss(
             "host",

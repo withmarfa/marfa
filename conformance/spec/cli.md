@@ -2690,6 +2690,12 @@ If the instance has more than one connector host, the new plugin's connector is 
 
 **Tests:** `cli/plugins-first-run.test.ts › says how to choose between several hosts and changes nothing, and takes the one --host names`.
 
+### `cli/plugins-first-run-unknown-host`
+
+If `--host` names no connector host of the instance, then the CLI MUST exit 1 with `invalid` and send no `POST /plugins`.
+
+**Tests:** `cli/plugins-first-run.test.ts › looks the host up before it installs anything, for an Apple plugin too`.
+
 ### `cli/plugins-first-run-no-host`
 
 Where the instance has no connector host, leaving out a host that a set-up which did not end made (`cli/hosts-install-interrupted`), the CLI MUST set up this computer as one, as `marfa hosts install` does.

@@ -540,22 +540,22 @@ pub fn install(args: &InstallArgs, with: &first_run::Setting) -> Result<Exit, Cl
     let by_name = plugin::is_name(&args.source) && !args.no_setup;
     let text = bundle_for(args, by_name)?;
     let remote = (with.open)()?;
-    if by_name {
-        let bundle: Value = serde_json::from_str(&text)?;
-        if let Some(source) = bundle["connector"]["source"].as_str() {
-            let standing = first_run::Standing::read(&remote, &args.source, source)?;
-            if !standing.is_settled() {
-                let host = args.host.as_deref();
-                return first_run::take(with, remote, &bundle, text, host, standing);
-            }
-        }
-    }
     // Ahead of `POST /plugins`, so a `--host` that names no one host installs nothing.
     let host = args
         .host
         .as_deref()
         .map(|word| super::hosts::find(&remote, word))
         .transpose()?;
+    if by_name {
+        let bundle: Value = serde_json::from_str(&text)?;
+        if let Some(source) = bundle["connector"]["source"].as_str() {
+            let standing = first_run::Standing::read(&remote, &args.source, source)?;
+            if !standing.is_settled() {
+                let chosen = args.host.as_deref().zip(host);
+                return first_run::take(with, remote, &bundle, text, chosen, standing);
+            }
+        }
+    }
     let answer = remote.json(&install_request(text))?;
     installed(&remote, host, answer, with.out)?;
     Ok(Exit::Done)

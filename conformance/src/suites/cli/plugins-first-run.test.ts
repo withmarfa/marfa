@@ -570,6 +570,32 @@ describe("a new plugin's first run", () => {
     }
   });
 
+  it("looks the host up before it installs anything, for an Apple plugin too", async () => {
+    await runningHost("Studio");
+    const cli = new Computer().withKey();
+    for (const plugin of ["apple-reminders", "todoist"]) {
+      const refused = await cli.refused([
+        "plugins",
+        "install",
+        plugin,
+        "--host",
+        "Nowhere",
+      ]);
+      expect(refused.code, plugin).toBe(1);
+      expect(refused.envelope.error.message).toContain("Nowhere");
+      expect((await owner.getPlugin(plugin)).status, plugin).toBe(404);
+    }
+    const known = await cli.run([
+      "plugins",
+      "install",
+      "apple-reminders",
+      "--host",
+      "Studio",
+    ]);
+    expect(known.code, known.stderr).toBe(6);
+    expect(known.stdout).toContain("--host Studio");
+  });
+
   it("installs nothing for a key that cannot manage connectors", async () => {
     await runningHost("Studio");
     const made = await owner.createKey({
