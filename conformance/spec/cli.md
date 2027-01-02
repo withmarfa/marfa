@@ -2642,11 +2642,11 @@ When `marfa plugins install` is given the name of an installed plugin that is no
 
 ### `cli/plugins-first-run-settings-first`
 
-While `GET /plugins/{name}/connector/settings` answers a setting in `missing`, or the connector declares `sign_in` and its `token_setting` is not set, the CLI MUST NOT assign a new plugin's connector to a host.
+While `GET /plugins/{name}/connector/settings` answers a setting in `missing`, or the connector declares `sign_in` and its `token_setting` is not set or the provider refused it (`connectors/access-token-refused`), the CLI MUST NOT assign a new plugin's connector to a host.
 
 **Reason:** an assigned connector starts at once, so its first run has what it needs.
 
-**Tests:** `cli/plugins-first-run.test.ts › asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`, `› shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`.
+**Tests:** `cli/plugins-first-run.test.ts › asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`, `› shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`, `› needs a new sign-in where the service refused the one it has, and assigns no host before it`.
 
 ### `cli/plugins-first-run-asks`
 
@@ -2678,9 +2678,9 @@ If the server answers `400` to a value that a person typed for a setting, then t
 
 ### `cli/plugins-first-run-sign-in`
 
-Where the connector declares `sign_in`, while at a terminal and its `token_setting` is not set, the CLI MUST start the sign-in, print its address and wait for it, as `marfa plugins sign-in --wait` does.
+Where the connector declares `sign_in`, while at a terminal and its `token_setting` is not set or the provider refused it (`connectors/access-token-refused`), the CLI MUST start the sign-in, print its address and wait for it, as `marfa plugins sign-in --wait` does.
 
-**Tests:** `cli/plugins-first-run.test.ts › shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`.
+**Tests:** `cli/plugins-first-run.test.ts › shows what is typed for a setting and not for a secret, asks again for a value Marfa refuses, and takes the person through the service's sign-in, which can end and start again`, `› needs a new sign-in where the service refused the one it has, and assigns no host before it`.
 
 ### `cli/plugins-first-run-sign-in-ended`
 

@@ -17,6 +17,7 @@ import { keepInKeychain, ownKeychain } from "../../utils/keychain.js";
 import { jumpClock, MINUTE_MS } from "../../utils/moved-clock.js";
 import {
   arriveAt,
+  granted,
   runProvider,
   type Provider,
 } from "../../utils/oauth-provider.js";
@@ -712,6 +713,43 @@ describe("a new plugin's first run", () => {
       outcome: "succeeded",
       arrived: null,
     });
+  });
+
+  it("needs a new sign-in where the service refused the one it has, and assigns no host before it", async () => {
+    const studio = await runningHost("Studio");
+    const cli = new Computer().withKey();
+    const install = ["--json", "plugins", "install", "google-tasks"];
+    await cli.run(install);
+    await owner.setConnectorSettings("google-tasks", {
+      google_client_id: "an-id.apps",
+      google_client_secret: "a-client-secret",
+    });
+    await signInTo("google-tasks");
+    await owner.assignConnector("google-tasks", studio.id);
+    const { client, id } = await startedOn(studio.client, "google-tasks");
+    provider.answer = () => ({ status: 400, body: { error: "invalid_grant" } });
+    try {
+      expect((await client.getConnectorAccessToken(id)).status).toBe(409);
+    } finally {
+      provider.answer = granted;
+    }
+    await owner.assignConnector("google-tasks", null);
+
+    const refused = await cli.run(install);
+    expect(refused.code, refused.stderr).toBe(6);
+    expect((JSON.parse(refused.stdout) as Answered).missing).toMatchObject([
+      {
+        step: "sign_in",
+        command: "marfa plugins sign-in google-tasks --wait",
+      },
+    ]);
+    expect(
+      (await owner.getPlugin("google-tasks")).data.connector_host,
+    ).toBeNull();
+    const asked = await cli.runAtTerminal(install.slice(1), "\u0003", {
+      prompt: "state=",
+    });
+    expect(asked.stdout).toContain("Open this address in a browser to sign in");
   });
 
   it("installs nothing for a key that cannot manage connectors", async () => {
