@@ -2,10 +2,9 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Computer, type Target } from "./host-support.js";
 
-// The host's program once its install has run. It reports, updates itself and installs the bridge as `marfa-connector-host` does, and refuses with the code and the words in "refuses update" or "refuses bridge".
+// The host's program once its install has run. It reports and installs the bridge as `marfa-connector-host` does, and refuses with the code and the words in "refuses bridge".
 const HOST = `#!/bin/sh
 root="$HOME/host"; app="$HOME/the bridge.app"
-refuse() { [ ! -f "$HOME/refuses $1" ] || { cut -d' ' -f2- "$HOME/refuses $1" >&2; exit "$(cut -d' ' -f1 "$HOME/refuses $1")"; }; }
 case "$1" in
   status)
     held='"linked":false,"id":null,"name":null,"origin":null,"running":false,"files":"'$root'"'
@@ -14,9 +13,9 @@ case "$1" in
     service="\\"$(cat "$HOME/service" 2>/dev/null || echo off)\\""; [ ! -f "$HOME/old bridge" ] || service=null
     [ ! -d "$app" ] || bridge='{"version":"0.0.8","path":"'$app'","signed_by_withmarfa":true,"service":'$service',"running":true,"newest":null,"update_error":null}'
     if [ -f "$HOME/old host" ]; then echo "{$held}"; else echo "{$held,\\"bridge\\":$bridge}"; fi ;;
-  update) echo "host update" >> "$HOME/log"; refuse update; rm -f "$HOME/old host" ;;
   bridge)
-    echo "host $*" >> "$HOME/log"; refuse bridge
+    echo "host $*" >> "$HOME/log"
+    [ ! -f "$HOME/refuses bridge" ] || { cut -d' ' -f2- "$HOME/refuses bridge" >&2; exit "$(cut -d' ' -f1 "$HOME/refuses bridge")"; }
     mkdir -p "$app/Contents/MacOS"; cp "$HOME/bridge" "$app/Contents/MacOS/apple-bridge"; rm -f "$HOME/old bridge"
     echo '{"release":"0.0.8","newest":"0.0.8","updated":true}' ;;
   *) exit 2 ;;

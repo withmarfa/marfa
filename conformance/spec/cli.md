@@ -2856,21 +2856,21 @@ Where this Mac has no Apple bridge, or one that is too old to say how it stands 
 
 **Reason:** the host checks who built the bridge, and updates one that an app installed in place.
 
-**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› gives the host's or the bridge's own reason when the bridge can't be installed, updates a host or a bridge that is too old, and goes on once it can`.
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› gives the host's or the bridge's own reason when the bridge can't be installed, updates a bridge that is too old, and goes on once it can`.
 
-### `cli/apple-plugin-host-updated`
+### `cli/apple-plugin-host-too-old`
 
-Where `marfa-connector-host status --json` has no `bridge` field, the CLI MUST run `marfa-connector-host update` before it has the bridge installed.
+If `marfa-connector-host status --json` has no `bridge` field, then the CLI MUST exit 1 with `apple_bridge`, saying that the host is too old and giving `marfa-connector-host update` and the command that goes on.
 
 **Reason:** an older host cannot install the bridge.
 
-**Tests:** `cli/plugins-first-run.test.ts › gives the host's or the bridge's own reason when the bridge can't be installed, updates a host or a bridge that is too old, and goes on once it can`.
+**Tests:** `cli/plugins-first-run.test.ts › gives the host's or the bridge's own reason when the bridge can't be installed, updates a bridge that is too old, and goes on once it can`.
 
 ### `cli/apple-plugin-bridge-fails`
 
-If the connector host cannot update itself or install the bridge, then the CLI MUST exit 1 with `apple_bridge`, giving the program's own reason and the command that goes on.
+If the connector host cannot install the bridge, then the CLI MUST exit 1 with `apple_bridge`, giving the program's own reason and the command that goes on.
 
-**Tests:** `cli/plugins-first-run.test.ts › gives the host's or the bridge's own reason when the bridge can't be installed, updates a host or a bridge that is too old, and goes on once it can`.
+**Tests:** `cli/plugins-first-run.test.ts › gives the host's or the bridge's own reason when the bridge can't be installed, updates a bridge that is too old, and goes on once it can`.
 
 ### `cli/apple-plugin-bridge-on`
 
@@ -2884,7 +2884,7 @@ If the Apple bridge is turned off in Login Items, then the CLI MUST list it as a
 
 **Reason:** only the person can turn it on there.
 
-**Tests:** `cli/plugins-first-run.test.ts › gives the host's or the bridge's own reason when the bridge can't be installed, updates a host or a bridge that is too old, and goes on once it can`.
+**Tests:** `cli/plugins-first-run.test.ts › gives the host's or the bridge's own reason when the bridge can't be installed, updates a bridge that is too old, and goes on once it can`.
 
 ### `cli/apple-plugin-permissions`
 

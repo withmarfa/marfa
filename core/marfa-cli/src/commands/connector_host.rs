@@ -1,4 +1,4 @@
-//! The connector host program on this computer: setting it up for a Marfa, reading which host it is, having it update itself and the Apple bridge, and removing it.
+//! The connector host program on this computer: setting it up for a Marfa, reading which host it is, having it install the Apple bridge, and removing it.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -24,8 +24,8 @@ const STATUS_LIMIT: Duration = Duration::from_secs(30);
 const SCRIPT_LIMIT: Duration = Duration::from_secs(15 * 60);
 // The program itself waits up to 75 seconds for a running host to stop.
 const UNINSTALL_LIMIT: Duration = Duration::from_secs(3 * 60);
-// Each downloads a release first. The bridge's own install can then take 4 minutes (withmarfa/plugins 0.0.72, `host/README.md`).
-const UPDATE_LIMIT: Duration = Duration::from_secs(15 * 60);
+// It downloads a release first. The bridge's own install can then take 4 minutes (withmarfa/plugins 0.0.72, `host/README.md`).
+const BRIDGE_LIMIT: Duration = Duration::from_secs(15 * 60);
 const STOP_GRACE: Duration = Duration::from_secs(5);
 // What the script exits with over a linked host, from withmarfa/plugins 0.0.71.
 const LINKED_EXIT: i32 = 73;
@@ -434,37 +434,29 @@ pub fn linked() -> Result<Option<Linked>, CliError> {
     }
 }
 
-/// The Apple bridge on this Mac, or `None` where there is none. A program too old to know the bridge is updated first, which `updating` announces.
-pub fn bridge(updating: impl FnOnce()) -> Result<Option<HeldBridge>, CliError> {
-    let told = || Ok::<_, CliError>(status()?.and_then(|status| status.bridge));
-    if let Some(bridge) = told()? {
-        return Ok(bridge);
-    }
-    updating();
-    let refused = |why: String| {
-        CliError::AppleBridge(format!(
-            "the connector host on this Mac is too old to install the Apple bridge, and it could not be updated: {why}"
-        ))
-    };
-    drive(&["update"]).map_err(refused)?;
-    told()?.ok_or_else(|| refused("the newest release doesn't know the bridge either".into()))
+/// The Apple bridge on this Mac, or `None` where there is none.
+pub fn bridge() -> Result<Option<HeldBridge>, CliError> {
+    status()?.and_then(|status| status.bridge).ok_or_else(|| {
+        CliError::AppleBridge(
+            "the connector host on this Mac is too old to look after the Apple bridge".into(),
+        )
+        .with("To update it, run: marfa-connector-host update")
+    })
 }
 
 /// Has the program install the newest Apple bridge, or update the one here in place. It turns none on.
 pub fn install_bridge() -> Result<(), CliError> {
-    drive(&["bridge", "install", "--json"]).map_err(|why| {
+    let failed = |why: String| {
         CliError::AppleBridge(format!("the Apple bridge could not be installed: {why}"))
-    })
-}
-
-fn drive(args: &[&str]) -> Result<(), String> {
-    let mut command = Command::new(program().ok_or("its program is no longer installed")?);
-    command.args(args);
-    let ran = run(command, UPDATE_LIMIT).map_err(|error| error.to_string())?;
+    };
+    let program = program().ok_or_else(|| failed("the connector host's program is gone".into()))?;
+    let mut command = Command::new(program);
+    command.args(["bridge", "install", "--json"]);
+    let ran = run(command, BRIDGE_LIMIT)?;
     if ran.succeeded() {
         Ok(())
     } else {
-        Err(ran.reason(UPDATE_LIMIT))
+        Err(failed(ran.reason(BRIDGE_LIMIT)))
     }
 }
 

@@ -1044,13 +1044,14 @@ describe("a plugin that reads a Mac's own apps", () => {
     expect(JSON.stringify(own)).toContain("the key that works");
   });
 
-  it("gives the host's or the bridge's own reason when the bridge can't be installed, updates a host or a bridge that is too old, and goes on once it can", async () => {
+  it("gives the host's or the bridge's own reason when the bridge can't be installed, updates a bridge that is too old, and goes on once it can", async () => {
     const mac = new Mac(target());
     mac.grant("full-disk-access", "reminders");
     mac.write("old host");
     const cli = mac.onSocket().withEnv({ MARFA_TEST_FIRST_RUN_MS: "500" });
-    const fails = async (what: string, refusal: string, done: string) => {
-      mac.write(`refuses ${what}`, refusal);
+    const install = "host bridge install --json";
+    const fails = async (refusal: string) => {
+      mac.write("refuses bridge", refusal);
       const said = await cli.refused(REMINDERS);
       expect(said.code).toBe(1);
       expect(said.envelope.error.code).toBe("apple_bridge");
@@ -1058,17 +1059,23 @@ describe("a plugin that reads a Mac's own apps", () => {
         refusal.slice(refusal.indexOf(" ") + 1),
       );
       expect(said.envelope.error.message).toContain("To go on from there, run");
-      expect(mac.log.at(-1)).toBe(done);
-      mac.remove(`refuses ${what}`);
+      expect(mac.log.at(-1)).toBe(install);
+      mac.remove("refuses bridge");
     };
-    await fails("update", "1 GitHub didn't answer the host.", "host update");
-    const install = "host bridge install --json";
+    const old = await cli.refused(REMINDERS);
+    expect(old.envelope.error.code).toBe("apple_bridge");
+    expect(old.envelope.error.message).toMatch(
+      /too old.*marfa-connector-host update\n.*To go on from there, run: marfa/s,
+    );
+    expect(mac.log).toEqual([]);
+    mac.remove("old host");
+
     for (const refusal of [
       "1 GitHub didn't answer.",
       "76 It did not start, so the previous version is back.",
       "77 The proof doesn't hold.",
     ]) {
-      await fails("bridge", refusal, install);
+      await fails(refusal);
       mac.write("old bridge");
     }
 

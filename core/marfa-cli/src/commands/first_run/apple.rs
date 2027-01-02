@@ -156,9 +156,7 @@ impl Guide<'_> {
     fn installed_bridge(&mut self) -> Result<Bridge, CliError> {
         let mut installed = false;
         loop {
-            let held = connector_host::bridge(|| {
-                self.say("Updating the connector host on this Mac, which is too old to install the Apple bridge.");
-            })?;
+            let held = connector_host::bridge()?;
             if let Some(held) = held.as_ref().filter(|held| held.service.is_some()) {
                 let bridge = Bridge::of(held);
                 if bridge.status()?.plugin(&self.plugin).is_some() {
