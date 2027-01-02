@@ -1024,7 +1024,7 @@ describe("a plugin that reads a Mac's own apps", () => {
     expect(listed).not.toContain("apple-bridge' allow");
   });
 
-  it("changes nothing where another host runs the plugin, where --host names another, and on a computer that can't run the bridge", async (context) => {
+  it("changes nothing where another host has the plugin and no run has succeeded, where --host names another, and on a computer that can't run the bridge", async () => {
     const studio = await runningHost("Studio");
     const mac = new Mac(target());
     const refused = async (cli: Cli, args: string[], code: string) => {
@@ -1058,12 +1058,51 @@ describe("a plugin that reads a Mac's own apps", () => {
     await owner.assignConnector("apple-reminders", studio.id);
     const before = (await owner.getPlugin("apple-reminders")).data;
     const assigned = await refused(mac.onSocket(), REMINDERS, "apple_bridge");
-    expect(assigned).toContain("already runs on the connector host Studio");
+    expect(assigned).toContain("is set up on the connector host Studio");
     expect(assigned).toContain("plugins install apple-reminders --no-setup");
+    expect((await owner.getPlugin("apple-reminders")).data).toEqual(before);
+  });
+
+  it("updates a plugin that another computer's host runs, from any computer, and says which host that is", async (context) => {
+    const studio = await runningHost("Studio");
+    await runningHost("The attic");
+    const mac = new Mac(target());
+    await mac.withKey().run([...REMINDERS, "--no-setup"]);
+    await owner.setConnectorSettings("apple-reminders", {
+      [KEY_SETTING]: "the key that works",
+    });
+    await owner.assignConnector("apple-reminders", studio.id);
     await owner.controlConnector("apple-reminders", "run");
     await runWhenAsked(studio.client, "apple-reminders", context.signal, []);
-    await refused(mac.onSocket(), REMINDERS, "apple_bridge");
-    expect((await owner.getPlugin("apple-reminders")).data).toEqual(before);
+
+    for (const [version, movable] of [
+      ["27.0", true],
+      ["26.4.1", false],
+      ["", false],
+    ] as const) {
+      const computer = new Mac(target(), version);
+      for (const args of [REMINDERS, [...REMINDERS, "--host", "Studio"]]) {
+        const updated = await computer.onSocket().run(args);
+        expect(updated.code, updated.stderr).toBe(0);
+        expect(updated.stdout).toContain("its connector runs on host Studio");
+      }
+      const said = (await computer.onSocket().run(REMINDERS)).stdout;
+      expect(said.includes("plugins assign apple-reminders --none")).toBe(
+        movable,
+      );
+      expect(computer.made).toEqual([]);
+    }
+    const moved = await mac
+      .onSocket()
+      .refused([...REMINDERS, "--host", "The attic"]);
+    expect(moved.envelope.error.code).toBe("apple_bridge");
+    expect(moved.envelope.error.message).toContain("Nothing was changed");
+
+    expect(mac.made).toEqual([]);
+    expect(await hosts()).toHaveLength(2);
+    expect((await owner.getPlugin("apple-reminders")).data.connector_host).toBe(
+      studio.id,
+    );
     const { client, id } = await startedOn(studio.client, "apple-reminders");
     const own = (await client.readOwnConnectorSettings(id)).data;
     expect(JSON.stringify(own)).toContain("the key that works");

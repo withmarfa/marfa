@@ -31,46 +31,32 @@ pub fn needs_bridge(connector: &Value) -> bool {
         .is_some_and(|settings| settings.iter().any(|one| one["name"] == KEY_SETTING))
 }
 
-/// Refuses an install of a plugin that another computer's host runs, whose key only the bridge there takes.
-pub fn refuse_elsewhere(
-    remote: &Remote,
-    bundle: &Value,
-    standing: &Standing,
-) -> Result<(), CliError> {
-    let Some(assigned) = standing.host.as_deref() else {
-        return Ok(());
-    };
-    if connector_host::linked()?.is_some_and(|linked| linked.id == assigned) {
-        return Ok(());
+/// What an update says of the host that runs the plugin, where that is not this computer's.
+pub fn runs_elsewhere(remote: &Remote, plugin: &str, standing: &Standing) -> Option<String> {
+    let assigned = standing.host.as_deref()?;
+    let linked = connector_host::linked().ok()?;
+    if linked.is_some_and(|linked| linked.id == assigned) {
+        return None;
     }
-    let plugin = bundle["name"].as_str().unwrap_or_default();
-    let title = printable(bundle["title"].as_str().unwrap_or(plugin));
-    Err(elsewhere(remote, plugin, &title, assigned)?)
+    let mut said = format!("its connector runs on host {}", name_of(remote, assigned));
+    if let Ok(None) = apple_bridge::cannot_run() {
+        said.push_str(&format!("\n{}", how_to_move(plugin)));
+    }
+    Some(said)
 }
 
-fn elsewhere(
-    remote: &Remote,
-    plugin: &str,
-    title: &str,
-    assigned: &str,
-) -> Result<CliError, CliError> {
-    let name = hosts::all(remote)?
-        .into_iter()
-        .find(|host| host.id == assigned)
-        .map_or_else(|| assigned.to_string(), |host| host.name);
+fn name_of(remote: &Remote, host: &str) -> String {
+    let named = hosts::all(remote)
+        .ok()
+        .and_then(|hosts| hosts.into_iter().find(|held| held.id == host));
+    printable(named.as_ref().map_or(host, |held| &held.name))
+}
+
+fn how_to_move(plugin: &str) -> String {
     let marfa = format!("marfa{}", crate::hint::server_words(std::env::args_os()));
-    let mut hint =
-        format!("To only update the plugin, run: {marfa} plugins install {plugin} --no-setup");
-    if apple_bridge::cannot_run()?.is_none() {
-        hint.push_str(&format!(
-            "\nTo move it to this Mac, run these, with the name of this Mac's own host at the end:\n  {marfa} hosts install\n  {marfa} plugins assign {plugin} --none\n  {marfa} plugins install {plugin} --host <host>"
-        ));
-    }
-    Ok(CliError::AppleBridge(format!(
-        "{title} already runs on the connector host {}, and its key works only with the Apple bridge there. Nothing was changed.",
-        printable(&name)
-    ))
-    .with(&hint))
+    format!(
+        "To move it to this Mac, run these, with this Mac's own host in place of `host`:\n  {marfa} hosts install\n  {marfa} plugins assign {plugin} --none\n  {marfa} plugins install {plugin} --host `host`"
+    )
 }
 
 enum Answer {
@@ -106,12 +92,17 @@ impl Guide<'_> {
         if let Some(assigned) = assigned
             && here.as_deref() != Some(assigned)
         {
-            return Err(elsewhere(
-                &self.remote,
-                &self.plugin,
-                &self.title,
-                assigned,
-            )?);
+            return Err(CliError::AppleBridge(format!(
+                "{} is set up on the connector host {}, and its key works only with the Apple bridge there. Nothing was changed.",
+                self.title,
+                name_of(&self.remote, assigned)
+            ))
+            .with(&format!(
+                "To only update the plugin, run: marfa{} plugins install {} --no-setup\n{}",
+                self.server,
+                self.plugin,
+                how_to_move(&self.plugin)
+            )));
         }
         if let Some(host) = chosen
             && here.as_ref() != Some(&host.id)

@@ -2634,11 +2634,11 @@ If the credential of the command cannot read a type that the new plugin's connec
 
 ### `cli/plugins-first-run-update`
 
-When `marfa plugins install` is given the name of an installed plugin that is not new, without `--host`, the CLI MUST send `POST /plugins` and change no assignment, setting or pause, except where `cli/apple-plugin-elsewhere` refuses it.
+When `marfa plugins install` is given the name of an installed plugin that is not new, without `--host`, the CLI MUST send `POST /plugins` and change no assignment, setting or pause.
 
 **Reason:** an owner updates a plugin whose service broke, and their own choice of host or pause stands.
 
-**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› only updates a plugin that has run a hundred times, though every run Marfa still lists failed`.
+**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› only updates a plugin that has run a hundred times, though every run Marfa still lists failed`, `› updates a plugin that another computer's host runs, from any computer, and says which host that is`.
 
 ### `cli/plugins-first-run-settings-first`
 
@@ -2758,7 +2758,7 @@ Where `--json` is given for a new plugin, the CLI MUST print the answer of `POST
 
 ### `cli/plugins-first-run-failed`
 
-If the run that the command waits for fails, then the CLI MUST exit 1 with `first_run_failed`, printing the run's own `error` and the commands that change what the connector was given.
+If the run that the command waits for fails, then the CLI MUST exit 1 with `first_run_failed`, printing the run's own `error` and, unless `cli/apple-plugin-run-failed` holds, the commands that change what the connector was given.
 
 **Tests:** `cli/plugins-first-run.test.ts › fails with the run's own error, and waits for a new run once the token is changed`.
 
@@ -2818,29 +2818,37 @@ If the plugin is new and this computer is not a Mac on macOS 27 or later, then t
 
 **Reason:** the plugin is of no use on any other computer.
 
-**Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host runs the plugin, where --host names another, and on a computer that can't run the bridge`.
+**Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host has the plugin and no run has succeeded, where --host names another, and on a computer that can't run the bridge`.
 
 ### `cli/apple-plugin-elsewhere`
 
-If the plugin's connector is assigned to a connector host that is not this Mac's own, whether or not the plugin is new, then the CLI MUST exit 1 with `apple_bridge`, naming that host and the command with `--no-setup` that only updates the plugin, and change nothing.
+If the plugin's connector is assigned to a connector host that is not this Mac's own, and the plugin is new or `--host` names a host other than that one, then the CLI MUST exit 1 with `apple_bridge`, naming the host that has it and the command with `--no-setup` that only updates the plugin, and change nothing.
 
 **Reason:** only the bridge on the other Mac takes the key that Marfa holds, so a new key would stop a plugin that works.
 
-**Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host runs the plugin, where --host names another, and on a computer that can't run the bridge`.
+**Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host has the plugin and no run has succeeded, where --host names another, and on a computer that can't run the bridge`, `› updates a plugin that another computer's host runs, from any computer, and says which host that is`.
+
+### `cli/apple-plugin-updated-elsewhere`
+
+When the CLI updates a plugin whose connector is assigned to a connector host that is not this computer's, the CLI MUST name that host and, on a Mac on macOS 27 or later, the commands that move the plugin to this Mac.
+
+**Reason:** an update needs nothing of the Mac that runs the plugin, so an owner can run it anywhere.
+
+**Tests:** `cli/plugins-first-run.test.ts › updates a plugin that another computer's host runs, from any computer, and says which host that is`.
 
 ### `cli/apple-plugin-own-host`
 
-The CLI MUST assign the plugin's connector to no connector host but this Mac's own, however many hosts the instance has, and set this Mac up as one before it installs the plugin where it is none.
+The CLI MUST assign the plugin's connector to no connector host but this Mac's own, however many hosts the instance has.
 
 **Reason:** a host's record does not say which computer it is on.
 
-**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`.
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`.
 
 ### `cli/apple-plugin-other-host`
 
 If `--host` names a connector host that is not this Mac's own, then the CLI MUST exit 2 with `usage`, saying why, and change nothing.
 
-**Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host runs the plugin, where --host names another, and on a computer that can't run the bridge`.
+**Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host has the plugin and no run has succeeded, where --host names another, and on a computer that can't run the bridge`.
 
 ### `cli/apple-plugin-moves`
 
@@ -2980,7 +2988,7 @@ If Marfa does not take the key, then the CLI MUST exit with a failure that says 
 
 ### `cli/apple-plugin-run-failed`
 
-If the plugin's first run fails, then the CLI MUST print the run's error and the command that goes on, and no command that changes the plugin's settings.
+If the plugin's first run fails, then the CLI MUST print the run's error and the command that goes on, and no command of its own that changes the plugin's settings.
 
 **Reason:** the bridge makes the key, and one typed in its place would stop a plugin that works.
 

@@ -19,7 +19,7 @@ use crate::remote::request::Request;
 use crate::remote::{Named, Remote};
 use crate::server::prompt::Prompter;
 
-pub use apple::{needs_bridge, refuse_elsewhere};
+pub use apple::{needs_bridge, runs_elsewhere};
 
 const WAIT_LIMIT: Duration = Duration::from_secs(5 * 60);
 const WAIT_STEP: Duration = Duration::from_secs(2);
@@ -62,6 +62,10 @@ impl Standing {
             registration,
             settled,
         })
+    }
+
+    pub fn is_assigned_to(&self, host: &Held) -> bool {
+        self.host.as_deref() == Some(&host.id)
     }
 
     /// Whether the connector's set-up has ended, so that an install only updates the plugin.
