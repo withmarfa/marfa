@@ -223,7 +223,7 @@ impl Guide<'_> {
                     self.say(&format!(
                         "{} only reads {app} for now. To allow changes later, run: {}",
                         self.title,
-                        bridge.command(&format!("allow {permission}"))
+                        to_allow(bridge, permission, &bridge.status()?)
                     ));
                     break;
                 }
@@ -254,23 +254,12 @@ impl Guide<'_> {
         if state == GRANTED {
             return;
         }
-        let allow = || bridge.command(&format!("allow {permission}"));
-        let (stands, command) = if turned_off(permission, state) {
-            // macOS asks for it once only.
-            (
-                "It's turned off in System Settings > Privacy & Security, and this opens the page",
-                status.page(permission).map_or_else(allow, open),
-            )
+        let stands = if turned_off(permission, state) {
+            "It's turned off in System Settings > Privacy & Security, and this opens the page"
         } else if state == UNKNOWN {
-            (
-                "The bridge can't tell yet whether it has it, and this asks for it on this Mac's screen",
-                allow(),
-            )
+            "The bridge can't tell yet whether it has it, and this asks for it on this Mac's screen"
         } else {
-            (
-                "Only you can give it, and this asks for it on this Mac's screen",
-                allow(),
-            )
+            "Only you can give it, and this asks for it on this Mac's screen"
         };
         let skip = if reads {
             ""
@@ -285,7 +274,7 @@ impl Guide<'_> {
                 words(permission),
                 does(reads),
             ),
-            command,
+            to_allow(bridge, permission, status),
         );
     }
 
@@ -424,6 +413,13 @@ fn does(reads: bool) -> &'static str {
 fn turned_off(permission: &str, state: &str) -> bool {
     // Full Disk Access reads as denied until it's given.
     matches!(state, "denied" | "addOnly") && permission != FULL_DISK_ACCESS
+}
+
+fn to_allow(bridge: &Bridge, permission: &str, status: &Status) -> String {
+    let page = status.page(permission);
+    // macOS doesn't ask again for a permission that was denied.
+    page.filter(|_| turned_off(permission, status.state(permission)))
+        .map_or_else(|| bridge.command(&format!("allow {permission}")), open)
 }
 
 fn open(page: &str) -> String {

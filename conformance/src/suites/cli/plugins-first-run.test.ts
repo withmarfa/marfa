@@ -994,8 +994,8 @@ describe("a plugin that reads a Mac's own apps", () => {
       firstRun(mac, "apple-reminders", context.signal),
     ]);
     expect(ran.code, ran.stdout).toBe(0);
-    expect(ran.stdout).toContain(
-      "Apple Reminders only reads Reminders for now",
+    expect(ran.stdout).toMatch(
+      /Apple Reminders only reads Reminders for now\. To allow changes later, run: open \S+reminders/,
     );
     expect(ran.stdout).toContain("now syncs by itself");
   });
