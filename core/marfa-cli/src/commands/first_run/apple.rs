@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::{Guide, Held, Runner, Standing};
 use crate::commands::apple_bridge::{
-    self, Asked, Bridge, GRANTED, KEY_SETTING, Known, RESTRICTED, Status, TurnedOn, UNKNOWN,
+    self, Asked, Bridge, GRANTED, KEY_SETTING, Known, Status, TurnedOn, UNKNOWN,
 };
 use crate::commands::{connector_host, hosts, plugins};
 use crate::error::CliError;
@@ -215,13 +215,7 @@ impl Guide<'_> {
             if state == GRANTED {
                 continue;
             }
-            let answer = if state == RESTRICTED {
-                if reads {
-                    Answer::Missing
-                } else {
-                    Answer::Skipped
-                }
-            } else if answering {
+            let answer = if answering {
                 self.wait_for(bridge, permission, &app, reads)?
             } else {
                 Answer::Missing
@@ -235,13 +229,8 @@ impl Guide<'_> {
                     }
                 }
                 Answer::Skipped => {
-                    let why = if state == RESTRICTED {
-                        format!("This Mac's settings or a profile don't allow {name}, so")
-                    } else {
-                        format!("Without {name},")
-                    };
                     self.say(&format!(
-                        "{why} {} only reads {app}. To allow it later, run: {}",
+                        "Without {name}, {} only reads {app}. To allow it later, run: {}",
                         self.title,
                         bridge.command(&format!("allow {permission}"))
                     ));
@@ -265,7 +254,6 @@ impl Guide<'_> {
         reads: bool,
     ) {
         let stands = match state {
-            RESTRICTED => " This Mac's settings or a profile don't allow it.",
             UNKNOWN => " The bridge can't tell yet whether it has it.",
             "denied" | "addOnly" => {
                 " It's turned off in System Settings > Privacy & Security, where you turn it on."

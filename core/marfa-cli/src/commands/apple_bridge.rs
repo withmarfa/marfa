@@ -83,7 +83,6 @@ pub struct Known {
 }
 
 pub const GRANTED: &str = "granted";
-pub const RESTRICTED: &str = "restricted";
 pub const UNKNOWN: &str = "unknown";
 
 impl Status {
