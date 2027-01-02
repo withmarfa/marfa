@@ -1060,7 +1060,12 @@ impl Folder {
     pub(super) fn health_follow(&self, ended: &AtomicBool) {
         while !ended.load(Ordering::SeqCst) {
             self.health_send();
-            super::watch::park_unless(ended, Duration::from_secs(1));
+            for _ in 0..10 {
+                if ended.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     }
 }
@@ -2140,28 +2145,6 @@ pub(in crate::folder) mod tests {
                 .unwrap()
                 .as_deref(),
             Some("committed")
-        );
-    }
-
-    #[test]
-    fn the_reporter_ends_as_soon_as_the_watch_wakes_it() {
-        use super::super::watch::{Raise, Unpark};
-        let (_dir, folder) = fixture(None);
-        let started = std::time::Instant::now();
-        for _ in 0..5 {
-            let ended = AtomicBool::new(false);
-            std::thread::scope(|scope| {
-                let reporter = scope.spawn(|| folder.health_follow(&ended));
-                let _woken = Unpark(reporter.thread());
-                let _ending = Raise(&ended);
-                std::thread::sleep(Duration::from_millis(50));
-            });
-        }
-        // Each reporter left asleep would take a second.
-        assert!(
-            started.elapsed() < Duration::from_secs(3),
-            "{:?}",
-            started.elapsed()
         );
     }
 

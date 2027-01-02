@@ -52,16 +52,6 @@ pub(crate) fn wait(stop: &AtomicBool, wait: Duration, poll: Duration) {
     }
 }
 
-// Moving the manual clock wakes no thread that sleeps outside it, so under it a sleeper looks again after `poll`.
-pub(crate) fn sleep_for(wait: Duration, poll: Duration) -> Duration {
-    #[cfg(debug_assertions)]
-    if manual::set().is_some() {
-        return wait.min(poll);
-    }
-    let _ = poll;
-    wait
-}
-
 #[cfg(debug_assertions)]
 pub use manual::{Waiting, advance, set_manual, waits};
 

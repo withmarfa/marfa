@@ -65,11 +65,6 @@ impl Schedule {
         }
     }
 
-    pub(super) fn first_due_in(&self) -> Option<Duration> {
-        let waits = self.since_report.is_none();
-        waits.then(|| START_WAIT.saturating_sub(self.running))
-    }
-
     pub(super) fn take(
         &mut self,
         now: SystemTime,
@@ -139,9 +134,7 @@ mod tests {
         let mut schedule = Schedule::new(at(0));
         assert!(schedule.take(at(0), false, (0, None)).is_none());
         assert!(schedule.take(at(wait - 1), false, (1, None)).is_none());
-        assert_eq!(schedule.first_due_in(), Some(Duration::from_secs(1)));
         let first = schedule.take(at(wait), false, (1, None)).unwrap();
-        assert_eq!(schedule.first_due_in(), None);
         assert_eq!(first.uptime_seconds, wait);
         assert!(schedule.take(at(wait), true, (1, Some(5))).is_none());
         assert!(

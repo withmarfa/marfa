@@ -192,16 +192,6 @@ pub(crate) fn held_state(conn: &Connection, id: &str) -> Result<Option<String>, 
         .optional()?)
 }
 
-pub(crate) fn type_held(conn: &Connection, id: &str) -> Result<Option<String>, CoreError> {
-    Ok(conn
-        .query_row_cached(
-            "SELECT type FROM items WHERE id = ?1 AND state != 'trashed'",
-            [id],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
-
 pub fn item_held(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(conn
         .query_row_cached("SELECT 1 FROM items WHERE id = ?1", [id], |_| Ok(()))
