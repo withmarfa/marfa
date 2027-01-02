@@ -1,5 +1,6 @@
 use marfa_rules::filter::{self, Today};
 use marfa_rules::recurrence::Zone;
+use rusqlite::StatementStatus;
 use rusqlite::types::Value;
 
 use super::compile::{Ask, Filter, Sql, States, selection};
@@ -230,4 +231,84 @@ fn a_page_of_snippets_is_one_scan_of_the_index() {
     found.sort_unstable();
     assert_eq!(found, [5, 17, 31]);
     assert!(snippets_sql("\"garden\"*", &[]).is_none());
+}
+
+fn put_item(conn: &rusqlite::Connection, id: &str, type_id: &str) {
+    conn.execute(
+        "INSERT INTO items (id, type, state, tier, source, version, schema_version, \
+         occurred_at, created_at, updated_at, last_activity_at, properties) \
+         VALUES (?1, ?2, 'active', 'library', 'test', 1, 1, '2026-01-01T00:00:00Z', \
+         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', jsonb('{}'))",
+        [id, type_id],
+    )
+    .unwrap();
+}
+
+fn put_parent(conn: &rusqlite::Connection, parent: &str, child: &str) {
+    conn.execute(
+        "INSERT INTO edges (id, from_id, to_id, edge_type, properties, version, created_at, \
+         updated_at) VALUES (?1 || '>' || ?2, ?1, ?2, 'parent-of', jsonb('{}'), 1, \
+         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        [parent, child],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_walk_beneath_an_item_costs_what_is_beneath_it() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    crate::db::migrate::make_all(&conn).unwrap();
+    for id in ["root", "left", "right", "shared", "closed", "behind"] {
+        put_item(&conn, id, if id == "closed" { "core.secret" } else { OPEN });
+    }
+    for (parent, child) in [
+        ("root", "left"),
+        ("root", "right"),
+        ("left", "shared"),
+        ("right", "shared"),
+        ("shared", "root"),
+        ("root", "closed"),
+        ("closed", "behind"),
+    ] {
+        put_parent(&conn, parent, child);
+    }
+    let catalog = Catalog::empty();
+    let ask = Ask {
+        beneath: Some("root".to_string()),
+        ..Ask::default()
+    };
+    let order = Order::listing(&Sort::default(), &ask);
+    let listed = |types: &[&str]| {
+        let reach = Reach::testing(types, &[], &[]);
+        let selected = selection(&reach, &ask, &catalog, order.walked()).unwrap();
+        let sql = page_sql(&selected, &ask, &order, None, 500);
+        let mut statement = conn.prepare(&sql.text).unwrap();
+        let ids: Vec<String> = statement
+            .query_map(rusqlite::params_from_iter(&sql.values), |row| row.get(2))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        (ids, statement.get_status(StatementStatus::VmStep))
+    };
+    let (found, alone) = listed(&[OPEN]);
+    assert_eq!(found, ["shared", "root", "right", "left"]);
+    // Witness: a caller who reads the type between reaches what is behind it.
+    assert!(
+        listed(&[OPEN, "core.secret"])
+            .0
+            .contains(&"behind".to_string())
+    );
+
+    for at in 0..2_000 {
+        let (parent, child) = (format!("other-{at}"), format!("other-child-{at}"));
+        put_item(&conn, &parent, "core.elsewhere");
+        put_item(&conn, &child, "core.elsewhere");
+        put_parent(&conn, &parent, &child);
+    }
+    let (found, among_many) = listed(&[OPEN]);
+    assert_eq!(found, ["shared", "root", "right", "left"]);
+    assert!(
+        among_many < alone * 2,
+        "{among_many} steps among 2,000 connections elsewhere, {alone} without them"
+    );
 }
