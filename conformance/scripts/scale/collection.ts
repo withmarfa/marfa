@@ -28,6 +28,7 @@ const EDITS = 25;
 const FIRST_PULL_LIMIT_MS = 4 * 60_000;
 const READY_LIMIT_MS = 2 * 60_000;
 const ARRIVAL_LIMIT_MS = 60_000;
+const REST_LIMIT_MS = 30_000;
 const EDITS_LIMIT_MS = 4 * 60_000;
 const FIGURES: EditFigures = {
   toServer: "collection_edit_to_server",
@@ -174,7 +175,7 @@ async function firstPull(
   };
 }
 
-/** One edit after another, each only once the last is on the server, so that no figure holds the work of two. */
+/** One edit after another, each only once the last is on the server and the watch is at rest again, so that no figure holds the work of two. */
 async function measureEdits(
   recorder: Recorder,
   watched: EditedWatch,
@@ -189,6 +190,7 @@ async function measureEdits(
       2 + Math.floor((watched.edits * (notes - 1)) / EDITS),
     );
     await watched.settle(ARRIVAL_LIMIT_MS, [change]);
+    await watched.rest(REST_LIMIT_MS);
     await sleep(Math.max(0, change.wroteAt + SPACING_MS - performance.now()));
     watched.readCpu();
   }

@@ -26,6 +26,8 @@ import {
 
 export const SPACING_MS = 4_000;
 const POLL_MS = 250;
+/** Of one second's processor time: a watch at rest uses about 0.01. */
+const AT_REST_CPU_S = 0.1;
 const MARKER = /edit\d+z[0-9a-f]+/g;
 
 export interface WatchedFolder {
@@ -146,6 +148,10 @@ export class EditedWatch {
     return this.written.length;
   }
 
+  private cpuSeconds(): number {
+    return this.tree().reduce((sum, p) => sum + p.cpuSeconds, 0);
+  }
+
   readCpu(): void {
     this.meter.read(new Map(this.tree().map((p) => [p.pid, p.cpuSeconds])));
   }
@@ -162,6 +168,19 @@ export class EditedWatch {
       await sleep(POLL_MS);
     }
     return arrived();
+  }
+
+  /** Until the watch has done its work on the last edit, or the limit passes. That work goes on after the edit has arrived, and would delay the next one. */
+  async rest(limitMs: number): Promise<void> {
+    const waited = performance.now();
+    let before = this.cpuSeconds();
+    while (performance.now() - waited < limitMs) {
+      await sleep(1_000);
+      this.stillWatching();
+      const now = this.cpuSeconds();
+      if (now - before < AT_REST_CPU_S) return;
+      before = now;
+    }
   }
 
   /** Waits for the changes named, or for every edit so far, and goes on without one that takes longer than the limit: `record` counts it. */
