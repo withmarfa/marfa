@@ -3360,7 +3360,7 @@ When `marfa server uninstall` runs for a folder that holds no install, and the C
 
 **Reason:** a person who deletes a server's folder by hand leaves its service, which the service manager keeps starting and which holds the name against a new install.
 
-**Tests:** `cli/server-service-folder.test.ts › removes the service of a folder that is gone by the command the install gives, and nothing else`.
+**Tests:** `cli/server-service-folder.test.ts › removes the service of a folder that is gone by the command the install gives, and nothing else`, `› removes the service of the name given with --name`.
 
 ### `cli/server-uninstall-left-behind-only`
 

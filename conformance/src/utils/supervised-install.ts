@@ -84,6 +84,7 @@ export interface SupervisedOptions {
   settings?: Record<string, string>;
   umask?: string;
   autostart?: boolean;
+  name?: string;
 }
 
 function build(name: "MARFA_DEVICE_BIN" | "MARFA_SERVER_BIN"): string {
@@ -441,6 +442,7 @@ esac
     "--port",
     String(port),
     options.autostart === true ? "--autostart" : "--no-autostart",
+    ...(options.name === undefined ? [] : ["--name", options.name]),
     "--yes",
     "--wait-seconds",
     "60",

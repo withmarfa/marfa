@@ -35,10 +35,10 @@ function environment(install: Supervised): Record<string, string> {
   };
 }
 
-function serviceFile(install: Supervised): string {
+function serviceFile(install: Supervised, name = "marfa"): string {
   return process.platform === "darwin"
-    ? join(install.home, "Library/LaunchAgents/so.marfa.server.marfa.plist")
-    : join(install.home, ".config/systemd/user/marfa-marfa.service");
+    ? join(install.home, `Library/LaunchAgents/so.marfa.server.${name}.plist`)
+    : join(install.home, `.config/systemd/user/marfa-${name}.service`);
 }
 
 function answering(install: Supervised, answer: string) {
@@ -51,11 +51,11 @@ function answering(install: Supervised, answer: string) {
 }
 
 /** An install whose service starts at login, so that its file is outside the folder. */
-async function stopped(): Promise<Supervised> {
-  const install = await supervised({ autostart: true });
+async function stopped(name?: string): Promise<Supervised> {
+  const install = await supervised({ autostart: true, name });
   install.service.signal("SIGTERM");
   await install.service.exited;
-  expect(existsSync(serviceFile(install))).toBe(true);
+  expect(existsSync(serviceFile(install, name))).toBe(true);
   return install;
 }
 
@@ -89,6 +89,21 @@ describe("the folder a service names", () => {
     expect(existsSync(serviceFile(install))).toBe(false);
     expect(existsSync(join(install.home, "started"))).toBe(false);
     expect(readFileSync(note, "utf8")).toBe("mine");
+  });
+
+  it("removes the service of the name given with --name", async () => {
+    const install = await stopped("work");
+    rmSync(install.dir, { recursive: true });
+    const unnamed = marfaServer(install, ["uninstall", "--yes"], install.dir);
+    expect(unnamed.status, unnamed.stderr).toBe(2);
+    expect(existsSync(serviceFile(install, "work"))).toBe(true);
+    const removed = marfaServer(
+      install,
+      ["uninstall", "--name", "work", "--yes"],
+      install.dir,
+    );
+    expect(removed.status, removed.stderr).toBe(0);
+    expect(existsSync(serviceFile(install, "work"))).toBe(false);
   });
 
   it("asks on a terminal before it removes the service of a folder that is gone", async () => {
