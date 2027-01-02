@@ -1894,14 +1894,19 @@ mod tests {
         drop(server);
     }
 
+    // A shell in a process group of its own attaches the image and detaches it once its input
+    // closes, so the image goes on drop and when this process or its whole group is killed.
     #[cfg(target_os = "macos")]
-    struct Mounted(PathBuf);
+    struct Mounted(std::process::Child);
 
     #[cfg(target_os = "macos")]
     impl Mounted {
-        fn hdiutil(args: &[&std::ffi::OsStr]) {
+        fn made(image: &Path) {
             let out = std::process::Command::new("hdiutil")
-                .args(args)
+                .args([
+                    "create", "-quiet", "-size", "8m", "-fs", "APFS", "-volname", "marfa",
+                ])
+                .arg(image)
                 .output()
                 .unwrap();
             assert!(
@@ -1911,42 +1916,38 @@ mod tests {
             );
         }
 
-        fn made(image: &Path) {
-            Self::hdiutil(&[
-                "create".as_ref(),
-                "-quiet".as_ref(),
-                "-size".as_ref(),
-                "8m".as_ref(),
-                "-fs".as_ref(),
-                "APFS".as_ref(),
-                "-volname".as_ref(),
-                "marfa".as_ref(),
-                image.as_os_str(),
-            ]);
-        }
-
         fn attach(image: &Path, at: &Path) -> Mounted {
-            Self::hdiutil(&[
-                "attach".as_ref(),
-                "-quiet".as_ref(),
-                "-noverify".as_ref(),
-                "-nobrowse".as_ref(),
-                "-noautoopen".as_ref(),
-                "-mountpoint".as_ref(),
-                at.as_os_str(),
-                image.as_os_str(),
-            ]);
-            Mounted(at.to_path_buf())
+            use std::io::BufRead as _;
+            use std::os::unix::process::CommandExt as _;
+
+            // The attach runs in the shell, so that a kill cannot land between it and the watch.
+            let script = r#"trap '' PIPE
+                hdiutil attach -quiet -noverify -nobrowse -noautoopen -mountpoint "$0" "$1" >&2 || exit
+                echo
+                read -r _
+                hdiutil detach -quiet -force "$0""#;
+            let mut holder = std::process::Command::new("/bin/sh")
+                .args(["-c", script])
+                .args([at, image])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let mut attached = String::new();
+            std::io::BufReader::new(holder.stdout.as_mut().unwrap())
+                .read_line(&mut attached)
+                .unwrap();
+            assert_eq!(attached, "\n", "the image did not attach");
+            Mounted(holder)
         }
     }
 
     #[cfg(target_os = "macos")]
     impl Drop for Mounted {
         fn drop(&mut self) {
-            let _ = std::process::Command::new("hdiutil")
-                .args(["detach", "-quiet", "-force"])
-                .arg(&self.0)
-                .output();
+            // Waiting closes the shell's input first, and returns once the image is detached.
+            let _ = self.0.wait();
         }
     }
 

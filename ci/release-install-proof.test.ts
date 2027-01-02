@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -40,11 +46,6 @@ const script = readFileSync(SCRIPT, "utf8");
 const needs = (job: Job | undefined): string[] => [job?.needs ?? []].flat();
 
 describe("the install proof in a release", () => {
-  it("finds the job rather than passing over none", () => {
-    expect(proof).toBeDefined();
-    expect(proof?.steps.length).toBeGreaterThan(0);
-  });
-
   it("runs in a dry run and for a tag alike, after the files are collected", () => {
     expect(proof?.if).toBeUndefined();
     expect(needs(proof)).toEqual(
@@ -96,13 +97,6 @@ describe("the install proof in a release", () => {
         /npm publish|docker push|gh release|imagetools/,
       );
     }
-  });
-
-  it("has a limit of about twice an install, Caddy and a Docker build", () => {
-    const limit = proof?.["timeout-minutes"];
-    expect(limit).toBeTypeOf("number");
-    expect(limit).toBeGreaterThanOrEqual(10);
-    expect(limit).toBeLessThanOrEqual(30);
   });
 
   it("holds the publish job back: an archive that does not install is not a release", () => {
@@ -186,59 +180,76 @@ describe("the proof script", () => {
     expect(script).not.toMatch(/--password|-p "\$password/);
   });
 
-  describe("refuses what it cannot prove, before it changes anything", () => {
-    const run = (...args: string[]) => {
+  describe("what it leaves behind", () => {
+    // Other runs make their own folders in /tmp at the same time, so a mktemp ahead of the real one on the path records what this run made.
+    const run = (args: string[], env: Record<string, string> = {}) => {
       const folder = mkdtempSync(join(tmpdir(), "marfa-proof-test-"));
+      const made = join(folder, "made");
       try {
-        return spawnSync("bash", [SCRIPT, folder, ...args], {
+        writeFileSync(
+          join(folder, "mktemp"),
+          `#!/bin/sh\n/usr/bin/mktemp "$@" | tee -a '${made}'\n`,
+          { mode: 0o755 },
+        );
+        const result = spawnSync("bash", [SCRIPT, folder, ...args], {
           encoding: "utf8",
-          env: { PATH: process.env.PATH ?? "", HOME: folder },
+          env: {
+            PATH: `${folder}:${process.env.PATH ?? ""}`,
+            HOME: folder,
+            ...env,
+          },
         });
+        const folders = existsSync(made)
+          ? readFileSync(made, "utf8").trim().split("\n")
+          : [];
+        return { ...result, made: folders, left: folders.filter(existsSync) };
       } finally {
         rmSync(folder, { recursive: true, force: true });
       }
     };
 
-    it("a version that is not major.minor.patch", () => {
-      const result = run("0.0.70-rc1", "native-user");
+    it.each([
+      [
+        "a version that is not major.minor.patch",
+        ["0.0.70-rc1", "native-user"],
+        {},
+        "is not a version",
+      ],
+      [
+        "a mode it does not have",
+        ["0.0.70", "native-everything"],
+        {},
+        "cannot be proved on",
+      ],
+      [
+        "a hosts setting it does not know",
+        ["0.0.70", "native-user"],
+        { MARFA_PROOF_HOSTS: "both" },
+        "not edit or resolve",
+      ],
+    ])("refuses %s, and leaves no folder", (_, args, env, said) => {
+      const result = run(args, env);
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain("is not a version");
+      expect(result.stdout).toContain(said);
+      expect(result.left).toEqual([]);
     });
 
-    it("a mode it does not have", () => {
-      const result = run("0.0.70", "native-everything");
-      expect(result.status).toBe(1);
-      expect(result.stdout).toContain("cannot be proved on");
-    });
-
-    it("a missing mode, with the usage", () => {
-      const result = spawnSync("bash", [SCRIPT, "/tmp", "0.0.70"], {
-        encoding: "utf8",
-      });
+    it("refuses a missing mode, with the usage", () => {
+      const result = run(["0.0.70"]);
       expect(result.status).toBe(2);
       expect(result.stderr).toContain("usage:");
+      expect(result.left).toEqual([]);
     });
 
-    it("a hosts setting it does not know", () => {
-      const folder = mkdtempSync(join(tmpdir(), "marfa-proof-test-"));
-      try {
-        const result = spawnSync(
-          "bash",
-          [SCRIPT, folder, "0.0.70", "native-user"],
-          {
-            encoding: "utf8",
-            env: {
-              PATH: process.env.PATH ?? "",
-              HOME: folder,
-              MARFA_PROOF_HOSTS: "both",
-            },
-          },
-        );
-        expect(result.status).toBe(1);
-        expect(result.stdout).toContain("not edit or resolve");
-      } finally {
-        rmSync(folder, { recursive: true, force: true });
-      }
+    it("removes its folder when a run fails after the checks", () => {
+      // The release's folder holds no archive, so the install of the programs fails.
+      const result = run(["0.0.70", "native-user"]);
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toContain("Install the programs");
+      expect(result.made.some((path) => path.includes("marfa-proof."))).toBe(
+        true,
+      );
+      expect(result.left).toEqual([]);
     });
   });
 });

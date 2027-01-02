@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -15,7 +16,6 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ON_MACOS } from "./platform.js";
 import {
-  detachImage,
   detachImageAtCleanup,
   isRunning,
   onCleanup,
@@ -27,6 +27,7 @@ import {
   unlockAndRemove,
 } from "./temp-folder.js";
 import listRunFolders from "./temp-folder-run.js";
+import { sweepStaleImages } from "./stale-folders.js";
 import { socketRoot } from "./socket-root.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -112,87 +113,81 @@ describe("removing what a run made", () => {
     expect(child.pid !== undefined && isRunning(child.pid)).toBe(false);
   });
 
-  it(
-    "detaches a disk image its fixture attached, and nothing else",
-    ON_MACOS,
-    () => {
-      const root = tempFolder("marfa-temp-folder-image-");
-      const mount = join(root, "volume");
-      mkdirSync(mount);
-      const image = join(root, "case.sparseimage");
-      execFileSync("hdiutil", [
-        "create",
-        "-size",
-        "16m",
-        "-type",
-        "SPARSE",
-        "-fs",
-        "APFS",
-        "-volname",
-        "conformance",
+  function attachImage(folder: string) {
+    const mount = join(folder, "volume");
+    mkdirSync(mount, { recursive: true });
+    const image = join(folder, "case.sparseimage");
+    execFileSync("hdiutil", [
+      "create",
+      "-size",
+      "16m",
+      "-type",
+      "SPARSE",
+      "-fs",
+      "APFS",
+      "-volname",
+      "conformance",
+      image,
+    ]);
+    execFileSync("hdiutil", [
+      "attach",
+      image,
+      "-mountpoint",
+      mount,
+      "-nobrowse",
+      "-noautoopen",
+    ]);
+    const attached = () =>
+      spawnSync("hdiutil", ["info"], { encoding: "utf8" }).stdout.includes(
         image,
-      ]);
-      execFileSync("hdiutil", [
-        "attach",
-        image,
-        "-mountpoint",
-        mount,
-        "-nobrowse",
-        "-noautoopen",
-      ]);
-      detachImageAtCleanup(mount);
-      const attached = () =>
-        spawnSync("hdiutil", ["info"], { encoding: "utf8" }).stdout.includes(
-          image,
-        );
-      expect(attached()).toBe(true);
-      removeTempFolders();
-      expect(attached()).toBe(false);
-      expect(existsSync(root)).toBe(false);
-      detachImage(mount);
-    },
-  );
+      );
+    return { image, mount, attached };
+  }
 
-  it(
-    "detaches a disk image whose volume is no longer mounted",
+  it.each(["mounted", "no longer mounted"])(
+    "detaches a disk image its fixture attached, with its volume %s",
     ON_MACOS,
-    () => {
-      const root = tempFolder("marfa-temp-folder-unmounted-");
-      const mount = join(root, "volume");
-      mkdirSync(mount);
-      const image = join(root, "case.sparseimage");
-      execFileSync("hdiutil", [
-        "create",
-        "-size",
-        "16m",
-        "-type",
-        "SPARSE",
-        "-fs",
-        "APFS",
-        "-volname",
-        "conformance",
-        image,
-      ]);
-      execFileSync("hdiutil", [
-        "attach",
-        image,
-        "-mountpoint",
-        mount,
-        "-nobrowse",
-        "-noautoopen",
-      ]);
+    (state) => {
+      const root = tempFolder("marfa-temp-folder-image-");
+      const { mount, attached } = attachImage(root);
       detachImageAtCleanup(mount);
-      const attached = () =>
-        spawnSync("hdiutil", ["info"], { encoding: "utf8" }).stdout.includes(
-          image,
-        );
-      execFileSync("diskutil", ["unmount", mount]);
+      if (state === "no longer mounted") {
+        execFileSync("diskutil", ["unmount", mount]);
+      }
       expect(
         attached(),
         "the witness: an unmounted volume leaves its image attached",
       ).toBe(true);
       removeTempFolders();
       expect(attached()).toBe(false);
+      expect(existsSync(root)).toBe(false);
+    },
+  );
+
+  it(
+    "detaches the disk image an ended run left, its file gone too, and keeps a live run's",
+    ON_MACOS,
+    async () => {
+      const root = tempFolder("marfa-temp-folder-stale-");
+      const ending = spawn("sleep", ["300"], { stdio: "ignore" });
+      stopChildAtCleanup(ending);
+      const left = attachImage(
+        join(root, `marfa-r-${String(ending.pid)}-abc123`),
+      );
+      detachImageAtCleanup(left.mount);
+      const live = attachImage(
+        join(root, `marfa-r-${String(process.pid)}-abc123`),
+      );
+      detachImageAtCleanup(live.mount);
+      // As a run's temporary folder removed from outside leaves it: the file is gone and the disk is not.
+      rmSync(left.image);
+      expect(left.attached()).toBe(true);
+      // Only now, since the setup of any other run on this machine sweeps an ended run's image too.
+      ending.kill("SIGKILL");
+      await once(ending, "exit");
+      sweepStaleImages();
+      expect(left.attached()).toBe(false);
+      expect(live.attached()).toBe(true);
     },
   );
 });

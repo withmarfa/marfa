@@ -1,8 +1,9 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { socketRoot } from "./socket-root.js";
 import {
+  detachImages,
   RUN_FOLDER_PATTERN,
   SHORT_FOLDER_PATTERN,
   unlockAndRemove,
@@ -88,6 +89,18 @@ export function sweepStaleFolders(
     } catch {}
   }
   return removed;
+}
+
+/** Detaches the images whose file is in the run folder of an ended run. It goes by the path `hdiutil` holds, so it also finds one whose folder has since been removed. */
+export function sweepStaleImages(): void {
+  try {
+    detachImages((path) =>
+      path.split(sep).some((name) => {
+        const run = RUN_FOLDER_PATTERN.exec(name);
+        return run !== null && !signalled(Number(run[1]));
+      }),
+    );
+  } catch {}
 }
 
 /** The leftovers of earlier runs in the socket root, which `marfa:up` and a run's setup sweep. */

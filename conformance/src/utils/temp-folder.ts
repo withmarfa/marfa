@@ -202,6 +202,17 @@ function detachImageFile(path: string): void {
   }
 }
 
+/** Detaches every attached image whose file `picked` names. One that will not detach does not stop the rest. */
+export function detachImages(picked: (path: string) => boolean): void {
+  if (process.platform !== "darwin") return;
+  for (const { path } of attachedImages()) {
+    if (!picked(path)) continue;
+    try {
+      detachImageFile(path);
+    } catch {}
+  }
+}
+
 export function detachImage(mount: string): void {
   if (process.platform !== "darwin") return;
   const image = attachedImages().find((one) => one.mounts.includes(mount));

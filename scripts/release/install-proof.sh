@@ -45,7 +45,6 @@ caddy_sha_mac_arm64=d075afc620376679a77b453399bf7ada264cab3280b2833e4ed1372abc0c
 caddy_sha_linux_amd64=5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
 caddy_sha_linux_arm64=5e377cff994fc9362a6fcf695c53f226cfca3a3ef85bd3a3687cf252d6310165
 
-work=$(mktemp -d /tmp/marfa-proof.XXXXXX)
 password=$(openssl rand -hex 24)
 caddy_pid=
 marfa=
@@ -268,6 +267,7 @@ cleanup() {
   rm -rf "$work"
   exit "$code"
 }
+work=$(mktemp -d /tmp/marfa-proof.XXXXXX)
 trap cleanup EXIT
 
 install_programs() {
