@@ -188,6 +188,7 @@ const SYSTEMCTL = `#!/bin/sh
 [ "$1" = --user ] && shift
 case "$1" in
 start | restart) : > "$MARFA_AUTOSTART_ROOT/started" ;;
+stop) rm -f "$MARFA_AUTOSTART_ROOT/started" ;;
 is-active) [ -e "$MARFA_AUTOSTART_ROOT/started" ] ;;
 is-enabled) exit 1 ;;
 show) echo 0 ;;
