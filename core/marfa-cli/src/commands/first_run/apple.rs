@@ -303,11 +303,6 @@ impl Guide<'_> {
         reads: bool,
     ) -> Result<Answer, CliError> {
         let name = words(permission);
-        let password = if permission == FULL_DISK_ACCESS {
-            " Turning it on asks for this Mac's password or Touch ID."
-        } else {
-            ""
-        };
         let without = if reads {
             String::new()
         } else {
@@ -317,7 +312,7 @@ impl Guide<'_> {
             )
         };
         self.say(&format!(
-            "To {} {app}, {} needs the permission {name}.{password}{without}",
+            "To {} {app}, {} needs the permission {name}.{without}",
             does(reads),
             self.title
         ));
@@ -351,6 +346,9 @@ impl Guide<'_> {
             if let Some(asked) = &mut asking {
                 if !guided && let Some(line) = asked.guidance() {
                     self.say(&printable(&line));
+                    if permission == FULL_DISK_ACCESS {
+                        self.say("In the list, turn on Marfa Apple Bridge. If macOS offers Quit & Reopen, choose it. Turning it on asks for this Mac's password or Touch ID.");
+                    }
                     guided = true;
                 }
                 if guided && !told && turned_off(permission, state) {

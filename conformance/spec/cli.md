@@ -2896,7 +2896,7 @@ While at a terminal, the CLI MUST ask for each permission that the plugin needs 
 
 ### `cli/apple-plugin-permission-said`
 
-When the CLI asks for a permission, the CLI MUST say what it lets the plugin do and what the bridge says to do, and for Full Disk Access that macOS asks for the Mac's password or Touch ID.
+When the CLI asks for a permission, the CLI MUST say what it lets the plugin do and what the bridge says to do, and for Full Disk Access to turn on Marfa Apple Bridge in the list, and that macOS asks for the Mac's password or Touch ID.
 
 **Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`.
 

@@ -882,6 +882,7 @@ describe("a plugin that reads a Mac's own apps", () => {
     );
     for (const said of [
       "To read Reminders, Apple Reminders needs the permission Full Disk Access.",
+      "In the list, turn on Marfa Apple Bridge. If macOS offers Quit & Reopen, choose it.",
       "this Mac's password or Touch ID",
       "Full Disk Access is allowed.",
       "To make changes in Reminders, Apple Reminders needs the permission Reminders. To go on without it, press Return",
