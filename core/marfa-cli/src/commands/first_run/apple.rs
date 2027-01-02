@@ -210,9 +210,9 @@ impl Guide<'_> {
         let reads = plugin.read_needs.iter().map(|name| (name, true));
         let changes = plugin.change_needs.iter().map(|name| (name, false));
         let mut answering = self.asking;
+        let mut missing = Vec::new();
         for (permission, reads) in reads.chain(changes) {
-            let state = status.state(permission);
-            if state == GRANTED {
+            if status.state(permission) == GRANTED {
                 continue;
             }
             let answer = if answering {
@@ -238,8 +238,14 @@ impl Guide<'_> {
                 }
                 Answer::Missing => {
                     answering = false;
-                    self.miss_permission(bridge, permission, state, &app, reads);
+                    missing.push((permission, reads));
                 }
+            }
+        }
+        if !missing.is_empty() {
+            let status = bridge.status()?;
+            for (permission, reads) in missing {
+                self.miss_permission(bridge, permission, &status, &app, reads);
             }
         }
         Ok(())
@@ -249,34 +255,43 @@ impl Guide<'_> {
         &mut self,
         bridge: &Bridge,
         permission: &str,
-        state: &str,
+        status: &Status,
         app: &str,
         reads: bool,
     ) {
-        let stands = match state {
-            UNKNOWN => " The bridge can't tell yet whether it has it.",
-            "denied" | "addOnly" => {
-                " It's turned off in System Settings > Privacy & Security, where you turn it on."
-            }
-            _ => "",
-        };
-        let skipped = if reads {
-            String::new()
-        } else {
-            format!(
-                " To have {} only read, run `{}` at a terminal and press Return when it asks for this.",
-                self.title, self.again
+        let state = status.state(permission);
+        if state == GRANTED {
+            return;
+        }
+        let allow = || bridge.command(&format!("allow {permission}"));
+        let (stands, command) = if turned_off(permission, state) {
+            // macOS asks for it once only.
+            (
+                "It's turned off in System Settings > Privacy & Security, and this opens the page",
+                status.page(permission).map_or_else(allow, open),
             )
+        } else if state == UNKNOWN {
+            (
+                "The bridge can't tell yet whether it has it. This asks for it",
+                allow(),
+            )
+        } else {
+            ("This asks for it", allow())
+        };
+        let skip = if reads {
+            ""
+        } else {
+            " To go on without it, press Return when the install asks for it at a terminal."
         };
         self.miss(
             "permission",
             None,
             format!(
-                "the permission {}, to {} {app}, which only you can give, on this Mac's screen.{stands}{skipped} This asks for it",
+                "the permission {}, to {} {app}, which only you can give, on this Mac's screen.{skip} {stands}",
                 words(permission),
-                does(reads)
+                does(reads),
             ),
-            bridge.command(&format!("allow {permission}")),
+            command,
         );
     }
 
@@ -338,19 +353,22 @@ impl Guide<'_> {
                     self.say(&printable(&line));
                     guided = true;
                 }
+                if guided && !told && turned_off(permission, state) {
+                    let page = status.as_ref().and_then(|now| now.page(permission));
+                    let open = page.map_or_else(String::new, |page| {
+                        format!(
+                            " To open the page, run this in another window: {}",
+                            open(page)
+                        )
+                    });
+                    self.say(&format!(
+                        "{name} is turned off for Marfa Apple Bridge. Turn it on in System Settings > Privacy & Security.{open}"
+                    ));
+                    told = true;
+                }
                 match asked.ended()? {
                     Asked::Waiting => {}
                     Asked::Granted => return Ok(Answer::Granted),
-                    Asked::Answered => {
-                        // Full Disk Access reads as denied until it's given.
-                        let off =
-                            matches!(state, "denied" | "addOnly") && permission != FULL_DISK_ACCESS;
-                        if off && !told {
-                            let page = status.as_ref().and_then(|now| now.page(permission));
-                            self.say(&turned_off(&name, page));
-                            told = true;
-                        }
-                    }
                     Asked::Failed(_)
                         if tries < ASK_TRIES && asked_at.elapsed() < ASK_AGAIN_WITHIN =>
                     {
@@ -417,16 +435,13 @@ fn does(reads: bool) -> &'static str {
     if reads { "read" } else { "make changes in" }
 }
 
-fn turned_off(name: &str, page: Option<&str>) -> String {
-    let open = page.map_or_else(String::new, |page| {
-        format!(
-            " To open the page, run this in another window: open {}",
-            crate::hint::shell_word(&printable(page))
-        )
-    });
-    format!(
-        "{name} is turned off for the Apple bridge. Turn it on in System Settings > Privacy & Security.{open}"
-    )
+fn turned_off(permission: &str, state: &str) -> bool {
+    // Full Disk Access reads as denied until it's given.
+    matches!(state, "denied" | "addOnly") && permission != FULL_DISK_ACCESS
+}
+
+fn open(page: &str) -> String {
+    format!("open {}", crate::hint::shell_word(&printable(page)))
 }
 
 /// The bridge's name for a permission as macOS writes one.

@@ -999,6 +999,30 @@ describe("a plugin that reads a Mac's own apps", () => {
     expect(ran.stdout).toContain("now syncs by itself");
   });
 
+  it("goes on waiting once the bridge stops waiting for an answer, and then goes by what the person did since", async (context) => {
+    const mac = new Mac(target());
+    mac.grant("full-disk-access");
+    mac.write("waits a second");
+    const [ran] = await Promise.all([
+      mac.onSocket().runAtTerminal(REMINDERS, "\u0004", {
+        prompt: "Turn it on in System Settings > Privacy & Security",
+      }),
+      pollUntil(
+        "the bridge to stop waiting",
+        () => mac.log.includes("gave up reminders") || undefined,
+        context.signal,
+      ).then(() => mac.write("permissions/reminders", "denied")),
+    ]);
+    expect(ran.code, ran.stdout).toBe(6);
+    expect(ran.stdout).not.toContain("couldn't ask");
+    expect(mac.log.filter((done) => done === "allow reminders")).toHaveLength(
+      1,
+    );
+    const listed = ran.stdout.slice(ran.stdout.indexOf("It still needs"));
+    expect(listed).toMatch(/open '?x-apple\.systempreferences:\S*reminders/);
+    expect(listed).not.toContain("apple-bridge' allow");
+  });
+
   it("changes nothing where another host runs the plugin, where --host names another, and on a computer that can't run the bridge", async (context) => {
     const studio = await runningHost("Studio");
     const mac = new Mac(target());

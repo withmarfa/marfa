@@ -19,6 +19,8 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 const TURN_ON_LIMIT: Duration = Duration::from_secs(4 * 60);
 const TURNED_OFF_IN_LOGIN_ITEMS: i32 = 5;
 const SAID_BY: &str = "apple-bridge: ";
+// What `allow` ends with after 2 minutes, while macOS still shows its request (withmarfa/apple-bridge 0.0.8).
+const NOBODY_ANSWERED: &str = "the bridge didn't answer within ";
 
 /// Why the bridge cannot run on this computer, or `None` on a Mac new enough for it.
 pub fn cannot_run() -> Result<Option<String>, CliError> {
@@ -216,9 +218,9 @@ pub struct Asking {
 }
 
 pub enum Asked {
+    /// Not granted as far as the request tells, whether or not it has ended.
     Waiting,
     Granted,
-    Answered,
     Failed(String),
 }
 
@@ -239,15 +241,20 @@ impl Asking {
             let why = said
                 .lines()
                 .rev()
-                .find_map(|line| line.strip_prefix(SAID_BY));
-            return Ok(Asked::Failed(why.unwrap_or("it gave no reason").into()));
+                .find_map(|line| line.strip_prefix(SAID_BY))
+                .unwrap_or("it gave no reason");
+            return Ok(if why.starts_with(NOBODY_ANSWERED) {
+                Asked::Waiting
+            } else {
+                Asked::Failed(why.into())
+            });
         }
         // The bridge can tell whether it may control an app only while that app is open, which asking makes sure of.
         let granted = text(&self.out).trim_end().ends_with(": granted");
         Ok(if granted {
             Asked::Granted
         } else {
-            Asked::Answered
+            Asked::Waiting
         })
     }
 }

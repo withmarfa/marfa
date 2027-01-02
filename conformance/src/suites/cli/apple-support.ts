@@ -22,7 +22,7 @@ case "$1" in
 esac
 `;
 
-// The bridge, as `apple-bridge` 0.0.8 answers. "answers/<permission>" holds what the person answers to its request, and without one nobody does.
+// The bridge, as `apple-bridge` 0.0.8 answers. "answers/<permission>" holds what the person answers to its request, and without one nobody does within its 2 minutes, or within a second where "waits a second" is there.
 const BRIDGE = `#!/bin/sh
 on=$(cat "$HOME/service" 2>/dev/null || echo off)
 [ "$1" = status ] || echo "$*" >> "$HOME/log"
@@ -54,7 +54,10 @@ case "$1" in
     [ ! -f "$HOME/starts again" ] || { rm "$HOME/starts again"; echo "apple-bridge: the bridge isn't running." >&2; exit 1; }
     echo "The bridge asks for $2. Answer on the screen." >&2
     if [ "$2" != full-disk-access ]; then
-      [ -f "$HOME/answers/$2" ] || exec sleep 120
+      if [ ! -f "$HOME/answers/$2" ]; then
+        [ -f "$HOME/waits a second" ] || exec sleep 120
+        sleep 1; echo "apple-bridge: the bridge didn't answer within 2 minutes." >&2; echo "gave up $2" >> "$HOME/log"; exit 1
+      fi
       cp "$HOME/answers/$2" "$HOME/permissions/$2"
     fi
     echo "$2: $(cat "$HOME/permissions/$2")" ;;

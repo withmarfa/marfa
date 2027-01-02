@@ -2916,9 +2916,25 @@ While a permission in `readNeeds` is not granted, the CLI MUST NOT assign the pl
 
 ### `cli/apple-plugin-permission-denied`
 
-If the person denies a permission that the CLI asked for, then the CLI MUST say where in System Settings to turn it on, and go on waiting.
+If a permission that the CLI asked for is turned off, then the CLI MUST say where in System Settings to turn it on, and go on waiting.
 
-**Tests:** `cli/plugins-first-run.test.ts › says how to turn on a permission that was denied, goes on without one for changes when Return is pressed, and lists one nobody answers`.
+**Tests:** `cli/plugins-first-run.test.ts › says how to turn on a permission that was denied, goes on without one for changes when Return is pressed, and lists one nobody answers`, `› goes on waiting once the bridge stops waiting for an answer, and then goes by what the person did since`.
+
+### `cli/apple-plugin-permission-slow`
+
+If `apple-bridge allow` ends because nobody answered within its own two minutes, then the CLI MUST go on waiting, and ask for the permission no second time.
+
+**Reason:** the request stays on the screen, and the person can still answer it.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes on waiting once the bridge stops waiting for an answer, and then goes by what the person did since`.
+
+### `cli/apple-plugin-permission-off-listed`
+
+Where a missing permission is turned off in System Settings, the CLI MUST list it with the command that opens its page there in place of its `apple-bridge allow` command.
+
+**Reason:** macOS asks for a permission once only.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes on waiting once the bridge stops waiting for an answer, and then goes by what the person did since`.
 
 ### `cli/apple-plugin-permission-unanswered`
 
@@ -2928,7 +2944,7 @@ If a permission is not granted within ten minutes of the CLI asking for it, then
 
 ### `cli/apple-plugin-no-terminal`
 
-While not at a terminal, the CLI MUST list each permission that is not granted as a missing step of `step` `permission` with its `apple-bridge allow` command, and run none of them.
+While not at a terminal, the CLI MUST list each permission that is not granted as a missing step of `step` `permission` with the command that asks for it, and run none of them.
 
 **Reason:** the command raises a dialog, which nobody may be there to answer.
 
