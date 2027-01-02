@@ -15,6 +15,7 @@ use crate::model::{Edit, ItemState, Subject, Verdict};
 use crate::{Based, Body, Result, store};
 use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::Catalog;
+use marfa_rules::names::folded;
 
 const QUEUED: &str = "folder_relink/";
 const REFUSED: &str = "folder_relink_refused/";
@@ -26,6 +27,30 @@ struct Rename {
 }
 
 type Read = (String, Option<String>, Option<String>);
+
+// The folded title of each target the loop has met. A kept title can be out of date, so a match says the link is right and anything else says nothing.
+#[derive(Default)]
+struct Titles(HashMap<String, Option<String>>);
+
+impl Titles {
+    fn answer(
+        &mut self,
+        conn: &Connection,
+        catalog: &Catalog,
+        text: &str,
+        id: &str,
+    ) -> Result<bool> {
+        if is_id(text) {
+            return Ok(false);
+        }
+        if !self.0.contains_key(id) {
+            let title = store::title_held(conn, catalog, id)?.flatten();
+            let title = title.map(|title| folded(title.trim()));
+            self.0.insert(id.to_string(), title);
+        }
+        Ok(self.0[id].as_ref() == Some(&folded(text)))
+    }
+}
 
 impl Folder {
     pub(super) fn relink(&self, report: &mut PullReport) -> Result<bool> {
@@ -40,12 +65,16 @@ impl Folder {
             (links, crate::catalog::load(&conn)?)
         };
         let mut names = None;
+        let mut titles = Titles::default();
         for (host, links) in links {
+            #[cfg(debug_assertions)]
+            crate::fault::hold(|| format!("folder-relink-host/{host}"));
             let queued = contain(
-                self.relink_document(&host, &links, &catalog, &mut names),
+                self.relink_document(&host, &links, &catalog, &mut names, &mut titles),
                 report,
             )?;
             if queued == Some(true) {
+                titles.0.remove(&host);
                 report.relinked += 1;
                 changed = true;
             }
@@ -59,8 +88,9 @@ impl Folder {
         links: &[(String, String)],
         catalog: &Catalog,
         names: &mut Option<Names>,
+        titles: &mut Titles,
     ) -> Result<bool> {
-        let Some(edit) = self.relinked_body(host, links, catalog, names)? else {
+        let Some(edit) = self.relinked_body(host, links, catalog, names, titles)? else {
             return Ok(false);
         };
         match self
@@ -88,11 +118,18 @@ impl Folder {
         links: &[(String, String)],
         catalog: &Catalog,
         names: &mut Option<Names>,
+        titles: &mut Titles,
     ) -> Result<Option<Edit>> {
         let conn = self.core.conn()?;
+        let by_name = |(text, _): &(String, String)| !is_id(&Typed::new(text).name);
+        if links.iter().any(by_name) {
+            store::refuse_unless_usable(&conn)?;
+        }
         let mut stale = Vec::new();
         for (text, id) in links {
-            if resolve::answers_to(&conn, catalog, &BoundFiles, &Typed::new(text).name, id)?
+            let name = Typed::new(text).name;
+            if titles.answer(&conn, catalog, &name, id)?
+                || resolve::answers_to(&conn, catalog, &BoundFiles, &name, id)?
                 || row_waits(&conn, id)?
             {
                 continue;

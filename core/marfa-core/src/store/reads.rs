@@ -1,7 +1,9 @@
 use super::Cached;
 use crate::error::CoreError;
 use crate::model::{Edge, Item, ItemState, Tier};
+use marfa_rules::catalog::Catalog;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -316,6 +318,8 @@ pub(super) fn tags_for(
 thread_local! {
     pub(crate) static ITEMS_LOADED: std::cell::RefCell<HashMap<String, usize>> =
         std::cell::RefCell::default();
+    pub(crate) static TITLES_READ: std::cell::RefCell<HashMap<String, usize>> =
+        std::cell::RefCell::default();
 }
 
 fn read_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Item, Option<String>)> {
@@ -351,6 +355,29 @@ fn read_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Item, Option<String>)
     #[cfg(test)]
     ITEMS_LOADED.with_borrow_mut(|loaded| *loaded.entry(item.id.clone()).or_default() += 1);
     Ok((item, why))
+}
+
+// The inner `None` is an item with no title.
+pub(crate) fn title_held(
+    conn: &Connection,
+    catalog: &Catalog,
+    id: &str,
+) -> Result<Option<Option<String>>, CoreError> {
+    #[cfg(test)]
+    TITLES_READ.with_borrow_mut(|read| *read.entry(id.to_string()).or_default() += 1);
+    let read = conn
+        .query_row_cached(
+            "SELECT type, properties FROM items WHERE id = ?1 AND state != 'trashed'",
+            [id],
+            |row| {
+                let r#type: String = row.get(0)?;
+                let key = catalog.title_property(&r#type);
+                Ok(string_at(row.get_ref(1)?.as_str()?, key))
+            },
+        )
+        .optional()?;
+    read.transpose()
+        .map_err(|why| cannot_be_read("item", id, &why))
 }
 
 fn read_edge(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Edge, Option<String>)> {
@@ -391,14 +418,32 @@ impl Unreadable {
 
     fn note(&mut self, kind: &str, id: &str, why: String) -> Result<(), CoreError> {
         match self {
-            Unreadable::Refuse => Err(CoreError::Store(format!(
-                "{UNREADABLE_PROPERTIES}{kind} {id} cannot be read: {why}"
-            ))),
+            Unreadable::Refuse => Err(cannot_be_read(kind, id, &why)),
             Unreadable::Keep(kept) => {
                 kept.insert(id.to_string(), why);
                 Ok(())
             }
         }
+    }
+}
+
+fn cannot_be_read(kind: &str, id: &str, why: &str) -> CoreError {
+    CoreError::Store(format!(
+        "{UNREADABLE_PROPERTIES}{kind} {id} cannot be read: {why}"
+    ))
+}
+
+// The other values are passed over unread, so one that `split_properties` refuses for its depth, a number out of range or half a surrogate pair goes unseen.
+pub(crate) fn string_at(text: &str, key: &str) -> Result<Option<String>, String> {
+    let read = || -> serde_json::Result<Value> {
+        let held: HashMap<String, &RawValue> = serde_json::from_str(text)?;
+        held.get(key)
+            .map_or(Ok(Value::Null), |value| serde_json::from_str(value.get()))
+    };
+    match read() {
+        Ok(Value::String(held)) => Ok(Some(held)),
+        Ok(_) => Ok(None),
+        Err(_) => Err(split_properties(text).1.unwrap_or_default()),
     }
 }
 

@@ -1,6 +1,6 @@
 use super::test_support::{ScannedDir, rendered_items, scanned_folder_with};
 use super::*;
-use crate::store::{self, ITEMS_LOADED, testing};
+use crate::store::{self, ITEMS_LOADED, TITLES_READ, testing};
 use serde_json::json;
 
 const ROOT: &str = "01a00000-0000-7000-8000-0000000f0000";
@@ -110,21 +110,23 @@ fn a_full_pull_loads_a_note_it_leaves_as_it_is_for_its_text_alone() {
     );
     rendered_items();
     ITEMS_LOADED.take();
+    TITLES_READ.take();
     let pulled = folder.pull_selecting(&mut selection).unwrap();
-    let loaded = ITEMS_LOADED.take();
+    let (loaded, titles) = (ITEMS_LOADED.take(), TITLES_READ.take());
     assert_eq!((pulled.written, pulled.rewritten), (0, 1), "{pulled:?}");
     let text = std::fs::read_to_string(dir.path().join("Note 7.md")).unwrap();
     assert!(text.ends_with("Changed.\n"), "{text}");
     let drawn = rendered_items();
-    let left: Vec<(String, usize)> = std::iter::once(("Root".to_string(), ROOT.to_string()))
+    let left: Vec<(String, usize, usize)> = std::iter::once(("Root".to_string(), ROOT.to_string()))
         .chain((0..NOTES).map(|note| (format!("Note {note}"), id_of(note))))
         .filter(|(_, id)| !drawn.contains(id))
-        .map(|(title, id)| (title, loaded[&id]))
+        .map(|(title, id)| (title, loaded[&id], titles[&id]))
         .collect();
-    // The folder's members, the whole copy, the check that the server was not put back, and each link that names it.
+    // The folder's members, the whole copy and the check that the server was not put back.
     assert!(left.len() > NOTES / 2, "{left:?}");
     assert!(
-        left.iter().all(|(_, loads)| *loads == 3 + LINKS),
+        left.iter()
+            .all(|(_, loads, titles)| (*loads, *titles) == (3, 1)),
         "{left:?}"
     );
 }

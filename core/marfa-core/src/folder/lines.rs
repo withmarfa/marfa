@@ -563,28 +563,15 @@ impl Folder {
     fn title_or_id(&self, id: &str, catalog: &Catalog) -> Result<String> {
         Ok(self
             .core
-            .get(id)?
-            .and_then(|item| {
-                item.properties
-                    .get(fields::title_field(catalog, &item.r#type))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|title| !title.is_empty())
-                    .map(str::to_string)
-            })
+            .title_held(catalog, id)?
+            .map(|title| title.trim().to_string())
+            .filter(|title| !title.is_empty())
             .unwrap_or_else(|| id.to_string()))
     }
 
     fn shown_as(&self, id: &str, catalog: &Catalog, names: &Names) -> Result<String> {
-        let Some(item) = self.core.get(id)? else {
-            return Ok(id.to_string());
-        };
-        let title = item
-            .properties
-            .get(fields::title_field(catalog, &item.r#type))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or_default();
+        let title = self.core.title_held(catalog, id)?.unwrap_or_default();
+        let title = title.trim();
         let alone = names
             .of(title)
             .is_some_and(|ids| ids.len() == 1 && ids.contains(id));

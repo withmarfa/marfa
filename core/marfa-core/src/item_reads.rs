@@ -150,6 +150,17 @@ impl Core {
         })
     }
 
+    pub(crate) fn title_held(
+        &self,
+        catalog: &marfa_rules::catalog::Catalog,
+        id: &str,
+    ) -> Result<Option<String>> {
+        store::read_marked(&mut *self.conn()?, |conn, completeness| {
+            store::held_or_refused(store::title_held(conn, catalog, id)?, completeness)
+        })
+        .map(Option::flatten)
+    }
+
     pub fn get_shown(&self, id: &str) -> Result<Option<(Item, Shown)>> {
         self.get_shown_with(id, &mut store::Unreadable::Refuse)
     }

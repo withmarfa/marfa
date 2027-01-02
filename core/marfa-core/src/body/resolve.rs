@@ -497,12 +497,9 @@ pub(crate) fn answers_to(
     }
     store::refuse_unless_usable(conn)?;
     let wanted = folded(text);
-    if let Some(item) = store::item_by_id(conn, id)?
-        && item
-            .properties
-            .get(fields::title_field(catalog, &item.r#type))
-            .and_then(Value::as_str)
-            .is_some_and(|title| folded(title.trim()) == wanted)
+    if store::title_held(conn, catalog, id)?
+        .flatten()
+        .is_some_and(|title| folded(title.trim()) == wanted)
     {
         return Ok(true);
     }
