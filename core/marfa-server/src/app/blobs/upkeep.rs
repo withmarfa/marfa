@@ -803,6 +803,20 @@ pub async fn replicate(app: Arc<App>, run: Run) -> Result<Report> {
     Ok(report)
 }
 
+async fn waiting_for(app: &Arc<App>, named: Wanted) -> Result<u64> {
+    let folder = named.folder().map(|root| app.blobs.folders.locator(root));
+    app.db
+        .read(move |tx| {
+            let store = match (&named, folder) {
+                (Wanted::Bucket(bucket), _) => rows::object_store_at(tx, &bucket.locator())?,
+                (_, Some(folder)) => rows::folder_at(tx, &folder)?,
+                _ => rows::last_beside_disk(tx)?.map(|(id, _)| id),
+            };
+            rows::count_not_in(tx, store.as_deref())
+        })
+        .await
+}
+
 /// Failed copies yield to less-tried copies so one failure cannot monopolize the batch.
 async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
     let tuning = &app.settings.start.tuning;
@@ -810,9 +824,14 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
         tuning.blob_replicate_batch,
         tuning.blob_replicate_batch_bytes,
     );
-    if app.blobs.attached().len() < 2 {
+    let attached = app.blobs.attachment();
+    if attached.kept().is_none() {
+        let remaining = match attached.trouble {
+            Some(_) => waiting_for(app, attached.wanted.clone()).await?,
+            None => 0,
+        };
         return Ok(Report::done(
-            json!({ "copied": 0, "bytes": 0, "remaining": 0 }),
+            json!({ "copied": 0, "bytes": 0, "remaining": remaining }),
         ));
     }
     let missing = app.db.read(move |tx| rows::missing(tx, batch)).await?;

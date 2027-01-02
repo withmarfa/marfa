@@ -149,10 +149,14 @@ impl Folders {
         Some(judged.map_err(Failure::start))
     }
 
+    pub fn locator(&self, root: &Path) -> String {
+        folder::area_in(root, &self.instance).display().to_string()
+    }
+
     /// `None` when the folder did not answer within `wait`, or the settings name it no more. A
     /// refusal because macOS is asking leaves the opening under way.
     pub async fn open(&self, db: &Db, root: &Path, wait: Duration) -> Option<Opened> {
-        let locator = folder::area_in(root, &self.instance).display().to_string();
+        let locator = self.locator(root);
         let recorded = match db.read(move |tx| rows::folder_at(tx, &locator)).await {
             Ok(recorded) => recorded,
             Err(refused) => return Some(Err(started(refused))),

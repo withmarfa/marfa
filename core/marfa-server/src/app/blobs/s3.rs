@@ -18,7 +18,7 @@ use object_store::path::Path;
 use object_store::signer::Signer;
 use object_store::{
     Attribute, Attributes, BackoffConfig, GetOptions, GetRange, MultipartUpload, ObjectStore,
-    ObjectStoreExt, PutMultipartOptions, PutOptions, PutPayload, RetryConfig,
+    ObjectStoreExt, PutMultipartOptions, PutOptions, PutPayload, RetryConfig, RetryError,
 };
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -148,14 +148,29 @@ fn is_missing(error: &object_store::Error) -> bool {
 }
 
 fn is_silent(error: &object_store::Error) -> bool {
-    let mut cause = std::error::Error::source(error);
-    while let Some(error) = cause {
-        if let Some(http) = error.downcast_ref::<HttpError>() {
-            return matches!(http.kind(), HttpErrorKind::Connect | HttpErrorKind::Timeout);
+    use http::StatusCode;
+    std::iter::successors(std::error::Error::source(error), |cause| cause.source()).any(|cause| {
+        if let Some(answered) = cause.downcast_ref::<RetryError>() {
+            return answered.status().is_some_and(|status| {
+                status.is_server_error()
+                    || [StatusCode::REQUEST_TIMEOUT, StatusCode::TOO_MANY_REQUESTS]
+                        .contains(&status)
+            });
         }
-        cause = error.source();
-    }
-    false
+        if let Some(http) = cause.downcast_ref::<HttpError>() {
+            return matches!(
+                http.kind(),
+                HttpErrorKind::Connect
+                    | HttpErrorKind::Timeout
+                    | HttpErrorKind::Request
+                    | HttpErrorKind::Interrupted
+            );
+        }
+        // object_store 0.14.3 gives a connection closed before the request was sent as `Unknown`.
+        cause
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(hyper::Error::is_canceled)
+    })
 }
 
 const OBJECT_CODES: [&str; 1] = ["InvalidObjectState"];
@@ -1221,6 +1236,70 @@ mod tests {
         let s3 = S3::new(&guarded, String::new(), &faults).unwrap();
         assert!(matches!(s3.marker().await, Marker::None));
         assert_eq!(*asked.lock().unwrap(), [format!("marfa.store.test:{port}")]);
+    }
+
+    #[tokio::test]
+    async fn a_store_that_drops_the_connection_or_fails_the_request_is_silent_and_not_refusing() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let answer = |status: &str| format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
+        // The client resumes a body cut short by its etag and range.
+        let cut_short = "HTTP/1.1 200 OK\r\netag: \"a\"\r\ncontent-range: bytes 0-35/36\r\ncontent-length: 36\r\n\r\n".to_string();
+        let html = "HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/html\r\ncontent-length: 20\r\n\r\n<h1>Bad Gateway</h1>";
+        for (said, silent) in [
+            (String::new(), true),
+            (cut_short, true),
+            (html.to_string(), true),
+            (answer("500 Internal Server Error"), true),
+            (answer("503 Service Unavailable"), true),
+            (answer("408 Request Timeout"), true),
+            (answer("429 Too Many Requests"), true),
+            (answer("400 Bad Request"), false),
+            (answer("401 Unauthorized"), false),
+            (answer("403 Forbidden"), false),
+            (answer("301 Moved Permanently"), false),
+            ("SSH-2.0-OpenSSH_9.9\r\n".to_string(), false),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let settings = ObjectStoreSettings {
+                private_allowed: true,
+                ..settings(&format!("http://{}", listener.local_addr().unwrap()), true)
+            };
+            let bytes = said.clone().into_bytes();
+            let store = tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    let _ = socket.read(&mut [0u8; 8192]).await;
+                    let _ = socket.write_all(&bytes).await;
+                }
+            });
+            let s3 = S3::new(&settings, String::new(), &Arc::default()).unwrap();
+            let marker = s3.marker().await;
+            store.abort();
+            assert_eq!(
+                matches!(marker, Marker::Silent(_)),
+                silent,
+                "{said:?}: {marker:?}"
+            );
+            assert_eq!(
+                matches!(marker, Marker::Refused(_)),
+                !silent,
+                "{said:?}: {marker:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_closed_before_the_request_was_sent_is_silent() {
+        let (near, _far) = tokio::io::duplex(64);
+        let near = hyper_util::rt::TokioIo::new(near);
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(near).await.unwrap();
+        drop(connection);
+        let request = http::Request::new(String::new());
+        let closed = sender.send_request(request).await.unwrap_err();
+        assert!(is_silent(&object_store::Error::Generic {
+            store: "S3",
+            source: Box::new(HttpError::new(HttpErrorKind::Unknown, closed)),
+        }));
     }
 
     #[derive(Debug)]

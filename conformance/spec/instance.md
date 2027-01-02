@@ -4783,6 +4783,20 @@ While the object store the stored settings name is not in use because it could n
 
 **Tests:** `compliance/destination-settings.test.ts › tries the object store again when a sweep finds it out of use, and purges the file once it answers, with no restart or settings write`.
 
+### `instance/object-store-away-start`
+
+If the object store the stored settings name is one the instance has used, and it drops the connection or answers with a `5xx` status as the server starts, then the server MUST keep that store in use.
+
+**Reason:** a store that restarts with the server, or sits behind a proxy or a published container port, can answer before it is ready. That says nothing of the bucket or the credentials.
+
+**Tests:** `compliance/destination-settings.test.ts › keeps an object store it has used in use when the store drops the connection or answers 503 as it starts, and copies a file saved meanwhile once the store answers`.
+
+### `instance/object-store-away-copied`
+
+When an object store kept in use under `instance/object-store-away-start` answers again, the server MUST copy each file saved meanwhile to it as `blob-replicate` runs, with no backup, no restart and no write to `/config`.
+
+**Tests:** `compliance/destination-settings.test.ts › keeps an object store it has used in use when the store drops the connection or answers 503 as it starts, and copies a file saved meanwhile once the store answers`.
+
 ### `instance/private-switch-off-refused`
 
 If a write to `/config` sets `allow_private_addresses` to `false` while `heartbeat_url`, `posthog_host` or `object_store_endpoint` holds a URL whose host is an address that is not public, then the server MUST answer `400 validation_error` naming that setting.

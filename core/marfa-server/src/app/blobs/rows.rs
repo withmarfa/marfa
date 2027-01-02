@@ -900,13 +900,14 @@ pub struct Missing {
 const MISSING: &str = "FROM blobs b JOIN stores t ON t.detached_at IS NULL \
      LEFT JOIN blob_copy_failures f ON f.hash = b.hash AND f.store_id = t.id \
      WHERE NOT EXISTS (SELECT 1 FROM blob_copies c \
-                       WHERE c.hash = b.hash AND c.store_id = t.id AND c.written = 1) \
-     AND EXISTS (SELECT 1 FROM blob_copies c JOIN stores s ON s.id = c.store_id \
-                 WHERE c.hash = b.hash AND s.detached_at IS NULL)";
+                       WHERE c.hash = b.hash AND c.store_id = t.id AND c.written = 1)";
+
+const HELD: &str = "EXISTS (SELECT 1 FROM blob_copies c JOIN stores s ON s.id = c.store_id \
+     WHERE c.hash = b.hash AND s.detached_at IS NULL)";
 
 pub fn missing(tx: &Transaction<'_>, limit: u64) -> Result<Vec<Missing>> {
     let mut statement = tx.prepare_cached(&format!(
-        "SELECT b.hash, b.mime_type, b.size_bytes, t.id {MISSING} \
+        "SELECT b.hash, b.mime_type, b.size_bytes, t.id {MISSING} AND {HELD} \
          ORDER BY coalesce(f.failures, 0), b.recorded_at, b.hash, t.id LIMIT ?1"
     ))?;
     let rows = statement.query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
@@ -933,7 +934,24 @@ pub fn missing(tx: &Transaction<'_>, limit: u64) -> Result<Vec<Missing>> {
 }
 
 pub fn missing_count(tx: &Transaction<'_>) -> Result<u64> {
-    let count: i64 = tx.query_row(&format!("SELECT COUNT(*) {MISSING}"), [], |row| row.get(0))?;
+    let count: i64 = tx.query_row(
+        &format!("SELECT COUNT(*) {MISSING} AND {HELD}"),
+        [],
+        |row| row.get(0),
+    )?;
+    size_of(count)
+}
+
+pub fn count_not_in(tx: &Transaction<'_>, store: Option<&str>) -> Result<u64> {
+    let count: i64 = tx.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM blobs b WHERE {HELD} \
+             AND NOT EXISTS (SELECT 1 FROM blob_copies c \
+                             WHERE c.hash = b.hash AND c.store_id = ?1 AND c.written = 1)"
+        ),
+        [store],
+        |row| row.get(0),
+    )?;
     size_of(count)
 }
 
