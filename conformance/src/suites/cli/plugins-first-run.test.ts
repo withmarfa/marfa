@@ -981,7 +981,9 @@ describe("a plugin that reads a Mac's own apps", () => {
       .runAtTerminal(REMINDERS, "", { prompt: "asks for full-disk-access" });
     expect(unanswered.code, unanswered.stdout).toBe(6);
     expect(unanswered.stdout).toContain("can't read Reminders without it");
-    expect(unanswered.stdout).toMatch(/apple-bridge' allow full-disk-access/);
+    expect(unanswered.stdout).toMatch(
+      /turn on Marfa Apple Bridge in the list:\s+\S.*apple-bridge' allow full-disk-access/,
+    );
     expect(unanswered.stdout).toMatch(/apple-bridge' allow reminders/);
     expect(mac.log).not.toContain("allow reminders");
 

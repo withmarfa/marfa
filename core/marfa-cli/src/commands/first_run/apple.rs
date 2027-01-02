@@ -256,6 +256,8 @@ impl Guide<'_> {
         }
         let stands = if turned_off(permission, state) {
             "It's turned off in System Settings > Privacy & Security, and this opens the page"
+        } else if permission == FULL_DISK_ACCESS {
+            "Only you can give it, and this opens System Settings, where you turn on Marfa Apple Bridge in the list"
         } else if state == UNKNOWN {
             "The bridge can't tell yet whether it has it, and this asks for it on this Mac's screen"
         } else {
