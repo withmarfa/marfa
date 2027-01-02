@@ -45,13 +45,7 @@ pub fn refuse_elsewhere(
     }
     let plugin = bundle["name"].as_str().unwrap_or_default();
     let title = printable(bundle["title"].as_str().unwrap_or(plugin));
-    Err(elsewhere(
-        remote,
-        plugin,
-        &title,
-        assigned,
-        " Nothing was changed.",
-    )?)
+    Err(elsewhere(remote, plugin, &title, assigned)?)
 }
 
 fn elsewhere(
@@ -59,7 +53,6 @@ fn elsewhere(
     plugin: &str,
     title: &str,
     assigned: &str,
-    unchanged: &str,
 ) -> Result<CliError, CliError> {
     let name = hosts::all(remote)?
         .into_iter()
@@ -74,7 +67,7 @@ fn elsewhere(
         ));
     }
     Ok(CliError::AppleBridge(format!(
-        "{title} already runs on the connector host {}, and its key works only with the Apple bridge there.{unchanged}",
+        "{title} already runs on the connector host {}, and its key works only with the Apple bridge there. Nothing was changed.",
         printable(&name)
     ))
     .with(&hint))
@@ -113,13 +106,11 @@ impl Guide<'_> {
         if let Some(assigned) = assigned
             && here.as_deref() != Some(assigned)
         {
-            let unchanged = " Nothing was changed.";
             return Err(elsewhere(
                 &self.remote,
                 &self.plugin,
                 &self.title,
                 assigned,
-                unchanged,
             )?);
         }
         if let Some(host) = chosen
@@ -139,12 +130,12 @@ impl Guide<'_> {
     }
 
     /// Ends with the bridge's key for the plugin in Marfa, or with what only the person can do listed as missing.
-    pub(super) fn bridge(&mut self, host: &Held, settings: &Value) -> Result<(), CliError> {
+    pub(super) fn bridge(&mut self, settings: &Value) -> Result<(), CliError> {
         let bridge = self.installed_bridge()?;
         if self.turned_on(&bridge)? {
             self.permissions(&bridge)?;
         }
-        self.approval(&bridge, host, settings)
+        self.approval(&bridge, settings)
     }
 
     fn installed_bridge(&mut self) -> Result<Bridge, CliError> {
@@ -402,7 +393,7 @@ impl Guide<'_> {
         }
     }
 
-    fn approval(&mut self, bridge: &Bridge, host: &Held, settings: &Value) -> Result<(), CliError> {
+    fn approval(&mut self, bridge: &Bridge, settings: &Value) -> Result<(), CliError> {
         let plugin = self.known(&bridge.status()?)?;
         let held = settings["settings"].as_array().is_some_and(|all| {
             all.iter()
@@ -413,16 +404,6 @@ impl Guide<'_> {
         }
         // Held so that a stop never comes between the new key and Marfa.
         let signals = HeldSignals::hold();
-        let now = self.remote.json(&plugins::get_request(&self.plugin))?;
-        if let Some(other) = now["connector_host"].as_str().filter(|id| *id != host.id) {
-            return Err(elsewhere(
-                &self.remote,
-                &self.plugin,
-                &self.title,
-                other,
-                "",
-            )?);
-        }
         let key = bridge.approve(&self.plugin)?;
         let body = Value::Object(Map::from_iter([(KEY_SETTING.to_string(), key.into())]));
         if let Err(error) = self

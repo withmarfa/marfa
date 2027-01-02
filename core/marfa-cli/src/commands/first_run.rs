@@ -240,10 +240,8 @@ impl Guide<'_> {
             },
             Runner::Missing => None,
         };
-        if let Some(host) = &host
-            && needs_bridge(connector)
-        {
-            self.bridge(host, &settings)?;
+        if host.is_some() && needs_bridge(connector) {
+            self.bridge(&settings)?;
         }
         if let Some(host) = &host {
             answer["host"] = json!({ "id": host.id, "name": host.name });
