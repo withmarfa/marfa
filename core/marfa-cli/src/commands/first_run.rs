@@ -559,7 +559,7 @@ impl Guide<'_> {
         }
         self.done.push("host");
         self.say(&format!(
-            "This computer is now the connector host {}.",
+            "This computer now runs plugins for your Marfa, as the connector host {}.",
             printable(&host.name)
         ));
         Ok(Runner::Known(host))

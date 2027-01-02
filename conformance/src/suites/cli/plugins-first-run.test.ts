@@ -869,7 +869,7 @@ describe("a plugin that reads a Mac's own apps", () => {
     const mac = new Mac(target());
     const cli = mac.onSocket();
     const grantFullDisk = (text: string) => {
-      if (text.includes("asks for full-disk-access"))
+      if (text.includes("System Settings opens at Full Disk Access"))
         mac.grant("full-disk-access");
     };
     const stopped = await cli.runAtTerminal(REMINDERS, "\u0003", {
@@ -882,8 +882,7 @@ describe("a plugin that reads a Mac's own apps", () => {
     );
     for (const said of [
       "To read Reminders, Apple Reminders needs the permission Full Disk Access.",
-      "In the list, turn on Marfa Apple Bridge. If macOS offers Quit & Reopen, choose it.",
-      "this Mac's password or Touch ID",
+      "In the list, turn on Marfa Apple Bridge, and confirm with this Mac's password or Touch ID.",
       "Full Disk Access is allowed.",
       "To make changes in Reminders, Apple Reminders needs the permission Reminders. To let Apple Reminders only read, press Return.",
     ])
@@ -978,7 +977,9 @@ describe("a plugin that reads a Mac's own apps", () => {
     const unanswered = await mac
       .onSocket()
       .withEnv({ MARFA_TEST_PERMISSION_WAIT_MS: "1500" })
-      .runAtTerminal(REMINDERS, "", { prompt: "asks for full-disk-access" });
+      .runAtTerminal(REMINDERS, "", {
+        prompt: "System Settings opens at Full Disk Access",
+      });
     expect(unanswered.code, unanswered.stdout).toBe(6);
     expect(unanswered.stdout).toContain("can't read Reminders without it");
     expect(unanswered.stdout).toMatch(

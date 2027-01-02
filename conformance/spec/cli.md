@@ -2854,7 +2854,7 @@ When the CLI sets this Mac up as a connector host for the plugin, the CLI MUST d
 
 ### `cli/apple-plugin-other-host`
 
-If `--host` names a connector host that is not this Mac's own, and the plugin's connector is assigned to none or to this Mac's own host, then the CLI MUST exit 2 with `usage`, saying why, and change nothing.
+Where this computer is a Mac on macOS 27 or later, if `--host` names a connector host that is not this Mac's own, and the plugin's connector is assigned to none or to this Mac's own host, then the CLI MUST exit 2 with `usage`, saying why, and change nothing.
 
 **Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host has the plugin and no run has succeeded, where --host names another, and on a computer that can't run the bridge`.
 
@@ -2912,7 +2912,7 @@ While at a terminal, the CLI MUST ask for each permission that the plugin needs 
 
 ### `cli/apple-plugin-permission-said`
 
-When the CLI asks for a permission, the CLI MUST say what it lets the plugin do and what the bridge says to do, and for Full Disk Access to turn on Marfa Apple Bridge in the list, and that macOS asks for the Mac's password or Touch ID.
+When the CLI asks for a permission, the CLI MUST say what it lets the plugin do and how to give it: for Full Disk Access, to turn on Marfa Apple Bridge in the list and to confirm with the Mac's password or Touch ID, and for any other, what the bridge says to do.
 
 **Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`.
 
@@ -2960,7 +2960,7 @@ If a permission is not granted within ten minutes of the CLI asking for it, then
 
 ### `cli/apple-plugin-no-terminal`
 
-While not at a terminal, the CLI MUST list each permission that is not granted as a missing step of `step` `permission` with the command that asks for it, and run none of them.
+While not at a terminal, the CLI MUST list each permission that is not granted as a missing step of `step` `permission` with the command that asks for it or, where it is turned off, the one that opens its page, and run none of them.
 
 **Reason:** the command raises a dialog, which nobody may be there to answer.
 

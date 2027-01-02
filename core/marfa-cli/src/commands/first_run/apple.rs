@@ -327,9 +327,10 @@ impl Guide<'_> {
             let mut again = false;
             if let Some(asked) = &mut asking {
                 if !guided && let Some(line) = asked.guidance() {
-                    self.say(&printable(&line));
                     if permission == FULL_DISK_ACCESS {
-                        self.say("In the list, turn on Marfa Apple Bridge. If macOS offers Quit & Reopen, choose it. Turning it on asks for this Mac's password or Touch ID.");
+                        self.say("System Settings opens at Full Disk Access. In the list, turn on Marfa Apple Bridge, and confirm with this Mac's password or Touch ID. If it isn't in the list, drag it there from the Finder window that opens. If macOS offers Quit & Reopen, choose it.");
+                    } else {
+                        self.say(&printable(&line));
                     }
                     guided = true;
                 }
