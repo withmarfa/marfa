@@ -94,7 +94,7 @@ export interface BootOptions {
   state: string;
   port?: number;
   controlOnly?: boolean;
-  /** How often a restart looks for the old server's end and the new one's answer. */
+  /** How often a boot looks for the server's answer. */
   pollMs?: number;
   env?: Record<string, string>;
 }
@@ -946,7 +946,7 @@ export async function restartServer(
   args: BootOptions,
   signal: StopSignal,
 ): Promise<void> {
-  const ended = await stopWithSignal(args.state, signal, args.pollMs);
+  const ended = await stopWithSignal(args.state, signal);
   console.log(`[marfa-server] previous exit ${JSON.stringify(ended)}`);
   await bootServer(args);
 }
