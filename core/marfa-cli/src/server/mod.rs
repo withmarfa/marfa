@@ -324,8 +324,9 @@ pub struct StartArgs {
 pub struct UninstallArgs {
     #[command(flatten)]
     dir: DirArgs,
-    /// What the install is called. Needed only when its folder is gone and it
-    /// was installed with `--name`. The default is `marfa`.
+    /// What the install is called. Needed only when its folder is gone, or
+    /// holds no install, and it was installed with `--name`. The default is
+    /// `marfa`.
     #[arg(long, value_name = "NAME")]
     name: Option<String>,
     /// Also delete the data and the settings. This cannot be undone.

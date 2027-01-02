@@ -6136,6 +6136,6 @@ marfa server uninstall [OPTIONS]
 | Option | Description |
 | --- | --- |
 | `--dir <PATH>` | The folder the install lives in. The default is `marfa-server` in your home directory, and `/var/lib/marfa-server` for root on Linux. |
-| `--name <NAME>` | What the install is called. Needed only when its folder is gone and it was installed with `--name`. The default is `marfa`. |
+| `--name <NAME>` | What the install is called. Needed only when its folder is gone, or holds no install, and it was installed with `--name`. The default is `marfa`. |
 | `--delete-data` | Also delete the data and the settings. This cannot be undone. |
 | `-y, --yes` | Ask nothing, even before `--delete-data`. |

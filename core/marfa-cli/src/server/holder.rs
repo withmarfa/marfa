@@ -85,7 +85,7 @@ fn uninstall_command(dir: &Path, name: &str) -> String {
 
 fn names_a_gone_install(service: &Service, by: &Path) -> String {
     format!(
-        "{} names {by}, which holds no install, so nothing was changed. If {by} is on a disk that isn't connected, connect it first. If that server is gone for good, remove its service with {}, then run this again",
+        "{} names {by}, which holds no install, so nothing was changed. If {by} is on a disk that isn't connected, connect it first. If that server is gone for good, or you moved its folder, remove its service with {}, then run this again",
         service.describe(),
         uninstall_command(by, service.name),
         by = by.display()
