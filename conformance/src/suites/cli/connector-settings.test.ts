@@ -332,6 +332,18 @@ describe("a connector's settings from the terminal", () => {
     expect((await settingOf(name, "token")).set).toBe(false);
   });
 
+  it("keeps a secret hidden when it is typed after Ctrl-Z, which suspends nothing at the prompt", async () => {
+    const name = await installed();
+    const secret = `token-${randomUUID()}`;
+    const ran = await cli.runInShell(
+      ["plugins", "secret", name, "token"],
+      [["Value for token", `\u001a${secret}`]],
+    );
+    expect(ran.stdout).not.toContain(secret);
+    expect(ran.code, ran.stdout).toBe(0);
+    expect(await opened(name, "token")).toBe(secret);
+  });
+
   it("gives a secret of one line the first line pasted at a terminal and throws the rest away, saying so, and one of many lines every line", async () => {
     const [line, rest] = [`token-${randomUUID()}`, `left-${randomUUID()}`];
     for (const how of ["pasted", "pasted unmarked"] as const) {

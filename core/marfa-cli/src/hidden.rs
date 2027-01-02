@@ -14,6 +14,7 @@ const MARK_PASTES: &str = "\x1b[?2004h";
 const MARK_NO_PASTES: &str = "\x1b[?2004l";
 const PASTE_STARTS: &[u8] = b"\x1b[200~";
 const PASTE_ENDS: &[u8] = b"\x1b[201~";
+const CTRL_C: u8 = 0x03;
 
 /// One line, which can be empty.
 pub fn line(label: &str) -> Result<String, CliError> {
@@ -45,6 +46,11 @@ fn ask(prompt: &str, many: bool) -> Result<String, CliError> {
             break;
         }
         for byte in typed {
+            if byte == CTRL_C && answer.paste.is_none() {
+                // SAFETY: raising a signal has no memory effects of its own.
+                unsafe { libc::raise(libc::SIGINT) };
+                return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+            }
             if answer.take(byte) {
                 terminal.show("\n")?;
             }
@@ -70,7 +76,8 @@ impl Terminal {
         let at = File::options().read(true).write(true).open(TERMINAL)?;
         let before = settings(&at)?;
         let mut quiet = before;
-        quiet.c_lflag &= !(libc::ECHO | libc::ECHONL | libc::ICANON);
+        // With `ISIG`, Ctrl-Z would suspend the prompt, and the shell shows what is typed once it is back.
+        quiet.c_lflag &= !(libc::ECHO | libc::ECHONL | libc::ICANON | libc::ISIG);
         // A pasted CRLF reads as one line end only while the two bytes are told apart.
         quiet.c_iflag &= !(libc::ICRNL | libc::INLCR | libc::IGNCR);
         quiet.c_cc[libc::VMIN] = 0;
@@ -100,7 +107,7 @@ impl Terminal {
             read => read?,
         };
         if read == 0 {
-            // A terminal that has gone reads as nothing too, and only this fails.
+            // A terminal that has gone can read as nothing too, and only this can tell.
             settings(&self.at)?;
         }
         Ok(buffer[..read].to_vec())
