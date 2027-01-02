@@ -467,7 +467,9 @@ impl WatchRecord {
         let wait = if busy {
             POLL
         } else {
-            crate::clock::sleep_for(next_beat(since, changed, self.heartbeat), POLL)
+            let beat = next_beat(since, changed, self.heartbeat);
+            let first = inner.schedule.first_due_in().unwrap_or(beat);
+            crate::clock::sleep_for(beat.min(first), POLL)
         };
         let _ = self.changed.wait_timeout_while(inner, wait, |inner| {
             !inner.finished && (busy || changed || inner.generation == inner.written)
