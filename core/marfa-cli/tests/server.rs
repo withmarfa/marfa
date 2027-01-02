@@ -4893,7 +4893,7 @@ fn data_kept_beside_a_live_install_of_the_same_name_is_deleted_alone() {
     let service = fs::read_to_string(rig.service_file("marfa")).unwrap();
     let (code, stdout, stderr) = rig.marfa(&["uninstall", "--delete-data", "--yes"]);
     assert_eq!(code, 0, "{stdout}\n{stderr}");
-    assert!(stdout.contains("was left alone"), "{stdout}");
+    assert!(stdout.contains(", and left the "), "{stdout}");
     assert!(stdout.contains(&live.display().to_string()), "{stdout}");
     assert!(!rig.dir.exists());
     assert_eq!(

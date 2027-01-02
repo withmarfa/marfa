@@ -203,7 +203,7 @@ describe("the folder a service names", () => {
       kept,
     );
     expect(deleted.status, deleted.stderr).toBe(0);
-    expect(deleted.stdout).toContain("was left alone");
+    expect(deleted.stdout).toContain(`names ${install.dir}, alone`);
     expect(existsSync(kept)).toBe(false);
     expect(readFileSync(serviceFile(install), "utf8")).toBe(service);
     expect(existsSync(join(install.home, "started"))).toBe(true);

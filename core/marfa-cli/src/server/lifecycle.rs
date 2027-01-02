@@ -1349,7 +1349,7 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
             };
             let mut text = match (&service, &another) {
                 (Some(service), Some(by)) => format!(
-                    "Deleted the {what} in {}. {}, which names {}, was left alone.",
+                    "Deleted the {what} in {}, and left {}, which names {}, alone.",
                     folder.dir.display(),
                     service.describe(),
                     by.display()
