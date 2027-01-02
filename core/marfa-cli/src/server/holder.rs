@@ -73,21 +73,25 @@ fn holds_no_install(dir: &Path) -> bool {
     matches!(folder.state(), Ok(None))
 }
 
-fn uninstall_command(dir: &Path, name: &str) -> String {
+fn uninstall_command(service: &Service, dir: &Path) -> String {
+    let sudo = match service.manager {
+        Manager::SystemdSystem => "sudo ",
+        _ => "",
+    };
     let dir = shell_word(&dir.display().to_string());
-    let name = if name == DEFAULT_NAME {
+    let name = if service.name == DEFAULT_NAME {
         String::new()
     } else {
-        format!(" --name {name}")
+        format!(" --name {}", service.name)
     };
-    format!("`marfa server uninstall --dir {dir}{name}`")
+    format!("`{sudo}marfa server uninstall --dir {dir}{name}`")
 }
 
 fn names_a_gone_install(service: &Service, by: &Path) -> String {
     format!(
         "{} names {by}, which holds no install, so nothing was changed. If {by} is on a disk that isn't connected, connect it first. If that server is gone for good, or you moved its folder, remove its service with {}, then run this again",
         service.describe(),
-        uninstall_command(by, service.name),
+        uninstall_command(service, by),
         by = by.display()
     )
 }
@@ -117,7 +121,7 @@ pub fn refuse_another(service: &Service) -> Result<(), CliError> {
             belongs_to(service, by),
             service.name,
             service.dir.display(),
-            uninstall_command(by, service.name)
+            uninstall_command(service, by)
         )
     }))
 }
@@ -230,6 +234,29 @@ pub fn uninstall_left_behind(
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn the_command_that_removes_a_system_service_is_run_with_sudo() {
+        for (manager, command) in [
+            (
+                Manager::SystemdSystem,
+                "`sudo marfa server uninstall --dir /srv/a`",
+            ),
+            (
+                Manager::SystemdUser,
+                "`marfa server uninstall --dir /srv/a`",
+            ),
+        ] {
+            let service = Service {
+                manager,
+                name: DEFAULT_NAME,
+                dir: Path::new("/srv/b"),
+                trace: false,
+            };
+            let said = names_a_gone_install(&service, Path::new("/srv/a"));
+            assert!(said.contains(command), "{said}");
+        }
+    }
 
     #[test]
     fn a_path_is_followed_through_links_to_folders_that_are_gone() {
