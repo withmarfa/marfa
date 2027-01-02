@@ -2634,7 +2634,7 @@ If the credential of the command cannot read a type that the new plugin's connec
 
 ### `cli/plugins-first-run-update`
 
-When `marfa plugins install` is given the name of an installed plugin that is not new, without `--host`, the CLI MUST send `POST /plugins` and change no assignment, setting or pause.
+When `marfa plugins install` is given the name of an installed plugin that is not new, without `--host`, the CLI MUST send `POST /plugins` and change no assignment, setting or pause, except where `cli/apple-plugin-elsewhere` refuses it.
 
 **Reason:** an owner updates a plugin whose service broke, and their own choice of host or pause stands.
 
@@ -2690,13 +2690,13 @@ If the sign-in that the command waits for ends without a token, then the CLI MUS
 
 ### `cli/plugins-first-run-one-host`
 
-Where the instance has exactly one connector host and `--host` is not given, the CLI MUST use that host for a new plugin, whichever computer it is on.
+Where the instance has exactly one connector host, `--host` is not given and the plugin does not need the Apple bridge, the CLI MUST use that host for a new plugin, whichever computer it is on.
 
 **Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› asks nothing without a terminal: it exits 6 with each missing step and its command, and goes on once they are done`.
 
 ### `cli/plugins-first-run-several-hosts`
 
-If the instance has more than one connector host, the new plugin's connector is assigned to none and `--host` is not given, then the CLI MUST exit 2 with `usage`, print the command with `--host` for each host, and send no `POST /plugins`.
+If the instance has more than one connector host, the new plugin's connector is assigned to none, `--host` is not given and the plugin does not need the Apple bridge, then the CLI MUST exit 2 with `usage`, print the command with `--host` for each host, and send no `POST /plugins`.
 
 **Tests:** `cli/plugins-first-run.test.ts › says how to choose between several hosts and changes nothing, and takes the one --host names`.
 
@@ -2802,19 +2802,171 @@ If the credential lacks `connectors.manage`, then the CLI MUST exit 1 and send n
 
 **Tests:** `cli/plugins-first-run.test.ts › installs nothing for a key that cannot manage connectors`.
 
-### `cli/plugins-first-run-bridge`
-
-Where a new plugin's connector declares the secret setting `apple_bridge_key`, the CLI MUST install the plugin, ask for nothing, assign no host, and exit 6 with the commands that are left.
-
-**Reason:** the Apple bridge makes that key on the Mac when its owner approves the plugin, so nobody can type it.
-
-**Tests:** `cli/plugins-first-run.test.ts › asks for no Apple bridge key and says what is left, and does nothing but install with --no-setup`.
-
 ### `cli/plugins-first-run-no-setup`
 
 Where `marfa plugins install` is given `--no-setup`, the CLI MUST install the plugin, ask for nothing and assign no host.
 
-**Tests:** `cli/plugins-first-run.test.ts › asks for no Apple bridge key and says what is left, and does nothing but install with --no-setup`.
+**Tests:** `cli/plugins-first-run.test.ts › does nothing but install with --no-setup, an Apple plugin too`.
+
+## Setting up a plugin that needs the Apple bridge
+
+A plugin needs the Apple bridge where its connector declares the secret setting `apple_bridge_key`. The bridge is a program of withmarfa/apple-bridge that reads and changes the apps of the Mac it runs on, and holds the macOS permissions for them. `marfa-connector-host` installs it and reports it as `bridge` in `marfa-connector-host status --json`, and its own `apple-bridge status --json` says which permissions each plugin needs: `readNeeds` to read its app, and `changeNeeds` to change it. Each statement below is about `marfa plugins install` with the name of such a plugin and without `--no-setup`. What "Taking a new plugin to its first run" says holds for it too. This Mac's own host is the one that the program here is linked as, by a link that works, as "Setting up the connector host on this computer" says.
+
+### `cli/apple-plugin-needs-mac`
+
+If the plugin is new and this computer is not a Mac on macOS 27 or later, then the CLI MUST exit 1 with `apple_bridge`, saying so, and change nothing.
+
+**Reason:** the plugin is of no use on any other computer.
+
+**Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host runs the plugin, where --host names another, and on a computer that can't run the bridge`.
+
+### `cli/apple-plugin-elsewhere`
+
+If the plugin's connector is assigned to a connector host that is not this Mac's own, whether or not the plugin is new, then the CLI MUST exit 1 with `apple_bridge`, naming that host and the command with `--no-setup` that only updates the plugin, and change nothing.
+
+**Reason:** only the bridge on the other Mac takes the key that Marfa holds, so a new key would stop a plugin that works.
+
+**Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host runs the plugin, where --host names another, and on a computer that can't run the bridge`.
+
+### `cli/apple-plugin-own-host`
+
+The CLI MUST assign the plugin's connector to no connector host but this Mac's own, however many hosts the instance has, and set this Mac up as one before it installs the plugin where it is none.
+
+**Reason:** a host's record does not say which computer it is on.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`.
+
+### `cli/apple-plugin-other-host`
+
+If `--host` names a connector host that is not this Mac's own, then the CLI MUST exit 2 with `usage`, saying why, and change nothing.
+
+**Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host runs the plugin, where --host names another, and on a computer that can't run the bridge`.
+
+### `cli/apple-plugin-moves`
+
+Where `--host` names this Mac's own host and the plugin's connector is assigned to none, the CLI MUST take the plugin to its first run as it does a new one, though it is not new.
+
+**Reason:** this is how an owner moves the plugin to another Mac.
+
+**Tests:** `cli/plugins-first-run.test.ts › moves to this Mac with --host once the plugin is assigned to none, with a key of this Mac's own`.
+
+### `cli/apple-plugin-bridge-installed`
+
+Where this Mac has no Apple bridge, or one that is too old to say how it stands or that does not know the plugin, the CLI MUST have the connector host install the newest one with `marfa-connector-host bridge install`.
+
+**Reason:** the host checks who built the bridge, and updates one that an app installed in place.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› gives the host's or the bridge's own reason when the bridge can't be installed, updates a host or a bridge that is too old, and goes on once it can`.
+
+### `cli/apple-plugin-host-updated`
+
+Where `marfa-connector-host status --json` has no `bridge` field, the CLI MUST run `marfa-connector-host update` before it has the bridge installed.
+
+**Reason:** an older host cannot install the bridge.
+
+**Tests:** `cli/plugins-first-run.test.ts › gives the host's or the bridge's own reason when the bridge can't be installed, updates a host or a bridge that is too old, and goes on once it can`.
+
+### `cli/apple-plugin-bridge-fails`
+
+If the connector host cannot update itself or install the bridge, then the CLI MUST exit 1 with `apple_bridge`, giving the program's own reason and the command that goes on.
+
+**Tests:** `cli/plugins-first-run.test.ts › gives the host's or the bridge's own reason when the bridge can't be installed, updates a host or a bridge that is too old, and goes on once it can`.
+
+### `cli/apple-plugin-bridge-on`
+
+Where the Apple bridge is not on and running, the CLI MUST turn it on with `apple-bridge service on`.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`.
+
+### `cli/apple-plugin-login-items`
+
+If the Apple bridge is turned off in Login Items, then the CLI MUST list it as a missing step of `step` `bridge`, with the command that opens that page of System Settings.
+
+**Reason:** only the person can turn it on there.
+
+**Tests:** `cli/plugins-first-run.test.ts › gives the host's or the bridge's own reason when the bridge can't be installed, updates a host or a bridge that is too old, and goes on once it can`.
+
+### `cli/apple-plugin-permissions`
+
+While at a terminal, the CLI MUST ask for each permission that the plugin needs and the bridge lacks with `apple-bridge allow`, in the order the bridge gives, and wait until the bridge says that it is granted.
+
+**Reason:** macOS lets nobody but the person give one.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`.
+
+### `cli/apple-plugin-permission-said`
+
+When the CLI asks for a permission, the CLI MUST say what it lets the plugin do and what the bridge says to do, and for Full Disk Access that macOS asks for the Mac's password or Touch ID.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`.
+
+### `cli/apple-plugin-permission-skipped`
+
+When the person presses Return while the CLI waits for a permission in `changeNeeds`, the CLI MUST go on without it and say that the plugin then only reads.
+
+**Tests:** `cli/plugins-first-run.test.ts › says how to turn on a permission that was denied, goes on without one for changes when Return is pressed, and lists one nobody answers`.
+
+### `cli/apple-plugin-permission-read`
+
+While a permission in `readNeeds` is not granted, the CLI MUST NOT assign the plugin's connector to a host.
+
+**Reason:** without it, the first run can only fail.
+
+**Tests:** `cli/plugins-first-run.test.ts › raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`, `› says how to turn on a permission that was denied, goes on without one for changes when Return is pressed, and lists one nobody answers`.
+
+### `cli/apple-plugin-permission-denied`
+
+If the person denies a permission that the CLI asked for, then the CLI MUST say where in System Settings to turn it on, and go on waiting.
+
+**Tests:** `cli/plugins-first-run.test.ts › says how to turn on a permission that was denied, goes on without one for changes when Return is pressed, and lists one nobody answers`.
+
+### `cli/apple-plugin-permission-unanswered`
+
+If a permission is not granted within ten minutes of the CLI asking for it, then the CLI MUST exit 6, listing it and each one not yet asked for as a missing step.
+
+**Tests:** `cli/plugins-first-run.test.ts › says how to turn on a permission that was denied, goes on without one for changes when Return is pressed, and lists one nobody answers`.
+
+### `cli/apple-plugin-no-terminal`
+
+While not at a terminal, the CLI MUST list each permission that is not granted as a missing step of `step` `permission` with its `apple-bridge allow` command, and run none of them.
+
+**Reason:** the command raises a dialog, which nobody may be there to answer.
+
+**Tests:** `cli/plugins-first-run.test.ts › raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`.
+
+### `cli/apple-plugin-approved`
+
+Where the bridge has not approved the plugin or Marfa holds no `apple_bridge_key` for it, the CLI MUST have the bridge approve the plugin and send the key it prints in `PATCH /plugins/{name}/connector/settings`.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`.
+
+### `cli/apple-plugin-approved-once`
+
+While the bridge has the plugin approved and Marfa holds its key, the CLI MUST NOT approve the plugin again, unless the connector's last run failed after that approval because the bridge refused the key.
+
+**Reason:** each approval ends the key before it.
+
+**Tests:** `cli/plugins-first-run.test.ts › raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`, `› approves again when Marfa didn't take the key or the last run says the bridge refused it, and not otherwise`.
+
+### `cli/apple-plugin-key-hidden`
+
+The CLI MUST NOT print the bridge's key, in any output, error or `--json` answer.
+
+**Reason:** whoever holds the key can read the app through the bridge.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`, `› approves again when Marfa didn't take the key or the last run says the bridge refused it, and not otherwise`.
+
+### `cli/apple-plugin-key-not-taken`
+
+If Marfa does not take the key, then the CLI MUST exit with a failure that says so, and approve the plugin again when it next runs.
+
+**Tests:** `cli/plugins-first-run.test.ts › approves again when Marfa didn't take the key or the last run says the bridge refused it, and not otherwise`.
+
+### `cli/apple-plugin-goes-on`
+
+When the command runs again after it stopped, the CLI MUST install no bridge that is there, turn on none that is on, ask for no permission that is granted, and make no second host.
+
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`.
 
 ## Setting up the connector host on this computer
 

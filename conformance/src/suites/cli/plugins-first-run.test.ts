@@ -1117,8 +1117,6 @@ describe("a plugin that reads a Mac's own apps", () => {
     };
     await ended("The bridge isn't running.");
     expect(mac.keys).toHaveLength(2);
-    // The bridge says when it approved to the second.
-    await sleep(1_000);
     await ended(
       "The Apple bridge refused this plugin's key. Run `apple-bridge approve apple-reminders | marfa plugins secret apple-reminders apple_bridge_key`.",
     );
