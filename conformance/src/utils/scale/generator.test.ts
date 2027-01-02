@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { edgePlan, scaleItem, sourceIdOf } from "./generator.js";
+import {
+  edgePlan,
+  largestCollection,
+  scaleItem,
+  sourceIdOf,
+} from "./generator.js";
 
 const SAMPLE = 10_000;
 const items = Array.from({ length: SAMPLE }, (_, i) => scaleItem(i + 1));
@@ -106,5 +111,12 @@ describe("the edge plan", () => {
 
   it("gives the first item no edges, since nothing is before it", () => {
     expect(edgePlan(1)).toEqual({ parent: null, about: null });
+  });
+
+  it("names the collection with the most items at any depth, not the most direct children", () => {
+    const parents = [null, 1, 1, 1, null, 5, 6, 7, 8];
+    expect(
+      largestCollection(9, (n) => ({ parent: parents[n - 1] ?? null })),
+    ).toBe(5);
   });
 });

@@ -17,6 +17,7 @@ export const EXPECTED_STEPS = [
   "device",
   "folder",
   "watch",
+  "collection",
 ] as const;
 
 export interface FiguresFile {

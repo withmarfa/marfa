@@ -1,7 +1,11 @@
 /** A page the server refuses is counted and reported, never skipped over quietly. Three refused pages in a row end the seeding, since going on would only measure a smaller instance. */
 import { writeFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { edgePlan, scaleItem } from "../../src/utils/scale/generator.js";
+import {
+  edgePlan,
+  largestCollection,
+  scaleItem,
+} from "../../src/utils/scale/generator.js";
 import { scalar } from "../../src/utils/scale/figures.js";
 import type { BulkEdgeResponse, BulkResponse } from "../../src/client/types.js";
 import {
@@ -127,6 +131,7 @@ export async function seed(): Promise<void> {
     childIds: children
       .filter((_, i) => i % childStride === 0)
       .map((n) => ids[n] as string),
+    largestCollection: ids[largestCollection(target)] ?? null,
   };
   writeFileSync(sampleFile(), JSON.stringify(sample));
 

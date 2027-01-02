@@ -43,6 +43,7 @@ export const CEILINGS: Record<string, CeilingEntry> = {
   list_notes_by_title: { ceiling: 50, issue: 2725 },
   list_tasks_by_due: recorded,
   find_by_address: { ceiling: 50, issue: null },
+  list_beneath: recorded,
 
   read_get_during_atomic_bulk: { ceiling: 100, issue: 2606 },
   read_health_during_atomic_bulk: { ceiling: 100, issue: 2606 },
@@ -78,6 +79,9 @@ export const CEILINGS: Record<string, CeilingEntry> = {
   folder_edit_cpu: recorded,
   folder_watch_cpu: { ceiling: 1, issue: 2608 },
   folder_watch_rss: recorded,
+
+  collection_edit_to_server: recorded,
+  collection_edit_cpu: recorded,
 
   device_hydrate: { ceiling: 100, issue: null },
   device_copy_size: recorded,

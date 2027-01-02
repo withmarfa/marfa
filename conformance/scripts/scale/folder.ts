@@ -66,7 +66,7 @@ export function readBench(): FolderBench {
   }
 }
 
-function note(ran: Ran, what: string): string {
+export function failureOf(ran: Ran, what: string): string {
   return ran.timedOut
     ? `${what} did not finish in time`
     : `${what} exited with ${ran.exit}: ${ran.stderr.slice(-300)}`;
@@ -106,6 +106,32 @@ async function rateLimiter(on: boolean): Promise<void> {
 
 const serverLog = () => resolve(stateDir(), "server.log");
 
+export async function folderKey(
+  label: string,
+  source: string,
+): Promise<string> {
+  const minted = await api("POST", "/keys", { label, source });
+  if (!ok(minted)) {
+    throw new Error(
+      `the folder's key was refused with ${minted.status}: ${minted.text.slice(0, 300)}`,
+    );
+  }
+  return (minted.json() as { key: string }).key;
+}
+
+export async function createFolder(
+  registry: string,
+  settings: object,
+): Promise<string> {
+  const created = await runBounded(
+    ["--json", "folders", "create", "--body", JSON.stringify(settings)],
+    cliEnv({ registry }),
+    60_000,
+  );
+  if (created.exit !== 0) throw new Error(failureOf(created, "folders create"));
+  return (JSON.parse(created.stdout) as { item: { id: string } }).item.id;
+}
+
 export async function folder(attempt = 0): Promise<void> {
   const source = sourceOf(attempt);
   const recorder = new Recorder("folder");
@@ -121,38 +147,15 @@ export async function folder(attempt = 0): Promise<void> {
     `wrote ${notes.toLocaleString()} notes and ${attachments.toLocaleString()} attachments`,
   );
 
-  const minted = await api("POST", "/keys", {
-    label: "scale-folder",
-    source,
+  const key = await folderKey("scale-folder", source);
+  const folderId = await createFolder(registry, {
+    title: "Scale folder",
+    query: {
+      types: ["core.note", "core.file"],
+      filter: `source eq "${source}"`,
+    },
+    defaults: { type: "core.note" },
   });
-  if (!ok(minted)) {
-    throw new Error(
-      `the folder's key was refused with ${minted.status}: ${minted.text.slice(0, 300)}`,
-    );
-  }
-  const key = (minted.json() as { key: string }).key;
-  const ownerEnv = cliEnv({ registry });
-  const created = await runBounded(
-    [
-      "--json",
-      "folders",
-      "create",
-      "--body",
-      JSON.stringify({
-        title: "Scale folder",
-        query: {
-          types: ["core.note", "core.file"],
-          filter: `source eq "${source}"`,
-        },
-        defaults: { type: "core.note" },
-      }),
-    ],
-    ownerEnv,
-    60_000,
-  );
-  if (created.exit !== 0) throw new Error(note(created, "folders create"));
-  const folderId = (JSON.parse(created.stdout) as { item: { id: string } }).item
-    .id;
   const env = cliEnv({ key, registry });
   const bench: FolderBench = {
     folderId,
@@ -193,7 +196,7 @@ async function firstSync(
     left(),
   );
   if (added.exit !== 0) {
-    failed = note(added, "folders add");
+    failed = failureOf(added, "folders add");
     recorder.add(
       scalar("folder_first_sync", "s", (performance.now() - started) / 1000, {
         errors: 1,
@@ -205,7 +208,7 @@ async function firstSync(
   }
 
   const hydrate = await runBounded(["folders", "hydrate", dir], env, left());
-  if (hydrate.exit !== 0) failed = note(hydrate, "the hydration");
+  if (hydrate.exit !== 0) failed = failureOf(hydrate, "the hydration");
   recorder.add(
     scalar("folder_hydrate", "s", hydrate.ms / 1000, {
       errors: hydrate.exit === 0 ? 0 : 1,
@@ -216,7 +219,7 @@ async function firstSync(
   let scan: Ran | null = null;
   if (failed === null) {
     scan = await runBounded(["--json", "folders", "scan", dir], env, left());
-    if (scan.exit !== 0) failed = note(scan, "the scan");
+    if (scan.exit !== 0) failed = failureOf(scan, "the scan");
     recorder.add(
       scalar("folder_scan", "s", scan.ms / 1000, {
         errors: scan.exit === 0 ? 0 : 1,
@@ -228,7 +231,7 @@ async function firstSync(
   let push: Ran | null = null;
   if (failed === null) {
     push = await runBounded(["folders", "push", dir], env, left());
-    if (push.exit !== 0) failed = note(push, "the push");
+    if (push.exit !== 0) failed = failureOf(push, "the push");
     recorder.add(
       scalar("folder_push", "s", push.ms / 1000, {
         errors: push.exit === 0 ? 0 : 1,
