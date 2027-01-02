@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::folder::fields;
 use crate::http::{TITLE_LOOKUP_NAMES, TitledItem};
@@ -17,20 +17,6 @@ pub(crate) trait Paths {
     fn of(&self, conn: &Connection, id: &str) -> Result<Vec<String>>;
 }
 
-// From a row of id, type and properties: what its title folds to, and the id.
-fn name_in(
-    row: &rusqlite::Row<'_>,
-    catalog: &Catalog,
-) -> rusqlite::Result<Option<(String, String)>> {
-    let r#type: String = row.get(1)?;
-    let title = store::string_at(row.get_ref(2)?.as_str()?, catalog.title_property(&r#type));
-    let title = title.ok().flatten().unwrap_or_default();
-    Ok(match title.trim() {
-        "" => None,
-        title => Some((folded(title), row.get(0)?)),
-    })
-}
-
 #[derive(Clone)]
 pub(crate) struct Names {
     ids: HashMap<String, BTreeSet<String>>,
@@ -42,9 +28,24 @@ impl Names {
         let mut statement = conn.prepare(
             "SELECT id, type, properties FROM items WHERE state IN ('active', 'archived') AND type NOT LIKE 'system.%' AND type NOT LIKE 'app.%'",
         )?;
-        for row in statement.query_map([], |row| name_in(row, catalog))? {
-            if let Some((name, id)) = row? {
-                ids.entry(name).or_default().insert(id);
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, r#type, properties) = row?;
+            let properties: Map<String, Value> =
+                serde_json::from_str(&properties).unwrap_or_default();
+            if let Some(title) = properties
+                .get(fields::title_field(catalog, &r#type))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            {
+                ids.entry(folded(title)).or_default().insert(id);
             }
         }
         for (path, id) in paths.every(conn)? {
@@ -89,12 +90,26 @@ impl Names {
                 "SELECT id, type, properties FROM items WHERE id IN ({}) AND state IN ('active', 'archived') AND type NOT LIKE 'system.%' AND type NOT LIKE 'app.%'",
                 vec!["?"; chunk.len()].join(", ")
             ))?;
-            let named = statement
-                .query_map(rusqlite::params_from_iter(chunk), |row| {
-                    name_in(row, catalog)
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            now.extend(named.into_iter().flatten());
+            let rows = statement.query_map(rusqlite::params_from_iter(chunk), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, r#type, properties) = row?;
+                let properties: Map<String, Value> =
+                    serde_json::from_str(&properties).unwrap_or_default();
+                if let Some(title) = properties
+                    .get(fields::title_field(catalog, &r#type))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                {
+                    now.push((folded(title), id));
+                }
+            }
         }
         for (path, id) in paths {
             for name in file_names(path) {
@@ -482,9 +497,12 @@ pub(crate) fn answers_to(
     }
     store::refuse_unless_usable(conn)?;
     let wanted = folded(text);
-    if store::title_held(conn, catalog, id)?
-        .flatten()
-        .is_some_and(|title| folded(title.trim()) == wanted)
+    if let Some(item) = store::item_by_id(conn, id)?
+        && item
+            .properties
+            .get(fields::title_field(catalog, &item.r#type))
+            .and_then(Value::as_str)
+            .is_some_and(|title| folded(title.trim()) == wanted)
     {
         return Ok(true);
     }

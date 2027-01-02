@@ -710,8 +710,7 @@ impl Folder {
                 )
             }
             None => {
-                let ids = self.core.held_ids_by(&*self.holds_by(&settings)?)?;
-                let members: HashSet<String> = ids.into_iter().collect();
+                let members = self.members(&settings)?;
                 let held = self.core.held_items()?;
                 (members.clone(), members, held.rows, held.completeness)
             }

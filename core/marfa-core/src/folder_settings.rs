@@ -132,26 +132,12 @@ impl Core {
 
     /// What a folder's own pass holds; its slice is made from the settings, so it is not asked whether the slice answers them.
     pub(crate) fn held_by(&self, settings: &Settings) -> Result<Vec<Item>> {
-        self.held_where(settings, |conn, clauses, values| {
-            query::list_where(conn, clauses, values, Sort::default(), None, None)
-        })
-    }
-
-    pub(crate) fn held_ids_by(&self, settings: &Settings) -> Result<Vec<String>> {
-        self.held_where(settings, query::ids_where)
-    }
-
-    fn held_where<T>(
-        &self,
-        settings: &Settings,
-        list: impl FnOnce(&rusqlite::Connection, &[String], &[Value]) -> Result<Vec<T>>,
-    ) -> Result<Vec<T>> {
         let conn = self.conn()?;
         store::refuse_unless_usable(&conn)?;
         let catalog = crate::catalog::load(&conn)?;
         let (mut clauses, mut values) = (Vec::new(), Vec::new());
         settings.narrow(None, &catalog, &[], &mut clauses, &mut values)?;
-        list(&conn, &clauses, &values)
+        query::list_where(&conn, &clauses, &values, Sort::default(), None, None)
     }
 
     /// Answered by the query itself on a row made in a transaction that is rolled back, so every property is judged as the copy judges every item. Each `defaults` edge `tolerated` is left out, as the folder tolerates it when it makes the item for real. An error means the answer is not known.
@@ -506,13 +492,6 @@ mod tests {
         ids
     }
 
-    fn held_ids(core: &Core, settings: &Settings) -> Vec<String> {
-        let held = core.held_by(settings).unwrap();
-        let listed: Vec<&str> = held.iter().map(|item| item.id.as_str()).collect();
-        assert_eq!(core.held_ids_by(settings).unwrap(), listed);
-        ids(held)
-    }
-
     fn listed(core: &Core) -> Result<Vec<String>> {
         core.list_in_folder(FOLDER, Sort::default(), None, None)
             .map(|found| ids(found.rows.into_iter().map(|(item, _)| item).collect()))
@@ -549,7 +528,7 @@ mod tests {
         assert_eq!(listed(&core).unwrap(), expected);
         let own =
             Settings::read(FOLDER, FOLDER_TYPE, "active", settings.as_object().unwrap()).unwrap();
-        assert_eq!(held_ids(&core, &own), expected);
+        assert_eq!(ids(core.held_by(&own).unwrap()), expected);
 
         let held = core.folder(FOLDER).unwrap().unwrap();
         assert_eq!(held.state, ItemState::Active);
@@ -590,13 +569,13 @@ mod tests {
         };
         let held = [HELD.to_string()];
         let every = read(None);
-        assert_eq!(held_ids(&core, &every), [HELD]);
+        assert_eq!(ids(core.held_by(&every).unwrap()), [HELD]);
         assert_eq!(core.held_among(&every, &held).unwrap().len(), 1);
 
         let waiting = read(Some("Projects/p.md"));
-        assert!(held_ids(&core, &waiting).is_empty());
+        assert!(core.held_by(&waiting).unwrap().is_empty());
         assert!(core.held_among(&waiting, &held).unwrap().is_empty());
-        assert_eq!(held_ids(&core, &read(Some(HELD))), [HELD]);
+        assert_eq!(ids(core.held_by(&read(Some(HELD))).unwrap()), [HELD]);
     }
 
     #[test]

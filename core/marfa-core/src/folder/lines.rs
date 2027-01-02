@@ -380,8 +380,8 @@ impl Folder {
     fn carries(&self, id: &str, catalog: &Catalog) -> Result<Option<bool>> {
         Ok(self
             .core
-            .type_held(id)?
-            .map(|held| !catalog.matches(FILE_TYPE, &held)))
+            .get(id)?
+            .map(|item| !catalog.matches(FILE_TYPE, &item.r#type)))
     }
 
     pub(super) fn writer_of(
@@ -563,15 +563,28 @@ impl Folder {
     fn title_or_id(&self, id: &str, catalog: &Catalog) -> Result<String> {
         Ok(self
             .core
-            .title_held(catalog, id)?
-            .map(|title| title.trim().to_string())
-            .filter(|title| !title.is_empty())
+            .get(id)?
+            .and_then(|item| {
+                item.properties
+                    .get(fields::title_field(catalog, &item.r#type))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                    .map(str::to_string)
+            })
             .unwrap_or_else(|| id.to_string()))
     }
 
     fn shown_as(&self, id: &str, catalog: &Catalog, names: &Names) -> Result<String> {
-        let title = self.core.title_held(catalog, id)?.unwrap_or_default();
-        let title = title.trim();
+        let Some(item) = self.core.get(id)? else {
+            return Ok(id.to_string());
+        };
+        let title = item
+            .properties
+            .get(fields::title_field(catalog, &item.r#type))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
         let alone = names
             .of(title)
             .is_some_and(|ids| ids.len() == 1 && ids.contains(id));
@@ -1419,8 +1432,14 @@ fn recorded(
     let Some(other) = other.filter(|other| standing.contains(other)) else {
         return Ok(None);
     };
-    let state = crate::store::held_state(conn, &other)?;
-    Ok(matches!(state.as_deref(), Some("active" | "archived")).then_some(other))
+    Ok(crate::store::item_by_id(conn, &other)?
+        .filter(|held| {
+            matches!(
+                held.state,
+                crate::model::ItemState::Active | crate::model::ItemState::Archived
+            )
+        })
+        .map(|held| held.id))
 }
 
 #[cfg(test)]
