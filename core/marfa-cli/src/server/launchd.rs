@@ -321,6 +321,10 @@ fn bootout(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
     Ok(was_loaded || server.is_some())
 }
 
+pub fn end_server(dir: &Path) -> Result<(), CliError> {
+    await_end(process::server_of(dir), dir)
+}
+
 fn await_end(server: Option<Server>, dir: &Path) -> Result<(), CliError> {
     let wait = test_hooks::server_end_wait(SERVER_END_WAIT);
     let began = Instant::now();

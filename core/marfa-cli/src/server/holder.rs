@@ -104,26 +104,50 @@ fn belongs_to(service: &Service, by: &Path) -> String {
     )
 }
 
+/// The other folder that the service of this name stands for.
+pub fn another(service: &Service) -> Option<PathBuf> {
+    let holder = service.holder()?;
+    let names_it = holder.names(service.dir);
+    holder
+        .install
+        .filter(|_| !names_it)
+        .map(|install| install.dir)
+}
+
 /// Refuses a service that stands for another folder's install.
 pub fn refuse_another(service: &Service) -> Result<(), CliError> {
-    let Some(holder) = service.holder() else {
+    let Some(by) = another(service) else {
         return Ok(());
     };
-    let by = match &holder.install {
-        Some(install) if !holder.names(service.dir) => &install.dir,
-        _ => return Ok(()),
-    };
-    Err(CliError::Usage(if holds_no_install(by) {
-        names_a_gone_install(service, by)
+    Err(CliError::Usage(if holds_no_install(&by) {
+        names_a_gone_install(service, &by)
     } else {
         format!(
             "{}. Two installs can't share the name {}: to use the one in {}, first run {}, which keeps the other one's data",
-            belongs_to(service, by),
+            belongs_to(service, &by),
             service.name,
             service.dir.display(),
-            uninstall_command(service, by)
+            uninstall_command(service, &by)
         )
     }))
+}
+
+pub fn already_uninstalled(service: &Service, by: &Path, data: &str) -> CliError {
+    let gone = if holds_no_install(by) {
+        format!(
+            ". {} holds no install: if it is on a disk that isn't connected, connect it first, and if not, {} removes that service",
+            by.display(),
+            uninstall_command(service, by)
+        )
+    } else {
+        String::new()
+    };
+    CliError::Usage(format!(
+        "{dir} is already uninstalled: its data is in {data}, and its settings in {dir}. Nothing was changed, and {}, which names {}, was left alone. To delete the data and settings, add --delete-data{gone}",
+        service.describe(),
+        by.display(),
+        dir = service.dir.display()
+    ))
 }
 
 /// Refuses a name that any service holds, for a folder that holds no install yet.

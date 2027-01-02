@@ -59,6 +59,18 @@ async function stopped(name?: string): Promise<Supervised> {
   return install;
 }
 
+// What an uninstall that keeps the data leaves in its folder.
+function keptFrom(install: Supervised): string {
+  const kept = join(install.root, "kept");
+  mkdirSync(kept, { mode: 0o700 });
+  for (const name of [".env", "marfa.env"]) {
+    copyFileSync(join(install.dir, name), join(kept, name));
+  }
+  mkdirSync(join(kept, "data"), { mode: 0o700 });
+  writeFileSync(join(kept, "data", "marfa.db"), "kept");
+  return kept;
+}
+
 describe("the folder a service names", () => {
   it("removes the service of a folder that is gone by the command the install gives, and nothing else", async () => {
     const install = await stopped();
@@ -141,17 +153,14 @@ describe("the folder a service names", () => {
       expect(readFileSync(serviceFile(install), "utf8")).toBe(service);
       expect(existsSync(join(install.home, "started"))).toBe(true);
     };
-    const kept = join(install.root, "kept");
-    mkdirSync(kept, { mode: 0o700 });
-    const nothing = marfaServer(install, ["uninstall", "--yes"], kept);
+    const empty = join(install.root, "empty");
+    mkdirSync(empty, { mode: 0o700 });
+    const nothing = marfaServer(install, ["uninstall", "--yes"], empty);
     expect(nothing.status, nothing.stderr).toBe(2);
     expect(nothing.stderr).toContain(`names ${install.dir}`);
     untouched();
 
-    // What an uninstall that keeps the data leaves in its folder.
-    for (const name of [".env", "marfa.env"]) {
-      copyFileSync(join(install.dir, name), join(kept, name));
-    }
+    const kept = keptFrom(install);
     const settings = readFileSync(join(kept, ".env"), "utf8");
     for (const command of [
       ["install", "--yes"],
@@ -159,7 +168,7 @@ describe("the folder a service names", () => {
       ["stop"],
       ["restart"],
       ["upgrade"],
-      ["uninstall", "--delete-data", "--yes"],
+      ["uninstall", "--yes"],
     ]) {
       const refused = marfaServer(install, command, kept);
       expect(refused.status, `${command[0]}: ${refused.stderr}`).toBe(2);
@@ -172,6 +181,35 @@ describe("the folder a service names", () => {
     expect(existsSync(join(install.home, "started")), witness.stderr).toBe(
       false,
     );
+  });
+
+  it("deletes only the kept data of a folder whose name another install holds", async () => {
+    const install = await supervised({ autostart: true });
+    await install.healthy();
+    const service = readFileSync(serviceFile(install), "utf8");
+    const programs = join(install.programs, ".marfa-server.ran.marfa");
+    await expect.poll(() => existsSync(programs)).toBe(true);
+    const kept = keptFrom(install);
+
+    const said = marfaServer(install, ["uninstall", "--yes"], kept);
+    expect(said.status, said.stderr).toBe(2);
+    expect(said.stderr).toContain("already uninstalled");
+    expect(said.stderr).toContain(join(kept, "data"));
+    expect(existsSync(join(kept, "data", "marfa.db"))).toBe(true);
+
+    const deleted = marfaServer(
+      install,
+      ["uninstall", "--delete-data", "--yes"],
+      kept,
+    );
+    expect(deleted.status, deleted.stderr).toBe(0);
+    expect(deleted.stdout).toContain("was left alone");
+    expect(existsSync(kept)).toBe(false);
+    expect(readFileSync(serviceFile(install), "utf8")).toBe(service);
+    expect(existsSync(join(install.home, "started"))).toBe(true);
+    expect(existsSync(programs)).toBe(true);
+    expect(existsSync(install.database)).toBe(true);
+    await install.healthy();
   });
 
   it(

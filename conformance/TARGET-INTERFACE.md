@@ -706,11 +706,11 @@ name>` line) and on the names the server uses in the programs folder:
   upgrade that does not end.
 - `cli/server-service-folder.test.ts` runs `marfa server` commands over an
   install `marfa server install` made behind stand-in service managers. It
-  deletes the install's folder, copies its settings into a second folder as an
-  uninstall that keeps the data leaves them, writes the `.env` of a Docker
-  install beside a stand-in `docker`, and changes or removes the service's
-  file. No door or fault deletes an install's folder or writes another's
-  service.
+  deletes the install's folder, copies its settings into a second folder, with a
+  file for a database, as an uninstall that keeps the data leaves them, writes
+  the `.env` of a Docker install beside a stand-in `docker`, and changes or
+  removes the service's file. No door or fault deletes an install's folder or
+  writes another's service.
 - `cli/server-stop.test.ts` runs `marfa server run`, `marfa server stop` and
   `marfa server upgrade` over an install `marfa server install` made behind
   stand-in service managers. It kills `marfa server run` alone, so that its

@@ -4850,7 +4850,6 @@ fn no_command_takes_the_service_of_a_live_install_of_the_same_name() {
         &["upgrade", "--wait-seconds", "5"],
         &["stop"],
         &["uninstall"],
-        &["uninstall", "--delete-data", "--yes"],
     ] {
         let stderr = rig.refused_and_untouched(command);
         assert!(
@@ -4866,6 +4865,44 @@ fn no_command_takes_the_service_of_a_live_install_of_the_same_name() {
     rig.dir = live;
     let (code, _, stderr) = rig.marfa(&["stop"]);
     assert_eq!(code, 0, "the witness: {stderr}");
+}
+
+#[test]
+fn data_kept_beside_a_live_install_of_the_same_name_is_deleted_alone() {
+    let (rig, live) = live_beside_kept("g-data", &[]);
+    let programs = rig.root.join("bin/.marfa-server.ran.marfa");
+    let log = rig.home().join("Library/Logs/Marfa/marfa.log");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    for file in [&programs, &log] {
+        fs::write(file, "the live install's").unwrap();
+    }
+    let data = rig.real_dir().join("data");
+
+    let stderr = rig.refused_and_untouched(&["uninstall"]);
+    assert!(stderr.contains("already uninstalled"), "{stderr}");
+    assert!(stderr.contains(&data.display().to_string()), "{stderr}");
+    assert!(data.exists());
+    let away = rig.root.join("unplugged");
+    fs::rename(&live, &away).unwrap();
+    let stderr = rig.refused_and_untouched(&["uninstall"]);
+    let command = format!("marfa server uninstall --dir {}`", live.display());
+    assert!(stderr.contains("holds no install"), "{stderr}");
+    assert!(stderr.contains(&command), "{stderr}");
+    fs::rename(&away, &live).unwrap();
+
+    let service = fs::read_to_string(rig.service_file("marfa")).unwrap();
+    let (code, stdout, stderr) = rig.marfa(&["uninstall", "--delete-data", "--yes"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(stdout.contains("was left alone"), "{stdout}");
+    assert!(stdout.contains(&live.display().to_string()), "{stdout}");
+    assert!(!rig.dir.exists());
+    assert_eq!(
+        fs::read_to_string(rig.service_file("marfa")).unwrap(),
+        service
+    );
+    assert!(rig.is_active());
+    assert!(programs.exists() && log.exists());
+    assert!(live.join("data").exists() && live.join("marfa.env").exists());
 }
 
 #[cfg(target_os = "macos")]
@@ -6715,6 +6752,23 @@ fn stop_asks_the_server_its_service_left_running_to_end_and_no_other_installs_se
     assert_eq!(code, 0, "{stdout}\n{stderr}");
     assert!(!alive(&left.id()));
     assert!(alive(&other.id()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn kept_data_is_not_deleted_under_a_server_still_running_from_its_folder() {
+    let (rig, _live) = live_beside_kept("l-kept", &[]);
+    let mut left = LeftRunning::deaf(&rig, &rig.real_dir());
+    let wait = [(SERVER_WAIT.0, Path::new(SERVER_WAIT.1))];
+    let uninstall = ["uninstall", "--delete-data", "--yes"];
+    let (code, stdout, stderr) = rig.marfa_with(&uninstall, &wait);
+    assert_eq!(code, 3, "{stdout}\n{stderr}");
+    assert!(stderr.contains(&left.id()), "{stderr}");
+    assert!(rig.dir.join("data").exists() && rig.is_active());
+    left.end();
+    let (code, stdout, stderr) = rig.marfa_with(&uninstall, &wait);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(!rig.dir.join("data").exists());
 }
 
 #[cfg(target_os = "macos")]
