@@ -1087,11 +1087,10 @@ describe("a plugin that reads a Mac's own apps", () => {
         const updated = await computer.onSocket().run(args);
         expect(updated.code, updated.stderr).toBe(0);
         expect(updated.stdout).toContain("its connector runs on host Studio");
+        expect(
+          updated.stdout.includes("plugins assign apple-reminders --none"),
+        ).toBe(movable);
       }
-      const said = (await computer.onSocket().run(REMINDERS)).stdout;
-      expect(said.includes("plugins assign apple-reminders --none")).toBe(
-        movable,
-      );
       expect(computer.made).toEqual([]);
     }
     const moved = await mac

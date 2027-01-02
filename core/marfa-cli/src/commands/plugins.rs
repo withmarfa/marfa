@@ -567,6 +567,7 @@ pub fn install(args: &InstallArgs, with: &first_run::Setting) -> Result<Exit, Cl
         }
     }
     let answer = remote.json(&install_request(text))?;
+    let host = host.filter(|_| elsewhere.is_none());
     installed(&remote, host, elsewhere, answer, with.out)?;
     Ok(Exit::Done)
 }

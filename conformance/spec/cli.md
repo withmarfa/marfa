@@ -2822,7 +2822,7 @@ If the plugin is new and this computer is not a Mac on macOS 27 or later, then t
 
 ### `cli/apple-plugin-elsewhere`
 
-If the plugin's connector is assigned to a connector host that is not this Mac's own, and the plugin is new or `--host` names a host other than that one, then the CLI MUST exit 1 with `apple_bridge`, naming the host that has it and the command with `--no-setup` that only updates the plugin, and change nothing.
+Where this computer is a Mac on macOS 27 or later, if the plugin's connector is assigned to a connector host that is not this Mac's own, and the plugin is new or `--host` names a host other than that one, then the CLI MUST exit 1 with `apple_bridge`, naming the host that has it and the command with `--no-setup` that only updates the plugin, and change nothing.
 
 **Reason:** only the bridge on the other Mac takes the key that Marfa holds, so a new key would stop a plugin that works.
 
@@ -2854,7 +2854,7 @@ When the CLI sets this Mac up as a connector host for the plugin, the CLI MUST d
 
 ### `cli/apple-plugin-other-host`
 
-If `--host` names a connector host that is not this Mac's own, then the CLI MUST exit 2 with `usage`, saying why, and change nothing.
+If `--host` names a connector host that is not this Mac's own, and the plugin's connector is assigned to none or to this Mac's own host, then the CLI MUST exit 2 with `usage`, saying why, and change nothing.
 
 **Tests:** `cli/plugins-first-run.test.ts › changes nothing where another host has the plugin and no run has succeeded, where --host names another, and on a computer that can't run the bridge`.
 
