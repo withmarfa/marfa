@@ -144,6 +144,12 @@ impl Core {
         })
     }
 
+    pub(crate) fn type_held(&self, id: &str) -> Result<Option<String>> {
+        store::read_marked(&mut *self.conn()?, |conn, completeness| {
+            store::held_or_refused(store::type_held(conn, id)?, completeness)
+        })
+    }
+
     pub fn get_shown(&self, id: &str) -> Result<Option<(Item, Shown)>> {
         self.get_shown_with(id, &mut store::Unreadable::Refuse)
     }

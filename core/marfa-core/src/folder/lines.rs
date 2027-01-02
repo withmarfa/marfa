@@ -380,8 +380,8 @@ impl Folder {
     fn carries(&self, id: &str, catalog: &Catalog) -> Result<Option<bool>> {
         Ok(self
             .core
-            .get(id)?
-            .map(|item| !catalog.matches(FILE_TYPE, &item.r#type)))
+            .type_held(id)?
+            .map(|held| !catalog.matches(FILE_TYPE, &held)))
     }
 
     pub(super) fn writer_of(
@@ -1432,14 +1432,8 @@ fn recorded(
     let Some(other) = other.filter(|other| standing.contains(other)) else {
         return Ok(None);
     };
-    Ok(crate::store::item_by_id(conn, &other)?
-        .filter(|held| {
-            matches!(
-                held.state,
-                crate::model::ItemState::Active | crate::model::ItemState::Archived
-            )
-        })
-        .map(|held| held.id))
+    let state = crate::store::held_state(conn, &other)?;
+    Ok(matches!(state.as_deref(), Some("active" | "archived")).then_some(other))
 }
 
 #[cfg(test)]

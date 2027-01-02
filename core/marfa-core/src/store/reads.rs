@@ -312,6 +312,12 @@ pub(super) fn tags_for(
     Ok(tags)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ITEMS_LOADED: std::cell::RefCell<HashMap<String, usize>> =
+        std::cell::RefCell::default();
+}
+
 fn read_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Item, Option<String>)> {
     let state: String = row.get(2)?;
     let tier: Option<String> = row.get(3)?;
@@ -342,6 +348,8 @@ fn read_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Item, Option<String>)
         read_only_reason: row.get(18)?,
         tags: Vec::new(),
     };
+    #[cfg(test)]
+    ITEMS_LOADED.with_borrow_mut(|loaded| *loaded.entry(item.id.clone()).or_default() += 1);
     Ok((item, why))
 }
 
