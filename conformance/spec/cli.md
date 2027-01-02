@@ -2942,11 +2942,11 @@ Where the bridge has not approved the plugin or Marfa holds no `apple_bridge_key
 
 ### `cli/apple-plugin-approved-once`
 
-While the bridge has the plugin approved and Marfa holds its key, the CLI MUST NOT approve the plugin again, unless the connector's last run failed after that approval because the bridge refused the key.
+While the bridge has the plugin approved and Marfa holds its key, the CLI MUST NOT approve the plugin again.
 
 **Reason:** each approval ends the key before it.
 
-**Tests:** `cli/plugins-first-run.test.ts › raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`, `› approves again when Marfa didn't take the key or the last run says the bridge refused it, and not otherwise`.
+**Tests:** `cli/plugins-first-run.test.ts › raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`, `› approves again when Marfa didn't take the key, and not otherwise`.
 
 ### `cli/apple-plugin-key-hidden`
 
@@ -2954,13 +2954,13 @@ The CLI MUST NOT print the bridge's key, in any output, error or `--json` answer
 
 **Reason:** whoever holds the key can read the app through the bridge.
 
-**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`, `› approves again when Marfa didn't take the key or the last run says the bridge refused it, and not otherwise`.
+**Tests:** `cli/plugins-first-run.test.ts › goes from a Mac with nothing to the first run, with only the permissions left to the person, and goes on after Ctrl-C with nothing done twice`, `› raises no dialog without a terminal: it takes every other step, lists each missing permission with its command, and asks a second plugin only for its own`, `› approves again when Marfa didn't take the key, and not otherwise`.
 
 ### `cli/apple-plugin-key-not-taken`
 
 If Marfa does not take the key, then the CLI MUST exit with a failure that says so, and approve the plugin again when it next runs.
 
-**Tests:** `cli/plugins-first-run.test.ts › approves again when Marfa didn't take the key or the last run says the bridge refused it, and not otherwise`.
+**Tests:** `cli/plugins-first-run.test.ts › approves again when Marfa didn't take the key, and not otherwise`.
 
 ### `cli/apple-plugin-goes-on`
 

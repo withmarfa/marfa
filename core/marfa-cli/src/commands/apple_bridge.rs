@@ -13,8 +13,6 @@ use super::connector_host::{self, HeldBridge, Ran};
 use crate::error::CliError;
 
 pub const KEY_SETTING: &str = "apple_bridge_key";
-/// What a plugin's connector says in a run that the bridge refused the key of.
-pub const KEY_REFUSED: &str = "apple-bridge approve ";
 const NEEDS_MACOS: u32 = 27;
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 // An update that goes wrong can take 2 minutes and 40 seconds (withmarfa/apple-bridge 0.0.8).
@@ -80,7 +78,6 @@ pub struct Known {
     pub app: String,
     #[serde(default)]
     pub approved: bool,
-    pub approved_at: Option<String>,
     pub read_needs: Vec<String>,
     pub change_needs: Vec<String>,
 }

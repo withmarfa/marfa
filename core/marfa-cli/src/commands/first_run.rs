@@ -243,7 +243,7 @@ impl Guide<'_> {
         if let Some(host) = &host
             && needs_bridge(connector)
         {
-            self.bridge(host, &settings, standing)?;
+            self.bridge(host, &settings)?;
         }
         if let Some(host) = &host {
             answer["host"] = json!({ "id": host.id, "name": host.name });

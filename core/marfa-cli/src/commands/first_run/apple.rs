@@ -7,8 +7,7 @@ use serde_json::{Map, Value};
 
 use super::{Guide, Held, Runner, Standing};
 use crate::commands::apple_bridge::{
-    self, Asked, Bridge, GRANTED, KEY_REFUSED, KEY_SETTING, Known, RESTRICTED, Status, TurnedOn,
-    UNKNOWN,
+    self, Asked, Bridge, GRANTED, KEY_SETTING, Known, RESTRICTED, Status, TurnedOn, UNKNOWN,
 };
 use crate::commands::{connector_host, hosts, plugins};
 use crate::error::CliError;
@@ -140,17 +139,12 @@ impl Guide<'_> {
     }
 
     /// Ends with the bridge's key for the plugin in Marfa, or with what only the person can do listed as missing.
-    pub(super) fn bridge(
-        &mut self,
-        host: &Held,
-        settings: &Value,
-        standing: &Standing,
-    ) -> Result<(), CliError> {
+    pub(super) fn bridge(&mut self, host: &Held, settings: &Value) -> Result<(), CliError> {
         let bridge = self.installed_bridge()?;
         if self.turned_on(&bridge)? {
             self.permissions(&bridge)?;
         }
-        self.approval(&bridge, host, settings, standing)
+        self.approval(&bridge, host, settings)
     }
 
     fn installed_bridge(&mut self) -> Result<Bridge, CliError> {
@@ -408,20 +402,13 @@ impl Guide<'_> {
         }
     }
 
-    fn approval(
-        &mut self,
-        bridge: &Bridge,
-        host: &Held,
-        settings: &Value,
-        standing: &Standing,
-    ) -> Result<(), CliError> {
+    fn approval(&mut self, bridge: &Bridge, host: &Held, settings: &Value) -> Result<(), CliError> {
         let plugin = self.known(&bridge.status()?)?;
         let held = settings["settings"].as_array().is_some_and(|all| {
             all.iter()
                 .any(|one| one["name"] == KEY_SETTING && one["set"] == true)
         });
-        let last_run = standing.registration.as_ref().map(|held| &held["last_run"]);
-        if plugin.approved && held && !last_run.is_some_and(|run| refused_since(run, &plugin)) {
+        if plugin.approved && held {
             return Ok(());
         }
         // Held so that a stop never comes between the new key and Marfa.
@@ -457,15 +444,6 @@ impl Guide<'_> {
         self.done.push("approval");
         Ok(())
     }
-}
-
-fn refused_since(run: &Value, plugin: &Known) -> bool {
-    let at = |time: Option<&str>| time.and_then(marfa_rules::time::epoch_ms);
-    let refused = run["outcome"] == "failed"
-        && run["error"]
-            .as_str()
-            .is_some_and(|error| error.contains(KEY_REFUSED));
-    refused && at(run["finished_at"].as_str()) > at(plugin.approved_at.as_deref())
 }
 
 fn does(reads: bool) -> &'static str {
@@ -524,27 +502,6 @@ fn typed_within(step: Duration) -> std::io::Result<Typed> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    fn known(approved_at: &str) -> Known {
-        serde_json::from_value(json!({
-            "name": "a-plugin", "app": "An app", "approved": true, "approvedAt": approved_at,
-            "readNeeds": [], "changeNeeds": [],
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn a_key_is_refused_only_by_a_run_that_came_after_its_approval() {
-        let run = |outcome: &str, error: &str| json!({ "outcome": outcome, "error": error, "finished_at": "2027-01-02T10:00:00.000Z" });
-        let refused = run("failed", "Run `apple-bridge approve a-plugin | marfa …`.");
-        assert!(refused_since(&refused, &known("2027-01-02T09:59:00Z")));
-        assert!(!refused_since(&refused, &known("2027-01-02T10:01:00Z")));
-        let others = [run("failed", "The bridge isn't running"), Value::Null];
-        for other in others {
-            assert!(!refused_since(&other, &known("2027-01-02T09:59:00Z")));
-        }
-    }
 
     #[test]
     fn a_permission_is_named_as_macos_writes_it() {

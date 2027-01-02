@@ -1094,7 +1094,7 @@ describe("a plugin that reads a Mac's own apps", () => {
     expect(mac.log).toEqual([...before, install]);
   });
 
-  it("approves again when Marfa didn't take the key or the last run says the bridge refused it, and not otherwise", async (context) => {
+  it("approves again when Marfa didn't take the key, and not otherwise", async (context) => {
     const mac = new Mac(target());
     mac.grant("full-disk-access", "reminders");
     const mine = mac.onSocket();
@@ -1123,14 +1123,9 @@ describe("a plugin that reads a Mac's own apps", () => {
       expect(ran.code, ran.stderr).toBe(error === undefined ? 0 : 1);
     };
     await ended("The bridge isn't running.");
-    expect(mac.keys).toHaveLength(2);
-    await ended(
-      "The Apple bridge refused this plugin's key. Run `apple-bridge approve apple-reminders | marfa plugins secret apple-reminders apple_bridge_key`.",
-    );
-    expect(mac.keys).toHaveLength(2);
     await ended();
-    expect(mac.keys).toHaveLength(3);
-    expect(await keyInMarfa(mac, "apple-reminders")).toBe(mac.keys[2]);
+    expect(mac.keys).toHaveLength(2);
+    expect(await keyInMarfa(mac, "apple-reminders")).toBe(mac.keys[1]);
   });
 
   it("moves to this Mac with --host once the plugin is assigned to none, with a key of this Mac's own", async (context) => {
