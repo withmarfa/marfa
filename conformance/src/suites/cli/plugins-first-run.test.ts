@@ -596,6 +596,38 @@ describe("a new plugin's first run", () => {
     expect(known.stdout).toContain("--host Studio");
   });
 
+  it("only updates a plugin that has run a hundred times, though every run Marfa still lists failed", async () => {
+    const studio = await runningHost("Studio");
+    const cli = new Computer().withKey();
+    await cli.run(TODOIST);
+    await owner.setConnectorSettings("todoist", { todoist_api_token: TOKEN });
+    await owner.assignConnector("todoist", studio.id);
+    const { client } = await startedOn(studio.client, "todoist");
+    const now = new Date().toISOString();
+    const report = async (error?: string) => {
+      const reported = await client.reportConnectorRun({
+        outcome: error === undefined ? "succeeded" : "failed",
+        started_at: now,
+        finished_at: now,
+        ...(error === undefined ? {} : { error }),
+      });
+      expect(reported.status, JSON.stringify(reported.error)).toBe(201);
+    };
+    await report();
+    for (let run = 0; run < 100; run += 1) await report("The service is down");
+    await owner.assignConnector("todoist", null);
+    await owner.controlConnector("todoist", "pause");
+
+    const updated = await cli.run(TODOIST);
+    expect(updated.code, updated.stdout + updated.stderr).toBe(0);
+    expect(updated.stdout).toContain("is already installed");
+    expect((await owner.getConnectorControl("todoist")).data).toMatchObject({
+      paused: true,
+      host: null,
+      run_requested_at: null,
+    });
+  });
+
   it("installs nothing for a key that cannot manage connectors", async () => {
     await runningHost("Studio");
     const made = await owner.createKey({

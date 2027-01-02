@@ -19,6 +19,8 @@ const WAIT_LIMIT: Duration = Duration::from_secs(5 * 60);
 const WAIT_STEP: Duration = Duration::from_secs(2);
 // A host asks Marfa for its work once a minute.
 const HEARD_WITHIN: Duration = Duration::from_secs(3 * 60);
+// `connectors/runs-capped-drop-earliest`
+const RUNS_KEPT: usize = 100;
 const TYPES_AT_ONCE: usize = 10;
 const BRIDGE_KEY: &str = "apple_bridge_key";
 
@@ -47,7 +49,7 @@ impl Standing {
         };
         let registration = registration(remote, source)?;
         let settled = match &registration {
-            Some(held) if installed["connector"].is_object() => has_succeeded(remote, held)?,
+            Some(held) if installed["connector"].is_object() => was_set_up(remote, held)?,
             _ => false,
         };
         Ok(Standing {
@@ -57,7 +59,7 @@ impl Standing {
         })
     }
 
-    /// Whether the connector has had a run that succeeded, which ends its set-up.
+    /// Whether the connector's set-up has ended, so that an install only updates the plugin.
     pub fn is_settled(&self) -> bool {
         self.settled
     }
@@ -68,17 +70,29 @@ fn registration(remote: &Remote, source: &str) -> Result<Option<Value>, CliError
     Ok(super::connectors::of_source(&listed, source).cloned())
 }
 
-fn has_succeeded(remote: &Remote, registration: &Value) -> Result<bool, CliError> {
-    match registration["last_run"]["outcome"].as_str() {
-        None => Ok(false),
-        Some("succeeded") => Ok(true),
-        Some(_) => {
-            let id = registration["id"].as_str().unwrap_or_default();
-            let runs =
-                remote.json(&Request::get(&["connectors", id, "runs"]).query("limit", "200"))?;
-            Ok(runs["data"]
-                .as_array()
-                .is_some_and(|runs| runs.iter().any(|run| run["outcome"] == "succeeded")))
+// A list that has reached `RUNS_KEPT` may have dropped the run that succeeded.
+fn was_set_up(remote: &Remote, registration: &Value) -> Result<bool, CliError> {
+    if registration["last_run"].is_null() {
+        return Ok(false);
+    }
+    let id = registration["id"].as_str().unwrap_or_default();
+    let mut listed = 0;
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = remote.json(
+            &Request::get(&["connectors", id, "runs"])
+                .query("limit", "200")
+                .query_opt("cursor", cursor.as_deref()),
+        )?;
+        for run in page["data"].as_array().into_iter().flatten() {
+            listed += 1;
+            if run["outcome"] == "succeeded" || listed >= RUNS_KEPT {
+                return Ok(true);
+            }
+        }
+        cursor = page["next_cursor"].as_str().map(str::to_string);
+        if cursor.is_none() {
+            return Ok(false);
         }
     }
 }

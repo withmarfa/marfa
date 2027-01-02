@@ -2614,7 +2614,7 @@ When `marfa connectors agreements list` or `lookup` prints without `--json`, the
 
 ## Taking a new plugin to its first run
 
-A plugin is new while the connector of its source has reported no run that succeeded to the instance, which covers a plugin that is not installed. `marfa plugins install` with the name of a new plugin that has a connector, and without `--no-setup`, takes it to its first run, and each statement below is about that command unless it says otherwise. It reads how far the plugin is from the instance and keeps no record of its own, so the same command goes on where an earlier one stopped. It asks only at a terminal, which means that standard input and standard error are terminals and `--json` is not given.
+A plugin is new while the instance lists fewer than 100 runs of the connector of its source and none that succeeded, which covers a plugin that is not installed. The instance keeps the last 100 runs (`connectors/runs-capped-drop-earliest`), so with 100 listed an earlier one may have succeeded. `marfa plugins install` with the name of a new plugin that has a connector, and without `--no-setup`, takes it to its first run, and each statement below is about that command unless it says otherwise. It reads how far the plugin is from the instance and keeps no record of its own, so the same command goes on where an earlier one stopped. It asks only at a terminal, which means that standard input and standard error are terminals and `--json` is not given.
 
 ### `cli/plugins-first-run`
 
@@ -2634,9 +2634,11 @@ If the credential of the command cannot read a type that the new plugin's connec
 
 ### `cli/plugins-first-run-update`
 
-When `marfa plugins install` is given the name of a plugin whose connector has reported a run that succeeded, without `--host`, the CLI MUST send `POST /plugins` and change no assignment, setting or pause.
+When `marfa plugins install` is given the name of an installed plugin that is not new, without `--host`, the CLI MUST send `POST /plugins` and change no assignment, setting or pause.
 
-**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`.
+**Reason:** an owner updates a plugin whose service broke, and their own choice of host or pause stands.
+
+**Tests:** `cli/plugins-first-run.test.ts › asks for the secret without showing it, assigns the one host, waits for the run and says what arrived, and only updates from then on`, `› only updates a plugin that has run a hundred times, though every run Marfa still lists failed`.
 
 ### `cli/plugins-first-run-settings-first`
 
