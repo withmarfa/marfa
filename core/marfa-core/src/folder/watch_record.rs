@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Folder;
 use super::health::{Problem, Snapshot};
-use super::landing::land_owned_at;
+use super::landing::land_owned_unflushed_at;
 use super::registry::{Registry, open_lock, resolved};
 use super::usage::{Schedule, Used};
 use super::watch::{Raise, WatchEnd, WatchError, WatchEvent};
@@ -592,7 +592,7 @@ fn publish(path: &Path, pid: u32, mut mine: Process, wait: Duration) -> Result<L
         processes,
     })
     .map_err(|error| failed("write", &error))?;
-    land_owned_at(&directory, name, |file, _| {
+    land_owned_unflushed_at(&directory, name, |file, _| {
         std::io::Write::write_all(file, &bytes)
     })
     .map_err(|error| failed("write", &error))?;
@@ -1016,6 +1016,27 @@ mod tests {
         let record = record(temp.path(), 11);
         record.write_now().unwrap();
         assert_eq!(read(&path).processes.len(), 1);
+    }
+
+    #[test]
+    fn a_record_is_written_over_an_empty_one_and_flushes_nothing() {
+        use super::super::landing::COUNTS;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(FILE_NAME);
+        std::fs::write(&path, b"").unwrap();
+        let record = record(temp.path(), 11);
+        COUNTS.with(|counts| counts.set((0, 0)));
+        for _ in 0..3 {
+            record.write_now().unwrap();
+        }
+        assert_eq!(read(&path).processes.len(), 1);
+        assert_eq!(COUNTS.with(std::cell::Cell::get), (0, 0));
+        // The witness: the registry, landed beside it, flushes its file and its directory.
+        let notes = Directory::open(&temp.path().canonicalize().unwrap()).unwrap();
+        Registry::at(temp.path().join("folders.json"))
+            .add(temp.path(), &notes, "folder-1", None)
+            .unwrap();
+        assert_eq!(COUNTS.with(std::cell::Cell::get), (0, 2));
     }
 
     #[test]
