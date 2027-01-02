@@ -150,22 +150,17 @@ impl Service<'_> {
 
     /// The service of this name, whichever folder it stands for. A file that cannot be read names no install.
     pub fn holder(&self) -> Option<Holder> {
-        let (file, read): (_, fn(&str) -> (Option<registered::Install>, bool)) = match self.manager
-        {
-            Manager::Launchd => (
-                launchd::standing(self.name, self.dir)?,
-                registered::in_plist,
-            ),
-            m => (
-                systemd::file(m.scope(), self.name)
-                    .ok()
-                    .filter(|file| file.exists())?,
-                registered::in_unit,
-            ),
+        let file = match self.manager {
+            Manager::Launchd => launchd::standing(self.name, self.dir)?,
+            m => systemd::file(m.scope(), self.name)
+                .ok()
+                .filter(|file| file.exists())?,
         };
-        let (install, made_by_marfa) = std::fs::read_to_string(&file)
-            .map(|text| read(&text))
-            .unwrap_or_default();
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let (install, made_by_marfa) = match self.manager {
+            Manager::Launchd => registered::in_plist(&text),
+            _ => registered::in_unit(&text),
+        };
         Some(Holder {
             file,
             install,

@@ -3394,7 +3394,7 @@ If `marfa server install` finds that the service of its name is one the CLI made
 
 ### `cli/server-service-another-folder`
 
-If the service of an install's name names another folder, then the CLI, in `marfa server install`, `start`, `stop`, `restart`, `upgrade` and `uninstall`, MUST change nothing, exit 2 and give that folder.
+If the service of an install's name names another folder when `marfa server install`, `start`, `stop`, `restart`, `upgrade` or `uninstall` runs for the install, then the CLI MUST change nothing, exit 2 and give that folder.
 
 **Reason:** a folder keeps its install's name after `marfa server uninstall`, so a later install in another folder can hold the same name, and a command for the first folder would stop or replace the second one's server.
 
