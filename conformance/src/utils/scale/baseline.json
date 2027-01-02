@@ -227,21 +227,21 @@
       }
     },
     "device_hydrate": {
-      "from": "2026-11-19",
-      "to": "2026-11-30",
+      "from": "2026-12-07",
+      "to": "2026-12-22",
       "unit": "s",
       "middles": {
-        "AMD EPYC 7763 64-Core Processor, 4 CPUs": 59.61,
-        "AMD EPYC 9V74 80-Core Processor, 4 CPUs": 57.01
+        "AMD EPYC 7763 64-Core Processor, 4 CPUs": 64.69,
+        "AMD EPYC 9V74 80-Core Processor, 4 CPUs": 67.06
       }
     },
     "device_copy_size": {
-      "from": "2026-11-19",
-      "to": "2026-11-30",
+      "from": "2026-12-07",
+      "to": "2026-12-22",
       "unit": "MB",
       "middles": {
-        "AMD EPYC 7763 64-Core Processor, 4 CPUs": 1010,
-        "AMD EPYC 9V74 80-Core Processor, 4 CPUs": 1010
+        "AMD EPYC 7763 64-Core Processor, 4 CPUs": 1255,
+        "AMD EPYC 9V74 80-Core Processor, 4 CPUs": 1254
       }
     },
     "device_follow_change": {
@@ -272,21 +272,21 @@
       }
     },
     "folder_push": {
-      "from": "2026-11-19",
-      "to": "2026-11-30",
+      "from": "2026-12-24",
+      "to": "2027-01-02",
       "unit": "s",
       "middles": {
-        "AMD EPYC 7763 64-Core Processor, 4 CPUs": 181.7,
-        "AMD EPYC 9V74 80-Core Processor, 4 CPUs": 172.2
+        "AMD EPYC 9V45 96-Core Processor, 4 CPUs": 132.9,
+        "AMD EPYC 9V74 80-Core Processor, 4 CPUs": 222.3
       }
     },
     "folder_first_sync": {
-      "from": "2026-11-19",
-      "to": "2026-11-30",
+      "from": "2026-12-24",
+      "to": "2027-01-02",
       "unit": "s",
       "middles": {
-        "AMD EPYC 7763 64-Core Processor, 4 CPUs": 224.8,
-        "AMD EPYC 9V74 80-Core Processor, 4 CPUs": 213.2
+        "AMD EPYC 9V45 96-Core Processor, 4 CPUs": 151.5,
+        "AMD EPYC 9V74 80-Core Processor, 4 CPUs": 259.4
       }
     },
     "folder_edit_cpu": {
