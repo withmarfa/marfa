@@ -80,8 +80,8 @@ export const CEILINGS: Record<string, CeilingEntry> = {
   folder_watch_cpu: { ceiling: 1, issue: 2608 },
   folder_watch_rss: recorded,
 
-  collection_edit_to_server: recorded,
-  collection_edit_cpu: recorded,
+  collection_edit_to_server: { ceiling: 2000, issue: 4673 },
+  collection_edit_cpu: { ceiling: 8, issue: 4673 },
 
   device_hydrate: { ceiling: 100, issue: null },
   device_copy_size: recorded,

@@ -14,7 +14,8 @@ use marfa_rules::body::{self as text, Embed};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::names::{folded, name_of, same};
 use marfa_rules::resolve::{
-    Candidate, Pick, carries_frontmatter, dir_of, file_like, held, is_note, joined, read_as,
+    Candidate, FILE_TYPE, Pick, carries_frontmatter, dir_of, file_like, held, is_note, joined,
+    read_as,
 };
 
 pub const ATTACHMENT_EDGE: &str = "attached-to";
@@ -266,6 +267,10 @@ fn candidates(
     let mut found: Vec<Candidate> = Vec::new();
     for id in ids {
         if found.iter().any(|held| held.id == id) {
+            continue;
+        }
+        let held = crate::store::type_held(conn, &id)?;
+        if held.is_some_and(|held| !catalog.matches(FILE_TYPE, &held)) {
             continue;
         }
         let Some(item) = super::lines::held_item(conn, &id)? else {

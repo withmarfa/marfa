@@ -2056,6 +2056,8 @@ mod forget_tests;
 mod form_tests;
 #[cfg(test)]
 mod found_render_tests;
+#[cfg(test)]
+mod full_pull_reads_tests;
 #[cfg(all(test, unix))]
 mod gone_peer_tests;
 #[cfg(test)]
