@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use marfa_rules::folder_access::Program;
@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use super::Folder;
 use super::health::{Problem, Snapshot};
-use super::landing::land_owned_at;
+use super::landing::land_owned_unflushed_at;
 use super::registry::{Registry, open_lock, resolved};
 use super::usage::{Schedule, Used};
-use super::watch::{Raise, WatchEnd, WatchError, WatchEvent};
+use super::watch::{Raise, Unpark, WatchEnd, WatchError, WatchEvent, park_unless};
 use crate::directory::Directory;
 use crate::priority::{inheriting, lowered};
 use crate::store;
@@ -185,6 +185,7 @@ pub struct WatchRecord {
     started_at: String,
     heartbeat: Duration,
     inner: Mutex<Inner>,
+    changed: Condvar,
     /// Held while the file is written, so that the entries built last land
     /// last.
     writing: Arc<Mutex<()>>,
@@ -236,6 +237,7 @@ impl WatchRecord {
             started_at: store::now_iso(),
             heartbeat,
             inner: Mutex::new(Inner::new(crate::clock::system_time())),
+            changed: Condvar::new(),
             writing: Arc::default(),
         }
     }
@@ -250,6 +252,11 @@ impl WatchRecord {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn note_change(&self, inner: &mut Inner) {
+        inner.generation += 1;
+        self.changed.notify_all();
+    }
+
     fn change(&self, dir: &Path, edit: impl FnOnce(&mut Held)) {
         let mut inner = self.inner();
         if inner.finished {
@@ -261,12 +268,16 @@ impl WatchRecord {
                 .entry(dir.to_path_buf())
                 .or_insert_with(Held::unknown),
         );
-        inner.generation += 1;
+        self.note_change(&mut inner);
     }
 
     /// A folder the registry lists, not yet watched.
     pub fn listed(&self, dir: &Path, folder: &str) {
-        self.change(dir, |held| held.folder = folder.to_string());
+        let known = |held: &Held| held.folder == folder;
+        // A watch of every folder lists each again at every look at the registry.
+        if !self.inner().folders.get(dir).is_some_and(known) {
+            self.change(dir, |held| held.folder = folder.to_string());
+        }
     }
 
     pub(super) fn watching(&self, dir: &Path) {
@@ -295,7 +306,7 @@ impl WatchRecord {
     pub(super) fn left(&self, dir: &Path) {
         let mut inner = self.inner();
         if inner.folders.remove(dir).is_some() {
-            inner.generation += 1;
+            self.note_change(&mut inner);
         }
     }
 
@@ -309,7 +320,7 @@ impl WatchRecord {
         };
         held.health = Some(health);
         held.files = files.or(held.files);
-        inner.generation += 1;
+        self.note_change(&mut inner);
     }
 
     pub(super) fn beating<O: Observed, R>(
@@ -320,7 +331,7 @@ impl WatchRecord {
     ) -> R {
         let done = AtomicBool::new(false);
         std::thread::scope(|scope| {
-            scope.spawn(inheriting(|| {
+            let looker = scope.spawn(inheriting(|| {
                 let mut seen: Option<Snapshot> = None;
                 while !done.load(Ordering::SeqCst) {
                     if let Some(health) = folder.observed()
@@ -329,15 +340,14 @@ impl WatchRecord {
                         self.observed(dir, health.clone(), folder.files());
                         seen = Some(health);
                     }
-                    let until = Instant::now() + LOOK;
-                    while Instant::now() < until && !done.load(Ordering::SeqCst) {
-                        std::thread::sleep(POLL);
-                    }
+                    park_unless(&done, LOOK);
                 }
             }));
-            let raise = Raise(&done);
-            let ran = run();
-            drop(raise);
+            let ran = {
+                let _woken = Unpark(looker.thread());
+                let _ending = Raise(&done);
+                run()
+            };
             if let Some(health) = folder.observed() {
                 self.observed(dir, health, folder.files());
             }
@@ -381,6 +391,7 @@ impl WatchRecord {
     pub fn keep(&self, warn: impl Fn(&str)) {
         let _lowered = lowered();
         loop {
+            let mut busy = false;
             let due = {
                 let inner = self.inner();
                 if inner.finished {
@@ -413,6 +424,7 @@ impl WatchRecord {
                         None
                     }
                     Ok(Landed::Busy) => {
+                        busy = true;
                         let now = crate::clock::now();
                         let since = *inner.busy_since.get_or_insert(now);
                         let held_for = now.saturating_duration_since(since);
@@ -442,8 +454,26 @@ impl WatchRecord {
             {
                 self.inner().turns += 1;
             }
-            std::thread::sleep(POLL);
+            self.rest(busy);
         }
+    }
+
+    fn rest(&self, busy: bool) {
+        let inner = self.inner();
+        let since = inner
+            .last_write
+            .map(|at| crate::clock::now().saturating_duration_since(at));
+        let changed = inner.generation != inner.written;
+        let wait = if busy {
+            POLL
+        } else {
+            let beat = next_beat(since, changed, self.heartbeat);
+            let first = inner.schedule.first_due_in().unwrap_or(beat);
+            crate::clock::sleep_for(beat.min(first), POLL)
+        };
+        let _ = self.changed.wait_timeout_while(inner, wait, |inner| {
+            !inner.finished && (busy || changed || inner.generation == inner.written)
+        });
     }
 
     fn report_if_due(&self) {
@@ -475,6 +505,7 @@ impl WatchRecord {
                 held.watching = false;
             }
             inner.ended_at = Some(store::now_iso());
+            self.changed.notify_all();
             self.process(&inner)
         };
         let (path, pid, writing) = (self.path.clone(), self.pid, Arc::clone(&self.writing));
@@ -535,9 +566,15 @@ impl WatchRecord {
     }
 }
 
-/// A beat is due a quarter of the interval early, so a poll the system runs late still beats the interval.
 fn beat_due(since: Option<Duration>, changed: bool, heartbeat: Duration) -> bool {
-    since.is_none_or(|since| since + heartbeat / 4 >= heartbeat || (changed && since >= GAP))
+    next_beat(since, changed, heartbeat).is_zero()
+}
+
+/// A beat is due a quarter of the interval early, so a wait the system ends late still beats the interval.
+fn next_beat(since: Option<Duration>, changed: bool, heartbeat: Duration) -> Duration {
+    let gap = heartbeat - heartbeat / 4;
+    let gap = if changed { gap.min(GAP) } else { gap };
+    since.map_or(Duration::ZERO, |since| gap.saturating_sub(since))
 }
 
 fn publish(path: &Path, pid: u32, mut mine: Process, wait: Duration) -> Result<Landed, String> {
@@ -592,7 +629,7 @@ fn publish(path: &Path, pid: u32, mut mine: Process, wait: Duration) -> Result<L
         processes,
     })
     .map_err(|error| failed("write", &error))?;
-    land_owned_at(&directory, name, |file, _| {
+    land_owned_unflushed_at(&directory, name, |file, _| {
         std::io::Write::write_all(file, &bytes)
     })
     .map_err(|error| failed("write", &error))?;
@@ -1019,6 +1056,27 @@ mod tests {
     }
 
     #[test]
+    fn a_record_is_written_over_an_empty_one_and_flushes_nothing() {
+        use super::super::landing::COUNTS;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(FILE_NAME);
+        std::fs::write(&path, b"").unwrap();
+        let record = record(temp.path(), 11);
+        COUNTS.with(|counts| counts.set((0, 0)));
+        for _ in 0..3 {
+            record.write_now().unwrap();
+        }
+        assert_eq!(read(&path).processes.len(), 1);
+        assert_eq!(COUNTS.with(std::cell::Cell::get), (0, 0));
+        // The witness: the registry, landed beside it, flushes its file and its directory.
+        let notes = Directory::open(&temp.path().canonicalize().unwrap()).unwrap();
+        Registry::at(temp.path().join("folders.json"))
+            .add(temp.path(), &notes, "folder-1", None)
+            .unwrap();
+        assert_eq!(COUNTS.with(std::cell::Cell::get), (0, 2));
+    }
+
+    #[test]
     fn a_directory_that_cannot_be_written_warns_once_and_the_record_appears_once_it_can() {
         let temp = tempfile::tempdir().unwrap();
         let blocked = temp.path().join("status");
@@ -1248,5 +1306,58 @@ mod tests {
             *scripted.0.lock().unwrap() = Some(Snapshot::succeeded("2026-03-03T00:00:00.000Z"));
         });
         assert_eq!(seen(&record).as_deref(), Some("2026-03-03T00:00:00.000Z"));
+    }
+
+    #[test]
+    fn a_folders_look_ends_as_soon_as_its_watch_does() {
+        let temp = tempfile::tempdir().unwrap();
+        let record = record(temp.path(), 11);
+        let scripted = Scripted(Mutex::new(None));
+        let started = Instant::now();
+        for _ in 0..5 {
+            record.beating(Path::new("/a"), &scripted, || {
+                std::thread::sleep(Duration::from_millis(50));
+            });
+        }
+        // Each look left asleep would take a second.
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn the_writer_sleeps_until_something_changes_or_the_watch_ends() {
+        let _alone = crate::clock::alone();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(FILE_NAME);
+        let record = WatchRecord::at(path.clone(), 11, Duration::from_secs(120));
+        let dir = Path::new("/a");
+        record.listed(dir, "folder-a");
+        let started = Instant::now();
+        let written = |what: &str, done: &dyn Fn(&File) -> bool| {
+            while !(path.exists() && done(&read(&path))) {
+                assert!(started.elapsed() < Duration::from_secs(30), "{what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| record.keep(|_| {}));
+            let _end = Finishing(&record);
+            written("never written", &|_| true);
+            std::thread::sleep(Duration::from_millis(200));
+            let turns = record.inner().turns;
+            for _ in 0..20 {
+                record.listed(dir, "folder-a");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(record.inner().turns, turns, "woken with nothing to write");
+            record.watching(dir);
+            written("a change was never written", &|file| {
+                only(file, 11).folders[0].watching
+            });
+        });
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 }

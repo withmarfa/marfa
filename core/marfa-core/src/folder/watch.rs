@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 use super::handover::{self, Requests};
@@ -363,6 +364,7 @@ impl Folder {
             let watched = {
                 // Reverse drop order ends the watch before interrupting the follow, even on panic.
                 let _cut = Raise(&refill);
+                let _woken = Unpark(reporter.thread());
                 let _ending = Raise(&ended);
                 self.watch_files(stop, &asked, &refill, sender, &wakes, &mut tell, &health)
             };
@@ -1338,6 +1340,26 @@ pub(super) struct Raise<'a>(pub(super) &'a AtomicBool);
 impl Drop for Raise<'_> {
     fn drop(&mut self) {
         self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+// Declared before the `Raise` its thread waits on, so that the flag is set when the thread wakes.
+pub(super) struct Unpark<'a>(pub(super) &'a Thread);
+
+impl Drop for Unpark<'_> {
+    fn drop(&mut self) {
+        self.0.unpark();
+    }
+}
+
+pub(super) fn park_unless(ended: &AtomicBool, wait: Duration) {
+    let until = Instant::now() + wait;
+    while !ended.load(Ordering::SeqCst) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::park_timeout(left);
     }
 }
 

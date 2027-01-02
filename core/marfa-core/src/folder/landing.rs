@@ -82,6 +82,15 @@ pub(crate) fn land_owned_at(
     land_flushed(dir, None, target, fill, |_| true, Flush::Full)
 }
 
+// A reader still finds the old file or the new one whole, but a power cut can leave the file old, empty or damaged.
+pub(crate) fn land_owned_unflushed_at(
+    dir: &Directory,
+    target: &Path,
+    fill: impl FnOnce(&mut File, &Path) -> io::Result<()>,
+) -> Result<Metadata, Unlanded> {
+    land_flushed(dir, None, target, fill, |_| true, Flush::Never)
+}
+
 pub(crate) fn land_ordered_at(
     dir: &Directory,
     guard: Guard<'_>,
@@ -113,6 +122,7 @@ enum Flush<'a> {
     Full,
     #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
     Ordered(&'a Unflushed),
+    Never,
 }
 
 #[derive(Default)]
@@ -265,6 +275,7 @@ fn land_flushed(
                 file.sync_all()?
             }
             Flush::Ordered(_) => order(&file)?,
+            Flush::Never => {}
         }
         // Before the rename: a later path lookup might describe a person's save.
         let written = Metadata::of(&file)?;
@@ -305,6 +316,7 @@ fn land_flushed(
             unflushed.add(1);
             let _ = order_dir(dir);
         }
+        Flush::Never => {}
     }
     landed
 }
