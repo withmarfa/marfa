@@ -209,7 +209,9 @@ impl Listener for Tcp {
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (TcpStream, SocketAddr) {
-        next_connection(self.name, || self.listener.accept()).await
+        let (stream, address) = next_connection(self.name, || self.listener.accept()).await;
+        let _ = stream.set_nodelay(true);
+        (stream, address)
     }
 
     fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -1033,6 +1035,17 @@ mod tests {
         })
         .await
         .expect("the socket still held all of it");
+    }
+
+    #[tokio::test]
+    async fn an_accepted_connection_holds_no_small_write_back() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let mut listener = Tcp::new(listener, "test");
+        let _near = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (far, _) = listener.accept().await;
+        assert!(far.nodelay().unwrap());
     }
 
     #[tokio::test]
