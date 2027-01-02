@@ -530,7 +530,7 @@ When a caller authorized by `instance.maintain` or local authority runs `blob-re
 
 ### `stores/replicate-unusable-remaining`
 
-While the object store or the backup folder the stored settings name is not in use because it cannot be used, when a run of `blob-replicate` ends, the server MUST count in its `result`'s `remaining` each file that has no copy there.
+While the object store or the backup folder the stored settings name is not in use because it cannot be used, when a run of `blob-replicate` ends, the server MUST count in its `result`'s `remaining` each file that a store in use holds and that has no recorded copy under that bucket and prefix, or in that folder.
 
 **Reason:** `remaining: 0` would tell the owner that every file has its second copy.
 

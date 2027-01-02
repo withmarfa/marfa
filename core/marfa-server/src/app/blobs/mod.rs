@@ -364,7 +364,9 @@ async fn object_store(
             if let Some(root) = unfilled {
                 let why = match bucket.refused() {
                     Some(why) => format!(", and the object store is refused: {}", why.reason()),
-                    None => ", and the object store did not answer".to_string(),
+                    None => {
+                        ", and the object store did not answer, or failed the request".to_string()
+                    }
                 };
                 return Err(folder_missing(root, &why));
             }
@@ -375,11 +377,11 @@ async fn object_store(
                 .map_err(started)?;
             match recorded {
                 Some(id) => {
-                    tracing::warn!(%error, "The object store did not answer; its copies wait");
+                    tracing::warn!(%error, "The object store did not answer, or failed the request; its copies wait");
                     Ok(bucket.named(id))
                 }
                 None => Err(refused(format!(
-                    "did not answer: {}",
+                    "did not answer, or failed the request: {}",
                     upkeep::object_store_said(&error)
                 ))),
             }
